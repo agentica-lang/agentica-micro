@@ -12,6 +12,8 @@ use crate::run::{Exit, Run, Status};
 pub const MAX_FRAMES: usize = 10_000;
 /// Registers of a task: 2^24 values.
 pub const MAX_REGISTERS: usize = 1 << 24;
+/// The steps of a turn (`AGC_TURN_STEPS`).
+pub const TURN_STEPS: u32 = 2000;
 
 #[derive(Debug, Clone, Copy)]
 struct Frame {
@@ -20,6 +22,9 @@ struct Frame {
     base: usize,
     /// The absolute register that gets the result of `RETURN`.
     result: usize,
+    /// The length of the register file before this frame's call: what a frame
+    /// below may still use, and where `RETURN` cuts back to.
+    floor: usize,
 }
 
 /// A fault and how far past the instruction's own span it is reported.
@@ -105,6 +110,7 @@ impl<'a> Vm<'a> {
             pc: 0,
             base: 0,
             result: 0,
+            floor: 0,
         });
         Ok(Self {
             program,
@@ -252,6 +258,7 @@ impl<'a> Vm<'a> {
         }
         let new_base = base.saturating_add(a);
         let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
+        let floor = self.registers.len();
         self.grow(new_base.saturating_add(registers))?;
         self.frames
             .try_reserve(1)
@@ -261,12 +268,13 @@ impl<'a> Vm<'a> {
             pc: 0,
             base: new_base,
             result: new_base,
+            floor,
         });
         Ok(())
     }
 
-    /// The frame is replaced: the parameters move down to `R[0..]` and the
-    /// other registers are cleared.
+    /// The frame is replaced: the parameters move down to `R[0..]`, and the
+    /// registers above them that no frame below needs are freed.
     fn tail_call(&mut self, base: usize, a: usize, function: usize) -> Result<(), Fault> {
         let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
         let params = usize::try_from(callee.params).map_err(|_| INTERNAL)?;
@@ -278,7 +286,9 @@ impl<'a> Vm<'a> {
             let value = mem::replace(self.register_mut(base, a.saturating_add(n))?, Value::nil());
             *self.register_mut(base, n)? = value;
         }
-        self.registers.truncate(base.saturating_add(params));
+        let floor = self.top()?.floor;
+        self.registers
+            .truncate(floor.max(base.saturating_add(params)));
         self.grow(base.saturating_add(registers))?;
         let frame = self.frames.last_mut().ok_or(INTERNAL)?;
         frame.function = function;
@@ -289,19 +299,12 @@ impl<'a> Vm<'a> {
     fn ret(&mut self, base: usize, a: usize) -> Result<Flow, Fault> {
         let value = mem::replace(self.register_mut(base, a)?, Value::nil());
         let done = self.frames.pop().ok_or(INTERNAL)?;
-        let Some(caller) = self.frames.last().copied() else {
+        if self.frames.is_empty() {
             self.result = Some(value);
             return Ok(Flow::Done);
-        };
+        }
         *self.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
-        let registers = self
-            .program
-            .functions
-            .get(caller.function)
-            .and_then(|f| usize::try_from(f.registers).ok())
-            .ok_or(INTERNAL)?;
-        self.registers
-            .truncate(caller.base.saturating_add(registers));
+        self.registers.truncate(done.floor);
         Ok(Flow::Next)
     }
 }

@@ -9,7 +9,7 @@ mod common;
 
 use common::*;
 use micro_testkit::FakeHost;
-use micro_vm::{Exit, Run, Status, Vm};
+use micro_vm::{Exit, Run, Status, TURN_STEPS, Vm};
 
 fn run(bytes: &[u8], limit: Option<u64>) -> String {
     let mut vm = Vm::load(bytes).unwrap();
@@ -18,7 +18,7 @@ fn run(bytes: &[u8], limit: Option<u64>) -> String {
     }
     let mut host = FakeHost::new();
     let status = loop {
-        match vm.run(&mut host, 2000) {
+        match vm.run(&mut host, TURN_STEPS) {
             Status::Yielded => {}
             other => break other,
         }
@@ -242,4 +242,62 @@ fn what_is_not_there_yet_is_an_internal_error() {
         run(&main_only(&[K::Bytes(b"ab")], 1, bytes), None),
         "err RUNTIME-INTERNAL span=1 steps=1"
     );
+}
+
+/// A frame further down reaches higher than the frames above it: what it holds
+/// above their extent must survive their returns and tail calls.
+#[test]
+fn a_return_and_a_tail_call_keep_the_registers_of_frames_below() {
+    let main = |regs: u32, set: u16, call: u16, ret: u16| F {
+        params: 0,
+        registers: regs,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CONST, set, 0),
+            opx(CALL, call, 1),
+            op(RETURN, ret, 0, 0),
+        ],
+    };
+    let leaf = || F {
+        params: 0,
+        registers: 1,
+        code: vec![op(STEP, 1, 0, 0), opx(CONST, 0, 0), op(RETURN, 0, 0, 0)],
+    };
+    let via = |tail: bool| F {
+        params: 0,
+        registers: 1,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(if tail { TAIL_CALL } else { CALL }, 0, 2),
+            op(RETURN, 0, 0, 0),
+        ],
+    };
+    for tail in [false, true] {
+        let bytes = file(&[K::Int(42)], 0, &[main(4, 3, 1, 3), via(tail), leaf()], 0);
+        assert_eq!(run(&bytes, None), "ok 42 steps=3", "tail={tail}");
+    }
+    // the callee has fewer registers than the caller, and a window above 0
+    let f = F {
+        params: 1,
+        registers: 1,
+        code: vec![op(STEP, 1, 0, 0), opx(CALL, 0, 2), op(RETURN, 0, 0, 0)],
+    };
+    let g = F {
+        params: 1,
+        registers: 1,
+        code: vec![op(STEP, 1, 0, 0), op(RETURN, 0, 0, 0)],
+    };
+    let top = F {
+        params: 0,
+        registers: 5,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CONST, 4, 0),
+            opx(CONST, 2, 0),
+            opx(CALL, 2, 1),
+            op(RETURN, 4, 0, 0),
+        ],
+    };
+    let bytes = file(&[K::Int(42)], 0, &[top, f, g], 0);
+    assert_eq!(run(&bytes, None), "ok 42 steps=3");
 }
