@@ -101,6 +101,7 @@ fn int_arithmetic_checks_overflow_and_zero() {
     for (n, expected) in negations {
         assert_eq!(run(&unary(NEG_I, int(n)), None), expected, "{n}");
     }
+    assert_eq!(run(&unary(NEG_I, K::Float(1.0)), None), TAG);
 }
 
 #[test]
@@ -112,6 +113,8 @@ fn int_comparisons_give_bools() {
         (LE_I, int(3), int(2), "ok false steps=1"),
         (LT_I, int(i64::MIN), int(i64::MAX), "ok true steps=1"),
         (LT_I, int(i64::MAX), int(i64::MIN), "ok false steps=1"),
+        (ADD_I, int(1), K::Float(1.0), TAG),
+        (LT_I, K::Nil, int(1), TAG),
     ]);
 }
 
@@ -208,6 +211,8 @@ fn eq_ne_and_same_across_kinds() {
         (EQ, K::Void, K::Void, TAG),
         (SAME, f(nan), f(nan), t),
         (SAME, f(0.0), f(-0.0), n),
+        (SAME, f(nan), f(1.0), n),
+        (SAME, f(1.0), f(nan), n),
         (SAME, f(0.0), f(0.0), t),
         (SAME, f(-0.0), f(-0.0), t),
         (SAME, f(1.5), f(2.5), n),

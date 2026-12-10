@@ -29,20 +29,23 @@ struct Frame {
     floor: usize,
 }
 
-/// A fault and where it is reported: the instruction's own span plus an
-/// offset, or span 0 (a wrong tag, as in the C VM).
+/// Where a fault is reported: the instruction's own span plus an offset, or
+/// span 0 (a wrong tag, as in the C VM).
+enum At {
+    Offset(u32),
+    Zero,
+}
+
 struct Fault {
     code: Code,
-    span_offset: u32,
-    at_zero: bool,
+    at: At,
 }
 
 impl From<Code> for Fault {
     fn from(code: Code) -> Self {
         Self {
             code,
-            span_offset: 0,
-            at_zero: false,
+            at: At::Offset(0),
         }
     }
 }
@@ -50,8 +53,7 @@ impl From<Code> for Fault {
 /// An operand of the wrong kind: a file that no checker made.
 const WRONG_TAG: Fault = Fault {
     code: Code::RuntimeInternal,
-    span_offset: 0,
-    at_zero: true,
+    at: At::Zero,
 };
 
 const INTERNAL: Code = Code::RuntimeInternal;
@@ -193,10 +195,9 @@ impl<'a> Vm<'a> {
                 Ok(Flow::Next) => {}
                 Ok(flow) => return Ok(flow),
                 Err(f) => {
-                    let span = if f.at_zero {
-                        0
-                    } else {
-                        span.saturating_add(f.span_offset)
+                    let span = match f.at {
+                        At::Zero => 0,
+                        At::Offset(n) => span.saturating_add(n),
                     };
                     return Err(Diagnostic::new(f.code).at(Span(span)));
                 }
@@ -274,8 +275,7 @@ impl<'a> Vm<'a> {
             self.steps = self.steps.saturating_add(left);
             return Err(Fault {
                 code: Code::RuntimeStepLimit,
-                span_offset: u32::try_from(left).unwrap_or(u32::MAX),
-                at_zero: false,
+                at: At::Offset(u32::try_from(left).unwrap_or(u32::MAX)),
             });
         }
         self.steps = self.steps.saturating_add(u64::from(n));
