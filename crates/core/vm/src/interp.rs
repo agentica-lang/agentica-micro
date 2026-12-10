@@ -1,6 +1,8 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
+use micro_builtins::Builtin;
 use micro_diag::{Code, Diagnostic, Span};
 use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
 use micro_ports::Host;
@@ -8,7 +10,9 @@ use micro_value::Value;
 
 use crate::run::{Exit, Run, Status};
 
+mod builtin;
 mod scalar;
+mod text;
 
 /// Frames of a task (`AGC_MAX_DEPTH`); one more is `RUNTIME-STACK-OVERFLOW`.
 pub const MAX_FRAMES: usize = 10_000;
@@ -62,6 +66,8 @@ enum Flow {
     Next,
     Yield,
     Done,
+    /// `System.exit`: the whole run ends with this code.
+    Exit(i32),
 }
 
 struct Turn {
@@ -74,6 +80,9 @@ pub struct Vm<'a> {
     program: Program<'a>,
     /// `None` for a constant this VM cannot make yet (Bytes).
     constants: Vec<Option<Value>>,
+    /// One entry per pair of the Builtins section; `None` is a refusal.
+    links: Vec<Option<Builtin>>,
+    program_name: String,
     globals: Vec<Value>,
     registers: Vec<Value>,
     frames: Vec<Frame>,
@@ -104,6 +113,14 @@ impl<'a> Vm<'a> {
                 Constant::Bytes(_) => None,
             });
         }
+        let mut links = Vec::new();
+        reserve(&mut links, program.builtins.len())?;
+        links.extend(
+            program
+                .builtins
+                .iter()
+                .map(|b| micro_builtins::link(b.key, b.arity)),
+        );
         let slots = usize::try_from(program.globals).map_err(|_| LoadError::TooMuchMemory)?;
         let mut globals = Vec::new();
         reserve(&mut globals, slots)?;
@@ -132,6 +149,8 @@ impl<'a> Vm<'a> {
         Ok(Self {
             program,
             constants,
+            links,
+            program_name: String::new(),
             globals,
             registers: file,
             frames,
@@ -145,6 +164,11 @@ impl<'a> Vm<'a> {
     /// The most steps the run may charge (`--max-steps`).
     pub fn set_max_steps(&mut self, limit: u64) {
         self.max_steps = Some(limit);
+    }
+
+    /// What `System.program_name` gives.
+    pub fn set_program_name(&mut self, name: &str) {
+        self.program_name = String::from(name);
     }
 
     /// The steps charged so far.
@@ -187,11 +211,11 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
-    fn turn(&mut self, budget: u32) -> Result<Flow, Diagnostic> {
+    fn turn<H: Host>(&mut self, host: &mut H, budget: u32) -> Result<Flow, Diagnostic> {
         let mut turn = Turn { budget, used: 0 };
         loop {
             let (instr, span) = self.fetch().map_err(|f| Diagnostic::new(f.code))?;
-            match self.exec(instr, &mut turn) {
+            match self.exec(instr, &mut turn, host) {
                 Ok(Flow::Next) => {}
                 Ok(flow) => return Ok(flow),
                 Err(f) => {
@@ -215,7 +239,7 @@ impl<'a> Vm<'a> {
         Ok((instr, span))
     }
 
-    fn exec(&mut self, i: Instr, turn: &mut Turn) -> Result<Flow, Fault> {
+    fn exec<H: Host>(&mut self, i: Instr, turn: &mut Turn, host: &mut H) -> Result<Flow, Fault> {
         let base = self.top()?.base;
         let (a, b) = (usize::from(i.a), usize::from(i.b));
         let bx = usize::try_from(i.bx()).map_err(|_| INTERNAL)?;
@@ -255,6 +279,8 @@ impl<'a> Vm<'a> {
                     self.jump(bx)?;
                 }
             }
+            Op::CallBuiltin => return self.call_builtin(host, base, a, bx),
+            Op::Concat | Op::ToText | Op::Inspect => self.text(i, base)?,
             _ => return self.scalar(i, base),
         }
         Ok(Flow::Next)
@@ -347,12 +373,13 @@ impl<'a> Vm<'a> {
 }
 
 impl<H: Host> Run<H> for Vm<'_> {
-    fn run(&mut self, _host: &mut H, budget: u32) -> Status {
+    fn run(&mut self, host: &mut H, budget: u32) -> Status {
         if let Some(exit) = self.exit {
             return Status::Finished(exit);
         }
-        let exit = match self.turn(budget) {
+        let exit = match self.turn(host, budget) {
             Ok(Flow::Yield) => return Status::Yielded,
+            Ok(Flow::Exit(code)) => Exit::Code(code),
             Ok(_) => Exit::Code(0),
             Err(diagnostic) => Exit::Failed(diagnostic),
         };

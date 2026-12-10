@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+micro-builtins.workspace = true
 micro-diag.workspace = true
 micro-format.workspace = true
 micro-ports.workspace = true

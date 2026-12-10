@@ -33,6 +33,10 @@ pub const DIV_F: u16 = 23;
 pub const NEG_F: u16 = 24;
 pub const LT_F: u16 = 25;
 pub const LE_F: u16 = 26;
+pub const CALL_BUILTIN: u16 = 18;
+pub const CONCAT: u16 = 27;
+pub const TO_TEXT: u16 = 28;
+pub const INSPECT: u16 = 29;
 pub const SAME: u16 = 38;
 pub const TAIL_CALL: u16 = 39;
 pub const GLOBAL: u16 = 50;
@@ -73,14 +77,21 @@ fn text(s: &str) -> Vec<u8> {
     [u32s(s.len()), s.as_bytes().to_vec()].concat()
 }
 
-/// Runs a file to its end (with an optional step limit) and says what came
-/// out: `ok VALUE steps=N`, or `err CODE span=S steps=N`.
-pub fn run(bytes: &[u8], limit: Option<u64>) -> String {
+/// What a run left: the outcome line, and the bytes of stdout and stderr. The
+/// line is `ok VALUE steps=N`, `exit N steps=N` (`System.exit`) or `err CODE
+/// span=S steps=N`.
+pub struct Ran {
+    pub line: String,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+pub fn run_on(bytes: &[u8], limit: Option<u64>, name: &str, mut host: FakeHost) -> Ran {
     let mut vm = Vm::load(bytes).unwrap();
+    vm.set_program_name(name);
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }
-    let mut host = FakeHost::new();
     let status = loop {
         match vm.run(&mut host, TURN_STEPS) {
             Status::Yielded => {}
@@ -88,23 +99,47 @@ pub fn run(bytes: &[u8], limit: Option<u64>) -> String {
         }
     };
     let steps = vm.steps();
-    match status {
-        Status::Finished(Exit::Code(0)) => {
-            let mut text = String::new();
-            vm.result().unwrap().write_debug(&mut text).unwrap();
-            format!("ok {text} steps={steps}")
-        }
+    let line = match status {
+        Status::Finished(Exit::Code(code)) => match vm.result() {
+            Some(value) => {
+                let mut text = String::new();
+                value.write_debug(&mut text).unwrap();
+                format!("ok {text} steps={steps}")
+            }
+            None => format!("exit {code} steps={steps}"),
+        },
         Status::Finished(Exit::Failed(d)) => {
             let span = d.span.map_or(-1, |s| i64::from(s.0));
             format!("err {} span={span} steps={steps}", d.code)
         }
         other => panic!("{other:?}"),
+    };
+    Ran {
+        line,
+        stdout: String::from_utf8(host.stdout().to_vec()).unwrap(),
+        stderr: String::from_utf8(host.stderr().to_vec()).unwrap(),
     }
+}
+
+/// The outcome line of a run with no limit unless given.
+pub fn run(bytes: &[u8], limit: Option<u64>) -> String {
+    run_on(bytes, limit, "", FakeHost::new()).line
 }
 
 /// A file with the given constants, `globals` slots and functions; `entry` is
 /// the index of the entry function.
 pub fn file(constants: &[K], globals: usize, functions: &[F], entry: usize) -> Vec<u8> {
+    file_with(&[], constants, globals, functions, entry)
+}
+
+/// As `file`, with the pairs of the Builtins section.
+pub fn file_with(
+    builtins: &[(&str, u32)],
+    constants: &[K],
+    globals: usize,
+    functions: &[F],
+    entry: usize,
+) -> Vec<u8> {
     let mut out = [
         MAGIC.to_vec(),
         FORMAT_VERSION.to_le_bytes().to_vec(),
@@ -131,7 +166,10 @@ pub fn file(constants: &[K], globals: usize, functions: &[F], entry: usize) -> V
     // structs, types and records, enums, updates: empty
     out.extend(u32s(0).repeat(5));
     out.extend(u32s(globals));
-    out.extend(u32s(0)); // builtins
+    out.extend(u32s(builtins.len()));
+    for (key, arity) in builtins {
+        out.extend([text(key), u32s(*arity as usize)].concat());
+    }
     out.extend(u32s(functions.len()));
     for (i, f) in functions.iter().enumerate() {
         let name = format!("f{i}");

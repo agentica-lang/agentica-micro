@@ -45,10 +45,10 @@ repositories or service layers: a VM has no use for them.
 The cuts, one line each:
 
 - `format` knows no values or builtins: it checks structure before any value
-  exists; the linker in `vm` resolves builtin names.
+  exists; `vm` links each builtin pair through the table of `builtins`.
 - `builtins` never calls the interpreter. A builtin that runs user code
-  (`List.map`) is a state machine returning `Done`, `Fail`, `Call` or `Wait`,
-  as in the C VM (`docs/vm/03-ir-and-bytecode.md` §4.3), so a task can block
+  (`List.map`) is a state machine returning `Done`, `Fail`, `Call` or `Wait`
+  (and `Exit`, for `System.exit`), as in the C VM (`docs/vm/03-ir-and-bytecode.md` §4.3), so a task can block
   inside a callback with one stack.
 - `diag` is a crate of its own because `builtins` and `vm` both return
   diagnostics and may not depend on each other. Per-context code constants were

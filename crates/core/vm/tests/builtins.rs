@@ -1,0 +1,324 @@
+#![allow(clippy::unwrap_used, clippy::panic)]
+//! `CONCAT`, `TO_TEXT`, `INSPECT` and the builtin calls, on whole files built by
+//! `common`. Text rows print through `puts` and compare the bytes of stdout.
+
+mod common;
+
+use common::*;
+use micro_testkit::FakeHost;
+
+const PUTS: (&str, u32) = ("puts", 1);
+
+/// `main`: R1 = K0; R2 = K1 (when there are two); `OP` on them into R1 (or
+/// none); `puts(R1)`; return R0 (nil).
+fn print_of(opcode: Option<u16>, constants: Vec<K>) -> Vec<u8> {
+    let mut code = vec![op(STEP, 1, 0, 0), opx(CONST, 1, 0)];
+    if constants.len() == 2 {
+        code.push(opx(CONST, 2, 1));
+    }
+    if let Some(opcode) = opcode {
+        code.push(op(opcode, 1, 1, 2));
+    }
+    code.push(opx(CALL_BUILTIN, 1, 0));
+    code.push(op(RETURN, 0, 0, 0));
+    file_with(
+        &[PUTS],
+        &constants,
+        0,
+        &[F {
+            params: 0,
+            registers: 3,
+            code,
+        }],
+        0,
+    )
+}
+
+fn stdout_of(bytes: &[u8]) -> String {
+    let ran = run_on(bytes, None, "", FakeHost::new());
+    assert!(ran.line.starts_with("ok nil"), "{}", ran.line);
+    assert_eq!(ran.stderr, "");
+    ran.stdout
+}
+
+fn s(text: &'static str) -> K {
+    K::Str(text)
+}
+
+#[test]
+fn concat_joins_two_strings_and_nothing_else() {
+    let rows = [
+        (s("ab"), s("cd"), "abcd\n"),
+        (s(""), s("x"), "x\n"),
+        (s("x"), s(""), "x\n"),
+        (
+            s("caf\u{e9} "),
+            s("\u{65e5}\u{672c}"),
+            "caf\u{e9} \u{65e5}\u{672c}\n",
+        ),
+    ];
+    for (x, y, expected) in rows {
+        assert_eq!(stdout_of(&print_of(Some(CONCAT), vec![x, y])), expected);
+    }
+    for (x, y) in [
+        (s("a"), K::Int(1)),
+        (K::Int(1), s("a")),
+        (K::Int(1), K::Int(2)),
+    ] {
+        let found = run(&print_of(Some(CONCAT), vec![x, y]), None);
+        assert_eq!(found, "err RUNTIME-INTERNAL span=0 steps=1");
+    }
+}
+
+#[test]
+fn to_text_prints_every_kind_in_its_text_form() {
+    let rows = [
+        (K::Int(42), "42"),
+        (K::Int(0), "0"),
+        (K::Int(i64::MIN), "-9223372036854775808"),
+        (K::Int(i64::MAX), "9223372036854775807"),
+        (K::Float(2.5), "2.5"),
+        (K::Float(-0.0), "-0.0"),
+        (K::Float(f64::NAN), "+nan.0"),
+        (K::Float(f64::INFINITY), "+inf.0"),
+        (K::Float(f64::NEG_INFINITY), "-inf.0"),
+        (K::Float(1e21), "1e+21"),
+        (K::Float(0.1 + 0.2), "0.30000000000000004"),
+        (K::Bool(true), "true"),
+        (K::Bool(false), "false"),
+        (K::Nil, "nil"),
+        (s("a\"b\n"), "a\"b\n"),
+    ];
+    for (k, expected) in rows {
+        let bytes = print_of(Some(TO_TEXT), vec![k]);
+        assert_eq!(stdout_of(&bytes), format!("{expected}\n"));
+    }
+    let found = run(&print_of(Some(TO_TEXT), vec![K::Void]), None);
+    assert_eq!(found, "err RUNTIME-INTERNAL span=0 steps=1");
+}
+
+#[test]
+fn to_text_of_a_string_is_the_string() {
+    // R1 = "x", R1 = TO_TEXT R1, R1 = SAME-kind check through CONCAT
+    let code = vec![
+        op(STEP, 1, 0, 0),
+        opx(CONST, 1, 0),
+        op(TO_TEXT, 2, 1, 0),
+        op(RETURN, 2, 0, 0),
+    ];
+    let bytes = file(
+        &[s("x")],
+        0,
+        &[F {
+            params: 0,
+            registers: 3,
+            code,
+        }],
+        0,
+    );
+    assert_eq!(run(&bytes, None), "ok \"x\" steps=1");
+}
+
+#[test]
+fn inspect_escapes_a_string_and_prints_the_other_kinds() {
+    let rows = [
+        (s("hi"), "\"hi\""),
+        (s(""), "\"\""),
+        (s("a\"b\\c"), "\"a\\\"b\\\\c\""),
+        (s("\x07"), "\"\\a\""),
+        (s("\x08"), "\"\\b\""),
+        (s("\t"), "\"\\t\""),
+        (s("\n"), "\"\\n\""),
+        (s("\x0b"), "\"\\v\""),
+        (s("\x0c"), "\"\\f\""),
+        (s("\r"), "\"\\r\""),
+        (s("\x1b"), "\"\\e\""),
+        (s("\x00\x01\x1f\x7f"), "\"\\u0000\\u0001\\u001F\\u007F\""),
+        (s("\u{3bb} \u{65e5}"), "\"\u{3bb} \u{65e5}\""),
+        (K::Int(-7), "-7"),
+        (K::Float(1.5), "1.5"),
+        (K::Float(-0.0), "-0.0"),
+        (K::Float(f64::NAN), "+nan.0"),
+        (K::Bool(false), "false"),
+        (K::Nil, "nil"),
+    ];
+    for (k, expected) in rows {
+        let bytes = print_of(Some(INSPECT), vec![k]);
+        assert_eq!(stdout_of(&bytes), format!("{expected}\n"));
+    }
+    let found = run(&print_of(Some(INSPECT), vec![K::Void]), None);
+    assert_eq!(found, "err RUNTIME-INTERNAL span=0 steps=1");
+}
+
+#[test]
+fn puts_writes_the_text_form_and_one_newline() {
+    let rows = [
+        (s("hi"), "hi\n"),
+        (s(""), "\n"),
+        (s("a\n"), "a\n\n"),
+        (K::Int(5), "5\n"),
+        (K::Float(2.0), "2.0\n"),
+        (K::Nil, "nil\n"),
+        (K::Bool(true), "true\n"),
+    ];
+    for (k, expected) in rows {
+        assert_eq!(stdout_of(&print_of(None, vec![k])), expected);
+    }
+    let found = run(&print_of(None, vec![K::Void]), None);
+    assert_eq!(found, "err RUNTIME-INTERNAL span=0 steps=1");
+}
+
+/// `main`: for each `(builtin index, constant)`: R1 = K; call the builtin on R1.
+fn calls(builtins: &[(&str, u32)], constants: &[K], steps: &[(u32, u32)], ret: u16) -> Vec<u8> {
+    let mut code = vec![op(STEP, 1, 0, 0)];
+    for (builtin, constant) in steps {
+        code.push(opx(CONST, 1, *constant));
+        code.push(opx(CALL_BUILTIN, 1, *builtin));
+    }
+    code.push(op(RETURN, ret, 0, 0));
+    file_with(
+        builtins,
+        constants,
+        0,
+        &[F {
+            params: 0,
+            registers: 3,
+            code,
+        }],
+        0,
+    )
+}
+
+#[test]
+fn print_and_warn_write_to_their_own_stream() {
+    let builtins = [("IO.print", 1), ("IO.warn", 1), ("puts", 1)];
+    let constants = [s("ab"), s("cd"), s("e")];
+    let bytes = calls(&builtins, &constants, &[(0, 0), (0, 1), (1, 2), (2, 2)], 0);
+    let ran = run_on(&bytes, None, "", FakeHost::new());
+    assert_eq!(ran.stdout, "abcde\n");
+    assert_eq!(ran.stderr, "e\n");
+}
+
+#[test]
+fn inspect_prints_the_debug_form_and_returns_its_argument() {
+    let bytes = calls(&[("IO.inspect", 1)], &[s("a\tb")], &[(0, 0)], 1);
+    let ran = run_on(&bytes, None, "", FakeHost::new());
+    assert_eq!(ran.stdout, "\"a\\tb\"\n");
+    assert_eq!(ran.line, "ok \"a\\tb\" steps=1");
+}
+
+#[test]
+fn flush_and_program_name() {
+    let builtins = [("IO.flush", 0), ("System.program_name", 0)];
+    // flush leaves a Void in R1; the name goes to R2 through a second window
+    let code = vec![
+        op(STEP, 1, 0, 0),
+        opx(CALL_BUILTIN, 1, 0),
+        opx(CALL_BUILTIN, 2, 1),
+        op(RETURN, 2, 0, 0),
+    ];
+    let bytes = file_with(
+        &builtins,
+        &[],
+        0,
+        &[F {
+            params: 0,
+            registers: 3,
+            code,
+        }],
+        0,
+    );
+    assert_eq!(
+        run_on(&bytes, None, "prog", FakeHost::new()).line,
+        "ok \"prog\" steps=1"
+    );
+    assert_eq!(run(&bytes, None), "ok \"\" steps=1");
+}
+
+#[test]
+fn exit_ends_the_run_with_its_code_between_1_and_255() {
+    let rows = [
+        (3, "exit 3"),
+        (1, "exit 1"),
+        (255, "exit 255"),
+        (256, "exit 0"),
+        (0, "exit 0"),
+        (-1, "exit 0"),
+        (i64::MIN, "exit 0"),
+        (i64::MAX, "exit 0"),
+    ];
+    for (n, expected) in rows {
+        let builtins = [("System.exit", 1), ("puts", 1)];
+        let bytes = calls(
+            &builtins,
+            &[K::Int(n), s("not reached")],
+            &[(0, 0), (1, 1)],
+            0,
+        );
+        let ran = run_on(&bytes, None, "", FakeHost::new());
+        assert_eq!(ran.line, format!("{expected} steps=1"), "{n}");
+        assert_eq!(ran.stdout, "");
+    }
+    let found = run(
+        &calls(&[("System.exit", 1)], &[K::Float(1.0)], &[(0, 0)], 0),
+        None,
+    );
+    assert_eq!(found, "err RUNTIME-INTERNAL span=0 steps=1");
+}
+
+#[test]
+fn a_pair_that_the_table_lacks_is_refused_at_the_call() {
+    // `puts` with arity 2 (the window has room), a builtin of the profile that
+    // is not here yet, and one that is not in the profile at all
+    for pair in [
+        ("puts", 2),
+        ("System.args", 0),
+        ("List.map", 2),
+        ("Bytes.new", 1),
+    ] {
+        let arity = pair.1;
+        let code = vec![
+            op(STEP, 1, 0, 0),
+            opx(CONST, 0, 0),
+            opx(CALL_BUILTIN, 0, 0),
+            op(RETURN, 0, 0, 0),
+        ];
+        let f = F {
+            params: 0,
+            registers: 3,
+            code,
+        };
+        let bytes = file_with(&[pair], &[s("x")], 0, &[f], 0);
+        let found = run(&bytes, None);
+        assert_eq!(
+            found, "err RUNTIME-UNSUPPORTED-BUILTIN span=2 steps=1",
+            "{pair:?} arity {arity}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_pair_off_the_path_does_not_stop_the_program() {
+    // JUMP over the call
+    let code = vec![
+        op(STEP, 1, 0, 0),
+        opx(CONST, 0, 0),
+        opx(JUMP, 0, 4),
+        opx(CALL_BUILTIN, 0, 0),
+        op(RETURN, 0, 0, 0),
+    ];
+    let f = F {
+        params: 0,
+        registers: 3,
+        code,
+    };
+    let bytes = file_with(&[("List.map", 2)], &[K::Int(1)], 0, &[f], 0);
+    assert_eq!(run(&bytes, None), "ok 1 steps=1");
+}
+
+#[test]
+fn a_console_that_cannot_be_written_ends_the_run() {
+    let bytes = calls(&[PUTS], &[s("x")], &[(0, 0)], 0);
+    let ran = run_on(&bytes, None, "", FakeHost::new().with_closed_stdout());
+    assert_eq!(ran.line, "err RUNTIME-INTERNAL span=0 steps=1");
+}

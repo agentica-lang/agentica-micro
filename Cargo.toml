@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/core/builtins",
     "crates/core/diag",
     "crates/core/format",
     "crates/core/ports",
@@ -35,6 +36,7 @@ unimplemented = "deny"
 overflow-checks = true
 
 [workspace.dependencies]
+micro-builtins = { path = "crates/core/builtins" }
 micro-diag = { path = "crates/core/diag" }
 micro-format = { path = "crates/core/format" }
 micro-ports = { path = "crates/core/ports" }

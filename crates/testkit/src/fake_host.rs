@@ -19,6 +19,7 @@ pub struct FakeHost {
     stderr: Vec<u8>,
     waits: u32,
     max_waits: u32,
+    closed_stdout: bool,
 }
 
 impl Default for FakeHost {
@@ -30,6 +31,7 @@ impl Default for FakeHost {
             stderr: Vec::new(),
             waits: 0,
             max_waits: 100_000,
+            closed_stdout: false,
         }
     }
 }
@@ -47,6 +49,12 @@ impl FakeHost {
     /// The most `wait_for` calls before the test fails.
     pub fn with_max_waits(mut self, max: u32) -> Self {
         self.max_waits = max;
+        self
+    }
+
+    /// A stdout that cannot be written (a closed pipe): every write fails.
+    pub fn with_closed_stdout(mut self) -> Self {
+        self.closed_stdout = true;
         self
     }
 
@@ -82,6 +90,9 @@ impl Clock for FakeHost {
 
 impl Console for FakeHost {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        if self.closed_stdout {
+            return Err(WriteError);
+        }
         self.stdout.extend_from_slice(bytes);
         Ok(())
     }

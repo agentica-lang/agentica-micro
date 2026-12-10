@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "micro-builtins"
+version = "0.0.0"
+dependencies = [
+ "micro-diag",
+ "micro-ports",
+ "micro-testkit",
+ "micro-value",
+]
+
+[[package]]
 name = "micro-diag"
 version = "0.0.0"
 
@@ -48,6 +58,7 @@ version = "0.0.0"
 name = "micro-vm"
 version = "0.0.0"
 dependencies = [
+ "micro-builtins",
  "micro-diag",
  "micro-format",
  "micro-ports",
