@@ -9,7 +9,7 @@ mod common;
 
 use common::*;
 use micro_testkit::FakeHost;
-use micro_vm::{Exit, Run, Status, TURN_STEPS, Vm};
+use micro_vm::{Exit, MAX_FRAMES, Run, Status, TURN_STEPS, Vm};
 
 fn run(bytes: &[u8], limit: Option<u64>) -> String {
     let mut vm = Vm::load(bytes).unwrap();
@@ -149,7 +149,7 @@ fn the_frame_limit_is_10000_frames() {
     let bytes = file(&[], 0, &[main, f], 0);
     assert_eq!(
         run(&bytes, None),
-        "err RUNTIME-STACK-OVERFLOW span=1 steps=10000"
+        format!("err RUNTIME-STACK-OVERFLOW span=1 steps={MAX_FRAMES}")
     );
 }
 
@@ -300,4 +300,85 @@ fn a_return_and_a_tail_call_keep_the_registers_of_frames_below() {
     };
     let bytes = file(&[K::Int(42)], 0, &[top, f, g], 0);
     assert_eq!(run(&bytes, None), "ok 42 steps=3");
+}
+
+#[test]
+fn the_result_goes_to_register_a_of_the_caller() {
+    // R[3] must survive (42), R[2] is the argument (5) and the callee returns 9
+    let top = F {
+        params: 0,
+        registers: 4,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CONST, 3, 0),
+            opx(CONST, 2, 1),
+            opx(CALL, 2, 1),
+            op(RETURN, 2, 0, 0),
+        ],
+    };
+    let f = F {
+        params: 1,
+        registers: 2,
+        code: vec![op(STEP, 1, 0, 0), opx(CONST, 1, 2), op(RETURN, 1, 0, 0)],
+    };
+    let bytes = file(&[K::Int(42), K::Int(5), K::Int(9)], 0, &[top, f], 0);
+    assert_eq!(run(&bytes, None), "ok 9 steps=2");
+}
+
+#[test]
+fn a_tail_call_moves_every_parameter_down_in_order() {
+    for (keep, expected) in [(0, 10), (1, 20), (2, 30)] {
+        let main = F {
+            params: 0,
+            registers: 4,
+            code: vec![
+                op(STEP, 1, 0, 0),
+                opx(CONST, 1, 0),
+                opx(CONST, 2, 1),
+                opx(CONST, 3, 2),
+                opx(TAIL_CALL, 1, 1),
+                op(RETURN, 0, 0, 0),
+            ],
+        };
+        let h = F {
+            params: 3,
+            registers: 3,
+            code: vec![op(STEP, 1, 0, 0), op(RETURN, keep, 0, 0)],
+        };
+        let bytes = file(&[K::Int(10), K::Int(20), K::Int(30)], 0, &[main, h], 0);
+        assert_eq!(run(&bytes, None), format!("ok {expected} steps=2"));
+    }
+}
+
+#[test]
+fn a_tail_call_at_the_frame_limit_does_not_overflow() {
+    // f0 calls f1 and so on, so f(MAX_FRAMES - 1) runs in frame MAX_FRAMES
+    let last = MAX_FRAMES - 1;
+    let mut functions: Vec<F> = (0..last)
+        .map(|i| F {
+            params: 0,
+            registers: 1,
+            code: vec![
+                op(STEP, 1, 0, 0),
+                opx(CALL, 0, u32::try_from(i + 1).unwrap()),
+                op(RETURN, 0, 0, 0),
+            ],
+        })
+        .collect();
+    functions.push(F {
+        params: 0,
+        registers: 1,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(TAIL_CALL, 0, u32::try_from(MAX_FRAMES).unwrap()),
+            op(RETURN, 0, 0, 0),
+        ],
+    });
+    functions.push(F {
+        params: 0,
+        registers: 1,
+        code: vec![op(STEP, 1, 0, 0), opx(CONST, 0, 0), op(RETURN, 0, 0, 0)],
+    });
+    let bytes = file(&[K::Int(42)], 0, &functions, 0);
+    assert_eq!(run(&bytes, None), format!("ok 42 steps={}", MAX_FRAMES + 1));
 }

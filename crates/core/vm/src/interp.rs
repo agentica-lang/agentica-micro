@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use core::mem;
 
 use micro_diag::{Code, Diagnostic, Span};
-use micro_format::{Constant, Instr, LoadError, Op, Program};
+use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
 use micro_ports::Host;
 use micro_value::Value;
 
@@ -95,11 +95,14 @@ impl<'a> Vm<'a> {
         reserve(&mut globals, slots)?;
         globals.resize(slots, Value::void());
         let entry = usize::try_from(program.entry).map_err(|_| LoadError::TooMuchMemory)?;
-        let registers = program
+        let entry_function = program
             .functions
             .get(entry)
-            .and_then(|f| usize::try_from(f.registers).ok())
-            .ok_or(LoadError::TooMuchMemory)?;
+            .ok_or(LoadError::IndexOutOfRange {
+                what: IndexKind::Entry,
+            })?;
+        let registers =
+            usize::try_from(entry_function.registers).map_err(|_| LoadError::TooMuchMemory)?;
         let mut file = Vec::new();
         reserve(&mut file, registers)?;
         file.resize(registers, Value::nil());
@@ -279,10 +282,9 @@ impl<'a> Vm<'a> {
         let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
         let params = usize::try_from(callee.params).map_err(|_| INTERNAL)?;
         let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
-        if base.saturating_add(registers) > MAX_REGISTERS {
-            return Err(Code::RuntimeStackOverflow.into());
-        }
         for n in 0..params {
+            // Moved out, so the old slot is nil: unlike the C VM, which copies.
+            // Not visible in compiler output.
             let value = mem::replace(self.register_mut(base, a.saturating_add(n))?, Value::nil());
             *self.register_mut(base, n)? = value;
         }
@@ -297,6 +299,8 @@ impl<'a> Vm<'a> {
     }
 
     fn ret(&mut self, base: usize, a: usize) -> Result<Flow, Fault> {
+        // Moved out, so R[a] is nil afterwards: unlike the C VM, which copies.
+        // Not visible in compiler output.
         let value = mem::replace(self.register_mut(base, a)?, Value::nil());
         let done = self.frames.pop().ok_or(INTERNAL)?;
         if self.frames.is_empty() {
