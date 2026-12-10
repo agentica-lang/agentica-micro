@@ -27,6 +27,9 @@ fn stopped(error: WriteError) -> Outcome {
 }
 
 fn emit(host: &mut impl Console, stream: Stream, bytes: &[u8]) -> Result<(), Outcome> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
     match stream {
         Stream::Out => host.write_stdout(bytes),
         Stream::Err => host.write_stderr(bytes),

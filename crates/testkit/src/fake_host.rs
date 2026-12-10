@@ -19,8 +19,8 @@ pub struct FakeHost {
     stderr: Vec<u8>,
     waits: u32,
     max_waits: u32,
-    stdout_error: Option<WriteError>,
-    stderr_error: Option<WriteError>,
+    stdout_fail: Option<(usize, WriteError)>,
+    stderr_fail: Option<(usize, WriteError)>,
 }
 
 impl Default for FakeHost {
@@ -32,8 +32,8 @@ impl Default for FakeHost {
             stderr: Vec::new(),
             waits: 0,
             max_waits: 100_000,
-            stdout_error: None,
-            stderr_error: None,
+            stdout_fail: None,
+            stderr_fail: None,
         }
     }
 }
@@ -54,15 +54,16 @@ impl FakeHost {
         self
     }
 
-    /// A stdout whose every write fails with this error.
-    pub fn with_stdout_error(mut self, error: WriteError) -> Self {
-        self.stdout_error = Some(error);
+    /// A stdout whose writes fail with `error` from the `n`-th on (counting
+    /// from 0): `n` writes go through first.
+    pub fn with_stdout_fail_after(mut self, n: usize, error: WriteError) -> Self {
+        self.stdout_fail = Some((n, error));
         self
     }
 
-    /// A stderr whose every write fails with this error.
-    pub fn with_stderr_error(mut self, error: WriteError) -> Self {
-        self.stderr_error = Some(error);
+    /// The same for stderr.
+    pub fn with_stderr_fail_after(mut self, n: usize, error: WriteError) -> Self {
+        self.stderr_fail = Some((n, error));
         self
     }
 
@@ -98,16 +99,22 @@ impl Clock for FakeHost {
 
 impl Console for FakeHost {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        if let Some(error) = self.stdout_error {
-            return Err(error);
+        if let Some((after, error)) = &mut self.stdout_fail {
+            if *after == 0 {
+                return Err(*error);
+            }
+            *after -= 1;
         }
         self.stdout.extend_from_slice(bytes);
         Ok(())
     }
 
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        if let Some(error) = self.stderr_error {
-            return Err(error);
+        if let Some((after, error)) = &mut self.stderr_fail {
+            if *after == 0 {
+                return Err(*error);
+            }
+            *after -= 1;
         }
         self.stderr.extend_from_slice(bytes);
         Ok(())

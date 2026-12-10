@@ -30,6 +30,7 @@ pub enum StdinRead {
 }
 
 pub trait Console {
+    /// A zero-length slice is never sent.
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError>;
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError>;
     /// Never blocks. `buf` is not empty.

@@ -322,41 +322,114 @@ fn a_refused_pair_off_the_path_does_not_stop_the_program() {
 #[test]
 fn a_write_that_fails_ends_the_run() {
     // a reader that is gone ends the run quietly with 141; any other failure
-    // is RUNTIME-INTERNAL at span 0
-    let to_stdout = calls(&[PUTS], &[s("x")], &[(0, 0)], 0);
-    let to_stderr = calls(&[("IO.warn", 1)], &[s("x")], &[(0, 0)], 0);
+    // is RUNTIME-INTERNAL at span 0; the writes before it stay
+    let exit = "exit 141 steps=1";
+    let out = |key: &'static str, k: K| calls(&[(key, 1)], &[k], &[(0, 0)], 0);
+    let stdout_fails = |n, e| FakeHost::new().with_stdout_fail_after(n, e);
+    let stderr_fails = |n, e| FakeHost::new().with_stderr_fail_after(n, e);
+    // (file, host, outcome, stdout, stderr)
     let rows = [
         (
-            &to_stdout,
-            FakeHost::new().with_stdout_error(WriteError::Gone),
-            "exit 141 steps=1",
+            out("puts", s("x")),
+            stdout_fails(0, WriteError::Gone),
+            exit,
+            "",
+            "",
         ),
         (
-            &to_stdout,
-            FakeHost::new().with_stdout_error(WriteError::Failed),
+            out("puts", s("x")),
+            stdout_fails(1, WriteError::Gone),
+            exit,
+            "x",
+            "",
+        ),
+        (
+            out("puts", s("x")),
+            stdout_fails(1, WriteError::Failed),
             TAG,
+            "x",
+            "",
         ),
         (
-            &to_stderr,
-            FakeHost::new().with_stderr_error(WriteError::Gone),
-            "exit 141 steps=1",
+            out("puts", s("x")),
+            stdout_fails(2, WriteError::Gone),
+            "ok nil steps=1",
+            "x\n",
+            "",
         ),
         (
-            &to_stderr,
-            FakeHost::new().with_stderr_error(WriteError::Failed),
+            out("IO.warn", s("x")),
+            stderr_fails(1, WriteError::Gone),
+            exit,
+            "",
+            "x",
+        ),
+        (
+            out("IO.warn", s("x")),
+            stderr_fails(1, WriteError::Failed),
             TAG,
+            "",
+            "x",
+        ),
+        (
+            out("puts", K::Int(5)),
+            stdout_fails(0, WriteError::Failed),
+            TAG,
+            "",
+            "",
+        ),
+        (
+            out("puts", K::Int(5)),
+            stdout_fails(1, WriteError::Gone),
+            "ok nil steps=1",
+            "5\n",
+            "",
+        ),
+        (
+            out("IO.inspect", s("x")),
+            stdout_fails(0, WriteError::Gone),
+            exit,
+            "",
+            "",
+        ),
+        (
+            out("IO.inspect", s("x")),
+            stdout_fails(0, WriteError::Failed),
+            TAG,
+            "",
+            "",
+        ),
+        (
+            out("IO.print", s("x")),
+            stdout_fails(0, WriteError::Failed),
+            TAG,
+            "",
+            "",
+        ),
+        (
+            out("IO.print", s("x")),
+            stdout_fails(1, WriteError::Failed),
+            "ok nil steps=1",
+            "x",
+            "",
+        ),
+        // an empty text sends no write: the newline is the only one
+        (
+            out("puts", s("")),
+            stdout_fails(1, WriteError::Failed),
+            "ok nil steps=1",
+            "\n",
+            "",
         ),
     ];
-    for (bytes, host, expected) in rows {
-        assert_eq!(run_on(bytes, None, "", host).line, expected);
+    for (bytes, host, line, stdout, stderr) in rows {
+        let ran = run_on(&bytes, None, "", host);
+        assert_eq!(ran.line, line);
+        assert_eq!((ran.stdout.as_str(), ran.stderr.as_str()), (stdout, stderr));
     }
     // the other stream is not affected
-    let ran = run_on(
-        &to_stderr,
-        None,
-        "",
-        FakeHost::new().with_stdout_error(WriteError::Gone),
-    );
+    let to_stderr = out("IO.warn", s("x"));
+    let ran = run_on(&to_stderr, None, "", stdout_fails(0, WriteError::Gone));
     assert_eq!(ran.stderr, "x\n");
 }
 
