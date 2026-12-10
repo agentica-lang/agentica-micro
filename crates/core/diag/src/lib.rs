@@ -1,0 +1,89 @@
+//! The one home of the stable diagnostic codes, and the diagnostic type that
+//! `format`, `builtins` and `vm` share.
+#![no_std]
+#![forbid(unsafe_code)]
+
+use core::fmt;
+
+/// One list makes the enum, `ALL` and `as_str`, so a code has one line and no
+/// second table to forget. A code is part of the interface: tests and goldens
+/// assert it, so a text never changes after it is merged.
+macro_rules! codes {
+    ($($variant:ident = $text:literal,)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Code {
+            $($variant,)*
+        }
+
+        impl Code {
+            pub const ALL: &'static [Code] = &[$(Code::$variant,)*];
+
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Code::$variant => $text,)*
+                }
+            }
+        }
+    };
+}
+
+codes! {
+    LoadTruncated = "LOAD-TRUNCATED",
+    LoadBadMagic = "LOAD-BAD-MAGIC",
+    LoadBadUtf8 = "LOAD-BAD-UTF8",
+    LoadFormatVersion = "LOAD-FORMAT-VERSION",
+    LoadAgenticaVersion = "LOAD-AGENTICA-VERSION",
+    RuntimeHeapLimit = "RUNTIME-HEAP-LIMIT",
+    ProfileUnsupportedBuiltin = "PROFILE-UNSUPPORTED-BUILTIN",
+}
+
+impl fmt::Display for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// An index into the span table of the program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub code: Code,
+    pub span: Option<Span>,
+}
+
+impl Diagnostic {
+    pub const fn new(code: Code) -> Self {
+        Self { code, span: None }
+    }
+
+    pub const fn at(self, span: Span) -> Self {
+        Self {
+            span: Some(span),
+            ..self
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_have_a_known_prefix_and_are_unique() {
+        for (i, code) in Code::ALL.iter().enumerate() {
+            let text = code.as_str();
+            assert!(
+                ["LOAD-", "RUNTIME-", "PROFILE-"]
+                    .iter()
+                    .any(|p| text.starts_with(p))
+            );
+            assert!(
+                !Code::ALL.iter().skip(i + 1).any(|c| c.as_str() == text),
+                "{text}"
+            );
+        }
+        assert_eq!(Code::RuntimeHeapLimit.as_str(), "RUNTIME-HEAP-LIMIT");
+    }
+}

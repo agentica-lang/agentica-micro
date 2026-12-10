@@ -1,0 +1,2 @@
+# format 5 is refused, as is any version but the pinned one
+@magic 05 00 00 00 @agentica

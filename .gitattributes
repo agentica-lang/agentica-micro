@@ -1,0 +1,3 @@
+*.agcb binary
+*.hex text eol=lf
+*.expect text eol=lf
