@@ -118,9 +118,12 @@ byte constant is charged before it is allocated, by the size the C loader
 allocates for it (`format/src/cost.rs`, fixed per entry and not `size_of`), so
 a file loads or fails as in the C VM on any target. This holds although the
 strings here borrow from the file. The budget stays with the reader through all
-the sections. A load that runs out fails with `LOAD-TOO-MUCH-MEMORY`;
-`RUNTIME-HEAP-LIMIT` is for the run. After a load, a wrong tag or bound is
-`RUNTIME-INTERNAL`, not a panic.
+the sections. The charge is the C model, not the Rust footprint (a `Vec<Update>`
+entry is 32 bytes here and 16 in C, a `Vec<Builtin>` entry 24 and 8, a name
+table slot 16 and 8 on a 64-bit host), so the accepted files do not depend on
+the target. Every reservation is fallible (`try_reserve_exact`). A load that
+runs out fails with `LOAD-TOO-MUCH-MEMORY`; `RUNTIME-HEAP-LIMIT` is for the
+run. After a load, a wrong tag or bound is `RUNTIME-INTERNAL`, not a panic.
 
 ## 5. Memory
 

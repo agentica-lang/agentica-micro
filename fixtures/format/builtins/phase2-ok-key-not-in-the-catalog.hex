@@ -1,0 +1,9 @@
+# Phase 2 flips this row to an error: a pair outside the C catalog is `unknown builtin` for the C loader, and this VM loads it only until it links the table. puts has no arity 7
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+01 00 00 00
+04 00 00 00 70 75 74 73 07 00 00 00

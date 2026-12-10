@@ -68,15 +68,19 @@ fn macro_bytes(name: &str) -> Vec<u8> {
 /// (the whole constants table, the structs, the types with their records, the
 /// enums), then empty sections.
 pub fn file(constants: &[u8], structs: &[u8], types: &[u8], enums: &[u8]) -> Vec<u8> {
-    [
-        macro_bytes("through-spans"),
-        constants.to_vec(),
-        structs.to_vec(),
-        types.to_vec(),
-        enums.to_vec(),
-        macro_bytes("from-updates"),
-    ]
-    .concat()
+    let empty = [0u8; 4];
+    file_with(&[constants, structs, types, enums, &empty, &empty, &empty])
+}
+
+/// A valid file that is the macros `through-spans`, then the seven sections
+/// given: constants, structs, types (with their records), enums, updates,
+/// globals and builtins.
+pub fn file_with(sections: &[&[u8]; 7]) -> Vec<u8> {
+    let mut bytes = macro_bytes("through-spans");
+    for section in sections {
+        bytes.extend_from_slice(section);
+    }
+    bytes
 }
 
 /// A valid file with the given constants table and nothing else new.

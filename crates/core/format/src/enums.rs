@@ -71,83 +71,87 @@ fn count_variants(mut r: Reader<'_>, enums: usize) -> Result<usize, LoadError> {
     Ok(total)
 }
 
-/// Which of the builtin enums the file declares. The loader finds them by
-/// their display name and shape.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Builtin {
-    pub(crate) json_field: bool,
-    pub(crate) optional: bool,
-}
-
+/// The builtin enums that the loader finds by display name and shape.
 /// `JSON.Field`: Absent, Null, Value(1). `JSON.Node`: Null, then Bool, Int,
 /// BigInt, Float, String, Array, Object (1 each). `Optional`: None, Some(1).
-/// A wrong `JSON.Field` or `JSON.Node` is an error; an `Optional` of another
-/// shape is an ordinary enum. Each at most once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuiltinEnum {
+    JsonField,
+    JsonNode,
+    Optional,
+}
+
+impl BuiltinEnum {
+    fn name(self) -> &'static str {
+        match self {
+            Self::JsonField => "JSON.Field",
+            Self::JsonNode => "JSON.Node",
+            Self::Optional => "Optional",
+        }
+    }
+
+    fn variants(self) -> &'static [(&'static str, u32)] {
+        match self {
+            Self::JsonField => &[("Absent", 0), ("Null", 0), ("Value", 1)],
+            Self::JsonNode => &[
+                ("Null", 0),
+                ("Bool", 1),
+                ("Int", 1),
+                ("BigInt", 1),
+                ("Float", 1),
+                ("String", 1),
+                ("Array", 1),
+                ("Object", 1),
+            ],
+            Self::Optional => &[("None", 0), ("Some", 1)],
+        }
+    }
+}
+
+/// Whether the file declares the builtin enum. A second one is an error, and
+/// is checked before its shape (as in C). A `JSON.Field` or `JSON.Node` of
+/// the wrong shape is an error; an `Optional` of another shape is an ordinary
+/// enum.
 pub(crate) fn find_builtin(
+    which: BuiltinEnum,
     enums: &[Enum<'_>],
     variants: &[Variant<'_>],
-) -> Result<Builtin, LoadError> {
-    const FIELD: &[(&str, u32)] = &[("Absent", 0), ("Null", 0), ("Value", 1)];
-    const NODE: &[(&str, u32)] = &[
-        ("Null", 0),
-        ("Bool", 1),
-        ("Int", 1),
-        ("BigInt", 1),
-        ("Float", 1),
-        ("String", 1),
-        ("Array", 1),
-        ("Object", 1),
-    ];
-    const OPTIONAL: &[(&str, u32)] = &[("None", 0), ("Some", 1)];
-
-    let mut found = Builtin::default();
-    let mut node = false;
-    for e in enums {
-        let shape = |expected: &[(&str, u32)]| {
-            let mine = variants
-                .get(e.first_variant as usize..)
-                .and_then(|from| from.get(..e.variant_count as usize));
-            mine.is_some_and(|mine| {
-                mine.len() == expected.len()
-                    && mine
-                        .iter()
-                        .zip(expected)
-                        .all(|(v, (name, arity))| v.name == *name && v.arity == *arity)
-            })
-        };
-        if e.name == "Optional" && shape(OPTIONAL) && core::mem::replace(&mut found.optional, true)
-        {
+) -> Result<bool, LoadError> {
+    let expected = which.variants();
+    let mut found = false;
+    for e in enums.iter().filter(|e| e.name == which.name()) {
+        let mine = variants
+            .get(e.first_variant as usize..)
+            .and_then(|from| from.get(..e.variant_count as usize));
+        let shape = mine.is_some_and(|mine| {
+            mine.len() == expected.len()
+                && mine
+                    .iter()
+                    .zip(expected)
+                    .all(|(v, (name, arity))| v.name == *name && v.arity == *arity)
+        });
+        let strict = which != BuiltinEnum::Optional;
+        if !strict && !shape {
+            continue;
+        }
+        if found {
             return Err(LoadError::BuiltinEnum {
-                what: "Optional twice",
+                what: match which {
+                    BuiltinEnum::JsonField => "JSON.Field twice",
+                    BuiltinEnum::JsonNode => "JSON.Node twice",
+                    BuiltinEnum::Optional => "Optional twice",
+                },
             });
         }
-        match e.name {
-            "JSON.Field" => {
-                if !shape(FIELD) {
-                    return Err(LoadError::BuiltinEnum {
-                        what: "JSON.Field shape",
-                    });
-                }
-                if core::mem::replace(&mut found.json_field, true) {
-                    return Err(LoadError::BuiltinEnum {
-                        what: "JSON.Field twice",
-                    });
-                }
-            }
-            "JSON.Node" => {
-                if !shape(NODE) {
-                    return Err(LoadError::BuiltinEnum {
-                        what: "JSON.Node shape",
-                    });
-                }
-                if core::mem::replace(&mut node, true) {
-                    return Err(LoadError::BuiltinEnum {
-                        what: "JSON.Node twice",
-                    });
-                }
-            }
-            _ => {}
+        if !shape {
+            return Err(LoadError::BuiltinEnum {
+                what: match which {
+                    BuiltinEnum::JsonField => "JSON.Field shape",
+                    _ => "JSON.Node shape",
+                },
+            });
         }
+        found = true;
     }
     Ok(found)
 }

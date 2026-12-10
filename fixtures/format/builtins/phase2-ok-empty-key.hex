@@ -1,0 +1,9 @@
+# Phase 2 flips this row to an error: a pair outside the C catalog is `unknown builtin` for the C loader, and this VM loads it only until it links the table. the key is empty
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+01 00 00 00
+00 00 00 00 00 00 00 00

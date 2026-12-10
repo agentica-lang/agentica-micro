@@ -1,5 +1,6 @@
 use alloc::vec::Vec;
 
+use crate::enums::BuiltinEnum;
 use crate::json::Records;
 use crate::limits::MAX_U16;
 use crate::reader::Reader;
@@ -93,8 +94,9 @@ fn check_struct_types(types: &[Type], records: &Records) -> Result<(), LoadError
     Ok(())
 }
 
-/// An Enum type names an enum of the file; a JSON.Field or Optional type needs
-/// the builtin enum of that name.
+/// An Enum type names an enum of the file; a JSON.Field or Optional type
+/// needs the builtin enum of that name. The three builtin enums are found one
+/// after the other, as the C loader does, so the first fault is the same.
 fn check_enum_types(
     types: &[Type],
     enums: &[Enum<'_>],
@@ -106,21 +108,18 @@ fn check_enum_types(
     {
         return Err(LoadError::IndexOutOfRange { what: "enum" });
     }
-    let builtin = enums::find_builtin(enums, variants)?;
-    for ty in types {
-        match *ty {
-            Type::JsonField(_) if !builtin.json_field => {
-                return Err(LoadError::TypeNeeds {
-                    what: "JSON.Field enum",
-                });
-            }
-            Type::Optional(_) if !builtin.optional => {
-                return Err(LoadError::TypeNeeds {
-                    what: "Optional enum",
-                });
-            }
-            _ => {}
-        }
+    let json_field = enums::find_builtin(BuiltinEnum::JsonField, enums, variants)?;
+    if !json_field && types.iter().any(|ty| matches!(ty, Type::JsonField(_))) {
+        return Err(LoadError::TypeNeeds {
+            what: "JSON.Field enum",
+        });
+    }
+    enums::find_builtin(BuiltinEnum::JsonNode, enums, variants)?;
+    let optional = enums::find_builtin(BuiltinEnum::Optional, enums, variants)?;
+    if !optional && types.iter().any(|ty| matches!(ty, Type::Optional(_))) {
+        return Err(LoadError::TypeNeeds {
+            what: "Optional enum",
+        });
     }
     Ok(())
 }
