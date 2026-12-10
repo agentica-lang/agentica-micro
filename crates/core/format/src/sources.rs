@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use crate::reader::Reader;
-use crate::{LoadError, cost};
+use crate::{LoadError, Table, cost};
 
 /// A source file of the program: its path as the compiler wrote it, and the
 /// whole text. Both borrow the bytes of the `.agcb`.
@@ -29,7 +29,7 @@ impl LineChars {
 }
 
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Source<'a>>, LineChars), LoadError> {
-    let count = r.count(8, "source")?;
+    let count = r.count(8, Table::Source)?;
     let mut sources = r.table(count, cost::SOURCE)?;
     let mut lines = r.reserve(count)?;
     for _ in 0..count {

@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{LoadError, cost};
+use crate::{LoadError, Table, cost};
 
 /// The largest file the loader reads (`AGC_MAX_FILE_BYTES` upstream).
 pub const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
@@ -102,11 +102,7 @@ impl<'a> Reader<'a> {
 
     /// The `u32` count of a table. It fails unless `count * min_entry` bytes
     /// are left, so a hostile count is refused before anything is allocated.
-    pub(crate) fn count(
-        &mut self,
-        min_entry: u32,
-        table: &'static str,
-    ) -> Result<usize, LoadError> {
+    pub(crate) fn count(&mut self, min_entry: u32, table: Table) -> Result<usize, LoadError> {
         let count = self.u32()?;
         let needed = u64::from(count).saturating_mul(u64::from(min_entry));
         let left = u64::try_from(self.rest.len()).unwrap_or(u64::MAX);

@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 use crate::reader::Reader;
-use crate::{IndexKind, LoadError, RecordKind, Struct, cost};
+use crate::{IndexKind, LoadError, RecordKind, Struct, Table, cost};
 
 /// The records, as far as the loader needs them to check the types.
 #[derive(Default)]
@@ -21,7 +21,7 @@ impl Records {
         structs: &[Struct<'a>],
         type_count: usize,
     ) -> Result<Self, LoadError> {
-        let count = r.count(8, "decodable struct")?;
+        let count = r.count(8, Table::DecodableStruct)?;
         let mut names: Vec<&str> = r.table(count, cost::POINTER)?;
         let mut indexes: Vec<u32> = r.reserve(count)?;
         for _ in 0..count {
@@ -57,7 +57,7 @@ impl Records {
 fn skip_field_types(r: &mut Reader<'_>, count: usize, type_count: usize) -> Result<(), LoadError> {
     if count.saturating_mul(cost::INDEX) > r.left() {
         return Err(LoadError::CountExceedsFile {
-            table: "field type",
+            table: Table::FieldType,
         });
     }
     r.charge(count.saturating_mul(cost::INDEX))?;

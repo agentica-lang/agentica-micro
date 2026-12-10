@@ -2,16 +2,17 @@ use alloc::vec::Vec;
 
 use crate::limits::{MAX_TYPE_DEPTH, MAX_TYPES};
 use crate::reader::Reader;
-use crate::{IndexKind, Limit, LoadError, cost};
+use crate::{IndexKind, Limit, LoadError, Table, cost};
 
 /// A type of the type table, used by typed JSON only. An operand of a
 /// container is an earlier type; the operand of `Struct`, `Enum` and
 /// `Instance` is an index into their own table. UInt64 and Float32 are
 /// refused at load, so they have no variant.
 ///
-/// The one place where the first fault differs from the C loader: kinds 17 and
-/// 18 are refused at the kind byte, so `[UInt64, kind 22]` is
-/// `LOAD-UNSUPPORTED-UINT64` here and `LOAD-TYPE-KIND` in C.
+/// The first fault differs from the C loader after a kind 17 or 18: they are
+/// refused at the kind byte, so any later fault, for example
+/// `[UInt64, kind 22]`, is `LOAD-UNSUPPORTED-UINT64` here and
+/// `LOAD-TYPE-KIND` in C.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Int,
@@ -37,13 +38,13 @@ pub enum Type {
 }
 
 pub(crate) fn read(r: &mut Reader<'_>, struct_count: usize) -> Result<Vec<Type>, LoadError> {
-    let count = r.count(1, "type")?;
+    let count = r.count(1, Table::Type)?;
     if count > MAX_TYPES {
         return Err(LoadError::TooMany { what: Limit::Types });
     }
     let mut types = r.table(count, cost::TYPE)?;
     let mut depths: Vec<u16> = r.table(count, cost::TYPE_DEPTH)?;
-    for index in 0..count {
+    for _ in 0..count {
         let kind = r.u8()?;
         let (ty, depth) = match kind {
             0 => (Type::Int, 0),
@@ -52,7 +53,7 @@ pub(crate) fn read(r: &mut Reader<'_>, struct_count: usize) -> Result<Vec<Type>,
             3 => (Type::String, 0),
             4 | 5 | 7 | 8 | 21 => {
                 let element = r.u32()?;
-                let depth = nested_depth(&depths, index, element)?;
+                let depth = nested_depth(&depths, element)?;
                 let ty = match kind {
                     4 => Type::List(element),
                     5 => Type::Map(element),
@@ -63,13 +64,13 @@ pub(crate) fn read(r: &mut Reader<'_>, struct_count: usize) -> Result<Vec<Type>,
                 (ty, depth)
             }
             6 => {
-                let index = r.u32()?;
-                if index as usize >= struct_count {
+                let struct_index = r.u32()?;
+                if struct_index as usize >= struct_count {
                     return Err(LoadError::IndexOutOfRange {
                         what: IndexKind::Struct,
                     });
                 }
-                (Type::Struct(index), 0)
+                (Type::Struct(struct_index), 0)
             }
             9 => (Type::Enum(r.u32()?), 0),
             10 => (Type::Instance(r.u32()?), 0),
@@ -91,15 +92,13 @@ pub(crate) fn read(r: &mut Reader<'_>, struct_count: usize) -> Result<Vec<Type>,
     Ok(types)
 }
 
-/// The depth of a type that wraps `element`, which must come before `index`.
-fn nested_depth(depths: &[u16], index: usize, element: u32) -> Result<u16, LoadError> {
-    let element = element as usize;
-    if element >= index {
-        return Err(LoadError::TypeElement);
-    }
-    match depths.get(element) {
-        Some(&depth) if depth < MAX_TYPE_DEPTH => Ok(depth.saturating_add(1)),
-        Some(_) => Err(LoadError::TypeDepth),
-        None => Err(LoadError::TypeElement),
+/// The depth of a type that wraps `element`, which must be an earlier type:
+/// `depths` holds exactly the types read so far.
+fn nested_depth(depths: &[u16], element: u32) -> Result<u16, LoadError> {
+    let &depth = depths.get(element as usize).ok_or(LoadError::TypeElement)?;
+    if depth < MAX_TYPE_DEPTH {
+        Ok(depth.saturating_add(1))
+    } else {
+        Err(LoadError::TypeDepth)
     }
 }

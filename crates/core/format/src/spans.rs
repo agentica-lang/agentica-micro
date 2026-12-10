@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::reader::Reader;
 use crate::sources::LineChars;
-use crate::{LoadError, cost};
+use crate::{LoadError, Table, cost};
 
 /// A place in a source: lines and columns count from 1, columns in characters.
 /// The end is the column after the last character of the span.
@@ -16,7 +16,7 @@ pub struct SpanRecord {
 }
 
 pub(crate) fn read(r: &mut Reader<'_>, lines: &LineChars) -> Result<Vec<SpanRecord>, LoadError> {
-    let count = r.count(20, "span")?;
+    let count = r.count(20, Table::Span)?;
     if count == 0 {
         return Err(LoadError::NoSpans);
     }

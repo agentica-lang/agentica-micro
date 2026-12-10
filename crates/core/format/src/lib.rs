@@ -24,7 +24,7 @@ pub mod version;
 pub use builtins::Builtin;
 pub use constants::Constant;
 pub use enums::{Enum, Variant};
-pub use error::{BuiltinFault, IndexKind, Limit, LoadError, Needs, RecordKind, UpdateFault};
+pub use error::{BuiltinFault, IndexKind, Limit, LoadError, Needs, RecordKind, Table, UpdateFault};
 pub use header::Header;
 pub use program::Program;
 pub use reader::MAX_FILE_BYTES;

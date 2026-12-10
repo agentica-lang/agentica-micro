@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::limits::MAX_ARITY;
 use crate::reader::Reader;
-use crate::{BuiltinFault, Limit, LoadError, cost};
+use crate::{BuiltinFault, Limit, LoadError, Table, cost};
 
 /// An enum: its name and its variants, which are numbered over all enums in
 /// file order (`first_variant` is the number of the first).
@@ -21,14 +21,14 @@ pub struct Variant<'a> {
 }
 
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Enum<'a>>, Vec<Variant<'a>>), LoadError> {
-    let count = r.count(8, "enum")?;
+    let count = r.count(8, Table::Enum)?;
     let mut enums = r.table(count, cost::ENUM)?;
     let total = count_variants(r.clone(), count)?;
     let mut variants = r.table(total, cost::VARIANT)?;
     for owner in 0..count {
         let name = r.str()?;
         let first_variant = u32::try_from(variants.len()).map_err(|_| too_many_variants())?;
-        let variant_count = r.count(8, "variant")?;
+        let variant_count = r.count(8, Table::Variant)?;
         for _ in 0..variant_count {
             let name = r.str()?;
             let arity = r.u32()?;
@@ -62,7 +62,7 @@ fn count_variants(mut r: Reader<'_>, enums: usize) -> Result<usize, LoadError> {
     let mut total: usize = 0;
     for _ in 0..enums {
         r.skip_str()?;
-        let count = r.count(8, "variant")?;
+        let count = r.count(8, Table::Variant)?;
         for _ in 0..count {
             r.skip_str()?;
             r.u32()?;
@@ -109,7 +109,7 @@ impl BuiltinEnum {
         }
     }
 
-    fn twice_label(self) -> BuiltinFault {
+    fn twice_fault(self) -> BuiltinFault {
         match self {
             Self::JsonField => BuiltinFault::JsonFieldTwice,
             Self::JsonNode => BuiltinFault::JsonNodeTwice,
@@ -119,7 +119,7 @@ impl BuiltinEnum {
 
     /// The fault of a wrong shape, or `None` for the enum that is an ordinary
     /// enum when it has another shape.
-    fn shape_label(self) -> Option<BuiltinFault> {
+    fn shape_fault(self) -> Option<BuiltinFault> {
         match self {
             Self::JsonField => Some(BuiltinFault::JsonFieldShape),
             Self::JsonNode => Some(BuiltinFault::JsonNodeShape),
@@ -150,18 +150,19 @@ pub(crate) fn find_builtin(
                     .zip(expected)
                     .all(|(v, (name, arity))| v.name == *name && v.arity == *arity)
         });
-        if !shape && which.shape_label().is_none() {
+        let shape_fault = which.shape_fault().filter(|_| !shape);
+        if !shape && shape_fault.is_none() {
             continue;
         }
         if found {
             return Err(LoadError::BuiltinEnum {
-                what: which.twice_label(),
+                what: which.twice_fault(),
             });
         }
-        match which.shape_label() {
-            Some(what) if !shape => return Err(LoadError::BuiltinEnum { what }),
-            _ => found = true,
+        if let Some(what) = shape_fault {
+            return Err(LoadError::BuiltinEnum { what });
         }
+        found = true;
     }
     Ok(found)
 }

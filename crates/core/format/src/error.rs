@@ -29,6 +29,25 @@ macro_rules! reasons {
 }
 
 reasons! {
+    /// The table whose count is more than the file can hold.
+    Table {
+        Constant = "constant",
+        Source = "source",
+        Span = "span",
+        Struct = "struct",
+        Field = "field",
+        Type = "type",
+        DecodableStruct = "decodable struct",
+        FieldType = "field type",
+        Enum = "enum",
+        Variant = "variant",
+        StructUpdate = "struct update",
+        UpdatedField = "updated field",
+        Builtin = "builtin",
+    }
+}
+
+reasons! {
     /// What a count is above.
     Limit {
         Fields = "fields",
@@ -97,7 +116,7 @@ pub enum LoadError {
     TooMuchMemory,
     /// A table claims more entries than the bytes left can hold.
     CountExceedsFile {
-        table: &'static str,
+        table: Table,
     },
     NoSpans,
     SpanSource,
@@ -176,7 +195,7 @@ impl LoadError {
     /// table, the limit or the rule. Tests of the rows assert it with the code.
     pub fn reason(&self) -> Option<&'static str> {
         match self {
-            Self::CountExceedsFile { table } => Some(table),
+            Self::CountExceedsFile { table } => Some(table.as_str()),
             Self::TooMany { what } => Some(what.as_str()),
             Self::IndexOutOfRange { what } => Some(what.as_str()),
             Self::TypeNeeds { what } => Some(what.as_str()),

@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use crate::reader::Reader;
-use crate::{IndexKind, LoadError, Struct, UpdateFault, cost};
+use crate::{IndexKind, LoadError, Struct, Table, UpdateFault, cost};
 
 /// A struct update (`STRUCT_WITH`): the struct and the fields it overwrites,
 /// strictly increasing and below the field count of the struct.
@@ -12,7 +12,7 @@ pub struct Update {
 }
 
 pub(crate) fn read(r: &mut Reader<'_>, structs: &[Struct<'_>]) -> Result<Vec<Update>, LoadError> {
-    let count = r.count(8, "struct update")?;
+    let count = r.count(8, Table::StructUpdate)?;
     let mut updates = r.table(count, cost::UPDATE)?;
     for _ in 0..count {
         let struct_index = r.u32()?;
@@ -21,7 +21,7 @@ pub(crate) fn read(r: &mut Reader<'_>, structs: &[Struct<'_>]) -> Result<Vec<Upd
             .ok_or(LoadError::IndexOutOfRange {
                 what: IndexKind::Struct,
             })?;
-        let field_count = r.count(4, "updated field")?;
+        let field_count = r.count(4, Table::UpdatedField)?;
         if field_count == 0 || field_count > target.fields.len() {
             return Err(LoadError::UpdateFields {
                 what: UpdateFault::Count,

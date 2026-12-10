@@ -3,7 +3,7 @@
 mod common;
 
 use common::{file, macros, u32_le};
-use micro_format::{Constant, Limit, LoadError, Program};
+use micro_format::{Constant, Limit, LoadError, Program, Table};
 use micro_testkit::{Case, check_cases, hex_cases};
 
 /// What a row of a folder shows of the program it loads: the sections that the
@@ -193,7 +193,7 @@ fn the_error_carries_the_table_that_failed() {
         .unwrap();
     assert_eq!(
         Program::parse(&case.bytes).err(),
-        Some(LoadError::CountExceedsFile { table: "span" })
+        Some(LoadError::CountExceedsFile { table: Table::Span })
     );
 }
 
