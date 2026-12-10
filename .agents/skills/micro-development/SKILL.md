@@ -51,6 +51,12 @@ cargo build --target wasm32-wasip1 -p micro-vm
 After you change a `Cargo.toml`, run `cargo test --locked` once, so the
 committed `Cargo.lock` is current.
 
+## The Rust version
+
+`rust-toolchain.toml` pins it. The CI runner image has the same version
+preinstalled, so a Rust bump changes the file and the image together. If they
+differ, rustup downloads the toolchain in the job: slower, but it works.
+
 ## Pull requests
 
 The loop (review, fixes, CI, merge) is the `dev-workflow` skill's. Here:
