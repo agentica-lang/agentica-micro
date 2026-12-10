@@ -20,15 +20,20 @@ A crate folder exists only when it has code.
 ## Commands
 
 ```sh
-cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                                 # seconds
-cargo build --target wasm32-wasip1 -p micro-vm
-cargo build --target thumbv6m-none-eabi -p micro-vm    # no std: proves no_std
+just verify    # runs the commands below, in order (`just fmt` formats)
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace                                 # seconds
+cargo build --locked --target wasm32-wasip1 -p micro-vm
+cargo build --locked --target thumbv6m-none-eabi -p micro-vm    # no std: proves no_std
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
 
-CI runs these with `--locked`. Before the repository goes public, PR jobs need
-an ephemeral runner or an approval gate.
+`just` is needed for `just verify` and for the pre-commit hook, which runs it.
+Enable the hook once per clone: `git config core.hooksPath .githooks`.
+
+CI runs the same commands (the runner image has no `just` yet). Before the
+repository goes public, PR jobs need an ephemeral runner or an approval gate.
 
 ## Rules
 
