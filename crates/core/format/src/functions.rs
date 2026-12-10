@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
 use crate::limits::MAX_REGISTERS;
+use crate::opcode::{Instr, Op};
 use crate::reader::Reader;
 use crate::{EntryFault, FunctionFault, IndexKind, LoadError, Table, cost};
 
@@ -23,6 +24,34 @@ pub struct Function<'a> {
 impl Function<'_> {
     pub fn instruction_count(&self) -> usize {
         self.code.len() / 8
+    }
+
+    /// The instruction at `pc`; `None` past the end or for an opcode that the
+    /// table does not have.
+    pub fn instruction(&self, pc: usize) -> Option<Instr> {
+        let word = |n: usize| {
+            let at = pc.checked_mul(8)?.checked_add(n.checked_mul(2)?)?;
+            let bytes = self.code.get(at..at.checked_add(2)?)?;
+            Some(u16::from_le_bytes([*bytes.first()?, *bytes.get(1)?]))
+        };
+        Some(Instr {
+            op: Op::from_u16(word(0)?)?,
+            a: word(1)?,
+            b: word(2)?,
+            c: word(3)?,
+        })
+    }
+
+    /// The span index of the instruction at `pc`.
+    pub fn span_of(&self, pc: usize) -> Option<u32> {
+        let at = pc.checked_mul(4)?;
+        let bytes = self.instruction_spans.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes([
+            *bytes.first()?,
+            *bytes.get(1)?,
+            *bytes.get(2)?,
+            *bytes.get(3)?,
+        ]))
     }
 }
 

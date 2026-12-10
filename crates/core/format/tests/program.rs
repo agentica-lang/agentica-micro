@@ -146,6 +146,7 @@ folder_tests! {
     globals => show_globals,
     builtins => show_builtins,
     functions => show_functions,
+    instructions => show_functions,
     optional => show_optional,
 }
 

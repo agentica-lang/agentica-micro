@@ -11,8 +11,10 @@ mod enums;
 mod error;
 mod functions;
 mod header;
+mod instructions;
 mod json;
 mod limits;
+mod opcode;
 mod program;
 mod reader;
 mod sources;
@@ -26,11 +28,12 @@ pub use builtins::Builtin;
 pub use constants::Constant;
 pub use enums::{Enum, Variant};
 pub use error::{
-    BuiltinFault, DefaultFault, EmptySection, EntryFault, FunctionFault, IndexKind, Limit,
-    LoadError, Needs, RecordKind, Table, UpdateFault,
+    BuiltinFault, DefaultFault, EmptySection, EntryFault, FunctionFault, IndexKind,
+    InstructionFault, Limit, LoadError, Needs, RecordKind, Table, UpdateFault,
 };
 pub use functions::Function;
 pub use header::Header;
+pub use opcode::{Instr, Op};
 pub use program::Program;
 pub use reader::MAX_FILE_BYTES;
 pub use sources::Source;

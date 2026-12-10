@@ -1,4 +1,4 @@
-# the instruction count is the number of 8-byte words
+# the instruction count is the number of 8-byte words: STEP, STEP, RETURN
 @through-constants
 @no-structs
 @no-types
@@ -14,8 +14,8 @@
 00 00 00 00
 00 00 00 00
 03 00 00 00
-13 00 00 00 00 00 00 00
-13 00 00 00 00 00 00 00
+02 00 01 00 00 00 00 00
+02 00 01 00 00 00 00 00
 13 00 00 00 00 00 00 00
 00 00 00 00
 00 00 00 00

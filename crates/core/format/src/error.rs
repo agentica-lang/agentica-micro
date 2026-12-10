@@ -147,6 +147,22 @@ reasons! {
 }
 
 reasons! {
+    /// What is wrong with an instruction or a function.
+    InstructionFault {
+        Opcode = "opcode",
+        Register = "register",
+        Index = "index",
+        Span = "span",
+        Jump = "jump",
+        Operand = "operand",
+        Structure = "structure",
+        GlobalSet = "global set",
+        PreludeOnly = "prelude only",
+        EntryCall = "entry call",
+    }
+}
+
+reasons! {
     /// What is wrong with a struct update.
     UpdateFault {
         Count = "count",
@@ -223,6 +239,11 @@ pub enum LoadError {
     /// Bytes after the last section: fewer than 4, or the three optional
     /// sections already read.
     TrailingBytes,
+    Instruction {
+        what: InstructionFault,
+    },
+    /// `TRY_STEP`, for the Lazy methods.
+    UnsupportedLazy,
 }
 
 impl LoadError {
@@ -260,6 +281,8 @@ impl LoadError {
             Self::EmptySection { .. } => Code::LoadEmptySection,
             Self::FieldDefault { .. } => Code::LoadFieldDefault,
             Self::TrailingBytes => Code::LoadTrailingBytes,
+            Self::Instruction { .. } => Code::LoadInstruction,
+            Self::UnsupportedLazy => Code::LoadUnsupportedLazy,
         }
     }
 
@@ -278,6 +301,7 @@ impl LoadError {
             Self::Entry { what } => Some(what.as_str()),
             Self::EmptySection { what } => Some(what.as_str()),
             Self::FieldDefault { what } => Some(what.as_str()),
+            Self::Instruction { what } => Some(what.as_str()),
             _ => None,
         }
     }
@@ -327,6 +351,8 @@ impl fmt::Display for LoadError {
             Self::EmptySection { what } => write!(f, "the {what} section is empty"),
             Self::FieldDefault { what } => write!(f, "bad field default: {what}"),
             Self::TrailingBytes => f.write_str("the file has bytes after its last section"),
+            Self::Instruction { what } => write!(f, "bad instruction: {what}"),
+            Self::UnsupportedLazy => f.write_str("Lazy (TRY_STEP) is not supported by this VM"),
         }
     }
 }
