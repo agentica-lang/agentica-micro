@@ -1,0 +1,1 @@
+ok enums=[("Optional", 0, 2), ("Optional", 2, 2)] variants=[("None", 0, 0), ("Some", 0, 1), ("None", 1, 0), ("Some", 1, 0)]

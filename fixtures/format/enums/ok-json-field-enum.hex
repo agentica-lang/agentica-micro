@@ -1,0 +1,7 @@
+# the builtin JSON.Field enum
+@through-constants
+@no-structs
+@no-types
+01 00 00 00
+0a 00 00 00 4a 53 4f 4e 2e 46 69 65 6c 64 03 00 00 00 06 00 00 00 41 62 73 65 6e 74 00 00 00 00 04 00 00 00 4e 75 6c 6c 00 00 00 00 05 00 00 00 56 61 6c 75 65 01 00 00 00
+@from-updates

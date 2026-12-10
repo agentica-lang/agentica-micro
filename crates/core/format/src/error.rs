@@ -2,6 +2,107 @@ use core::fmt;
 
 use micro_diag::Code;
 
+/// A small enum of the causes of one code, with the text that tests and
+/// messages show.
+macro_rules! reasons {
+    ($(#[$doc:meta])* $name:ident { $($variant:ident = $text:literal,)* }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($variant,)*
+        }
+
+        impl $name {
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)*
+                }
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+reasons! {
+    /// The table whose count is more than the file can hold.
+    Table {
+        Constant = "constant",
+        Source = "source",
+        Span = "span",
+        Struct = "struct",
+        Field = "field",
+        Type = "type",
+        DecodableStruct = "decodable struct",
+        FieldType = "field type",
+        Enum = "enum",
+        Variant = "variant",
+        StructUpdate = "struct update",
+        UpdatedField = "updated field",
+        Builtin = "builtin",
+    }
+}
+
+reasons! {
+    /// What a count is above.
+    Limit {
+        Fields = "fields",
+        Types = "types",
+        Globals = "globals",
+        Variants = "variants",
+        Arity = "arity",
+    }
+}
+
+reasons! {
+    /// What an index names.
+    IndexKind {
+        Struct = "struct",
+        Enum = "enum",
+        Type = "type",
+    }
+}
+
+reasons! {
+    /// What a type needs and the file lacks.
+    Needs {
+        StructRecord = "struct record",
+        JsonFieldEnum = "JSON.Field enum",
+        OptionalEnum = "Optional enum",
+    }
+}
+
+reasons! {
+    /// Records that must come in increasing order.
+    RecordKind {
+        DecodableStructs = "decodable structs",
+    }
+}
+
+reasons! {
+    /// Why a builtin enum is refused.
+    BuiltinFault {
+        JsonFieldShape = "JSON.Field shape",
+        JsonFieldTwice = "JSON.Field twice",
+        JsonNodeShape = "JSON.Node shape",
+        JsonNodeTwice = "JSON.Node twice",
+        OptionalTwice = "Optional twice",
+    }
+}
+
+reasons! {
+    /// What is wrong with a struct update.
+    UpdateFault {
+        Count = "count",
+        Field = "field",
+        Order = "order",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadError {
     Truncated,
@@ -15,7 +116,7 @@ pub enum LoadError {
     TooMuchMemory,
     /// A table claims more entries than the bytes left can hold.
     CountExceedsFile {
-        table: &'static str,
+        table: Table,
     },
     NoSpans,
     SpanSource,
@@ -26,6 +127,35 @@ pub enum LoadError {
     },
     UnsupportedUint64,
     UnsupportedFloat32,
+    /// A count above what a `u16` operand can hold, or the like.
+    TooMany {
+        what: Limit,
+    },
+    IndexOutOfRange {
+        what: IndexKind,
+    },
+    TypeKind {
+        kind: u8,
+    },
+    /// An element type that is not an earlier type.
+    TypeElement,
+    TypeDepth,
+    /// A type that needs a record or an enum the file does not have.
+    TypeNeeds {
+        what: Needs,
+    },
+    RecordOrder {
+        what: RecordKind,
+    },
+    DuplicateJsonName,
+    /// A List or Map JSON target must have exactly one field.
+    JsonRoot,
+    BuiltinEnum {
+        what: BuiltinFault,
+    },
+    UpdateFields {
+        what: UpdateFault,
+    },
 }
 
 impl LoadError {
@@ -47,6 +177,32 @@ impl LoadError {
             Self::ConstantKind { .. } => Code::LoadConstantKind,
             Self::UnsupportedUint64 => Code::LoadUnsupportedUint64,
             Self::UnsupportedFloat32 => Code::LoadUnsupportedFloat32,
+            Self::TooMany { .. } => Code::LoadTooMany,
+            Self::IndexOutOfRange { .. } => Code::LoadIndexOutOfRange,
+            Self::TypeKind { .. } => Code::LoadTypeKind,
+            Self::TypeElement => Code::LoadTypeElement,
+            Self::TypeDepth => Code::LoadTypeDepth,
+            Self::TypeNeeds { .. } => Code::LoadTypeNeeds,
+            Self::RecordOrder { .. } => Code::LoadRecordOrder,
+            Self::DuplicateJsonName => Code::LoadDuplicateJsonName,
+            Self::JsonRoot => Code::LoadJsonRoot,
+            Self::BuiltinEnum { .. } => Code::LoadBuiltinEnum,
+            Self::UpdateFields { .. } => Code::LoadUpdateFields,
+        }
+    }
+
+    /// What the code covers, for the errors that have several causes: the
+    /// table, the limit or the rule. Tests of the rows assert it with the code.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::CountExceedsFile { table } => Some(table.as_str()),
+            Self::TooMany { what } => Some(what.as_str()),
+            Self::IndexOutOfRange { what } => Some(what.as_str()),
+            Self::TypeNeeds { what } => Some(what.as_str()),
+            Self::RecordOrder { what } => Some(what.as_str()),
+            Self::BuiltinEnum { what } => Some(what.as_str()),
+            Self::UpdateFields { what } => Some(what.as_str()),
+            _ => None,
         }
     }
 }
@@ -79,6 +235,17 @@ impl fmt::Display for LoadError {
             Self::ConstantKind { kind } => write!(f, "constant kind {kind} is not known"),
             Self::UnsupportedUint64 => f.write_str("UInt64 is not supported by this VM"),
             Self::UnsupportedFloat32 => f.write_str("Float32 is not supported by this VM"),
+            Self::TooMany { what } => write!(f, "too many {what}"),
+            Self::IndexOutOfRange { what } => write!(f, "a {what} index is out of range"),
+            Self::TypeKind { kind } => write!(f, "type kind {kind} is not known"),
+            Self::TypeElement => f.write_str("an element type is not an earlier type"),
+            Self::TypeDepth => f.write_str("types nest too deep"),
+            Self::TypeNeeds { what } => write!(f, "a type needs a {what} that the file lacks"),
+            Self::RecordOrder { what } => write!(f, "{what} are not in increasing order"),
+            Self::DuplicateJsonName => f.write_str("two decodable types share a linked name"),
+            Self::JsonRoot => f.write_str("a List or Map JSON target needs exactly one field"),
+            Self::BuiltinEnum { what } => write!(f, "bad builtin enum: {what}"),
+            Self::UpdateFields { what } => write!(f, "bad struct update: {what}"),
         }
     }
 }

@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use crate::reader::Reader;
-use crate::{LoadError, cost};
+use crate::{LoadError, Table, cost};
 
 /// A constant of the table. UInt64 (kind 8) and Float32 (kind 9) are refused
 /// at load, so they have no variant.
@@ -17,7 +17,7 @@ pub enum Constant<'a> {
 }
 
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<Vec<Constant<'a>>, LoadError> {
-    let count = r.count(1, "constant")?;
+    let count = r.count(1, Table::Constant)?;
     let mut constants = r.table(count, cost::CONSTANT)?;
     for _ in 0..count {
         constants.push(constant(r)?);

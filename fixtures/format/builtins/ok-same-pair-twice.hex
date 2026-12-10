@@ -1,0 +1,10 @@
+# nothing checks a repeated pair
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+02 00 00 00
+04 00 00 00 70 75 74 73 01 00 00 00
+04 00 00 00 70 75 74 73 01 00 00 00

@@ -1,0 +1,5 @@
+# a Struct type of struct 0, and no struct
+@through-constants
+@no-structs
+01 00 00 00
+06 00 00 00 00

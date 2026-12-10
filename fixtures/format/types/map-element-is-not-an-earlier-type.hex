@@ -1,0 +1,5 @@
+# type 0 wraps type 0 (kind 5)
+@through-constants
+@no-structs
+01 00 00 00
+05 00 00 00 00

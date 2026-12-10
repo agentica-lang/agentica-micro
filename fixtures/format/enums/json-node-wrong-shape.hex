@@ -1,0 +1,7 @@
+# JSON.Node with one variant
+@through-constants
+@no-structs
+@no-types
+01 00 00 00
+09 00 00 00 4a 53 4f 4e 2e 4e 6f 64 65 01 00 00 00 04 00 00 00 4e 75 6c 6c 00 00 00 00
+@from-updates

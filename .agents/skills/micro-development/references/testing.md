@@ -11,13 +11,17 @@ A test needing a thread, socket, real clock or sleep means a port is missing.
 Under `fixtures/`, found from the workspace root.
 
 - `format/<area>/<case>.hex` + `<case>.expect`. `.hex`: hex bytes, `#`
-  comments, free spacing, `@name` expands a macro the test passes in (the header
-  test defines `@magic @format @agentica @header` from `version.rs`). `.expect`:
-  one plain line the test renders: `ok rest=0` or `err LOAD-TRUNCATED`.
-  Name a file after its reason; one reason to fail per file.
+  comments, free spacing, `@name` expands a macro the test passes in
+  (`crates/core/format/tests/common/mod.rs`: the header, one source and span,
+  the empty sections, `main`, and the `from-*` tails, so a row writes only the
+  section it is about). `.expect`: one plain line the test renders: `ok
+  structs=[...]` or `err LOAD-INDEX-OUT-OF-RANGE struct` (the code, then the
+  reason when the code has several). Name a file after its reason; one reason
+  to fail per file. An error row ends where its section ends, so a count the
+  file cannot hold is the first fault.
 - Add a row: write the two files. Run one: `MICRO_CASE=name cargo test -p
-  micro-format --test header`. Rewrite many on purpose: `MICRO_BLESS=1` (refused
-  when `CI` is set), then read the `git diff`.
+  micro-format --test program <folder>`. Rewrite many on purpose:
+  `MICRO_BLESS=1` (refused when `CI` is set), then read the `git diff`.
 - A table: `check_cases(&hex_cases(dir, &macros), |c| render(&c.bytes))`.
 - `ok-literal` holds the literal bytes of the pinned header: update it when the
   pin moves. Rows with a literal refused value (`format-5`,

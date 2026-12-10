@@ -1,0 +1,10 @@
+# an Optional type with no Optional enum, and a JSON.Node of the wrong shape: JSON.Node is looked at first (C order)
+@through-constants
+@no-structs
+02 00 00 00
+00
+08 00 00 00 00
+00 00 00 00
+01 00 00 00
+09 00 00 00 4a 53 4f 4e 2e 4e 6f 64 65 01 00 00 00 04 00 00 00 4e 75 6c 6c 00 00 00 00
+@from-updates

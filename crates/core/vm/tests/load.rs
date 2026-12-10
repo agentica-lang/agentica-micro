@@ -7,6 +7,10 @@ fn code_of(bytes: &[u8]) -> Option<Code> {
     Vm::load(bytes).err().map(|e| e.code())
 }
 
+/// The sections after the constants: structs, types and records, enums,
+/// updates, globals and builtins, all empty.
+const AFTER_CONSTANTS: [u8; 28] = [0; 28];
+
 /// A header, one source, one span, then the given constants table.
 fn file_with_constants(constants: &[u8]) -> Vec<u8> {
     let mut bytes = MAGIC.to_vec();
@@ -19,6 +23,7 @@ fn file_with_constants(constants: &[u8]) -> Vec<u8> {
         1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
     ]);
     bytes.extend(constants);
+    bytes.extend(AFTER_CONSTANTS);
     bytes
 }
 

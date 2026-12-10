@@ -1,0 +1,9 @@
+# a pair of the C catalog that is not in the core profile loads: linking refuses the call, not the load
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+01 00 00 00
+0e 00 00 00 46 69 6c 65 2e 72 65 61 64 5f 74 65 78 74 02 00 00 00

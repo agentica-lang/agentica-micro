@@ -1,0 +1,249 @@
+#![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
+
+mod common;
+
+use common::{file, macros, u32_le};
+use micro_format::{Constant, Limit, LoadError, Program, Table};
+use micro_testkit::{Case, check_cases, hex_cases};
+
+/// What a row of a folder shows of the program it loads: the sections that the
+/// folder is about.
+type Show = fn(&Program) -> String;
+
+fn run(case: &Case, show: Show) -> String {
+    match Program::parse(&case.bytes) {
+        Ok(program) => format!("ok {}", show(&program)).trim_end().to_string(),
+        Err(e) => match e.reason() {
+            Some(reason) => format!("err {} {reason}", e.code()),
+            None => format!("err {}", e.code()),
+        },
+    }
+}
+
+fn show_header(_: &Program) -> String {
+    String::new()
+}
+
+fn show_sources(p: &Program) -> String {
+    let list: Vec<_> = p.sources.iter().map(|s| (s.name, s.text)).collect();
+    format!("sources={list:?}")
+}
+
+fn show_spans(p: &Program) -> String {
+    let list: Vec<_> = p
+        .spans
+        .iter()
+        .map(|s| {
+            (
+                s.source,
+                s.start_line,
+                s.start_column,
+                s.end_line,
+                s.end_column,
+            )
+        })
+        .collect();
+    format!("spans={list:?}")
+}
+
+fn show_constants(p: &Program) -> String {
+    format!("constants={:?}", p.constants)
+}
+
+fn show_structs(p: &Program) -> String {
+    let list: Vec<_> = p.structs.iter().map(|s| (s.name, &s.fields)).collect();
+    format!("structs={list:?}")
+}
+
+fn show_types(p: &Program) -> String {
+    format!("types={:?}", p.types)
+}
+
+fn show_enums(p: &Program) -> String {
+    let enums: Vec<_> = p
+        .enums
+        .iter()
+        .map(|e| (e.name, e.first_variant, e.variant_count))
+        .collect();
+    let variants: Vec<_> = p
+        .variants
+        .iter()
+        .map(|v| (v.name, v.owner, v.arity))
+        .collect();
+    format!("enums={enums:?} variants={variants:?}")
+}
+
+fn show_updates(p: &Program) -> String {
+    let list: Vec<_> = p
+        .updates
+        .iter()
+        .map(|u| (u.struct_index, &u.fields))
+        .collect();
+    format!("updates={list:?}")
+}
+
+fn show_globals(p: &Program) -> String {
+    format!("globals={}", p.globals)
+}
+
+fn show_builtins(p: &Program) -> String {
+    let list: Vec<_> = p.builtins.iter().map(|b| (b.key, b.arity)).collect();
+    format!("builtins={list:?}")
+}
+
+/// A test for each folder of `fixtures/format/`, with what its rows show.
+macro_rules! folder_tests {
+    ($($folder:ident => $show:ident),* $(,)?) => {
+        $(
+            #[test]
+            fn $folder() {
+                check_cases(&hex_cases(concat!("format/", stringify!($folder)), &macros()), |c| {
+                    run(c, $show)
+                });
+            }
+        )*
+        /// The names of the folders, for the sweeps.
+        const FOLDERS: &[&str] = &[$(stringify!($folder)),*];
+    };
+}
+
+folder_tests! {
+    header => show_header,
+    sources => show_sources,
+    spans => show_spans,
+    constants => show_constants,
+    structs => show_structs,
+    types => show_types,
+    enums => show_enums,
+    updates => show_updates,
+    globals => show_globals,
+    builtins => show_builtins,
+}
+
+/// The valid files of the rows, to cut and to damage.
+fn valid_files() -> Vec<Case> {
+    let macros = macros();
+    let files: Vec<Case> = FOLDERS
+        .iter()
+        .flat_map(|folder| hex_cases(&format!("format/{folder}"), &macros))
+        .filter(|c| c.expect.starts_with("ok"))
+        .collect();
+    assert!(files.len() > 40, "the rows have valid files to sweep");
+    files
+}
+
+fn code_of(bytes: &[u8]) -> Option<&'static str> {
+    Program::parse(bytes).err().map(|e| e.code().as_str())
+}
+
+#[test]
+fn a_file_cut_at_any_byte_is_refused() {
+    for case in valid_files() {
+        for cut in 0..case.bytes.len() {
+            let code = code_of(&case.bytes[..cut]);
+            assert!(
+                code.is_some_and(|c| c.starts_with("LOAD-")),
+                "{} cut at {cut}: {code:?}",
+                case.name
+            );
+        }
+    }
+}
+
+#[test]
+fn a_damaged_byte_gives_ok_or_a_load_code_and_never_a_panic() {
+    for case in valid_files() {
+        for at in 0..case.bytes.len() {
+            for mask in [0x01, 0x80, 0xff] {
+                let mut bytes = case.bytes.clone();
+                bytes[at] ^= mask;
+                if let Some(code) = code_of(&bytes) {
+                    assert!(code.starts_with("LOAD-"), "{} byte {at}: {code}", case.name);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_bytes_after_the_builtins_are_left_for_the_next_section() {
+    let bytes = [
+        &common::file(&[0; 4], &[0; 4], &[0; 8], &[0; 4])[..],
+        &[0xaa, 0xbb],
+    ]
+    .concat();
+    assert_eq!(Program::parse(&bytes).unwrap().rest(), [0xaa, 0xbb]);
+}
+
+#[test]
+fn a_float_constant_keeps_its_exact_bits() {
+    let case = hex_cases("format/constants", &macros())
+        .into_iter()
+        .find(|c| c.name == "ok-float-nan")
+        .unwrap();
+    let program = Program::parse(&case.bytes).unwrap();
+    assert!(matches!(&program.constants[..], [Constant::Float(f)] if f.to_bits() == 0x7ff8 << 48));
+}
+
+#[test]
+fn the_error_carries_the_table_that_failed() {
+    let case = hex_cases("format/spans", &macros())
+        .into_iter()
+        .find(|c| c.name == "count-max")
+        .unwrap();
+    assert_eq!(
+        Program::parse(&case.bytes).err(),
+        Some(LoadError::CountExceedsFile { table: Table::Span })
+    );
+}
+
+// Limits that a row cannot hold: the counts are in the thousands.
+
+fn with_structs(structs: &[u8]) -> Vec<u8> {
+    file(&[0; 4], structs, &[0; 8], &[0; 4])
+}
+
+fn with_types(count: usize, types: &[u8]) -> Vec<u8> {
+    let table = [&u32_le(count)[..], types, &[0; 4]].concat();
+    file(&[0; 4], &[0; 4], &table, &[0; 4])
+}
+
+#[test]
+fn a_struct_has_at_most_65535_fields() {
+    let struct_with = |fields: usize| {
+        let names = vec![0u8; fields * 4];
+        [&u32_le(1)[..], &u32_le(0), &u32_le(fields), &names].concat()
+    };
+    assert!(Program::parse(&with_structs(&struct_with(65_535))).is_ok());
+    assert_eq!(
+        Program::parse(&with_structs(&struct_with(65_536))).err(),
+        Some(LoadError::TooMany {
+            what: Limit::Fields
+        })
+    );
+}
+
+#[test]
+fn a_file_has_at_most_65535_types() {
+    assert!(Program::parse(&with_types(65_535, &vec![0; 65_535])).is_ok());
+    assert_eq!(
+        Program::parse(&with_types(65_536, &vec![0; 65_536])).err(),
+        Some(LoadError::TooMany { what: Limit::Types })
+    );
+}
+
+#[test]
+fn types_nest_at_most_1024_deep() {
+    // Type 0 is an Int; type k is a List of type k - 1, so its depth is k.
+    let chain = |count: usize| {
+        let lists: Vec<u8> = (1..count)
+            .flat_map(|k| [&[4u8][..], &u32_le(k - 1)].concat())
+            .collect();
+        with_types(count, &[&[0u8][..], &lists].concat())
+    };
+    assert!(Program::parse(&chain(1025)).is_ok());
+    assert_eq!(
+        Program::parse(&chain(1026)).err(),
+        Some(LoadError::TypeDepth)
+    );
+}

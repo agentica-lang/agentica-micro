@@ -1,0 +1,10 @@
+# key length 255, 4 bytes follow
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+01 00 00 00
+ff 00 00 00
+01 00 00 00

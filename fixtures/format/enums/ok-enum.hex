@@ -1,0 +1,7 @@
+# one enum, a variant without a payload and one with one
+@through-constants
+@no-structs
+@no-types
+01 00 00 00
+01 00 00 00 45 02 00 00 00 01 00 00 00 41 00 00 00 00 01 00 00 00 42 01 00 00 00
+@from-updates

@@ -1,0 +1,3 @@
+# u32::MAX structs fail before anything is allocated
+@through-constants
+ffffffff

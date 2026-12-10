@@ -1,0 +1,10 @@
+# the key is the byte ff
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+01 00 00 00
+01 00 00 00 ff
+01 00 00 00

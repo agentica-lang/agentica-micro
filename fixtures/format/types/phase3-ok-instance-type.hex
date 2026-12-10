@@ -1,0 +1,7 @@
+# kind 10 has a u32 operand, an index into the Struct instances section. Phase 3 flips this row: the index must name an instance of that section
+@through-constants
+@no-structs
+01 00 00 00
+0a 00 00 00 00
+00 00 00 00
+@from-enums

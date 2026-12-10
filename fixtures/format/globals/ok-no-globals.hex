@@ -1,0 +1,8 @@
+# no slot
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+00 00 00 00
+@from-builtins

@@ -1,0 +1,1 @@
+ok enums=[("JSON.Node", 0, 8)] variants=[("Null", 0, 0), ("Bool", 0, 1), ("Int", 0, 1), ("BigInt", 0, 1), ("Float", 0, 1), ("String", 0, 1), ("Array", 0, 1), ("Object", 0, 1)]

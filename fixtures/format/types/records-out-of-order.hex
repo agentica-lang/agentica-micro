@@ -1,0 +1,10 @@
+# a record of struct 1, then one of struct 0
+@through-constants
+02 00 00 00
+01 00 00 00 41 00 00 00 00
+01 00 00 00 42 00 00 00 00
+00 00 00 00
+02 00 00 00
+01 00 00 00 01 00 00 00 62
+00 00 00 00 01 00 00 00 61
+@from-enums

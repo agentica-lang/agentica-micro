@@ -1,0 +1,5 @@
+# 5 types need 5 bytes, 1 follows
+@through-constants
+@no-structs
+05 00 00 00
+00

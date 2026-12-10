@@ -1,0 +1,10 @@
+# an Optional type, and the enum it needs
+@through-constants
+@no-structs
+02 00 00 00
+00
+08 00 00 00 00
+00 00 00 00
+01 00 00 00
+08 00 00 00 4f 70 74 69 6f 6e 61 6c 02 00 00 00 04 00 00 00 4e 6f 6e 65 00 00 00 00 04 00 00 00 53 6f 6d 65 01 00 00 00
+@from-updates

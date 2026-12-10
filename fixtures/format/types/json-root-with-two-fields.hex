@@ -1,0 +1,9 @@
+# a List root needs one field, the struct has two
+@through-constants
+01 00 00 00
+01 00 00 00 52 02 00 00 00 01 00 00 00 61 01 00 00 00 62
+01 00 00 00
+00
+01 00 00 00
+00 00 00 00 07 00 00 00 4c 69 73 74 5b 53 5d 00 00 00 00 00 00 00 00
+@from-enums

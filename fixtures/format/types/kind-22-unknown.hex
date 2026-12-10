@@ -1,0 +1,5 @@
+# kind 22 is not a type kind
+@through-constants
+@no-structs
+01 00 00 00
+16

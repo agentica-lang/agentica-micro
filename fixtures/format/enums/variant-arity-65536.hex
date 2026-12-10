@@ -1,0 +1,7 @@
+# one more than a u16 operand holds
+@through-constants
+@no-structs
+@no-types
+01 00 00 00
+01 00 00 00 45 01 00 00 00 01 00 00 00 41 00 00 01 00
+@from-updates

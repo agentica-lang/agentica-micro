@@ -1,0 +1,9 @@
+# a JSON.Field type, and no JSON.Field enum
+@through-constants
+@no-structs
+02 00 00 00
+00
+07 00 00 00 00
+00 00 00 00
+00 00 00 00
+@from-updates

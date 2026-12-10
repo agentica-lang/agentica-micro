@@ -4,20 +4,32 @@
 
 extern crate alloc;
 
+mod builtins;
 mod constants;
 mod cost;
+mod enums;
 mod error;
-mod head;
 mod header;
+mod json;
+mod limits;
+mod program;
 mod reader;
 mod sources;
 mod spans;
+mod structs;
+mod types;
+mod updates;
 pub mod version;
 
+pub use builtins::Builtin;
 pub use constants::Constant;
-pub use error::LoadError;
-pub use head::Head;
+pub use enums::{Enum, Variant};
+pub use error::{BuiltinFault, IndexKind, Limit, LoadError, Needs, RecordKind, Table, UpdateFault};
 pub use header::Header;
+pub use program::Program;
 pub use reader::MAX_FILE_BYTES;
 pub use sources::Source;
 pub use spans::SpanRecord;
+pub use structs::Struct;
+pub use types::Type;
+pub use updates::Update;

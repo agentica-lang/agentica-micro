@@ -1,0 +1,9 @@
+# an Enum type of an enum of the file. Phase 3 flips this row: the type also needs the enum's record in the Decodable enums section
+@through-constants
+@no-structs
+01 00 00 00
+09 00 00 00 00
+00 00 00 00
+01 00 00 00
+01 00 00 00 45 01 00 00 00 01 00 00 00 41 00 00 00 00
+@from-updates

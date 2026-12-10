@@ -1,0 +1,8 @@
+# three slots; the slots are not in the file
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+03 00 00 00
+@from-builtins

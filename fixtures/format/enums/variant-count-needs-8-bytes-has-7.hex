@@ -1,0 +1,8 @@
+# 1 variant needs 8 bytes, 7 follow
+@through-constants
+@no-structs
+@no-types
+01 00 00 00
+00 00 00 00
+01 00 00 00
+00 00 00 00 00 00 00

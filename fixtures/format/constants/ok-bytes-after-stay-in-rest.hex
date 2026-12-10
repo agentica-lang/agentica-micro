@@ -1,5 +1,0 @@
-# bytes after the table are left for the next section
-@header
-@sources-one
-@span-one
-01000000 01 aabbcc

@@ -1,0 +1,4 @@
+# 1 struct needs 8 bytes, 7 follow
+@through-constants
+01 00 00 00
+00 00 00 00 00 00 00
