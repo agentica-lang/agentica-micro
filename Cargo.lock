@@ -15,6 +15,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "micro-native"
+version = "0.0.0"
+dependencies = [
+ "micro-testkit",
+ "micro-vm",
+]
+
+[[package]]
 name = "micro-ports"
 version = "0.0.0"
 

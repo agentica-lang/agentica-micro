@@ -1,0 +1,16 @@
+[package]
+name = "micro-native"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "agentica-micro"
+path = "src/main.rs"
+
+[dependencies]
+micro-vm.workspace = true
+
+[dev-dependencies]
+micro-testkit.workspace = true
