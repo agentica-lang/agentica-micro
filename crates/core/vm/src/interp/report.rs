@@ -1,7 +1,8 @@
 //! The diagnostic of a failed run as the one JSON line of `--json`, in the
 //! shape of the C VM (`print_json` in `vm/diag.c`): `code`, `file`, `message`
 //! and `range`, with the keys in that order. The `stack` member comes with the
-//! stack traces of phase 5, so a failure in a nested call has none yet.
+//! stack traces of phase 5, so a failure in a nested call has none yet and the
+//! line is the C VM's only for a single frame.
 
 use alloc::string::String;
 use core::fmt::Write;
@@ -46,7 +47,7 @@ fn put_json(out: &mut String, text: &str) {
 
 impl Vm<'_> {
     /// The plain diagnostic of a failure: `file:line:column error[CODE]` and
-    /// the message. The source excerpt of the C VM is not printed.
+    /// the message. The source excerpt and caret of the C VM are not printed.
     pub fn diagnostic_text(&self, d: &Diagnostic) -> String {
         let (file, start_line, start_column, ..) = self.place(d);
         let mut out = String::new();
@@ -99,7 +100,7 @@ mod tests {
     #[test]
     fn text_is_escaped_as_the_c_vm_does() {
         let mut out = String::new();
-        put_json(&mut out, "a\"b\\c\n\t\u{1}\u{7f}é");
-        assert_eq!(out, "\"a\\\"b\\\\c\\n\\t\\u0001\\u007fé\"");
+        put_json(&mut out, "a\"b\\c\n\t\r\u{8}\u{c}\u{1}\u{7f}é");
+        assert_eq!(out, "\"a\\\"b\\\\c\\n\\t\\r\\b\\f\\u0001\\u007fé\"");
     }
 }

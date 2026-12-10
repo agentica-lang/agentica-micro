@@ -58,6 +58,29 @@ fn two_steps() -> Vec<u8> {
     )
 }
 
+fn recursion() -> Vec<u8> {
+    let f = F {
+        params: 0,
+        registers: 1,
+        code: vec![op(STEP, 1, 0, 0), opx(CALL, 0, 0), op(RETURN, 0, 0, 0)],
+    };
+    file(&[], 0, &[f], 0)
+}
+
+fn unsupported_builtin() -> Vec<u8> {
+    let code = vec![
+        op(STEP, 1, 0, 0),
+        opx(CALL_BUILTIN, 0, 0),
+        op(RETURN, 0, 0, 0),
+    ];
+    let f = F {
+        params: 0,
+        registers: 1,
+        code,
+    };
+    file_with(&[("Bytes.new", 1)], &[], 0, &[f], 0)
+}
+
 fn json(code: &str, message: &str) -> String {
     format!(
         "{{\"code\":\"{code}\",\"file\":\"m\",\"message\":\"{message}\",\"range\":{{\"end\":{{\"column\":1,\"line\":1}},\"start\":{{\"column\":1,\"line\":1}}}}}}\n"
@@ -81,6 +104,17 @@ fn a_failure_is_one_json_line_with_the_message_of_its_code() {
         (
             line_of(&two_steps(), Some(1)),
             json("RUNTIME-STEP-LIMIT", "execution step budget exhausted"),
+        ),
+        (
+            line_of(&recursion(), None),
+            json("RUNTIME-STACK-OVERFLOW", "call depth limit exceeded"),
+        ),
+        (
+            line_of(&unsupported_builtin(), None),
+            json(
+                "RUNTIME-UNSUPPORTED-BUILTIN",
+                "builtin is not supported by this VM",
+            ),
         ),
     ];
     for (seen, expected) in rows {

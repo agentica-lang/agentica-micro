@@ -83,12 +83,26 @@ reader. A full buffer is not a promise of the port: it becomes a waiting item
 with the tasks (phase 7).
 
 A failed run ends with its diagnostic, which `Vm::diagnostic_json` words as the
-one `--json` line of the C VM (`code`, `file`, `message`, `range`; the `stack`
-member comes with phase 5). The adapter flushes standard output first, prints
-the line on standard error and exits 1; a run that ends well exits with the
-program's code, or 141 when the final flush finds the reader gone and the code
-is 0. The native adapter buffers standard output as the C VM does, so the
-reader is found gone at the first full buffer or at the end.
+one `--json` line of the C VM (`code`, `file`, `message`, `range`). The line is
+byte for byte the C VM's only for a failure in a single frame: the `stack`
+member comes with phase 5. The plain form (`Vm::diagnostic_text`) is the first
+line, `file:line:column error[CODE]`, and the message; the C VM adds a source
+excerpt with a caret, and this VM does not. `RUNTIME-INTERNAL` has one message
+here (the C VM words each site), `RUNTIME-UNSUPPORTED-BUILTIN` does not name the
+key and arity, and the shape of `RUNTIME-HEAP-LIMIT` and its exit code 70 come
+with the memory phase (#12).
+
+`System.exit` carries the raw `Int` in `Exit::Code`, as the C VM keeps it, and
+the adapter maps it at the very end: 1 to 255 stay, any other value is 0. The
+adapter flushes standard output first, prints the diagnostic of a failure on
+standard error and exits 1. A reader found gone at the final flush makes a plain
+end or a raw code of 0 exit 141, so `System.exit(-1)` and `System.exit(256)`
+stay 0 and an explicit 1 to 255 wins. Another write failure at the end is a
+`RUNTIME-INTERNAL` diagnostic, exit 1; a program that waits for nothing is the
+same. The native adapter buffers standard output as the C VM does, so a reader
+is found gone at the first full buffer or at the end. A closed descriptor 1
+(`prog >&-`) is not seen: Rust reopens it on `/dev/null` before `main`, where
+the C VM exits 1.
 
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the

@@ -162,17 +162,20 @@ fn a_failure_prints_the_json_line_of_the_c_vm_and_exits_1() {
     }
 }
 
+/// The plain form of the C VM goes on with a source excerpt; only the first
+/// line is pinned.
 #[test]
-fn without_json_a_failure_is_two_plain_lines() {
+fn without_json_the_first_line_names_the_place_and_the_code() {
     let path = golden("division-by-zero");
     let out = run(
         &["run", "--", path.to_str().unwrap()],
         std::process::Stdio::piped(),
     );
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "division-by-zero.agc:4:10 error[RUNTIME-DIVISION-BY-ZERO]\ndivision by zero\n"
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.starts_with("division-by-zero.agc:4:10 error[RUNTIME-DIVISION-BY-ZERO]\n"),
+        "{text}"
     );
 }
 
@@ -195,11 +198,13 @@ fn a_limit_past_i64_max_is_clamped_and_arguments_are_ignored_for_now() {
 }
 
 /// A reader that left before the run (`prog | head`): the final flush finds
-/// it gone, and `vm/launch.c` ends with 141 unless the program exited 1 to 255.
+/// it gone, and `vm/launch.c` ends with 141 when the program ended or exited
+/// with 0. The raw code decides: `System.exit(-1)` is 0 and stays 0, and 1 to
+/// 255 win. (`System.exit(256)` is a row of the goldens.)
 #[test]
-fn a_gone_reader_is_exit_141_unless_the_program_chose_1_to_255() {
+fn a_gone_reader_is_exit_141_unless_the_program_chose_a_code() {
     let rows = [
-        ("system-exit-negative", 141),
+        ("system-exit-negative", 0),
         ("system-exit-zero", 141),
         ("system-exit-255", 255),
         ("system-exit", 3),
@@ -212,6 +217,35 @@ fn a_gone_reader_is_exit_141_unless_the_program_chose_1_to_255() {
         let out = run(&["run", "--", path.to_str().unwrap()], writer);
         assert_eq!(out.status.code(), Some(code), "{name}");
     }
+}
+
+/// More than the 8 KiB buffer: the reader is found gone in the middle of the
+/// run, which ends quietly with 141 (and not at the step limit).
+#[test]
+fn a_reader_that_leaves_in_the_middle_of_a_big_output_is_exit_141() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/flood.agcb");
+    let args = ["run", "--max-steps", "100000", "--", path.to_str().unwrap()];
+    let out = run(&args, writer);
+    assert_eq!(out.status.code(), Some(141));
+    assert!(out.stderr.is_empty());
+}
+
+/// A write that fails for another reason (a full disk) shows at the end as a
+/// `RUNTIME-INTERNAL` diagnostic in the chosen style, exit 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_a_runtime_internal_diagnostic() {
+    let path = golden("system-exit-255");
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = run(&["run", "--json", "--", path.to_str().unwrap()], full);
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.starts_with("{\"code\":\"RUNTIME-INTERNAL\""), "{text}");
 }
 
 /// Standard output is flushed before the diagnostic is written, so on one pipe

@@ -15,10 +15,10 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use micro_ports::{Clock, Console, StdinRead, WriteError};
-use micro_vm::{Exit, Stuck, TURN_STEPS, Vm, run_to_end};
+use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
 const USAGE: &str = "usage: agentica-micro run [--max-steps N] [--json] -- FILE.agcb [ARGS]";
-const READER_GONE: i32 = 141;
+const READER_GONE: i64 = 141;
 
 /// Digits only; zero is refused and a value past `i64::MAX` is as large as it.
 fn parse_max_steps(value: &str) -> Result<u64, &'static str> {
@@ -89,7 +89,8 @@ fn classify(error: &io::Error) -> WriteError {
 
 /// Standard output is buffered as the C VM's is, so a reader that leaves is
 /// found when the buffer fills or at the end, not at the first line; a
-/// terminal gets every write at once.
+/// terminal gets every write at once. A closed descriptor 1 (`prog >&-`) is
+/// not seen: Rust reopens it on `/dev/null` before `main`.
 struct Native {
     start: Instant,
     stdout: BufWriter<io::Stdout>,
@@ -121,15 +122,24 @@ impl Console for Native {
     }
 }
 
-/// The exit code once the run is over, and the diagnostic to print, if any.
-fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<&'static str>) {
+/// The exit status of a raw `System.exit` code: 1 to 255 stay, any other is 0.
+fn status(raw: i64) -> i32 {
+    u8::try_from(raw).map_or(0, i32::from)
+}
+
+/// The exit status once the run is over, and the diagnostic to print. As in
+/// `vm/launch.c`: a failure is 1; a reader that left turns a plain end or an
+/// exit of 0 into 141 (the raw code decides, so `System.exit(256)` stays 0);
+/// another write failure at the end is `RUNTIME-INTERNAL`.
+fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
+    let internal = || Diagnostic::new(Code::RuntimeInternal).at(Span(0));
     match (exit, flushed) {
-        (Exit::Failed(_), _) => (1, None),
-        (Exit::Code(code), Ok(())) => (code, None),
-        (Exit::Code(code), Err(e)) if e.kind() == ErrorKind::BrokenPipe => {
-            (if code == 0 { READER_GONE } else { code }, None)
+        (Exit::Failed(d), _) => (1, Some(d)),
+        (Exit::Code(raw), Ok(())) => (status(raw), None),
+        (Exit::Code(raw), Err(e)) if e.kind() == ErrorKind::BrokenPipe => {
+            (status(if raw == 0 { READER_GONE } else { raw }), None)
         }
-        (Exit::Code(_), Err(_)) => (1, Some("cannot write to standard output")),
+        (Exit::Code(_), Err(_)) => (1, Some(internal())),
     }
 }
 
@@ -149,20 +159,15 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
             std::thread::sleep(Duration::from_nanos(until.saturating_sub(host.now_ns())));
         }
     })
-    .map_err(|Stuck| "the program waits for nothing".to_string())?;
-    let flushed = host.stdout.flush();
-    let (code, notice) = settle(exit, flushed);
-    let mut stderr = io::stderr();
-    if let Exit::Failed(d) = exit {
+    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+    let (code, diagnostic) = settle(exit, host.stdout.flush());
+    if let Some(d) = diagnostic {
         let line = if options.json {
             vm.diagnostic_json(&d)
         } else {
             vm.diagnostic_text(&d)
         };
-        let _ = stderr.write_all(line.as_bytes());
-    }
-    if let Some(notice) = notice {
-        let _ = writeln!(stderr, "agentica-micro run: {notice}");
+        let _ = io::stderr().write_all(line.as_bytes());
     }
     Ok(code)
 }
@@ -186,20 +191,5 @@ fn main() -> ExitCode {
             eprintln!("{message}");
             ExitCode::from(2)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_max_steps;
-
-    #[test]
-    fn a_limit_past_i64_max_is_i64_max() {
-        let max = i64::MAX.unsigned_abs();
-        assert_eq!(parse_max_steps("5"), Ok(5));
-        assert_eq!(parse_max_steps("9223372036854775807"), Ok(max));
-        assert_eq!(parse_max_steps("9223372036854775808"), Ok(max));
-        assert_eq!(parse_max_steps("99999999999999999999"), Ok(max));
-        assert!(parse_max_steps("0").is_err());
     }
 }

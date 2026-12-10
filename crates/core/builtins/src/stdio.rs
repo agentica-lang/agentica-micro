@@ -9,7 +9,7 @@ use crate::{Builtin, Env, Outcome};
 const WRONG: Outcome = Outcome::Fail(Code::RuntimeInternal);
 
 /// The exit code of a run whose reader is gone (`AGC_EXIT_READER_GONE`).
-const READER_GONE: i32 = 141;
+const READER_GONE: i64 = 141;
 
 #[derive(Clone, Copy)]
 enum Stream {
@@ -61,11 +61,6 @@ fn write(
     emit(host, stream, line.as_bytes())
 }
 
-/// `System.exit(n)` exits with `n` for 1 to 255, else 0 (2.5).
-fn exit_code(n: i64) -> i32 {
-    u8::try_from(n).map_or(0, i32::from)
-}
-
 pub(crate) fn call<H: Host>(
     entry: Builtin,
     args: &[Value],
@@ -103,7 +98,7 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
             }
         }
         Builtin::Exit => match arg.as_int() {
-            Some(n) => Outcome::Exit(exit_code(n)),
+            Some(n) => Outcome::Exit(n),
             None => WRONG,
         },
         Builtin::Flush | Builtin::ProgramName => WRONG,

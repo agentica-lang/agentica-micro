@@ -68,7 +68,7 @@ enum Flow {
     Yield,
     Done,
     /// `System.exit`: the whole run ends with this code.
-    Exit(i32),
+    Exit(i64),
 }
 
 struct Turn {

@@ -34,8 +34,9 @@ pub struct Env<'a> {
 #[derive(Debug)]
 pub enum Outcome {
     Done(Value),
-    /// The program ends with this exit code (`System.exit`).
-    Exit(i32),
+    /// The program ends with this raw exit code (`System.exit`); the adapter
+    /// maps 1 to 255 to itself and anything else to 0 at the very end.
+    Exit(i64),
     /// A failure at the program span: a wrong argument kind that no checker
     /// made, or a console that cannot be written.
     Fail(Code),
