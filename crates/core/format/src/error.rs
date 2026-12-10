@@ -239,6 +239,7 @@ pub enum LoadError {
     /// Bytes after the last section: fewer than 4, or the three optional
     /// sections already read.
     TrailingBytes,
+    /// A bad operand, jump, span or function shape; `what` says which.
     Instruction {
         what: InstructionFault,
     },

@@ -7,8 +7,8 @@ use crate::{EntryFault, FunctionFault, IndexKind, LoadError, Table, cost};
 
 /// A function as the file stores it. The instruction words (`op a b c`, four
 /// little-endian `u16`) and the span index of each instruction (`u32`) stay as
-/// the bytes of the file, unchecked until the instruction rules land: C checks
-/// the span indexes with the instructions (`check_function`).
+/// the bytes of the file. `Program::parse` checks the opcodes, the operands and
+/// the span indexes (`instructions::check_all`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Function<'a> {
     pub name: &'a str,
