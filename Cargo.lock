@@ -52,4 +52,5 @@ dependencies = [
  "micro-format",
  "micro-ports",
  "micro-testkit",
+ "micro-value",
 ]

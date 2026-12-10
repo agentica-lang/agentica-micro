@@ -2,20 +2,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
+mod interp;
 mod run;
 
+pub use interp::{MAX_FRAMES, MAX_REGISTERS, Vm};
 pub use micro_diag::{Code, Diagnostic, Span};
 pub use micro_format::LoadError;
 pub use run::{Exit, Run, Status, Stuck, Wait, run_to_end};
-
-use micro_format::Program;
-
-pub struct Vm {}
-
-impl Vm {
-    /// The one way in for an adapter: bytes of an `.agcb`, never `format`.
-    pub fn load(bytes: &[u8]) -> Result<Self, LoadError> {
-        let _program = Program::parse(bytes)?;
-        Ok(Self {})
-    }
-}

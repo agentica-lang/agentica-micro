@@ -12,6 +12,7 @@ workspace = true
 micro-diag.workspace = true
 micro-format.workspace = true
 micro-ports.workspace = true
+micro-value.workspace = true
 
 [dev-dependencies]
 micro-testkit.workspace = true
