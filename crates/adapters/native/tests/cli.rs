@@ -1,6 +1,7 @@
-//! The command line through the binary: a file that loads exits 0, a refusal or
-//! a bad command line exits 2. The files are the `.hex` rows of
-//! `fixtures/cli/`, written under the target folder of the test run.
+//! The command line through the binary: a file that loads and runs exits with
+//! its code, a refusal or a bad command line exits 2. The loading rows use the
+//! `.hex` files of `fixtures/cli/`, written under the target folder of the
+//! test run; the running rows use the goldens of `fixtures/conformance/`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -79,4 +80,157 @@ fn an_argument_that_is_not_utf8_exits_2() {
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("cannot read"));
+}
+
+fn golden(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fixtures/conformance")
+        .join(format!("{name}.agcb"))
+}
+
+fn run(args: &[&str], stdout: impl Into<std::process::Stdio>) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(args)
+        .stdout(stdout.into())
+        .output()
+        .unwrap()
+}
+
+const OVERFLOW: &str = "{\"code\":\"RUNTIME-INTEGER-OVERFLOW\",\"file\":\"add-overflow.agc\",\"message\":\"Int result is outside the 64-bit range\",\"range\":{\"end\":{\"column\":16,\"line\":5},\"start\":{\"column\":15,\"line\":5}}}\n";
+const ZERO: &str = "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"division-by-zero.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":11,\"line\":4},\"start\":{\"column\":10,\"line\":4}}}\n";
+
+/// The `--json` lines of the C VM (0.43.0-beta.1 `agentica run --json`) for
+/// `add-overflow` under `--max-steps 1, 2, 4, 5, 6`: the span of a step limit
+/// moves with the step that stopped the run.
+const LIMITED: [(&str, &str); 5] = [
+    (
+        "1",
+        "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"add-overflow.agc\",\"message\":\"execution step budget exhausted\",\"range\":{\"end\":{\"column\":28,\"line\":2},\"start\":{\"column\":9,\"line\":2}}}\n",
+    ),
+    (
+        "2",
+        "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"add-overflow.agc\",\"message\":\"execution step budget exhausted\",\"range\":{\"end\":{\"column\":1,\"line\":4},\"start\":{\"column\":3,\"line\":3}}}\n",
+    ),
+    (
+        "4",
+        "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"add-overflow.agc\",\"message\":\"execution step budget exhausted\",\"range\":{\"end\":{\"column\":1,\"line\":8},\"start\":{\"column\":3,\"line\":4}}}\n",
+    ),
+    (
+        "5",
+        "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"add-overflow.agc\",\"message\":\"execution step budget exhausted\",\"range\":{\"end\":{\"column\":13,\"line\":4},\"start\":{\"column\":9,\"line\":4}}}\n",
+    ),
+    (
+        "6",
+        "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"add-overflow.agc\",\"message\":\"execution step budget exhausted\",\"range\":{\"end\":{\"column\":1,\"line\":6},\"start\":{\"column\":5,\"line\":5}}}\n",
+    ),
+];
+
+#[test]
+fn a_failure_prints_the_json_line_of_the_c_vm_and_exits_1() {
+    let seven = (1..=7)
+        .map(|n| format!("922337203685477580{n}\n"))
+        .collect::<String>();
+    let overflow = golden("add-overflow");
+    let overflow = overflow.to_str().unwrap();
+    let zero = golden("division-by-zero");
+    let rows = [
+        (
+            vec!["run", "--json", "--", overflow],
+            seven.as_str(),
+            OVERFLOW,
+        ),
+        (
+            vec!["run", "--json", "--", zero.to_str().unwrap()],
+            "3\n",
+            ZERO,
+        ),
+    ];
+    for (args, stdout, stderr) in rows {
+        let out = run(&args, std::process::Stdio::piped());
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), stdout, "{args:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), stderr, "{args:?}");
+    }
+    for (limit, line) in LIMITED {
+        let out = run(
+            &["run", "--json", "--max-steps", limit, "--", overflow],
+            std::process::Stdio::piped(),
+        );
+        assert_eq!(out.status.code(), Some(1), "limit {limit}");
+        assert!(out.stdout.is_empty(), "limit {limit}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), line, "limit {limit}");
+    }
+}
+
+#[test]
+fn without_json_a_failure_is_two_plain_lines() {
+    let path = golden("division-by-zero");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "division-by-zero.agc:4:10 error[RUNTIME-DIVISION-BY-ZERO]\ndivision by zero\n"
+    );
+}
+
+#[test]
+fn a_limit_past_i64_max_is_clamped_and_arguments_are_ignored_for_now() {
+    let path = golden("system-exit-255");
+    let args = [
+        "run",
+        "--max-steps",
+        "99999999999999999999",
+        "--",
+        path.to_str().unwrap(),
+        "x",
+        "y",
+    ];
+    let out = run(&args, std::process::Stdio::piped());
+    assert_eq!(out.status.code(), Some(255));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "bye\n");
+    assert!(out.stderr.is_empty());
+}
+
+/// A reader that left before the run (`prog | head`): the final flush finds
+/// it gone, and `vm/launch.c` ends with 141 unless the program exited 1 to 255.
+#[test]
+fn a_gone_reader_is_exit_141_unless_the_program_chose_1_to_255() {
+    let rows = [
+        ("system-exit-negative", 141),
+        ("system-exit-zero", 141),
+        ("system-exit-255", 255),
+        ("system-exit", 3),
+        ("add-overflow", 1),
+    ];
+    for (name, code) in rows {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let path = golden(name);
+        let out = run(&["run", "--", path.to_str().unwrap()], writer);
+        assert_eq!(out.status.code(), Some(code), "{name}");
+    }
+}
+
+/// Standard output is flushed before the diagnostic is written, so on one pipe
+/// the output comes first.
+#[test]
+fn stdout_is_flushed_before_the_diagnostic() {
+    use std::io::Read;
+
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let path = golden("division-by-zero");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_agentica-micro"));
+    command
+        .args(["run", "--json", "--", path.to_str().unwrap()])
+        .stdout(writer.try_clone().unwrap())
+        .stderr(writer);
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    let mut text = String::new();
+    reader.read_to_string(&mut text).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    assert_eq!(text, format!("3\n{ZERO}"));
 }

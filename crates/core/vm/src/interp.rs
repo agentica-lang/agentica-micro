@@ -11,6 +11,7 @@ use micro_value::Value;
 use crate::run::{Exit, Run, Status};
 
 mod builtin;
+mod report;
 mod scalar;
 mod text;
 

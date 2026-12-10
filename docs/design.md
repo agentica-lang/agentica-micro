@@ -82,6 +82,14 @@ follow `vm/launch.c`, where an explicit exit code of 1 to 255 wins over a gone
 reader. A full buffer is not a promise of the port: it becomes a waiting item
 with the tasks (phase 7).
 
+A failed run ends with its diagnostic, which `Vm::diagnostic_json` words as the
+one `--json` line of the C VM (`code`, `file`, `message`, `range`; the `stack`
+member comes with phase 5). The adapter flushes standard output first, prints
+the line on standard error and exits 1; a run that ends well exits with the
+program's code, or 141 when the final flush finds the reader gone and the code
+is 0. The native adapter buffers standard output as the C VM does, so the
+reader is found gone at the first full buffer or at the end.
+
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
 `Run` trait with its first interpreter step) runs until the turn budget ends,

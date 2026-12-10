@@ -20,4 +20,17 @@ targets:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 
+# One number each for the native binary: its size, and the time to start it and
+# run a small program. Printed, not gated.
+size:
+    #!/usr/bin/env bash
+    set -eu
+    cargo build --locked --release -p micro-native
+    bin=target/release/agentica-micro
+    echo "size: $(stat -c %s "$bin") bytes"
+    start=$(date +%s%N)
+    for _ in $(seq 200); do "$bin" run -- fixtures/conformance/system-exit-zero.agcb >/dev/null; done
+    end=$(date +%s%N)
+    echo "start and run: $(( (end - start) / 200000 )) us per run"
+
 verify: fmt-check lint test targets doc
