@@ -48,8 +48,9 @@ The cuts, one line each:
   exists; `vm` links each builtin pair through the table of `builtins`.
 - `builtins` never calls the interpreter. A builtin that runs user code
   (`List.map`) is a state machine returning `Done`, `Fail`, `Call` or `Wait`
-  (and `Exit`, for `System.exit`), as in the C VM (`docs/vm/03-ir-and-bytecode.md` §4.3), so a task can block
-  inside a callback with one stack.
+  (and `Exit`, for `System.exit`), as in the C VM
+  (`docs/vm/03-ir-and-bytecode.md` §4.3), so a task can block inside a callback
+  with one stack.
 - `diag` is a crate of its own because `builtins` and `vm` both return
   diagnostics and may not depend on each other. Per-context code constants were
   rejected: shared codes need one owner, and the goldens' codes are one list.

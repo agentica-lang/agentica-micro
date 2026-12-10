@@ -19,7 +19,8 @@ pub struct FakeHost {
     stderr: Vec<u8>,
     waits: u32,
     max_waits: u32,
-    closed_stdout: bool,
+    stdout_error: Option<WriteError>,
+    stderr_error: Option<WriteError>,
 }
 
 impl Default for FakeHost {
@@ -31,7 +32,8 @@ impl Default for FakeHost {
             stderr: Vec::new(),
             waits: 0,
             max_waits: 100_000,
-            closed_stdout: false,
+            stdout_error: None,
+            stderr_error: None,
         }
     }
 }
@@ -52,9 +54,15 @@ impl FakeHost {
         self
     }
 
-    /// A stdout that cannot be written (a closed pipe): every write fails.
-    pub fn with_closed_stdout(mut self) -> Self {
-        self.closed_stdout = true;
+    /// A stdout whose every write fails with this error.
+    pub fn with_stdout_error(mut self, error: WriteError) -> Self {
+        self.stdout_error = Some(error);
+        self
+    }
+
+    /// A stderr whose every write fails with this error.
+    pub fn with_stderr_error(mut self, error: WriteError) -> Self {
+        self.stderr_error = Some(error);
         self
     }
 
@@ -90,14 +98,17 @@ impl Clock for FakeHost {
 
 impl Console for FakeHost {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        if self.closed_stdout {
-            return Err(WriteError);
+        if let Some(error) = self.stdout_error {
+            return Err(error);
         }
         self.stdout.extend_from_slice(bytes);
         Ok(())
     }
 
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        if let Some(error) = self.stderr_error {
+            return Err(error);
+        }
         self.stderr.extend_from_slice(bytes);
         Ok(())
     }

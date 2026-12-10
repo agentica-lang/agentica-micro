@@ -9,9 +9,16 @@ pub trait Clock {
     fn now_ns(&self) -> u64;
 }
 
-/// The reader or writer is gone (a closed pipe, a full buffer, no console).
+/// Why a write failed. A full buffer is not an error: the adapter waits for
+/// room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WriteError;
+pub enum WriteError {
+    /// The reader is gone (a closed pipe, `EPIPE`): the run ends quietly with
+    /// exit code 141, as the C VM does.
+    Gone,
+    /// Any other failure (no console, a full disk): `RUNTIME-INTERNAL`.
+    Failed,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StdinRead {

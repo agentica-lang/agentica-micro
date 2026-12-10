@@ -19,6 +19,8 @@ impl Vm<'_> {
         let value = match i.op {
             Op::Concat => {
                 let (x, y) = (self.string(base, i.b)?, self.string(base, i.c)?);
+                // `try_reserve` covers the join buffer only: the copy into an
+                // `Rc<str>` and the other text copies come with the heap limit.
                 let mut joined = String::new();
                 joined
                     .try_reserve_exact(x.len().saturating_add(y.len()))

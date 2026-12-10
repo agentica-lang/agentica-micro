@@ -5,9 +5,12 @@
 mod common;
 
 use common::*;
+use micro_ports::WriteError;
 use micro_testkit::FakeHost;
 
 const PUTS: (&str, u32) = ("puts", 1);
+/// A wrong operand and a failed write are `RUNTIME-INTERNAL` at span 0.
+const TAG: &str = "err RUNTIME-INTERNAL span=0 steps=1";
 
 /// `main`: R1 = K0; R2 = K1 (when there are two); `OP` on them into R1 (or
 /// none); `puts(R1)`; return R0 (nil).
@@ -99,7 +102,7 @@ fn to_text_prints_every_kind_in_its_text_form() {
 
 #[test]
 fn to_text_of_a_string_is_the_string() {
-    // R1 = "x", R1 = TO_TEXT R1, R1 = SAME-kind check through CONCAT
+    // the result is the string itself
     let code = vec![
         op(STEP, 1, 0, 0),
         opx(CONST, 1, 0),
@@ -317,8 +320,74 @@ fn a_refused_pair_off_the_path_does_not_stop_the_program() {
 }
 
 #[test]
-fn a_console_that_cannot_be_written_ends_the_run() {
-    let bytes = calls(&[PUTS], &[s("x")], &[(0, 0)], 0);
-    let ran = run_on(&bytes, None, "", FakeHost::new().with_closed_stdout());
-    assert_eq!(ran.line, "err RUNTIME-INTERNAL span=0 steps=1");
+fn a_write_that_fails_ends_the_run() {
+    // a reader that is gone ends the run quietly with 141; any other failure
+    // is RUNTIME-INTERNAL at span 0
+    let to_stdout = calls(&[PUTS], &[s("x")], &[(0, 0)], 0);
+    let to_stderr = calls(&[("IO.warn", 1)], &[s("x")], &[(0, 0)], 0);
+    let rows = [
+        (
+            &to_stdout,
+            FakeHost::new().with_stdout_error(WriteError::Gone),
+            "exit 141 steps=1",
+        ),
+        (
+            &to_stdout,
+            FakeHost::new().with_stdout_error(WriteError::Failed),
+            TAG,
+        ),
+        (
+            &to_stderr,
+            FakeHost::new().with_stderr_error(WriteError::Gone),
+            "exit 141 steps=1",
+        ),
+        (
+            &to_stderr,
+            FakeHost::new().with_stderr_error(WriteError::Failed),
+            TAG,
+        ),
+    ];
+    for (bytes, host, expected) in rows {
+        assert_eq!(run_on(bytes, None, "", host).line, expected);
+    }
+    // the other stream is not affected
+    let ran = run_on(
+        &to_stderr,
+        None,
+        "",
+        FakeHost::new().with_stdout_error(WriteError::Gone),
+    );
+    assert_eq!(ran.stderr, "x\n");
+}
+
+#[test]
+fn a_void_has_no_text_for_print_warn_and_inspect() {
+    for key in ["IO.print", "IO.warn", "IO.inspect"] {
+        let bytes = calls(&[(key, 1)], &[K::Void], &[(0, 0)], 0);
+        assert_eq!(run(&bytes, None), TAG, "{key}");
+    }
+}
+
+#[test]
+fn flush_returns_void() {
+    // R1 = flush(); R2 = nil; R0 = SAME R1 R2 is false: R1 is not a nil
+    let code = vec![
+        op(STEP, 1, 0, 0),
+        opx(CALL_BUILTIN, 1, 0),
+        opx(CONST, 2, 0),
+        op(SAME, 0, 1, 2),
+        op(RETURN, 0, 0, 0),
+    ];
+    let bytes = file_with(
+        &[("IO.flush", 0)],
+        &[K::Nil],
+        0,
+        &[F {
+            params: 0,
+            registers: 3,
+            code,
+        }],
+        0,
+    );
+    assert_eq!(run(&bytes, None), "ok false steps=1");
 }
