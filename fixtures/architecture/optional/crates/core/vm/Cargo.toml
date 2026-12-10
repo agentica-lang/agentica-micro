@@ -1,0 +1,9 @@
+[package]
+name = "micro-vm"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A core crate that hides a dependency behind a feature.
+[dependencies]
+extra = { path = "../../../extra", optional = true }

@@ -13,13 +13,15 @@ test puts a fake:
 | the bytes of a program | a `.hex` fixture, or `testkit::agcb::Writer` |
 | time, stdout, stderr, stdin | `testkit::FakeHost` (time moves only by `advance_to`) |
 | waiting | the `wait` callback of `micro_vm::run_to_end` |
-| memory | the heap limit, a parameter of the VM |
+| memory | a counting allocator with a limit, installed in the test binary |
 | the C VM | its goldens in `fixtures/conformance/` |
 
 So a test needs no thread, socket, file outside `fixtures/`, real clock or
 sleep. If a test needs one, the code is missing a port; fix the design.
 
-`FakeHost` details: `with_stdin(bytes)` serves bytes then EOF;
+`FakeHost` details: `wait_for(until_ns)` is the test's `wait` (it moves the
+clock and fails the test after `max_waits` calls, so a VM that never progresses
+cannot hang it); `with_stdin(bytes)` serves bytes then EOF;
 `with_stdin_script(vec![Chunk, Pending, Eof, ...])` says exactly what each read
 finds; `with_closed_stdout()` makes writes fail; the clock moves only through
 `advance_to`.
@@ -55,6 +57,9 @@ so tests do not depend on the working directory.
   header. A row that tests a refusal of a specific value keeps the literal bytes
   (`format-5`, `format-7-garbage-after`, `agentica-other`); that duplicate is
   intended, and the row changes only if the pin moves onto its value.
+  `ok-literal` holds the literal bytes of the pinned header, so a macro that
+  builds the wrong header cannot hide: it is the one fixture to update when the
+  pin moves.
 - `.expect`: one line, the rendered result. The test decides the rendering and
   keeps it plain: `ok rest=0` or `err LOAD-TRUNCATED`.
 - Name the file after the reason: `length-past-end`, `format-7-garbage-after`.
@@ -70,11 +75,11 @@ table, and `hex_cases` fails on an `.expect` with no `.hex`. See
 `crates/core/format/tests/header.rs`.
 
 - Add a row: write the two files. No Rust changes.
-- Run one row: `CASE=format-5 cargo test -p micro-format --test header`.
-- Change many results on purpose: `BLESS=1 cargo test ...` writes the actual
-  output into each `.expect` that differs (refused when `CI` is set). Read the
-  `git diff` of the fixtures before you commit; a blessed diff you do not
-  understand is a bug.
+- Run one row: `MICRO_CASE=format-5 cargo test -p micro-format --test header`.
+- Change many results on purpose: `MICRO_BLESS=1 cargo test ...` writes the
+  actual output into each `.expect` that differs (refused when `CI` is set).
+  Read the `git diff` of the fixtures before you commit; a blessed diff you do
+  not understand is a bug.
 
 ## Loader tests
 
@@ -109,9 +114,7 @@ diagnostic code, stdout. Required rows:
 Use `run_to_end` with a `wait` that moves the fake clock:
 
 ```rust
-run_to_end(&mut vm, &mut host, budget, |host, w| {
-    host.advance_to(w.until_ns.unwrap());
-})
+run_to_end(&mut vm, &mut host, budget, |host, w| host.wait_for(w.until_ns))
 ```
 
 A program that sleeps 3,600 s then prints finishes in microseconds, and the
@@ -119,22 +122,33 @@ test can assert that the clock reads exactly 3,600 s. `Err(Stuck)` is a wait for
 nothing: assert it for a program that parks with no timer and no input.
 `crates/core/vm/tests/run_to_end.rs` plays a scripted VM through it.
 
-## Heap-limit tests
+## Memory tests
 
-The limit is a parameter, so a test runs a program in a tiny region (a few
-KiB). Required rows for the first code of `value` and for each new builtin that
-allocates:
+`testkit` has a counting allocator (live bytes, total bytes ever allocated, an
+optional limit, `available()`). A test binary installs it with
+`#[global_allocator]`, and `FakeHost` reports `Memory` from it. The allocator
+is written with the first code of `value`. Required rows for `value` and for
+each new builtin that allocates:
 
-1. a loop that grows a list, and one that doubles a string, end with
-   `RUNTIME-HEAP-LIMIT` and its exit code, the output before it intact;
+1. a loop that grows a list, and one that doubles a string, in a tiny region (a
+   few KiB), end with `RUNTIME-HEAP-LIMIT` and its exit code, the output before
+   it intact;
 2. the boundary: the exact size runs, one byte less fails;
-3. after the error and the drop of the VM, the budget reads zero (no leak, no
-   double credit);
-4. a deep value (a list nested a million times) drops without overflowing the
-   stack: run it on a thread with a small stack (64 KiB).
+3. after the error and the drop of the VM, live bytes are back to the start;
+4. persistence is linear: run n and 2n iterations of `kept = kept.push(x)` and
+   require that the total bytes allocated for 2n is under 2.5 times the total
+   for n (a flat vector gives about 4). The same for `Map.put`. The counter is
+   deterministic: no timing;
+5. a million channels created and dropped are reclaimed (the table is empty,
+   live bytes are back to the start), and a stale id after close and reuse is
+   refused;
+6. a list nested a million deep drops, compares and prints on a thread with a
+   small stack (64 KiB); JSON nested past the depth limit gives its diagnostic.
 
-The same program with a large limit must give the upstream result, so the limit
-only ever changes whether a run ends, never its answer.
+The same program with a large limit must give the upstream result: the limit
+changes whether a run ends, never its answer. The exact byte of the boundary
+differs from the C VM's, so conformance checks only gross cases (the code, exit
+70, and stdout a prefix of the unlimited run's).
 
 ## Conformance tier
 

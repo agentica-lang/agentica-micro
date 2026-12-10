@@ -1,0 +1,9 @@
+[package]
+name = "micro-vm"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A dependency written as a table.
+[dependencies.extra]
+path = "../../../extra"

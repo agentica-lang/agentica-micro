@@ -27,7 +27,7 @@ pub enum Exit {
 pub struct Stuck;
 
 /// The contract of the VM's turn: the adapter and the tests drive it with
-/// `run_to_end`.
+/// `run_to_end`. `Vm` implements it with its first interpreter step.
 pub trait Run<H: Host> {
     fn run(&mut self, host: &mut H, budget: u32) -> Status;
 }

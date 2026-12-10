@@ -58,7 +58,7 @@ fn orphans(hexes: &BTreeSet<String>, expects: &BTreeSet<String>) -> Vec<String> 
     expects.difference(hexes).cloned().collect()
 }
 
-/// `CASE=name` keeps the row with exactly that name.
+/// `MICRO_CASE=name` keeps the row with exactly that name.
 fn select<'a>(cases: &'a [Case], only: Option<&str>) -> Vec<&'a Case> {
     match only {
         None => cases.iter().collect(),
@@ -66,21 +66,25 @@ fn select<'a>(cases: &'a [Case], only: Option<&str>) -> Vec<&'a Case> {
     }
 }
 
+fn is_bless(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
 /// Runs every row and fails once, listing all the rows that differ. An empty
 /// table fails too, so a moved folder cannot make a test pass by testing nothing.
 ///
-/// `CASE=name` runs one row. `BLESS=1` writes the actual output into the
-/// `.expect` files that differ; the author reads the diff before committing.
-/// `BLESS` is refused when `CI` is set.
+/// `MICRO_CASE=name` runs one row. `MICRO_BLESS=1` writes the actual output
+/// into the `.expect` files that differ; the author reads the diff before
+/// committing. It is refused when `CI` is set.
 pub fn check_cases(cases: &[Case], run: impl Fn(&Case) -> String) {
     assert!(!cases.is_empty(), "no fixture cases found");
-    let only = std::env::var("CASE").ok();
+    let only = std::env::var("MICRO_CASE").ok();
     let selected = select(cases, only.as_deref());
     assert!(!selected.is_empty(), "no case named {only:?}");
-    let bless = std::env::var_os("BLESS").is_some();
+    let bless = is_bless(std::env::var("MICRO_BLESS").ok().as_deref());
     assert!(
         !(bless && std::env::var_os("CI").is_some()),
-        "BLESS is for a developer machine"
+        "MICRO_BLESS is for a developer machine"
     );
 
     let mut failures = Vec::new();
@@ -125,6 +129,14 @@ mod tests {
     fn an_expect_without_a_hex_is_an_orphan() {
         let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
         assert_eq!(orphans(&set(&["a", "b"]), &set(&["a", "c"])), ["c"]);
+    }
+
+    #[test]
+    fn only_one_blesses() {
+        assert!(is_bless(Some("1")));
+        assert!(!is_bless(Some("0")));
+        assert!(!is_bless(Some("")));
+        assert!(!is_bless(None));
     }
 
     #[test]

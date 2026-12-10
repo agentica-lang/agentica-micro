@@ -4,7 +4,7 @@
 
 mod run;
 
-pub use micro_diag::Diagnostic;
+pub use micro_diag::{Code, Diagnostic, Span};
 pub use micro_format::LoadError;
 pub use run::{Exit, Run, Status, Stuck, Wait, run_to_end};
 

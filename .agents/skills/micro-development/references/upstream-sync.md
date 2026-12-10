@@ -11,9 +11,10 @@ Moving it is a PR of its own.
 2. Read `docs/vm/18-bytecode-format.md` (§18.1 says when each version changes)
    and `docs/vm/08-loader-and-cli.md` §8 of the new tag against `format`.
 3. Change the constants. The header fixtures take the pinned values from
-   macros, so only the rows with a literal version can need a change
-   (`format-5`, `format-7-garbage-after`, `agentica-other`: each must still be
-   refused). Add a row for the old release, which must now be refused.
+   macros, so update only `fixtures/format/header/ok-literal.hex` (the literal
+   bytes of the pinned header). Check the rows with a literal refused value
+   (`format-5`, `format-7-garbage-after`, `agentica-other`): each must still be
+   refused. Add a row for the old release, which must now be refused.
 4. Refresh `fixtures/conformance/`: build `dist/agentica` of the new tag, copy
    the `.agc` and `.expected` of the `core` profile from
    `tests/fixtures/vm/`, compile each with `agentica compile prog.agc -o

@@ -44,7 +44,7 @@ fn a_sleep_of_an_hour_takes_no_real_time() {
     let mut vm = Script::new(vec![sleep_until(HOUR_NS), Status::Finished(Exit::Code(0))]);
     let mut host = FakeHost::new();
     let got = run_to_end(&mut vm, &mut host, 100, |host, wait| {
-        host.advance_to(wait.until_ns.expect("a deadline"));
+        host.wait_for(wait.until_ns)
     });
     assert_eq!(got, Ok(Exit::Code(0)));
     assert_eq!(host.now_ns(), HOUR_NS);
@@ -73,4 +73,18 @@ fn waiting_for_nothing_is_stuck() {
     let mut host = FakeHost::new();
     let got = run_to_end(&mut vm, &mut host, 100, |_, _| panic!("no wait expected"));
     assert_eq!(got, Err(Stuck));
+}
+
+#[test]
+#[should_panic(expected = "waited 3 times")]
+fn a_vm_that_never_finishes_fails_the_test_instead_of_hanging_it() {
+    let forever = Status::Waiting(Wait {
+        until_ns: Some(1),
+        stdin: false,
+    });
+    let mut vm = Script::new(vec![forever; 10]);
+    let mut host = FakeHost::new().with_max_waits(3);
+    let _ = run_to_end(&mut vm, &mut host, 100, |host, wait| {
+        host.wait_for(wait.until_ns)
+    });
 }

@@ -10,7 +10,11 @@ Before you add an import, ask which way it points. An adapter may use `vm` and
 may use `value`, `diag` and `ports`. `format` and `value` use `diag`; `diag` and
 `ports` use nothing of the workspace. If the import you want points outward or
 sideways, the code is in the wrong crate, or a trait is missing in `ports`.
-`architecture.rs` fails on a bad edge, a transitive one too.
+`architecture.rs` fails on a bad edge, a transitive one too. It reads
+`cargo tree --target all --all-features`, so a dependency behind a target or a
+feature counts. With `--offline`, the sources of every target's crates must be
+in the cargo home: run `cargo fetch --locked` once when the first crate that is
+only for one target (a HAL, `wasm-bindgen`) is added, and in CI before the test.
 
 ## A new opcode
 
@@ -34,22 +38,27 @@ sideways, the code is in the wrong crate, or a trait is missing in `ports`.
    unlisted key already refuses with `PROFILE-UNSUPPORTED-BUILTIN`.
 3. A builtin that runs user code returns `Call` and is resumed; it never calls
    the interpreter.
-4. A builtin builds its results through the constructors of `value`, which
-   charge the heap budget, and returns the error value of a full budget
-   (`RUNTIME-HEAP-LIMIT`), never a panic. It never keeps a raw buffer.
+4. A builtin builds its results through `value`, grows big buffers with
+   `try_reserve`, and returns `RUNTIME-HEAP-LIMIT` when that fails, never a
+   panic. It never keeps a raw buffer, and its walks over nested values do not
+   recurse on depth.
 5. Table rows: normal results, each error code, and the edges (empty, largest
    Int, invalid UTF-8 where it applies).
 
 ## A new value kind or resource
 
-- A value is immutable and holds `Rc` payloads. Mutating code uses
-  `Rc::make_mut`, never interior mutability, so a cycle cannot form.
+- A value is immutable and holds `Rc` payloads. `List` and `Map` change by path
+  copy; `Rc::make_mut` may update a node this owner holds alone, as an
+  optimization only. No interior mutability, so a cycle cannot form.
 - A thing that must change after it is made (a channel, a task) is a resource:
   an entry in the table of `vm`, addressed by id, freed on close or end. A value
   may name it by id only.
-- Its constructor charges the `Budget` before it allocates and its drop credits
-  the budget. Its `Drop` is iterative if it can hold children of its own kind.
-- Tests: the limit rows and the deep-drop row of `references/testing.md`.
+- A `Drop` that can hold children of its own kind moves them out with
+  `Option::take` or `mem::take` onto a work list; equality, printing and
+  hashing use an explicit stack too.
+- A resource is an entry of the table in `vm`, with a generation in its id; the
+  value holds an `Rc` handle token whose drop frees the entry.
+- Tests: the memory rows of `references/testing.md`.
 
 ## A new port
 

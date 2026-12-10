@@ -17,13 +17,14 @@ the core.
 
 ## What every adapter does
 
-1. Reserves the memory region and sets the heap limit from it. On a board: a
-   static array under a global allocator (a simple first-fit list to start; the
-   allocator crate is a pinned dependency of the adapter). On a hosted target:
-   the system allocator and a limit set by counting.
+1. Reserves the memory region and installs an allocator that counts it and
+   answers `Memory::available()`. On a board: a static array under a global
+   allocator (a simple first-fit list to start; the allocator crate is a pinned
+   dependency of the adapter). On a hosted target: the system allocator inside a
+   counting wrapper with a limit. This is the one place `unsafe` is allowed.
 2. Builds a type that implements `Clock` and `Console` (`Host`).
 3. Gets the `.agcb` bytes (a file, an argument, flash, a fetched buffer).
-4. Sets the limits (`max_steps`, the heap limit).
+4. Sets the limits (`max_steps`; the heap limit is the region of step 1).
 5. Calls `Vm::load`, then `run_to_end` with its own `wait` (the browser runs
    single turns instead).
 6. Maps `Exit` to the exit of the target (an exit code, a log line, a return).

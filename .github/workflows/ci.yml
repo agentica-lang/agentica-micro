@@ -23,20 +23,27 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The runner image may have rustup and the pinned toolchain already; the
+      # log says which path ran. The curl fallback stays until every runner has
+      # the image.
       - name: Install rustup
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
-          if ! command -v rustup >/dev/null; then
+          if command -v rustup >/dev/null; then
+            echo "rustup: found at $(command -v rustup)"
+          else
+            echo "rustup: not found, installing with curl"
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustup --version
 
       # The version, the components and the targets come from rust-toolchain.toml,
-      # so CI and a developer machine run the same compiler.
+      # so CI and a developer machine run the same compiler. With a preinstalled
+      # toolchain this changes nothing.
       - name: Install the pinned toolchain
         run: |
-          rustup toolchain install
+          rustup toolchain install --no-self-update
           rustc --version
 
       - name: Format

@@ -38,10 +38,10 @@ layers, since nothing in a VM needs them.
 
 | Crate (folder) | Owns | Depends on |
 |---|---|---|
-| `micro-diag` (`core/diag`) | Every stable diagnostic code (`Code`) and the `Diagnostic` type (code, optional span). | nothing |
+| `micro-diag` (`core/diag`) | Every stable diagnostic code (`Code`, one list) and the `Diagnostic` type (code, optional span). | nothing |
 | `micro-format` (`core/format`) | The `.agcb` file: header and versions, sections, the opcode list, the loader rules, the immutable `Program`. | diag |
-| `micro-ports` (`core/ports`) | The traits the host implements: `Clock`, `Console` (stdout, stderr, stdin), later `Files`. No logic. | nothing |
-| `micro-value` (`core/value`) | Values (`Rc` based), the heap budget, iterative drop. No collector (section 5). | diag |
+| `micro-ports` (`core/ports`) | The traits the host implements: `Clock`, `Console` (stdout, stderr, stdin), `Memory`, `Files`. No logic. | nothing |
+| `micro-value` (`core/value`) | Values: `Rc` payloads, persistent `List` and `Map`, iterative drop and traversal. No collector (section 5). | diag |
 | `micro-builtins` (`core/builtins`) | The `core` profile: each builtin by its upstream key and arity, JSON, the refusal of what is outside the profile. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, the interpreter, steps, frames, the scheduler, timers, the resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `micro-native`, `micro-wasi`, `micro-browser`, `micro-esp32`, `micro-pico` (`adapters/*`) | One host per target, its entry point, its wait, its memory region. | vm, ports |
@@ -53,7 +53,7 @@ Why these cuts:
 - `format` knows no values and no builtins. A file is checked for structure
   (counts, indexes, jump targets, the step rule) before any value exists, and
   the checks run without a value. The builtin names of a file are resolved
-  later, by the linker in `vm`, so `format` never imports `builtins`.
+  afterwards, by the linker in `vm`, so `format` never imports `builtins`.
 - `value` knows no bytecode and no host. Memory is its only subject.
 - `builtins` never calls the interpreter. A builtin that runs user code
   (`List.map`) is a state machine: each step returns `Done(value)`,
@@ -63,8 +63,11 @@ Why these cuts:
 - `diag` is its own small crate because `builtins` and `vm` both return
   diagnostics, `builtins` may not depend on `vm`, and putting the type in
   `value` would make the values crate own an error domain. A crate of one
-  type is cheaper than a wrong edge. It is also the one home of the codes, so a
-  code cannot be spelled two ways.
+  type is cheaper than a wrong edge. It is also the one home of the codes: a
+  macro makes the enum, `ALL` and `as_str` from one list, so a code is one
+  line and cannot be spelled two ways. Codes owned by each context as
+  constants were rejected: `RUNTIME-HEAP-LIMIT` and the other shared codes need
+  one owner anyway, and the goldens' vocabulary is one list.
 - `Vm::load(bytes)` wraps `format`. An adapter calls `micro-vm` and
   `micro-ports` and nothing else; `vm` re-exports `Diagnostic` and `LoadError`
   for it. The test enforces that an adapter has no edge to `format`.
@@ -96,11 +99,15 @@ crate folder under `crates/` is a member. CI builds `micro-vm` for
 Clock    now_ns() -> u64                monotonic
 Console  write_stdout / write_stderr    bytes, -> Result<(), WriteError>
          read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof    never blocks
-Files    after the first spike; absent on a board with no disk
+Memory   available() -> usize           bytes left in the region (section 5)
+Files    where the target has a disk (issue #1)
 ```
 
+`Memory` and `Files` are added to the crate with their first user.
+
 The core never waits, so there is no `sleep` or `poll` port. `Vm::run(host,
-budget)` runs until the turn budget ends, the program ends, or every task is
+budget)` (`Vm` implements the `Run` trait with its first interpreter step) runs
+until the turn budget ends, the program ends, or every task is
 parked, and returns a status the adapter acts on:
 
 ```text
@@ -114,7 +121,9 @@ status. The `wait` callback is the one place that waits: `poll_oneoff` on WASI,
 a light sleep on a board, `thread::sleep` on a desktop. In the browser, which
 cannot block, the adapter does not use the loop: it runs one turn, and on
 `Waiting` it schedules the next turn with `setTimeout`. In a test the callback
-moves the clock of `FakeHost` to `until_ns`. A program that sleeps for an hour
+moves the clock of `FakeHost` to `until_ns` (`FakeHost::wait_for`, which also
+fails the test after too many waits, so a VM that never progresses cannot hang
+it). A program that sleeps for an hour
 runs in microseconds, and a wait for nothing (no deadline, no input) is
 `Err(Stuck)`.
 
@@ -135,7 +144,7 @@ bytes (.agcb, untrusted)
          scheduler picks a task -> interpreter runs a turn:
            STEP charges the budget (RUNTIME-STEP-LIMIT; the turn ends)
            CALL_BUILTIN -> builtins::call(args, host) -> Done|Fail|Call|Wait
-           every value built charges the heap budget (RUNTIME-HEAP-LIMIT)
+           a big allocation asks Memory first (RUNTIME-HEAP-LIMIT)
          -> Status
        Waiting -> the adapter waits, then calls run again
   -> Console writes (stdout, stderr) and the exit code
@@ -143,7 +152,8 @@ bytes (.agcb, untrusted)
 
 A `.agcb` is untrusted input. The loader follows the rules of the C VM
 (`docs/vm/08-loader-and-cli.md` §8): counts are checked against the bytes left
-before anything is allocated, and the load has a memory budget. After a file
+before anything is allocated, and the load asks `Memory` before it allocates
+what a file's counts imply. After a file
 loads, a wrong tag or bound is a `RUNTIME-INTERNAL` value, not a panic. The
 lints `unwrap_used`, `expect_used`, `panic`, `indexing_slicing`,
 `arithmetic_side_effects`, `cast_possible_truncation`, `unreachable`, `todo`
@@ -155,50 +165,87 @@ and `unimplemented` are denied in every core crate, and release builds keep
 There is no tracing collector.
 
 - **Values are immutable, so they cannot form a cycle.** A value is an enum
-  whose payloads are `alloc::rc::Rc` (`Rc<str>`, `Rc<List>`, ...). Counting
-  frees each value exactly when its last owner goes: no roots, no safe points,
-  no pause. It is `Rc`, not `Arc`: one scheduler, one thread. A sole owner
-  updates in place with `Rc::make_mut`, so a loop that appends to its own list
-  copies nothing; a shared value is copied first, which keeps value semantics.
-  How `List` and `Map` are laid out is decided in `value` with the spike
-  (`docs/vm/17-lists.md` has the upstream semantics and the persistent
-  structure the C VM uses).
-- **Mutable runtime resources are not values.** Channels, tasks and, later,
-  ATS tables live in a resource table in `vm`, addressed by an id. The table
-  frees an entry when it is closed or the task ends. A value that names a
-  resource holds the id, not an owning pointer, so the table is the only owner
-  and no cycle forms through it.
-- **One fixed region per target.** The adapter reserves it at start. On a board
-  it is a static array under a global allocator; on a hosted target the system
-  allocator is used and the limit is enforced by counting. Its size is the
-  target's `--max-heap`.
-- **Count before allocating.** Every constructor of `value` charges a `Budget`
-  before it allocates, and the drop of the value credits it back. Buffers use
-  fallible reserve (`try_reserve`). When a charge would pass the limit, the
-  constructor returns an error and the run ends with `RUNTIME-HEAP-LIMIT`
-  (same code and exit as the C VM, `docs/vm/05-values-execution-builtins.md`
-  §6.3), never a crash. The budget is smaller than the region by a margin for
-  the VM's own tables and frames, because Rust aborts when the allocator fails
-  and nothing can catch that.
-- **A simple allocator first.** A first-fit free list is enough to start; it is
-  the adapter's choice, behind the standard `GlobalAlloc`. Size-class pools
-  come only if a measurement shows fragmentation.
-- **Iterative drop.** The default drop of a long or deep value recurses and
-  overflows the small stack of a board. Value types implement `Drop` by moving
-  their children onto an explicit work list, continuing only for children this
-  owner holds alone (`Rc::try_unwrap`).
+  whose payloads are `alloc::rc::Rc` (`Rc<str>`, list and map nodes, ...).
+  Counting frees each value when its last owner goes: no roots, no safe
+  points, no pause. It is `Rc`, not `Arc`: one scheduler, one thread.
+- **`List` and `Map` are persistent structures**, like the C VM's 32-way trie
+  (`docs/vm/17-lists.md`): an update copies the path from the root to the
+  changed leaf and shares the rest, so it costs O(log n) bytes. This is the
+  design because the VM cannot rely on a sole owner: `kept = kept.push(x)`
+  copies `kept` into a call window, so the count is 2 while the push runs, and
+  a flat vector would copy the whole list each time (O(n²) for a loop).
+  `Rc::make_mut` is an optimization on top: a node that this owner holds alone
+  is updated in place. Correctness never depends on it.
+- **Mutable runtime resources are not values.** Channels, tasks and, with
+  ATS, tables live in a resource table in `vm`. An id is an index plus a
+  generation, so an id kept after its slot was freed and reused never reaches
+  the new resource: the lookup fails with a diagnostic. A value that names a
+  resource holds a handle, an `Rc` token. When the last copy of the handle
+  drops, the token's drop puts the id on a free queue (a shared list that the
+  table reads), and the VM frees the entry at the next turn boundary, so a
+  resource lives as long as a handle does, not only until it is closed. A
+  closed resource is freed at once. A running task is owned by the scheduler
+  until it ends; when it ends, its result stays in the entry while a handle
+  lives (awaited or not) and is dropped at once if none does. The one leak: a
+  channel whose own buffer holds its own handle keeps itself alive. It is
+  documented, and the heap limit bounds it.
+- **The allocator is the counter.** There is no per-value budget handle. Each
+  target reserves one fixed region at start, and its allocator knows how many
+  bytes are live. On a board it is a global allocator over a static array; on
+  a hosted target it is the system allocator wrapped in a counting allocator
+  with a limit. Both live in the adapter, where `unsafe` is allowed. A drop
+  frees by itself through `dealloc`, so nothing is credited by hand. The size of
+  the region is the target's `--max-heap`.
+- **Ask before a big allocation.** Big buffers (a string being built, a list
+  chunk) grow with `try_reserve`, which asks the real allocator and returns an
+  error instead of aborting, so fragmentation is seen too. A failure ends the
+  run with `RUNTIME-HEAP-LIMIT` (the code and exit 70 of the C VM,
+  `docs/vm/05-values-execution-builtins.md` §6.3), never a crash. Small nodes
+  (`Rc::new`) cannot fail softly: Rust aborts. So at each `STEP` the VM reads
+  `Memory::available()` and ends the run when it is below a margin, which is
+  larger than what one instruction can allocate without asking. If a test shows
+  a first-fit list failing small requests despite the margin, a size-class
+  pool for small nodes removes the case.
+- **A simple allocator first.** First-fit with a free list is enough to start;
+  it is the adapter's choice behind `GlobalAlloc`. Size-class pools come only
+  if a measurement shows fragmentation.
+- **Deep values never recurse.** Drop, equality, printing, hashing and JSON
+  encoding use an explicit stack in `value`; JSON decoding and any other
+  walk that cannot be iterative stop at a depth limit with a diagnostic. The
+  small stack of a board is the reason. Drop moves the children out with
+  `Option::take` or `mem::take` onto a work list and continues only for
+  children this owner holds alone (`Rc::try_unwrap`). The list grows with
+  `try_reserve`; if that fails (only at the limit, where the run is ending), the
+  remaining children are forgotten, never dropped recursively and never an
+  abort. The output of a print is built with `try_reserve` too.
 - **No raw mutable buffer** reaches a program. A buffer a program can write in
   place would be a language change, decided upstream.
+- **The boundary differs from the C VM's.** The C VM counts its own bytes;
+  this VM counts what the allocator says, so the byte at which
+  `RUNTIME-HEAP-LIMIT` happens is different. The conformance tier checks only
+  the gross cases (a run over a limit ends with the code and exit 70, and its
+  stdout is a prefix of the unlimited run's). The exact boundary is tested here,
+  with the allocator of the tests.
 
-How tests exercise the limit: the limit is a parameter of the VM, so a test
-gives it a tiny region (a few KiB) and checks, with `FakeHost`:
+How tests exercise memory. `testkit` has a counting allocator (live bytes,
+total bytes ever allocated, an optional limit, `available()`), installed in a
+test binary with `#[global_allocator]`; `FakeHost` reports `Memory` from it. A
+test gives the VM a tiny region (a few KiB) and checks:
 
 - a loop that grows a list, and one that doubles a string, end with
-  `RUNTIME-HEAP-LIMIT` and its exit code;
+  `RUNTIME-HEAP-LIMIT` and its exit code, the output before it intact;
 - the boundary: a value that fits exactly runs, and one byte less fails;
-- after the error and the drop of the VM, the budget reads zero, so nothing
-  leaked or was credited twice;
-- a list nested a million deep drops on a thread with a small stack.
+- after the error and the drop of the VM, live bytes are back to the start,
+  so nothing leaked;
+- persistence is linear: 10,000 `kept = kept.push(x)` allocate O(n) bytes in
+  total, not O(n²). The test runs n and 2n pushes and requires that the total
+  bytes allocated for 2n is under 2.5 times the total for n; a flat vector gives
+  about 4. The same for `Map.put`. The counter is deterministic, so the test
+  does not time anything;
+- a million channels created and dropped are reclaimed: the table is empty and
+  live bytes return to the start; a stale id after close and reuse is refused;
+- a list nested a million deep drops, compares and prints on a thread with a
+  small stack, and JSON nested past the depth limit gives its diagnostic.
 
 ## 6. Decisions
 
@@ -208,7 +255,8 @@ gives it a tiny region (a few KiB) and checks, with `FakeHost`:
 - **Limits, set by the adapter.** `max_steps` and the heap region. A board
   gives a small region; running out is a diagnostic, not an abort.
 - **A profile, not a subset by accident.** `core` is a table in `builtins`:
-  Int, Float, String, List, Map, JSON, tasks, timers, stdio, later files. A
+  Int, Float, String, List, Map, JSON, tasks, timers, stdio, and files where
+  the target has them. A
   builtin outside it is linked to a refusal and fails when called with
   `PROFILE-UNSUPPORTED-BUILTIN`. A program that never calls it still runs, and
   no program gets a different answer.
@@ -239,7 +287,7 @@ in-memory and deterministic (`AGENTS.md` has the rules, the skill's
 
 The bytecode format is specified upstream in `docs/vm/18-bytecode-format.md`
 of `agentica-lang/agentica` (upstream PR #2228, branch `docs/bytecode-spec`;
-until it merges, `docs/vm/03-ir-and-bytecode.md` §4 and
+until it is in the upstream master, `docs/vm/03-ir-and-bytecode.md` §4 and
 `docs/vm/08-loader-and-cli.md` §8 hold the same facts). Its section 18.1 says
 when the format version and the Agentica version change, and that a reader
 accepts a file only when both match. `format/src/version.rs` holds the two
@@ -283,6 +331,6 @@ does not change.
 - TLS, TCP, HTTP, processes, `extern` native calls (FFI), the environment and
   sockets. They fail with `PROFILE-UNSUPPORTED-BUILTIN`.
 - A compiler. The official `agentica compile` of the pinned release makes
-  every `.agcb`; a compiler here may come later, if ever.
+  every `.agcb`.
 - Session loads (`run --session`) and the REPL.
 - Reading more than one format version.

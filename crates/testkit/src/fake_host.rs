@@ -12,18 +12,41 @@ pub enum StdinEvent {
 }
 
 /// An in-memory host. Time moves only when a test moves it, so no test sleeps.
-#[derive(Default)]
 pub struct FakeHost {
     now_ns: u64,
     stdin: VecDeque<StdinEvent>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     stdout_closed: bool,
+    waits: u32,
+    max_waits: u32,
+}
+
+const DEFAULT_MAX_WAITS: u32 = 100_000;
+
+impl Default for FakeHost {
+    fn default() -> Self {
+        Self {
+            now_ns: 0,
+            stdin: VecDeque::new(),
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+            stdout_closed: false,
+            waits: 0,
+            max_waits: DEFAULT_MAX_WAITS,
+        }
+    }
 }
 
 impl FakeHost {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The most `wait_for` calls before the test fails.
+    pub fn with_max_waits(mut self, max: u32) -> Self {
+        self.max_waits = max;
+        self
     }
 
     pub fn with_stdin(self, bytes: &[u8]) -> Self {
@@ -43,6 +66,21 @@ impl FakeHost {
 
     pub fn advance_to(&mut self, ns: u64) {
         self.now_ns = self.now_ns.max(ns);
+    }
+
+    /// The `wait` of a test: move the clock to the deadline. A wait that has
+    /// none (for stdin) leaves the clock alone. More than `max_waits` calls
+    /// fail the test, so a VM that keeps waiting cannot hang it.
+    pub fn wait_for(&mut self, until_ns: Option<u64>) {
+        self.waits += 1;
+        assert!(
+            self.waits <= self.max_waits,
+            "the VM waited {} times without finishing",
+            self.max_waits
+        );
+        if let Some(ns) = until_ns {
+            self.advance_to(ns);
+        }
     }
 
     pub fn stdout(&self) -> &[u8] {
@@ -113,6 +151,23 @@ mod tests {
         host.advance_to(5);
         host.advance_to(3);
         assert_eq!(host.now_ns(), 5);
+    }
+
+    #[test]
+    fn wait_for_moves_the_clock_to_the_deadline() {
+        let mut host = FakeHost::new();
+        host.wait_for(Some(9));
+        host.wait_for(None);
+        assert_eq!(host.now_ns(), 9);
+    }
+
+    #[test]
+    #[should_panic(expected = "waited 2 times")]
+    fn a_vm_that_waits_forever_fails_the_test() {
+        let mut host = FakeHost::new().with_max_waits(2);
+        for _ in 0..3 {
+            host.wait_for(None);
+        }
     }
 
     #[test]

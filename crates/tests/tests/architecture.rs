@@ -1,7 +1,8 @@
 //! The dependency direction of the workspace (docs/design.md, "Dependency
-//! rule"). The graph comes from `cargo tree`, so every way to write a
-//! dependency is seen, transitive edges included. A crate that is not in the
-//! table below fails, so a new crate states its place.
+//! rule"). The graph comes from `cargo tree --target all --all-features`, so
+//! every way to write a dependency is seen: a table, a target section, an
+//! optional dependency, a transitive edge. A crate that is not in the table
+//! below fails, so a new crate states its place.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -118,7 +119,7 @@ const RULES: &[Rule] = &[
 ];
 
 /// Crates that are not part of the workspace, as (crate that uses it, name).
-/// A crate under a listed one counts too. The policy is in AGENTS.md.
+/// Each crate it brings in must be listed too. The policy is in AGENTS.md.
 const EXTERNAL: &[(&str, &str)] = &[];
 
 #[derive(Default, Debug)]
@@ -249,6 +250,27 @@ fn manifest_problems(text: &str) -> Vec<String> {
     out
 }
 
+/// The quoted entries of `exclude = [...]` in the root manifest.
+fn excluded_folders(manifest: &str) -> Vec<String> {
+    let text: String = manifest
+        .lines()
+        .map(|l| l.split('#').next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let Some(start) = text.find("exclude") else {
+        return Vec::new();
+    };
+    let rest = &text[start..];
+    let (Some(open), Some(close)) = (rest.find('['), rest.find(']')) else {
+        return Vec::new();
+    };
+    rest[open + 1..close]
+        .split(',')
+        .map(|item| item.trim().trim_matches('"').to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
 fn has_workspace_lints(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     lines
@@ -265,8 +287,12 @@ fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn cargo_tree(kinds: &str) -> Tree {
-    let root = workspace_root().canonicalize().expect("workspace root");
+/// `--target all --all-features`: a dependency behind a target or a feature
+/// is still a dependency. `--offline` needs the sources of every target's
+/// crates in the cargo home (`cargo fetch --locked` once, when a crate that is
+/// only for one target appears).
+fn cargo_tree(workspace: &Path, kinds: &str) -> Tree {
+    let root = workspace.canonicalize().expect("workspace root");
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         .current_dir(&root)
@@ -275,6 +301,9 @@ fn cargo_tree(kinds: &str) -> Tree {
             "--workspace",
             "--locked",
             "--offline",
+            "--target",
+            "all",
+            "--all-features",
             "--prefix",
             "depth",
             "--no-dedupe",
@@ -296,13 +325,19 @@ fn cargo_tree(kinds: &str) -> Tree {
 
 #[test]
 fn the_workspace_follows_the_dependency_rule() {
-    let found = violations(&cargo_tree("normal,build"), &cargo_tree("dev"));
+    let root = workspace_root();
+    let found = violations(
+        &cargo_tree(&root, "normal,build"),
+        &cargo_tree(&root, "dev"),
+    );
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
 #[test]
 fn every_crate_under_crates_is_a_workspace_member() {
-    let members: BTreeSet<String> = cargo_tree("normal,build")
+    let root_manifest = fs::read_to_string(workspace_root().join("Cargo.toml")).expect("manifest");
+    let excluded = excluded_folders(&root_manifest);
+    let members: BTreeSet<String> = cargo_tree(&workspace_root(), "normal,build")
         .into_values()
         .map(|n| n.path)
         .collect();
@@ -333,9 +368,10 @@ fn every_crate_under_crates_is_a_workspace_member() {
         }
     }
     for folder in manifests {
+        let listed = members.contains(&folder) || excluded.iter().any(|e| folder.starts_with(e));
         assert!(
-            members.contains(&folder),
-            "{folder} has a Cargo.toml but is not a workspace member"
+            listed,
+            "{folder} has a Cargo.toml but is neither a member nor in `exclude`"
         );
     }
 }
@@ -470,4 +506,28 @@ fn an_attribute_counts_only_as_a_whole_line() {
         "[package]\n\n[lints]\nworkspace = true\n"
     ));
     assert!(!has_workspace_lints("[lints]\n# workspace = true\n"));
+}
+
+#[test]
+fn a_dependency_hidden_behind_a_target_a_feature_or_a_table_is_caught() {
+    for case in ["target-only", "optional", "table-form"] {
+        let dir = workspace_root().join("fixtures/architecture").join(case);
+        let found = violations(&cargo_tree(&dir, "normal,build"), &Tree::new());
+        assert!(
+            found
+                .iter()
+                .any(|v| v == "micro-vm may not depend on extra"),
+            "{case}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn the_exclude_list_is_read_from_the_root_manifest() {
+    let manifest = "[workspace]\nmembers = [\"a\"]\nexclude = [\n  \"crates/adapters/esp32\", # a board\n  \"crates/adapters/pico\",\n]\n";
+    assert_eq!(
+        excluded_folders(manifest),
+        ["crates/adapters/esp32", "crates/adapters/pico"]
+    );
+    assert!(excluded_folders("[workspace]\nmembers = []\n").is_empty());
 }

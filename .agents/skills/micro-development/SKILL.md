@@ -28,7 +28,7 @@ the reference your change needs.
 | Change | Home |
 |---|---|
 | a field of the file, a loader rule, an opcode number | `crates/core/format` |
-| a value kind, the heap budget, how a value is dropped | `crates/core/value` |
+| a value kind, persistent `List` and `Map`, drop and traversal | `crates/core/value` |
 | a builtin or a profile entry | `crates/core/builtins` |
 | an instruction's behavior, a call, a task, a timer, a limit, a resource (channel, task) | `crates/core/vm` |
 | a diagnostic code | `crates/core/diag` |

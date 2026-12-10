@@ -3,7 +3,6 @@ use core::fmt;
 use micro_diag::Code;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum LoadError {
     Truncated,
     BadMagic,

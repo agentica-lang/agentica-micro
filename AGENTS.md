@@ -11,8 +11,8 @@ Cargo.toml, Cargo.lock, rust-toolchain.toml   one workspace, one pinned compiler
 crates/core/        no_std + alloc, pure: the VM
   diag/               the stable codes and the Diagnostic type
   format/             .agcb bytes -> checked Program (LOAD-* codes)
-  ports/              traits the host implements: Clock, Console (later Files)
-  value/              values (Rc), the heap budget; no tracing GC
+  ports/              traits the host implements: Clock, Console, Memory, Files
+  value/              values (Rc), persistent List and Map; no tracing GC
   builtins/           the `core` profile; what is outside it refuses
   vm/                 Vm::load, interpreter, scheduler, limits, run_to_end
 crates/adapters/    one crate per target: a host, an entry point, the wait
@@ -59,20 +59,14 @@ adapters are created with their first code, in the place the tree shows.
 - The core never waits. It returns a status and the adapter (or the test)
   waits, through the one loop `run_to_end`.
 - Memory: values are immutable and counted with `Rc`; there is no tracing
-  collector. Mutable runtime resources (channels, tasks) live in a table of
-  `vm` by id. Each target reserves one fixed region and sets the heap limit
-  from it; every value is charged before it is allocated, and a full region
-  ends with `RUNTIME-HEAP-LIMIT`, never a crash. Drops of deep values are
-  iterative. Programs get no raw mutable buffer.
-- A `.agcb` is untrusted input. Check it where it enters (`format`). The core
-  crates deny `unwrap`, `expect`, `panic` and indexing in non-test code
-  (workspace lints); a bad file ends in an error value, never a panic.
-- Errors are values with stable codes, all in `micro-diag`: `LOAD-` (the
-  file), `RUNTIME-` (same code and meaning as the upstream goldens),
-  `PROFILE-` (outside the `core` profile, only here). A message may change; a
-  code may not. A new code is added to the table of the test in `diag`.
-- Anything outside the `core` profile fails with `PROFILE-UNSUPPORTED-BUILTIN`
-  when called. It never gives a different result from the C VM.
+  collector. `List` and `Map` are persistent (an update costs O(log n), never
+  a full copy). Mutable runtime resources (channels, tasks) live in a table of
+  `vm` by generation-checked id and are freed when their last handle drops.
+  Each target reserves one fixed region, and its allocator is the byte counter.
+  Big buffers grow with `try_reserve`, and the VM checks `Memory::available()`
+  at each `STEP`, so a full region ends with `RUNTIME-HEAP-LIMIT`, never a
+  crash. Drop, equality, printing, hashing and JSON never recurse on depth.
+  Programs get no raw mutable buffer. Details: `docs/design.md` section 5.
 - Name modules after the domain. No `utils`, `common` or `helpers`.
 - One home per fact: the format version and the pinned release are in
   `crates/core/format/src/version.rs`, nowhere else.
@@ -83,7 +77,8 @@ The VM reads one bytecode format at a time, `FORMAT_VERSION`, from one upstream
 release, `AGENTICA_VERSION`. Both are pinned to a tag of
 `agentica-lang/agentica`. A file with another value is refused
 (`LOAD-FORMAT-VERSION`, `LOAD-AGENTICA-VERSION`). No code reads old formats.
-The format is specified upstream in `docs/vm/18-bytecode-format.md`.
+The format is specified upstream in `docs/vm/18-bytecode-format.md`
+(upstream PR #2228 until it is in the master).
 Moving the pin is a PR of its own (`references/upstream-sync.md` of the skill):
 new constants, new goldens, the conformance tier green.
 
@@ -97,16 +92,16 @@ Many, fast, in memory, driven by fixtures. Details and recipes:
 | a rule of one module | `#[cfg(test)]` in the file, or `crates/<x>/tests/*.rs` | nothing |
 | the file format | `fixtures/format/<area>/<case>.hex` + `.expect`, table in `crates/core/format/tests/` | testkit |
 | an opcode or a builtin | a table in `crates/core/vm/tests/` or `builtins/tests/`, programs built with the testkit writer | `FakeHost` |
-| the heap limit | the same tables with a tiny region (`references/testing.md`) | `FakeHost` |
+| the heap limit and persistence | the same tables with a tiny region and the counting allocator (`references/testing.md`) | `FakeHost` |
 | the dependency rule | `crates/tests/tests/architecture.rs` | nothing |
 | conformance with the C VM | `crates/tests/tests/` over `fixtures/conformance/` | `FakeHost` |
 
 - A test never sleeps, reads a clock, opens a socket or touches a path outside
   `fixtures/`. Time is `FakeHost::advance_to`.
 - Prefer a table of cases over one function per case. A table with no rows
-  fails, and so does an `.expect` with no `.hex`. `CASE=name` runs one row;
-  `BLESS=1` rewrites the `.expect` files that differ, and the author reads the
-  diff before committing.
+  fails, and so does an `.expect` with no `.hex`. `MICRO_CASE=name` runs one
+  row; `MICRO_BLESS=1` rewrites the `.expect` files that differ, and the author
+  reads the diff before committing.
 - Assert codes (and spans when they matter), not message text.
 - A function that reads a shape and one that writes it get a round-trip test.
 - A new opcode, builtin or loader rule ships with its fixtures or table rows in
@@ -131,5 +126,5 @@ scripts or proc macros in the core. `Cargo.lock` is committed and CI uses
   them ("now", "previously"); a claim names the test or command that proves it.
 - A PR body says what changed, why, and how it was checked; a PR that finishes
   an issue says `Closes #N`.
-- Do not add files under `docs/` without a reason the owner accepts. Planned
-  work lives in GitHub issues.
+- Do not add files under `docs/` without a reason the owner accepts. Open work
+  lives in GitHub issues (#1 for this repository).
