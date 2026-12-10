@@ -1,0 +1,11 @@
+[package]
+name = "micro-esp32"
+description = "Host for ESP32."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+micro-vm.workspace = true
+micro-ports.workspace = true

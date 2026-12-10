@@ -1,0 +1,19 @@
+[package]
+name = "micro-vm"
+description = "The interpreter and the cooperative scheduler."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+micro-format.workspace = true
+micro-heap.workspace = true
+micro-ports.workspace = true
+micro-builtins.workspace = true
+
+[dev-dependencies]
+micro-testkit.workspace = true

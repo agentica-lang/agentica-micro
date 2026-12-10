@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core/format",
+    "crates/core/heap",
+    "crates/core/ports",
+    "crates/core/builtins",
+    "crates/core/vm",
+    "crates/adapters/native",
+    "crates/adapters/wasi",
+    "crates/adapters/browser",
+    "crates/adapters/esp32",
+    "crates/adapters/pico",
+    "crates/testkit",
+    "crates/tests",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+# For the core crates: a bad .agcb must end in a value, never in a panic.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[workspace.dependencies]
+micro-format = { path = "crates/core/format" }
+micro-heap = { path = "crates/core/heap" }
+micro-ports = { path = "crates/core/ports" }
+micro-builtins = { path = "crates/core/builtins" }
+micro-vm = { path = "crates/core/vm" }
+micro-testkit = { path = "crates/testkit" }

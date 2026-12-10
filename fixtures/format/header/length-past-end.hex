@@ -1,0 +1,4 @@
+# a hostile length of 4 GiB - 1; nothing is allocated
+41 47 43 42
+06 00 00 00
+ff ff ff ff 30

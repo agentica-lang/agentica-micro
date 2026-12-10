@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  check:
+    runs-on: [self-hosted, agentica-lang]
+    steps:
+      - uses: actions/checkout@v7
+
+      # The version, the components and the targets come from rust-toolchain.toml,
+      # so CI and a developer machine run the same compiler.
+      - name: Install Rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" toolchain install
+          "$HOME/.cargo/bin/rustc" --version
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves that
+      # the core is no_std + alloc and builds for a 32-bit board.
+      - name: Build the core for wasm32-wasip1
+        run: cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-wasi
+
+      - name: Build the core without std
+        run: cargo build --locked --target thumbv6m-none-eabi -p micro-vm

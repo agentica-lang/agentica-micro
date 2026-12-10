@@ -1,0 +1,10 @@
+[package]
+name = "micro-testkit"
+description = "Test support: fixture tables, a fake host, an .agcb writer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+micro-ports.workspace = true
