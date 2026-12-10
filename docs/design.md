@@ -104,6 +104,9 @@ is found gone at the first full buffer or at the end. A closed descriptor 1
 (`prog >&-`) is not seen: Rust reopens it on `/dev/null` before `main`, where
 the C VM exits 1.
 
+`Console` has no flush: `IO.flush` is a no-op and the adapter flushes at the
+end. `read_stdin` returns `Eof` in the native adapter until phase 3.
+
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
 `Run` trait with its first interpreter step) runs until the turn budget ends,

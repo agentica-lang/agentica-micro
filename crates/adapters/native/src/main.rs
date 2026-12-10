@@ -14,11 +14,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, READER_GONE, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
 const USAGE: &str = "usage: agentica-micro run [--max-steps N] [--json] -- FILE.agcb [ARGS]";
-const READER_GONE: i64 = 141;
 
 /// Digits only; zero is refused and a value past `i64::MAX` is as large as it.
 fn parse_max_steps(value: &str) -> Result<u64, &'static str> {

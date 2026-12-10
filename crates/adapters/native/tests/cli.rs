@@ -232,20 +232,58 @@ fn a_reader_that_leaves_in_the_middle_of_a_big_output_is_exit_141() {
     assert!(out.stderr.is_empty());
 }
 
-/// A write that fails for another reason (a full disk) shows at the end as a
-/// `RUNTIME-INTERNAL` diagnostic in the chosen style, exit 1.
+/// A write that fails for another reason (a full disk) shows as a
+/// `RUNTIME-INTERNAL` diagnostic in the chosen style, exit 1; a program that
+/// failed on its own keeps its diagnostic.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_full_disk_is_a_runtime_internal_diagnostic() {
-    let path = golden("system-exit-255");
-    let full = fs::OpenOptions::new()
-        .write(true)
-        .open("/dev/full")
-        .unwrap();
-    let out = run(&["run", "--json", "--", path.to_str().unwrap()], full);
-    assert_eq!(out.status.code(), Some(1));
-    let text = String::from_utf8_lossy(&out.stderr);
-    assert!(text.starts_with("{\"code\":\"RUNTIME-INTERNAL\""), "{text}");
+    let flood = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/flood.agcb");
+    let rows = [
+        (golden("system-exit-255"), "RUNTIME-INTERNAL"),
+        (flood, "RUNTIME-INTERNAL"),
+        (golden("add-overflow"), "RUNTIME-INTEGER-OVERFLOW"),
+    ];
+    for (path, code) in rows {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let args = [
+            "run",
+            "--json",
+            "--max-steps",
+            "100000",
+            "--",
+            path.to_str().unwrap(),
+        ];
+        let out = run(&args, full);
+        assert_eq!(out.status.code(), Some(1), "{path:?}");
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            text.starts_with(&format!("{{\"code\":\"{code}\"")),
+            "{path:?}: {text}"
+        );
+    }
+}
+
+/// With a reader that stays, the raw code decides: `System.exit(-1)` and
+/// `System.exit(0)` end with 0, and 3 stays 3.
+#[test]
+fn a_live_reader_gets_the_exit_code_of_the_program() {
+    let rows = [
+        ("system-exit-negative", 0),
+        ("system-exit-zero", 0),
+        ("system-exit", 3),
+    ];
+    for (name, code) in rows {
+        let path = golden(name);
+        let out = run(
+            &["run", "--", path.to_str().unwrap()],
+            std::process::Stdio::piped(),
+        );
+        assert_eq!(out.status.code(), Some(code), "{name}");
+    }
 }
 
 /// Standard output is flushed before the diagnostic is written, so on one pipe

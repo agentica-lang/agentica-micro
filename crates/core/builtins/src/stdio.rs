@@ -1,15 +1,12 @@
 use alloc::string::String;
 
 use micro_diag::Code;
-use micro_ports::{Console, Host, WriteError};
+use micro_ports::{Console, Host, READER_GONE, WriteError};
 use micro_value::Value;
 
 use crate::{Builtin, Env, Outcome};
 
 const WRONG: Outcome = Outcome::Fail(Code::RuntimeInternal);
-
-/// The exit code of a run whose reader is gone (`AGC_EXIT_READER_GONE`).
-const READER_GONE: i64 = 141;
 
 #[derive(Clone, Copy)]
 enum Stream {
