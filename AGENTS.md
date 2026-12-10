@@ -11,7 +11,8 @@ crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  one crate per target: native wasi browser esp32 pico
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
-fixtures/         format/ (hand-built .hex + .expect), conformance/ (the manifest of the goldens, and the ones that pass)
+fixtures/         format/ (hand-built .hex + .expect), conformance/ (the
+                  manifest of the goldens, and the ones that pass)
 .agents/skills/   micro-development: how to work, recipes in references/
 ```
 
@@ -71,7 +72,8 @@ ephemeral runner or an approval gate.
   `fixtures/`. Time moves by `FakeHost::wait_for`.
 - Tables, not one function per case. An empty table or an orphan `.expect`
   fails. `MICRO_CASE=name` runs one row; `MICRO_BLESS=1` rewrites `.expect`
-  files (read the diff). A reader and a writer of one shape get a round trip.
+  files and the conformance MANIFEST (read the diff). A reader and a writer of
+  one shape get a round trip.
 - A new opcode, builtin or loader rule ships with a few rows: the main valid
   shapes and one or two errors, not a row per constant or per order of faults.
   A bug fix starts with the failing row (skill: `references/testing.md`).

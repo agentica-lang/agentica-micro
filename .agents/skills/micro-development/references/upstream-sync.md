@@ -11,13 +11,21 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    check that the rows with a literal refused value are still refused; add a row
    for the old release.
 4. Refresh `fixtures/conformance/MANIFEST` (the PROFILE changes only with the
-   spec): download the release tarball and check it against the `SHA256SUMS` of
-   the release; take `tests/fixtures/vm/` of the tag; compile every `.agc` with
-   that binary (`agentica compile NAME.agc -o NAME.agcb`) into a scratch
-   folder; run `MICRO_CONF_AGCB=<folder> MICRO_BLESS=1 cargo test -p
-   micro-tests --test conformance`, and read the diff. Then recompile the
-   `.agcb` that are committed, and refresh their `.agc` and `.expected` from
-   the tag. Each `.expected` change must be explained by the changelog; never
-   edit one by hand.
+   spec). Download the release and check it, then compile the goldens with its
+   binary into a scratch folder (top level of the folder only, not `agc_libs/`):
+
+   ```sh
+   gh release download TAG -R agentica-lang/agentica -p 'ASSET' -p SHA256SUMS
+   sha256sum -c --ignore-missing SHA256SUMS
+   # unpack ASSET; TAG_CHECKOUT is the checkout of the tag
+   cd TAG_CHECKOUT/tests/fixtures/vm
+   for f in *.agc; do agentica compile "$f" -o "$SCRATCH/${f%.agc}.agcb"; done
+   MICRO_CONF_AGCB=$SCRATCH MICRO_BLESS=1 cargo test -p micro-tests --test conformance
+   ```
+
+   Read the diff of the MANIFEST. Then recompile the `.agcb` that are
+   committed, and refresh their `.agc` and `.expected` from the tag. Each
+   `.expected` change must be explained by the changelog; never edit one by
+   hand.
 5. `cargo test --workspace`. The PR body names both tags, what changed upstream,
    and the goldens whose status changed.

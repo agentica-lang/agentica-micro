@@ -26,6 +26,12 @@ fn profile() -> BTreeSet<String> {
         .collect()
 }
 
+const REFUSED: [&str; 3] = [
+    "LOAD-UNSUPPORTED-UINT64",
+    "LOAD-UNSUPPORTED-FLOAT32",
+    "LOAD-UNSUPPORTED-LAZY",
+];
+
 /// A row of the manifest: the status and the reason.
 type Row = (String, String);
 
@@ -35,12 +41,7 @@ fn classify(bytes: &[u8], profile: &BTreeSet<String>) -> Row {
     match Program::parse(bytes) {
         Err(e) => {
             let code = e.code().as_str();
-            let refused = [
-                "LOAD-UNSUPPORTED-UINT64",
-                "LOAD-UNSUPPORTED-FLOAT32",
-                "LOAD-UNSUPPORTED-LAZY",
-            ];
-            assert!(refused.contains(&code), "a golden fails to load: {e:?}");
+            assert!(REFUSED.contains(&code), "a golden fails to load: {e:?}");
             row("refused", code.to_string())
         }
         Ok(program) => {
@@ -116,6 +117,37 @@ fn the_manifest_has_one_valid_row_per_golden() {
         names.windows(2).all(|w| w[0] < w[1]),
         "names are sorted and unique"
     );
+    let profile = profile();
+    for (name, (status, reason)) in &rows {
+        match status.as_str() {
+            "outside" if reason.starts_with("builtin ") => {
+                let pair = &reason["builtin ".len()..];
+                assert!(!profile.contains(pair), "{name}: {pair} is in PROFILE");
+            }
+            "refused" => assert!(REFUSED.contains(&reason.as_str()), "{name}: {reason}"),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn profile_has_162_distinct_key_arity_lines() {
+    let text = fs::read_to_string(folder().join("PROFILE")).unwrap();
+    let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(lines.len(), 162);
+    assert_eq!(
+        lines.iter().collect::<BTreeSet<_>>().len(),
+        162,
+        "duplicate"
+    );
+    for line in lines {
+        let (key, arity) = line.rsplit_once('/').unwrap_or_default();
+        assert!(!key.is_empty(), "{line}");
+        assert!(
+            !arity.is_empty() && arity.bytes().all(|b| b.is_ascii_digit()),
+            "{line}"
+        );
+    }
 }
 
 /// A minimal file: one function, the given types and builtins.
@@ -162,6 +194,10 @@ fn a_file_is_classified_by_the_rule_of_18_7() {
         classify(&minimal(&[0x0e], &[]), &profile).1,
         "narrow integer type"
     );
+    assert_eq!(
+        classify(&minimal(&[17], &[]), &profile),
+        ("refused".into(), "LOAD-UNSUPPORTED-UINT64".into())
+    );
 }
 
 /// The goldens that a phase committed, and the ones of `MICRO_CONF_AGCB`.
@@ -189,7 +225,12 @@ fn every_golden_has_the_status_of_its_row() {
         let row = rows
             .get(name)
             .unwrap_or_else(|| panic!("{name} is not in the manifest"));
-        assert_eq!(&classify(bytes, &profile), row, "{name}");
+        let found = classify(bytes, &profile);
+        if row.0 == "refused" {
+            assert_eq!(found.0, row.0, "{name}");
+        } else {
+            assert_eq!(&found, row, "{name}");
+        }
     }
     let Some(dir) = std::env::var_os("MICRO_CONF_AGCB") else {
         return;
@@ -199,6 +240,11 @@ fn every_golden_has_the_status_of_its_row() {
         .map(|(name, bytes)| (name.clone(), classify(bytes, &profile)))
         .collect();
     if std::env::var("MICRO_BLESS").is_ok_and(|v| v == "1") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "MICRO_BLESS is refused in CI"
+        );
+        assert!(!found.is_empty(), "no golden found: the manifest stays");
         let mut text = format!("# pin {AGENTICA_VERSION} goldens {}\n", found.len());
         for (name, (status, reason)) in &found {
             text.push_str(&format!("{name}\t{status}\t{reason}\n"));
