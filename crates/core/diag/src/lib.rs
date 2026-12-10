@@ -62,6 +62,9 @@ codes! {
     LoadInstruction = "LOAD-INSTRUCTION",
     LoadUnsupportedLazy = "LOAD-UNSUPPORTED-LAZY",
     RuntimeHeapLimit = "RUNTIME-HEAP-LIMIT",
+    RuntimeInternal = "RUNTIME-INTERNAL",
+    RuntimeStackOverflow = "RUNTIME-STACK-OVERFLOW",
+    RuntimeStepLimit = "RUNTIME-STEP-LIMIT",
     RuntimeUnsupportedBuiltin = "RUNTIME-UNSUPPORTED-BUILTIN",
 }
 

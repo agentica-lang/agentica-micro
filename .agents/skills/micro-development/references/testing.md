@@ -38,10 +38,11 @@ Under `fixtures/`, found from the workspace root.
   constant or minimum, no order of faults, no time bound for hostile input. The
   truncation and byte-flip sweeps stay (a `LOAD-*` error or `ok`, never a
   panic). The load budget is tested once or twice, not per size.
-- **Opcode:** a table in `core/vm/tests/`: the normal result; each error code,
-  with the span when it matters; the edges (`i64` min and max, empty list or
-  string); a wrong tag from a hand-made file (`RUNTIME-INTERNAL`, no panic); the
-  step charge.
+- **Opcode:** a table in `core/vm/tests/` (`frames.rs`; `common/mod.rs` builds a
+  whole file from constants and instruction tuples, one span per instruction):
+  the normal result; each error code, with the span when it matters; the edges
+  (`i64` min and max, empty list or string); a wrong tag from a hand-made file
+  (`RUNTIME-INTERNAL`, no panic); the step charge.
 - **Text form** (`core/value/tests/text.rs`): Float rows are
   `fixtures/value/float-text.tsv` (bits, text of the C VM). Add a case by
   running `python3 fixtures/value/float_text.py` on the `float_text_test.c` of

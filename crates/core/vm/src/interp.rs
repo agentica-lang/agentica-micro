@@ -1,0 +1,329 @@
+use alloc::vec::Vec;
+use core::mem;
+
+use micro_diag::{Code, Diagnostic, Span};
+use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
+use micro_ports::Host;
+use micro_value::Value;
+
+use crate::run::{Exit, Run, Status};
+
+/// Frames of a task (`AGC_MAX_DEPTH`); one more is `RUNTIME-STACK-OVERFLOW`.
+pub const MAX_FRAMES: usize = 10_000;
+/// Registers of a task: 2^24 values.
+pub const MAX_REGISTERS: usize = 1 << 24;
+/// The steps of a turn (`AGC_TURN_STEPS`).
+pub const TURN_STEPS: u32 = 2000;
+
+#[derive(Debug, Clone, Copy)]
+struct Frame {
+    function: usize,
+    pc: usize,
+    base: usize,
+    /// The absolute register that gets the result of `RETURN`.
+    result: usize,
+    /// The length of the register file before this frame's call: what a frame
+    /// below may still use, and where `RETURN` cuts back to.
+    floor: usize,
+}
+
+/// A fault and how far past the instruction's own span it is reported.
+struct Fault {
+    code: Code,
+    span_offset: u32,
+}
+
+impl From<Code> for Fault {
+    fn from(code: Code) -> Self {
+        Self {
+            code,
+            span_offset: 0,
+        }
+    }
+}
+
+const INTERNAL: Code = Code::RuntimeInternal;
+
+enum Flow {
+    Next,
+    Yield,
+    Done,
+}
+
+struct Turn {
+    budget: u32,
+    used: u32,
+}
+
+/// One task over a checked program. It borrows the file's bytes.
+pub struct Vm<'a> {
+    program: Program<'a>,
+    /// `None` for a constant this VM cannot make yet (Bytes).
+    constants: Vec<Option<Value>>,
+    globals: Vec<Value>,
+    registers: Vec<Value>,
+    frames: Vec<Frame>,
+    steps: u64,
+    max_steps: Option<u64>,
+    exit: Option<Exit>,
+    result: Option<Value>,
+}
+
+fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
+    v.try_reserve_exact(n).map_err(|_| LoadError::TooMuchMemory)
+}
+
+impl<'a> Vm<'a> {
+    /// The one way in for an adapter: bytes of an `.agcb`, never `format`.
+    pub fn load(bytes: &'a [u8]) -> Result<Self, LoadError> {
+        let program = Program::parse(bytes)?;
+        let mut constants = Vec::new();
+        reserve(&mut constants, program.constants.len())?;
+        for constant in &program.constants {
+            constants.push(match constant {
+                Constant::Void => Some(Value::void()),
+                Constant::Nil => Some(Value::nil()),
+                Constant::Bool(b) => Some(Value::bool(*b)),
+                Constant::Int(n) => Some(Value::int(*n)),
+                Constant::Float(x) => Some(Value::float(*x)),
+                Constant::String(s) => Some(Value::string(*s)),
+                Constant::Bytes(_) => None,
+            });
+        }
+        let slots = usize::try_from(program.globals).map_err(|_| LoadError::TooMuchMemory)?;
+        let mut globals = Vec::new();
+        reserve(&mut globals, slots)?;
+        globals.resize(slots, Value::void());
+        let entry = usize::try_from(program.entry).map_err(|_| LoadError::TooMuchMemory)?;
+        let entry_function = program
+            .functions
+            .get(entry)
+            .ok_or(LoadError::IndexOutOfRange {
+                what: IndexKind::Entry,
+            })?;
+        let registers =
+            usize::try_from(entry_function.registers).map_err(|_| LoadError::TooMuchMemory)?;
+        let mut file = Vec::new();
+        reserve(&mut file, registers)?;
+        file.resize(registers, Value::nil());
+        let mut frames = Vec::new();
+        reserve(&mut frames, 1)?;
+        frames.push(Frame {
+            function: entry,
+            pc: 0,
+            base: 0,
+            result: 0,
+            floor: 0,
+        });
+        Ok(Self {
+            program,
+            constants,
+            globals,
+            registers: file,
+            frames,
+            steps: 0,
+            max_steps: None,
+            exit: None,
+            result: None,
+        })
+    }
+
+    /// The most steps the run may charge (`--max-steps`).
+    pub fn set_max_steps(&mut self, limit: u64) {
+        self.max_steps = Some(limit);
+    }
+
+    /// The steps charged so far.
+    pub fn steps(&self) -> u64 {
+        self.steps
+    }
+
+    /// What `main` returned, once the run has finished without a failure.
+    pub fn result(&self) -> Option<&Value> {
+        self.result.as_ref()
+    }
+
+    fn register(&self, base: usize, r: usize) -> Result<&Value, Fault> {
+        self.registers
+            .get(base.saturating_add(r))
+            .ok_or(INTERNAL.into())
+    }
+
+    fn register_mut(&mut self, base: usize, r: usize) -> Result<&mut Value, Fault> {
+        self.registers
+            .get_mut(base.saturating_add(r))
+            .ok_or(INTERNAL.into())
+    }
+
+    fn top(&self) -> Result<Frame, Fault> {
+        self.frames.last().copied().ok_or(INTERNAL.into())
+    }
+
+    /// Makes the register file `len` long, new registers nil.
+    fn grow(&mut self, len: usize) -> Result<(), Fault> {
+        if len > MAX_REGISTERS {
+            return Err(Code::RuntimeStackOverflow.into());
+        }
+        if let Some(more) = len.checked_sub(self.registers.len()) {
+            self.registers
+                .try_reserve(more)
+                .map_err(|_| Code::RuntimeHeapLimit)?;
+            self.registers.resize(len, Value::nil());
+        }
+        Ok(())
+    }
+
+    fn turn(&mut self, budget: u32) -> Result<Flow, Diagnostic> {
+        let mut turn = Turn { budget, used: 0 };
+        loop {
+            let (instr, span) = self.fetch().map_err(|f| Diagnostic::new(f.code))?;
+            match self.exec(instr, &mut turn) {
+                Ok(Flow::Next) => {}
+                Ok(flow) => return Ok(flow),
+                Err(f) => {
+                    let span = span.saturating_add(f.span_offset);
+                    return Err(Diagnostic::new(f.code).at(Span(span)));
+                }
+            }
+        }
+    }
+
+    /// The next instruction and its span index; the pc moves past it.
+    fn fetch(&mut self) -> Result<(Instr, u32), Fault> {
+        let frame = self.frames.last_mut().ok_or(INTERNAL)?;
+        let function = self.program.functions.get(frame.function).ok_or(INTERNAL)?;
+        let instr = function.instruction(frame.pc).ok_or(INTERNAL)?;
+        let span = function.span_of(frame.pc).ok_or(INTERNAL)?;
+        frame.pc = frame.pc.saturating_add(1);
+        Ok((instr, span))
+    }
+
+    fn exec(&mut self, i: Instr, turn: &mut Turn) -> Result<Flow, Fault> {
+        let base = self.top()?.base;
+        let (a, b) = (usize::from(i.a), usize::from(i.b));
+        let bx = usize::try_from(i.bx()).map_err(|_| INTERNAL)?;
+        match i.op {
+            Op::Move => {
+                let value = self.register(base, b)?.clone();
+                *self.register_mut(base, a)? = value;
+            }
+            Op::Const => {
+                let value = self.constants.get(bx).cloned().flatten().ok_or(INTERNAL)?;
+                *self.register_mut(base, a)? = value;
+            }
+            Op::Step => return self.step(u32::from(i.a), turn),
+            Op::Call => self.call(base, a, bx)?,
+            Op::TailCall => self.tail_call(base, a, bx)?,
+            Op::Return => return self.ret(base, a),
+            Op::Global => {
+                let value = self.globals.get(bx).ok_or(INTERNAL)?;
+                if value.is_void() {
+                    return Err(INTERNAL.into());
+                }
+                let value = value.clone();
+                *self.register_mut(base, a)? = value;
+            }
+            Op::GlobalSet => {
+                let value = self.register(base, a)?.clone();
+                *self.globals.get_mut(bx).ok_or(INTERNAL)? = value;
+            }
+            _ => return Err(INTERNAL.into()),
+        }
+        Ok(Flow::Next)
+    }
+
+    /// Charges `n` steps. Past the limit the run fails at span `s + k`, `k`
+    /// being the steps that were left, and those `k` count as run (18.4.4).
+    fn step(&mut self, n: u32, turn: &mut Turn) -> Result<Flow, Fault> {
+        let left = self
+            .max_steps
+            .map_or(u64::MAX, |max| max.saturating_sub(self.steps));
+        if left < u64::from(n) {
+            self.steps = self.steps.saturating_add(left);
+            return Err(Fault {
+                code: Code::RuntimeStepLimit,
+                span_offset: u32::try_from(left).unwrap_or(u32::MAX),
+            });
+        }
+        self.steps = self.steps.saturating_add(u64::from(n));
+        turn.used = turn.used.saturating_add(n);
+        Ok(if turn.used >= turn.budget {
+            Flow::Yield
+        } else {
+            Flow::Next
+        })
+    }
+
+    fn call(&mut self, base: usize, a: usize, function: usize) -> Result<(), Fault> {
+        let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
+        if self.frames.len() >= MAX_FRAMES {
+            return Err(Code::RuntimeStackOverflow.into());
+        }
+        let new_base = base.saturating_add(a);
+        let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
+        let floor = self.registers.len();
+        self.grow(new_base.saturating_add(registers))?;
+        self.frames
+            .try_reserve(1)
+            .map_err(|_| Code::RuntimeHeapLimit)?;
+        self.frames.push(Frame {
+            function,
+            pc: 0,
+            base: new_base,
+            result: new_base,
+            floor,
+        });
+        Ok(())
+    }
+
+    /// The frame is replaced: the parameters move down to `R[0..]`, and the
+    /// registers above them that no frame below needs are freed.
+    fn tail_call(&mut self, base: usize, a: usize, function: usize) -> Result<(), Fault> {
+        let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
+        let params = usize::try_from(callee.params).map_err(|_| INTERNAL)?;
+        let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
+        for n in 0..params {
+            // Moved out, so the old slot is nil: unlike the C VM, which copies.
+            // Not visible in compiler output.
+            let value = mem::replace(self.register_mut(base, a.saturating_add(n))?, Value::nil());
+            *self.register_mut(base, n)? = value;
+        }
+        let floor = self.top()?.floor;
+        self.registers
+            .truncate(floor.max(base.saturating_add(params)));
+        self.grow(base.saturating_add(registers))?;
+        let frame = self.frames.last_mut().ok_or(INTERNAL)?;
+        frame.function = function;
+        frame.pc = 0;
+        Ok(())
+    }
+
+    fn ret(&mut self, base: usize, a: usize) -> Result<Flow, Fault> {
+        // Moved out, so R[a] is nil afterwards: unlike the C VM, which copies.
+        // Not visible in compiler output.
+        let value = mem::replace(self.register_mut(base, a)?, Value::nil());
+        let done = self.frames.pop().ok_or(INTERNAL)?;
+        if self.frames.is_empty() {
+            self.result = Some(value);
+            return Ok(Flow::Done);
+        }
+        *self.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
+        self.registers.truncate(done.floor);
+        Ok(Flow::Next)
+    }
+}
+
+impl<H: Host> Run<H> for Vm<'_> {
+    fn run(&mut self, _host: &mut H, budget: u32) -> Status {
+        if let Some(exit) = self.exit {
+            return Status::Finished(exit);
+        }
+        let exit = match self.turn(budget) {
+            Ok(Flow::Yield) => return Status::Yielded,
+            Ok(_) => Exit::Code(0),
+            Err(diagnostic) => Exit::Failed(diagnostic),
+        };
+        self.exit = Some(exit);
+        Status::Finished(exit)
+    }
+}

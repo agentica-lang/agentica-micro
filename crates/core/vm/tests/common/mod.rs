@@ -1,0 +1,89 @@
+//! A builder of whole `.agcb` files for the interpreter rows. Every file has
+//! one source and 16 spans; the span of an instruction is its index in its
+//! function, so a fault names the instruction.
+#![allow(dead_code, clippy::unwrap_used)]
+
+use micro_format::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};
+
+pub const MOVE: u16 = 0;
+pub const CONST: u16 = 1;
+pub const STEP: u16 = 2;
+pub const CALL: u16 = 17;
+pub const RETURN: u16 = 19;
+pub const TAIL_CALL: u16 = 39;
+pub const GLOBAL: u16 = 50;
+pub const GLOBAL_SET: u16 = 51;
+pub const NO_MATCH: u16 = 54;
+
+pub enum K {
+    Void,
+    Int(i64),
+    Float(f64),
+    Str(&'static str),
+    Bytes(&'static [u8]),
+}
+
+pub struct F {
+    pub params: u32,
+    pub registers: u32,
+    pub code: Vec<[u16; 4]>,
+}
+
+/// `op a b c`.
+pub fn op(op: u16, a: u16, b: u16, c: u16) -> [u16; 4] {
+    [op, a, b, c]
+}
+
+/// An instruction whose `b` and `c` are one 32-bit operand.
+pub fn opx(op: u16, a: u16, bx: u32) -> [u16; 4] {
+    [op, a, (bx & 0xffff) as u16, (bx >> 16) as u16]
+}
+
+fn u32s(n: usize) -> Vec<u8> {
+    u32::try_from(n).unwrap().to_le_bytes().to_vec()
+}
+
+fn text(s: &str) -> Vec<u8> {
+    [u32s(s.len()), s.as_bytes().to_vec()].concat()
+}
+
+/// A file with the given constants, `globals` slots and functions; `entry` is
+/// the index of the entry function.
+pub fn file(constants: &[K], globals: usize, functions: &[F], entry: usize) -> Vec<u8> {
+    let mut out = [
+        MAGIC.to_vec(),
+        FORMAT_VERSION.to_le_bytes().to_vec(),
+        text(AGENTICA_VERSION),
+        [u32s(1), text("m"), text("ab\n")].concat(),
+        u32s(16),
+    ]
+    .concat();
+    for _ in 0..16 {
+        out.extend([0, 1, 1, 1, 1].iter().flat_map(|n| u32s(*n)));
+    }
+    out.extend(u32s(constants.len()));
+    for k in constants {
+        match k {
+            K::Void => out.push(0),
+            K::Int(n) => out.extend([&[4][..], &n.to_le_bytes()].concat()),
+            K::Float(x) => out.extend([&[5][..], &x.to_bits().to_le_bytes()].concat()),
+            K::Str(s) => out.extend([&[6][..], &text(s)].concat()),
+            K::Bytes(b) => out.extend([&[7][..], &u32s(b.len()), b].concat()),
+        }
+    }
+    // structs, types and records, enums, updates: empty
+    out.extend(u32s(0).repeat(5));
+    out.extend(u32s(globals));
+    out.extend(u32s(0)); // builtins
+    out.extend(u32s(functions.len()));
+    for (i, f) in functions.iter().enumerate() {
+        let name = format!("f{i}");
+        out.extend([text(&name), u32s(f.params as usize), u32s(0)].concat());
+        out.extend([u32s(f.registers as usize), u32s(0), u32s(0)].concat());
+        out.extend(u32s(f.code.len()));
+        out.extend(f.code.iter().flatten().flat_map(|w| w.to_le_bytes()));
+        out.extend((0..f.code.len()).flat_map(u32s));
+    }
+    out.extend(u32s(entry));
+    out
+}
