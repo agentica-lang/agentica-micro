@@ -48,8 +48,8 @@ Under `fixtures/`, found from the workspace root.
 - **Memory:** the rows listed in `docs/design.md` section 5; the same program
   with a large limit must give the upstream result.
 
-- **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments, the
-  exit code and a text of stderr; its files are the `.hex` rows of
+- **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
+  the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`. Exit 2 is a refusal or a bad command line.
 
 ## Conformance tier
