@@ -11,7 +11,7 @@ const BUDGET_EXTRA: u64 = 1 << 20;
 /// A cursor over the file with the memory budget of the load. Every read is
 /// bounds checked, and every allocation the C loader would make is charged
 /// first (`cost.rs`).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Reader<'a> {
     rest: &'a [u8],
     budget: u64,
@@ -35,6 +35,11 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn rest(&self) -> &'a [u8] {
         self.rest
+    }
+
+    /// The count of bytes not read yet.
+    pub(crate) fn left(&self) -> usize {
+        self.rest.len()
     }
 
     pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], LoadError> {
@@ -69,7 +74,7 @@ impl<'a> Reader<'a> {
     pub(crate) fn str(&mut self) -> Result<&'a str, LoadError> {
         let len = self.u32()? as usize;
         let text = core::str::from_utf8(self.take(len)?).map_err(|_| LoadError::BadUtf8)?;
-        self.charge(cost::STRING_HEADER, len)?;
+        self.charge(cost::STRING_HEADER.saturating_add(len))?;
         Ok(text)
     }
 
@@ -79,7 +84,7 @@ impl<'a> Reader<'a> {
         let len = self.u32()? as usize;
         let bytes = self.take(len)?;
         if len > 0 {
-            self.charge(cost::BYTES_HEADER, len)?;
+            self.charge(cost::BYTES_HEADER.saturating_add(len))?;
         }
         Ok(bytes)
     }
@@ -100,12 +105,16 @@ impl<'a> Reader<'a> {
         Ok(count as usize)
     }
 
-    /// Takes `fixed + len` bytes from the budget, or fails with
-    /// `LoadError::TooMuchMemory`.
-    pub(crate) fn charge(&mut self, fixed: usize, len: usize) -> Result<(), LoadError> {
-        self.budget = fixed
-            .checked_add(len)
-            .and_then(|bytes| u64::try_from(bytes).ok())
+    /// Reads a string without checking or charging it, to measure ahead.
+    pub(crate) fn skip_str(&mut self) -> Result<(), LoadError> {
+        let len = self.u32()? as usize;
+        self.take(len).map(|_| ())
+    }
+
+    /// Takes `bytes` from the budget, or fails with `LoadError::TooMuchMemory`.
+    pub(crate) fn charge(&mut self, bytes: usize) -> Result<(), LoadError> {
+        self.budget = u64::try_from(bytes)
+            .ok()
             .and_then(|bytes| self.budget.checked_sub(bytes))
             .ok_or(LoadError::TooMuchMemory)?;
         Ok(())
@@ -127,7 +136,6 @@ impl<'a> Reader<'a> {
         self.charge(
             len.checked_mul(entry_bytes)
                 .ok_or(LoadError::TooMuchMemory)?,
-            0,
         )?;
         self.reserve(len)
     }

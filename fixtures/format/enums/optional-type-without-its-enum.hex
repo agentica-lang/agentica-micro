@@ -1,0 +1,9 @@
+# an Optional type, and no Optional enum
+@through-constants
+@no-structs
+02 00 00 00
+00
+08 00 00 00 00
+00 00 00 00
+00 00 00 00
+@from-updates

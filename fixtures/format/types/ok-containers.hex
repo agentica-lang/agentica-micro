@@ -1,0 +1,10 @@
+# List, Map and Int map each wrap an earlier type
+@through-constants
+@no-structs
+04 00 00 00
+00
+04 00 00 00 00
+05 01 00 00 00
+15 02 00 00 00
+00 00 00 00
+@from-enums

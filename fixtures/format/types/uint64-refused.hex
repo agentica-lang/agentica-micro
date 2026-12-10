@@ -1,0 +1,5 @@
+# kind 17, UInt64: a minimal VM refuses the file at load
+@through-constants
+@no-structs
+01 00 00 00
+11

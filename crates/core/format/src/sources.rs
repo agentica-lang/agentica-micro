@@ -39,7 +39,7 @@ pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Source<'a>>, LineChars
         };
         // C keeps a copy of a name without its "./" prefix.
         if let Some(stored) = source.name.strip_prefix("./") {
-            r.charge(cost::STRING_HEADER, stored.len())?;
+            r.charge(cost::STRING_HEADER.saturating_add(stored.len()))?;
         }
         lines.push(line_chars(r, source.text)?);
         sources.push(source);

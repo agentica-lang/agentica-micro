@@ -1,0 +1,7 @@
+# a record of struct 0, and no struct
+@through-constants
+@no-structs
+00 00 00 00
+01 00 00 00
+00 00 00 00
+00 00 00 00

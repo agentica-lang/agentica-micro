@@ -1,0 +1,5 @@
+# u32::MAX enums fail before anything is allocated
+@through-constants
+@no-structs
+@no-types
+ffffffff

@@ -1,0 +1,5 @@
+# type 0 is a List of type 0
+@through-constants
+@no-structs
+01 00 00 00
+04 00 00 00 00

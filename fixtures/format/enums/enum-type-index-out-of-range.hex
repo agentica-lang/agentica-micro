@@ -1,0 +1,8 @@
+# an Enum type of enum 5, and no enum
+@through-constants
+@no-structs
+01 00 00 00
+09 05 00 00 00
+00 00 00 00
+00 00 00 00
+@from-updates

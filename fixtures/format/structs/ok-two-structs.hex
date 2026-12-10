@@ -1,0 +1,6 @@
+# two structs, in file order
+@through-constants
+02 00 00 00
+01 00 00 00 41 01 00 00 00 01 00 00 00 66
+01 00 00 00 42 00 00 00 00
+@from-types

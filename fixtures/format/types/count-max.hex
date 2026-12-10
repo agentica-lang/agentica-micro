@@ -1,0 +1,4 @@
+# u32::MAX types fail before anything is allocated
+@through-constants
+@no-structs
+ffffffff

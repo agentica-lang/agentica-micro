@@ -1,0 +1,7 @@
+# kinds 0 to 3, 11 to 16, 19 and 20, which have no operand
+@through-constants
+@no-structs
+0c 00 00 00
+00 01 02 03 0b 0c 0d 0e 0f 10 13 14
+00 00 00 00
+@from-enums
