@@ -79,10 +79,21 @@ loader refuses UInt64, Float32 or Lazy). A phase adds, in its own PR, the
 `<name>.expected` (the C VM's golden: `exit`, `code`, `steps`, `stdout`,
 `stderr`) of the goldens it makes pass, with the sidecars, and no others. The
 table test checks that each committed `.agcb` has the status of its row. A
-`core` row with no files is a golden that no phase runs yet. The run compares
-the five fields; the golden is what the C VM printed, so a difference is a bug
-here or one to report upstream. No `agentica` binary is needed at test time.
-Heap-limit goldens: gross cases only.
+`core` row that is not committed has a row in `fixtures/conformance/SKIP`
+(`name`, `pending: phase N`, why), so nothing waits without a reason. Two
+runners take every committed golden: `crates/tests/tests/golden.rs` in process
+and `adapters/native/tests/conformance.rs` through the binary with `--json`.
+Both compare exit, diagnostic code, stdout and stderr (the in-process one also
+the steps, with the allowance of §18.7), then sweep `--max-steps`: the golden
+outcome, or `RUNTIME-STEP-LIMIT` with a prefix of its output. The golden is
+what the C VM printed, so a difference is a bug here or one to report
+upstream. No `agentica` binary is needed at test time. A golden with a sidecar
+(`.args`, `.stdin`, `.env`) is committed with the runner support for it.
+To choose the goldens of a phase, compile the pin as in `upstream-sync.md` and
+run `MICRO_GOLDEN_DIR=$SCRATCH cargo test -p micro-tests --test golden --
+--nocapture`: it prints `pass` or `FAIL` per golden; move the passing ones in,
+delete their SKIP rows, and give the others a phase. Heap-limit goldens: gross
+cases only.
 
 Do not test private functions, assert message text, add a test per input where a
 row does it, or edit an `.expect` without understanding the difference.

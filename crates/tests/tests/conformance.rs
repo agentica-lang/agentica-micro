@@ -254,3 +254,49 @@ fn every_golden_has_the_status_of_its_row() {
         assert_eq!(found, rows, "the manifest is the classification of the pin");
     }
 }
+
+/// `fixtures/conformance/SKIP`: `name<TAB>pending: phase N<TAB>reason` for the
+/// `core` goldens that are not committed yet.
+fn skip() -> BTreeMap<String, Row> {
+    let text = fs::read_to_string(folder().join("SKIP")).unwrap();
+    text.lines()
+        .map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            assert_eq!(f.len(), 3, "name, phase and reason: {line:?}");
+            (f[0].to_string(), (f[1].to_string(), f[2].to_string()))
+        })
+        .collect()
+}
+
+#[test]
+fn every_core_golden_is_committed_or_waits_for_a_phase() {
+    let (rows, skip) = (manifest(), skip());
+    let committed = compiled(&folder());
+    for (name, (phase, reason)) in &skip {
+        assert!(
+            matches!(rows.get(name), Some((status, _)) if status == "core"),
+            "{name} is skipped but is not a core row"
+        );
+        assert!(
+            !committed.contains_key(name),
+            "{name} is skipped and committed"
+        );
+        let number = phase.strip_prefix("pending: phase ").unwrap_or_default();
+        assert!(
+            matches!(number, "3" | "4" | "5" | "6" | "7" | "8"),
+            "{name}: {phase}"
+        );
+        assert!(!reason.is_empty(), "{name}");
+    }
+    for (name, (status, _)) in &rows {
+        if status == "core" {
+            assert!(
+                committed.contains_key(name) != skip.contains_key(name),
+                "{name} is a core golden: commit it, or give it a SKIP row"
+            );
+        }
+    }
+    let text = fs::read_to_string(folder().join("SKIP")).unwrap();
+    let names: Vec<&str> = text.lines().filter_map(|l| l.split('\t').next()).collect();
+    assert!(names.windows(2).all(|w| w[0] < w[1]), "names are sorted");
+}

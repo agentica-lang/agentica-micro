@@ -13,7 +13,8 @@ crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
 fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
                   cli/ (files of the command line tests), conformance/ (the
-                  manifest of the goldens, and the ones that pass)
+                  manifest and skip list of the goldens, and the ones that
+                  pass)
 .agents/skills/   micro-development: how to work, recipes in references/
 ```
 

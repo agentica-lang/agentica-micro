@@ -1,0 +1,205 @@
+arithmetic	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+await-timeout	pending: phase 7	builtin Channel.recv/2
+await-timeout-cancelled	pending: phase 7	builtin Task.sleep/1
+await-timeout-cycle	pending: phase 7	builtin Channel.recv/2
+await-timeout-invalid	pending: phase 7	builtin Task.await/2
+await-timeout-void	pending: phase 7	builtin Channel.recv/2
+bdd-gherkin-arguments	pending: phase 8	builtin JSON.null/0
+bdd-gherkin-outline	pending: phase 8	builtin JSON.null/0
+bdd-gherkin-sections	pending: phase 8	builtin JSON.null/0
+bdd-match-captures	pending: phase 8	builtin JSON.null/0
+bdd-match-errors	pending: phase 8	builtin JSON.null/0
+bdd-match-resolve	pending: phase 8	builtin JSON.null/0
+bdd-tags	pending: phase 5	opcode Closure
+callback-error	pending: phase 5	opcode Closure
+callback-exit	pending: phase 5	opcode Closure
+callback-overflow	pending: phase 5	opcode Closure
+callback-unwrap	pending: phase 5	opcode Closure
+calls	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+case-guards	pending: phase 5	opcode IsOk
+case-guards-error	pending: phase 4	opcode Enum
+case-jump-table	pending: phase 5	opcode Closure
+case-value	pending: phase 5	opcode Closure
+channel-close	pending: phase 7	builtin Channel.new/1
+channel-deadlock	pending: phase 7	builtin Channel.recv/2
+channel-fan-in	pending: phase 7	builtin Channel.send/3
+channel-fifo	pending: phase 7	builtin Channel.new/1
+channel-full-empty	pending: phase 7	builtin Channel.new/1
+channel-invalid-arguments	pending: phase 7	builtin Channel.new/1
+channel-pipeline	pending: phase 7	builtin Channel.send/3
+channel-reader-closed	pending: phase 7	builtin Channel.send/3
+channel-returned-order	pending: phase 7	builtin Task.sleep/1
+channel-task-cancelled	pending: phase 7	builtin Task.sleep/1
+closures	pending: phase 5	opcode CallValue
+constants	pending: phase 5	opcode Closure
+constants-alias	pending: phase 5	opcode Closure
+constants-error	pending: phase 4	opcode List
+constants-unreachable	pending: phase 5	builtin Result.ok?/1
+constants-unread	pending: phase 4	opcode List
+control	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+default-constants	pending: phase 4	opcode Enum
+default-params	pending: phase 7	builtin Task.spawn/2
+default-params-modules	pending: phase 5	opcode CallValue
+digit-separators	pending: phase 3	builtin String.to_int/1
+divide-overflow	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+doc-comments	pending: phase 5	builtin Result.unwrap!/1
+empty-literals	pending: phase 7	builtin Task.spawn/2
+enum-derivations	pending: phase 5	opcode Closure
+enums-case	pending: phase 4	opcode Enum
+error-named	pending: phase 5	opcode IsOk
+float-clamp-nan	pending: phase 3	builtin Float.clamp/3
+float-convert	pending: phase 5	opcode IsOk
+float-division-by-zero	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+float-floor-infinity	pending: phase 3	builtin Float.floor/1
+float-ops	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+float-round-overflow	pending: phase 3	builtin Float.round/1
+float-text	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+float-to-int-inf	pending: phase 3	builtin Float.to_int!/1
+float-to-int-nan	pending: phase 3	builtin Float.to_int!/1
+float-to-int-overflow	pending: phase 3	builtin Float.to_int!/1
+fn-alias-block	pending: phase 5	opcode CallValue
+fn-field-call	pending: phase 5	opcode CallValue
+generic-functions	pending: phase 5	opcode CallValue
+generic-structs	pending: phase 8	builtin JSON.encode/1
+generic-type-aliases	pending: phase 4	opcode List
+guard-modifiers	pending: phase 5	opcode Closure
+heredoc	pending: phase 5	opcode Closure
+heredoc-error	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+implicit-return	pending: phase 5	opcode IsOk
+imports	pending: phase 4	opcode Enum
+imports-named	pending: phase 5	opcode CallValue
+imports-reexport	pending: phase 5	opcode CallValue
+index-out-of-range	pending: phase 4	opcode List
+int-abs-overflow	pending: phase 3	builtin Int.abs/1
+int-bits	pending: phase 4	opcode List
+int-clamp-range	pending: phase 3	builtin Int.clamp/3
+int-gcd-overflow	pending: phase 3	builtin Int.gcd/2
+int-key-not-found	pending: phase 4	opcode Map
+int-pow-negative	pending: phase 3	builtin Int.pow/2
+int-pow-overflow	pending: phase 3	builtin Int.pow/2
+int-shift-negative	pending: phase 3	builtin Int.shift_left/2
+int-shift-right-negative	pending: phase 3	builtin Int.shift_right/2
+int-shift-right-unsigned-negative	pending: phase 3	builtin Int.shift_right_unsigned/2
+interpolation	pending: phase 3	builtin String.from_int/1
+interpolation-error	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+io-gets	pending: phase 5	opcode IsOk
+io-inspect	pending: phase 5	builtin ok/1
+io-read-empty	pending: phase 3	builtin IO.read/0
+jit-block-calls	pending: phase 5	opcode Closure
+json-builders	pending: phase 8	builtin JSON.null/0
+json-deep	pending: phase 8	builtin JSON.parse/1
+json-encode-not-finite	pending: phase 8	builtin JSON.encode/1
+json-equality	pending: phase 8	builtin JSON.parse/1
+json-extract	pending: phase 8	builtin JSON.parse/1
+json-field-generic	pending: phase 8	builtin JSON.encode/1
+json-from-not-finite	pending: phase 8	builtin JSON.from/1
+json-generic	pending: phase 8	builtin JSON.encode/1
+json-kind-vectors	pending: phase 8	builtin JSON.at/2
+json-node	pending: phase 8	builtin JSON.node/1
+json-numbers	pending: phase 8	builtin JSON.parse/1
+json-parse-errors	pending: phase 8	builtin JSON.parse/1
+json-round-trip	pending: phase 8	builtin JSON.parse/1
+json-unwrap-error	pending: phase 8	builtin JSON.parse/1
+key-not-found	pending: phase 4	opcode Map
+lambdas	pending: phase 5	opcode CallValue
+linked	pending: phase 5	opcode Closure
+list-at-index	pending: phase 4	opcode List
+list-callbacks	pending: phase 5	opcode Closure
+list-chunks	pending: phase 4	opcode List
+list-drop-count	pending: phase 4	opcode List
+list-library	pending: phase 4	opcode List
+list-repeat-count	pending: phase 4	builtin List.repeat/2
+list-repeat-negative	pending: phase 4	opcode List
+list-set-index	pending: phase 4	opcode List
+list-take-count	pending: phase 4	opcode List
+list-vector	pending: phase 5	opcode Closure
+lists	pending: phase 4	opcode List
+map-delete-order	pending: phase 8	builtin JSON.encode/1
+map-large	pending: phase 4	opcode List
+map-library	pending: phase 4	opcode IsVariant
+maps	pending: phase 5	opcode IsOk
+math-helpers	pending: phase 5	builtin __fail_arg/3
+math-log-negative	pending: phase 3	builtin Math.log10/1
+math-sqrt-negative	pending: phase 3	builtin Math.sqrt/1
+modulo-by-zero	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+multiply-overflow	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+negate-overflow	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+nil-and-bool	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+one-line-def	pending: phase 5	opcode Closure
+optional-unwrap-none	pending: phase 5	builtin __fail_arg/3
+optionals	pending: phase 5	opcode CallValue
+pipe-chain	pending: phase 5	opcode CallValue
+prelude-error-callback	pending: phase 5	opcode CallValue
+prelude-error-nested	pending: phase 5	opcode CallValue
+prelude-error-slice	pending: phase 5	builtin __fail_arg/3
+prelude-error-sum	pending: phase 4	opcode List
+prelude-error-tail	pending: phase 5	builtin __fail_arg/3
+range-enumerable	pending: phase 5	opcode CallValue
+range-size-overflow	pending: phase 4	opcode Range
+range-to-a-count	pending: phase 4	opcode Range
+ranges	pending: phase 5	opcode Closure
+result-registers	pending: phase 5	opcode CallValue
+results	pending: phase 5	opcode IsOk
+ruby-forms	pending: phase 4	opcode Enum
+safe-navigation	pending: phase 5	opcode CallValue
+same-basename	pending: phase 5	opcode Closure
+set-vectors	pending: phase 5	opcode Closure
+short-circuit-jumps	pending: phase 4	opcode List
+sort-by-error	pending: phase 5	opcode Closure
+stack-trace-big	pending: phase 7	builtin Task.spawn/2
+stack-trace-block	pending: phase 5	opcode Closure
+stack-trace-import	pending: phase 5	opcode Closure
+stack-trace-main	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+stack-trace-mutual	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+stack-trace-nested	pending: phase 4	opcode List
+stack-trace-prelude	pending: phase 5	opcode CallValue
+stack-trace-recursion	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+stack-trace-tail	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+stack-trace-task	pending: phase 7	builtin Task.sleep/1
+std-queue	pending: phase 5	builtin Result.unwrap!/1
+string-at-range	pending: phase 3	builtin String.at/2
+string-code-length	pending: phase 3	builtin String.code/1
+string-each-char	pending: phase 5	opcode CallValue
+string-from-code-invalid	pending: phase 3	builtin String.from_code/1
+string-inspect	pending: phase 3	debug text escapes the non-printable characters of Unicode
+string-repeat	pending: phase 3	builtin String.multiply/2
+string-slice-range	pending: phase 3	builtin String.slice/3
+string-slice-walk	pending: phase 4	opcode List
+string-to-float-invalid	pending: phase 3	builtin String.to_float!/1
+string-to-int-invalid	pending: phase 3	builtin String.to_int!/1
+string-to-int-overflow	pending: phase 3	builtin String.to_int!/1
+strings	pending: phase 3	builtin String.from_int/1
+struct-defaults	pending: phase 4	opcode Enum
+struct-members	pending: phase 5	opcode Closure
+struct-private-fields	pending: phase 8	builtin JSON.encode/1
+struct-update	pending: phase 5	opcode Closure
+struct-update-vectors	pending: phase 5	opcode IsOk
+structs	pending: phase 4	opcode Field
+subtract-overflow	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+system-args	pending: phase 4	opcode ListGet
+tail-calls	pending: phase 4	opcode Enum
+task-await-cycle	pending: phase 7	builtin Channel.recv/2
+task-basic	pending: phase 7	builtin Task.sleep/1
+task-cancel	pending: phase 7	builtin Task.sleep/1
+task-cancel-await	pending: phase 7	builtin Channel.send/3
+task-cancel-call	pending: phase 7	builtin Channel.send/3
+task-cancel-handle	pending: phase 7	builtin Task.sleep/1
+task-concurrent	pending: phase 7	builtin Task.sleep/1
+task-crash-descendants	pending: phase 7	builtin Task.sleep/1
+task-exit	pending: phase 7	builtin Task.spawn/2
+task-fail	pending: phase 7	builtin Task.sleep/1
+task-fail-unawaited	pending: phase 7	builtin Task.spawn/2
+task-pending-count	pending: phase 7	builtin Task.sleep/1
+task-preempt-exit	pending: phase 7	builtin Task.spawn/2
+task-sleep-negative	pending: phase 7	builtin Task.sleep/1
+task-stdin	pending: phase 7	builtin Task.spawn/2
+task-steps	pending: phase 7	builtin Task.spawn/2
+test-report-exit	pending: phase 8	builtin JSON.null/0
+test-report-run	pending: phase 8	builtin JSON.null/0
+time	pending: phase 7	builtin Time.now_ms/0
+time-monotonic-ns	pending: phase 7	builtin Time.monotonic_ns/0
+times-callback-error	pending: phase 5	opcode Closure
+type-aliases	pending: phase 4	opcode List
+unicode-error	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
+unwrap-control-error	pending: phase 5	builtin error/1
+unwrap-error	pending: phase 5	builtin ok/1

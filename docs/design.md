@@ -246,7 +246,7 @@ crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
 crates/adapters/{native,wasi,browser,esp32,pico}/
 crates/{testkit,tests}/
 fixtures/format/<area>/<case>.hex + .expect      hand built
-fixtures/conformance/MANIFEST, PROFILE; <name>.agcb + .agc + .expected
+fixtures/conformance/MANIFEST, PROFILE, SKIP; <name>.agcb + .agc + .expected
                                                  upstream goldens, per phase
 ```
 

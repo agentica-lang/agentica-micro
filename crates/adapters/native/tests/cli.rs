@@ -199,12 +199,13 @@ fn a_limit_past_i64_max_is_clamped_and_arguments_are_ignored_for_now() {
 
 /// A reader that left before the run (`prog | head`): the final flush finds
 /// it gone, and `vm/launch.c` ends with 141 when the program ended or exited
-/// with 0. The raw code decides: `System.exit(-1)` is 0 and stays 0, and 1 to
-/// 255 win. (`System.exit(256)` is a row of the goldens.)
+/// with 0. The raw code decides: `System.exit(-1)` and `System.exit(256)` are 0
+/// and stay 0, and 1 to 255 win.
 #[test]
 fn a_gone_reader_is_exit_141_unless_the_program_chose_a_code() {
     let rows = [
         ("system-exit-negative", 0),
+        ("system-exit-range", 0),
         ("system-exit-zero", 141),
         ("system-exit-255", 255),
         ("system-exit", 3),
