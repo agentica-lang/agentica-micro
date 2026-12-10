@@ -98,7 +98,7 @@ with `Clock::now_ns`.
 ## 4. Data flow
 
 ```text
-bytes (.agcb, untrusted)
+bytes (.agcb)
   -> Vm::load: format (bounds-checked Reader, header and versions, sections,
        structural rules -> Program | LoadError); vm links each (builtin key,
        arity) to an entry or a refusal, builds constants, globals, the entry
@@ -111,17 +111,22 @@ bytes (.agcb, untrusted)
   -> Console writes and the exit code
 ```
 
-The loader follows `docs/vm/08-loader-and-cli.md` §8: a file is at most 256
-MiB, counts are checked against the bytes left before anything is allocated,
-and the load has a budget of 4 times the file plus 1 MiB. Each table, string and
-byte constant is charged before it is allocated, by the size the C loader
-allocates for it (`format/src/cost.rs`, fixed per entry and not `size_of`), so
-a file loads or fails as in the C VM on any target. This holds although the
-strings here borrow from the file. The budget stays with the reader through all
-the sections. The charge is the C model, not the Rust footprint (a `Vec<Update>`
-entry is 32 bytes here and 16 in C, a `Vec<Builtin>` entry 24 and 8, a name
-table slot 16 and 8 on a 64-bit host), so the accepted files do not depend on
-the target. Every reservation is fallible (`try_reserve_exact`). A load that
+The loader follows `docs/vm/08-loader-and-cli.md` §8 and trusts bytecode from
+the pinned compiler: a malformed or hostile file is the problem of whoever made
+it. It checks what keeps the VM from panicking or misbehaving and returns a
+`LOAD-` error for it (safe Rust already rules out memory errors). Any `LOAD-`
+code for a bad file is fine: the first fault need not be the C loader's, and
+there are no time or size bounds for hostile input beyond the rules below. A
+file is at most 256 MiB, counts are checked against the bytes left before
+anything is allocated, and the load has a budget of 4 times the file plus 1
+MiB. Each table, string and byte constant is charged before it is allocated,
+by the size the C loader allocates for it (`format/src/cost.rs`, fixed per
+entry and not `size_of`), so a file loads or fails on the budget the same on
+any target. This holds although the strings here borrow from the file. The
+budget stays with the reader through all the sections. The charge is the C
+model, not the Rust footprint (a `Vec<Update>` entry is 32 bytes here and 16 in
+C, a `Vec<Builtin>` entry 24 and 8, a name table slot 16 and 8 on a 64-bit
+host), so the accepted files do not depend on the target. Every reservation is fallible (`try_reserve_exact`). A load that
 runs out fails with `LOAD-TOO-MUCH-MEMORY`; `RUNTIME-HEAP-LIMIT` is for the
 run. After a load, a wrong tag or bound is `RUNTIME-INTERNAL`, not a panic.
 
