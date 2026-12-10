@@ -38,8 +38,9 @@ Under `fixtures/`, found from the workspace root.
   constant or minimum, no order of faults, no time bound for hostile input. The
   truncation and byte-flip sweeps stay (a `LOAD-*` error or `ok`, never a
   panic). The load budget is tested once or twice, not per size.
-- **Opcode:** a table in `core/vm/tests/` (`frames.rs`; `common/mod.rs` builds a
-  whole file from constants and instruction tuples, one span per instruction):
+- **Opcode:** a table in `core/vm/tests/` (`frames.rs`, `scalars.rs`; `common/mod.rs` builds a
+  whole file from constants and instruction tuples, one span per instruction,
+  and `run` says `ok VALUE steps=N` or `err CODE span=S steps=N`):
   the normal result; each error code, with the span when it matters; the edges
   (`i64` min and max, empty list or string); a wrong tag from a hand-made file
   (`RUNTIME-INTERNAL`, no panic); the step charge.

@@ -8,6 +8,8 @@ use micro_value::Value;
 
 use crate::run::{Exit, Run, Status};
 
+mod scalar;
+
 /// Frames of a task (`AGC_MAX_DEPTH`); one more is `RUNTIME-STACK-OVERFLOW`.
 pub const MAX_FRAMES: usize = 10_000;
 /// Registers of a task: 2^24 values.
@@ -27,10 +29,12 @@ struct Frame {
     floor: usize,
 }
 
-/// A fault and how far past the instruction's own span it is reported.
+/// A fault and where it is reported: the instruction's own span plus an
+/// offset, or span 0 (a wrong tag, as in the C VM).
 struct Fault {
     code: Code,
     span_offset: u32,
+    at_zero: bool,
 }
 
 impl From<Code> for Fault {
@@ -38,9 +42,17 @@ impl From<Code> for Fault {
         Self {
             code,
             span_offset: 0,
+            at_zero: false,
         }
     }
 }
+
+/// An operand of the wrong kind: a file that no checker made.
+const WRONG_TAG: Fault = Fault {
+    code: Code::RuntimeInternal,
+    span_offset: 0,
+    at_zero: true,
+};
 
 const INTERNAL: Code = Code::RuntimeInternal;
 
@@ -181,7 +193,11 @@ impl<'a> Vm<'a> {
                 Ok(Flow::Next) => {}
                 Ok(flow) => return Ok(flow),
                 Err(f) => {
-                    let span = span.saturating_add(f.span_offset);
+                    let span = if f.at_zero {
+                        0
+                    } else {
+                        span.saturating_add(f.span_offset)
+                    };
                     return Err(Diagnostic::new(f.code).at(Span(span)));
                 }
             }
@@ -227,9 +243,25 @@ impl<'a> Vm<'a> {
                 let value = self.register(base, a)?.clone();
                 *self.globals.get_mut(bx).ok_or(INTERNAL)? = value;
             }
-            _ => return Err(INTERNAL.into()),
+            Op::Jump => self.jump(bx)?,
+            Op::JumpIfFalse => {
+                if !self.register(base, a)?.as_bool().ok_or(WRONG_TAG)? {
+                    self.jump(bx)?;
+                }
+            }
+            Op::JumpIfTrue => {
+                if self.register(base, a)?.as_bool().ok_or(WRONG_TAG)? {
+                    self.jump(bx)?;
+                }
+            }
+            _ => return self.scalar(i, base),
         }
         Ok(Flow::Next)
+    }
+
+    fn jump(&mut self, target: usize) -> Result<(), Fault> {
+        self.frames.last_mut().ok_or(INTERNAL)?.pc = target;
+        Ok(())
     }
 
     /// Charges `n` steps. Past the limit the run fails at span `s + k`, `k`
@@ -243,6 +275,7 @@ impl<'a> Vm<'a> {
             return Err(Fault {
                 code: Code::RuntimeStepLimit,
                 span_offset: u32::try_from(left).unwrap_or(u32::MAX),
+                at_zero: false,
             });
         }
         self.steps = self.steps.saturating_add(u64::from(n));

@@ -9,34 +9,7 @@ mod common;
 
 use common::*;
 use micro_testkit::FakeHost;
-use micro_vm::{Exit, MAX_FRAMES, Run, Status, TURN_STEPS, Vm};
-
-fn run(bytes: &[u8], limit: Option<u64>) -> String {
-    let mut vm = Vm::load(bytes).unwrap();
-    if let Some(limit) = limit {
-        vm.set_max_steps(limit);
-    }
-    let mut host = FakeHost::new();
-    let status = loop {
-        match vm.run(&mut host, TURN_STEPS) {
-            Status::Yielded => {}
-            other => break other,
-        }
-    };
-    let steps = vm.steps();
-    match status {
-        Status::Finished(Exit::Code(0)) => {
-            let mut text = String::new();
-            vm.result().unwrap().write_debug(&mut text).unwrap();
-            format!("ok {text} steps={steps}")
-        }
-        Status::Finished(Exit::Failed(d)) => {
-            let span = d.span.map_or(-1, |s| i64::from(s.0));
-            format!("err {} span={span} steps={steps}", d.code)
-        }
-        other => panic!("{other:?}"),
-    }
-}
+use micro_vm::{Exit, MAX_FRAMES, Run, Status, Vm};
 
 fn main_only(constants: &[K], registers: u32, code: Vec<[u16; 4]>) -> Vec<u8> {
     file(
