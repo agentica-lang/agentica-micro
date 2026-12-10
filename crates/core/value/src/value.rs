@@ -79,6 +79,36 @@ impl Value {
         matches!(self.0, Repr::Void)
     }
 
+    /// `EQ` (18.4.3): Int, Float (NaN differs from itself, `0.0` equals
+    /// `-0.0`), Bool, Nil (always equal) and String (same bytes) of one kind.
+    /// `None` for any other pair, which the interpreter makes an internal
+    /// error.
+    pub fn equal(&self, other: &Value) -> Option<bool> {
+        match (&self.0, &other.0) {
+            (Repr::Int(x), Repr::Int(y)) => Some(x == y),
+            (Repr::Float(x), Repr::Float(y)) => Some(x == y),
+            (Repr::Bool(x), Repr::Bool(y)) => Some(x == y),
+            (Repr::Nil, Repr::Nil) => Some(true),
+            (Repr::String(x), Repr::String(y)) => Some(x == y),
+            _ => None,
+        }
+    }
+
+    /// `SAME` (18.4.3): false when the kinds differ; a Float is the same as
+    /// another by `eqv?` (NaN is the same as NaN, `0.0` is not the same as
+    /// `-0.0`); other pairs as `equal`.
+    pub fn same(&self, other: &Value) -> Option<bool> {
+        match (&self.0, &other.0) {
+            (Repr::Float(x), Repr::Float(y)) => Some(if x.is_nan() {
+                y.is_nan()
+            } else {
+                x == y && x.is_sign_negative() == y.is_sign_negative()
+            }),
+            (x, y) if core::mem::discriminant(x) != core::mem::discriminant(y) => Some(false),
+            _ => self.equal(other),
+        }
+    }
+
     /// The text form (2.4): a String as it is, anything else in debug form.
     /// `Err` when the sink fails, and for a Void, which has no text form (the
     /// checker rejects one).

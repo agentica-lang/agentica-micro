@@ -4,12 +4,36 @@
 #![allow(dead_code, clippy::unwrap_used)]
 
 use micro_format::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};
+use micro_testkit::FakeHost;
+use micro_vm::{Exit, Run, Status, TURN_STEPS, Vm};
 
 pub const MOVE: u16 = 0;
 pub const CONST: u16 = 1;
 pub const STEP: u16 = 2;
+pub const ADD_I: u16 = 3;
+pub const SUB_I: u16 = 4;
+pub const MUL_I: u16 = 5;
+pub const DIV_I: u16 = 6;
+pub const MOD_I: u16 = 7;
+pub const NEG_I: u16 = 8;
+pub const NOT: u16 = 9;
+pub const LT_I: u16 = 10;
+pub const LE_I: u16 = 11;
+pub const EQ: u16 = 12;
+pub const NE: u16 = 13;
+pub const JUMP: u16 = 14;
+pub const JUMP_IF_FALSE: u16 = 15;
+pub const JUMP_IF_TRUE: u16 = 16;
 pub const CALL: u16 = 17;
 pub const RETURN: u16 = 19;
+pub const ADD_F: u16 = 20;
+pub const SUB_F: u16 = 21;
+pub const MUL_F: u16 = 22;
+pub const DIV_F: u16 = 23;
+pub const NEG_F: u16 = 24;
+pub const LT_F: u16 = 25;
+pub const LE_F: u16 = 26;
+pub const SAME: u16 = 38;
 pub const TAIL_CALL: u16 = 39;
 pub const GLOBAL: u16 = 50;
 pub const GLOBAL_SET: u16 = 51;
@@ -17,6 +41,8 @@ pub const NO_MATCH: u16 = 54;
 
 pub enum K {
     Void,
+    Nil,
+    Bool(bool),
     Int(i64),
     Float(f64),
     Str(&'static str),
@@ -47,6 +73,35 @@ fn text(s: &str) -> Vec<u8> {
     [u32s(s.len()), s.as_bytes().to_vec()].concat()
 }
 
+/// Runs a file to its end (with an optional step limit) and says what came
+/// out: `ok VALUE steps=N`, or `err CODE span=S steps=N`.
+pub fn run(bytes: &[u8], limit: Option<u64>) -> String {
+    let mut vm = Vm::load(bytes).unwrap();
+    if let Some(limit) = limit {
+        vm.set_max_steps(limit);
+    }
+    let mut host = FakeHost::new();
+    let status = loop {
+        match vm.run(&mut host, TURN_STEPS) {
+            Status::Yielded => {}
+            other => break other,
+        }
+    };
+    let steps = vm.steps();
+    match status {
+        Status::Finished(Exit::Code(0)) => {
+            let mut text = String::new();
+            vm.result().unwrap().write_debug(&mut text).unwrap();
+            format!("ok {text} steps={steps}")
+        }
+        Status::Finished(Exit::Failed(d)) => {
+            let span = d.span.map_or(-1, |s| i64::from(s.0));
+            format!("err {} span={span} steps={steps}", d.code)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 /// A file with the given constants, `globals` slots and functions; `entry` is
 /// the index of the entry function.
 pub fn file(constants: &[K], globals: usize, functions: &[F], entry: usize) -> Vec<u8> {
@@ -65,6 +120,8 @@ pub fn file(constants: &[K], globals: usize, functions: &[F], entry: usize) -> V
     for k in constants {
         match k {
             K::Void => out.push(0),
+            K::Nil => out.push(1),
+            K::Bool(b) => out.push(if *b { 3 } else { 2 }),
             K::Int(n) => out.extend([&[4][..], &n.to_le_bytes()].concat()),
             K::Float(x) => out.extend([&[5][..], &x.to_bits().to_le_bytes()].concat()),
             K::Str(s) => out.extend([&[6][..], &text(s)].concat()),
