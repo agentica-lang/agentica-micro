@@ -40,7 +40,7 @@ repositories or service layers: a VM has no use for them.
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region. | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
-| `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm |
+| `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, diag |
 
 The cuts, one line each:
 
@@ -111,10 +111,11 @@ bytes (.agcb, untrusted)
   -> Console writes and the exit code
 ```
 
-The loader follows `docs/vm/08-loader-and-cli.md` §8: counts are checked
-against the bytes left before anything is allocated, and the load asks `Memory`
-before it allocates what a count implies. After a load, a wrong tag or bound is
-`RUNTIME-INTERNAL`, not a panic.
+The loader follows `docs/vm/08-loader-and-cli.md` §8: a file is at most 256
+MiB, counts are checked against the bytes left before anything is allocated,
+and each table is charged to a budget of 4 times the file plus 1 MiB before it
+is allocated. Strings and byte constants borrow from the file, so they cost no
+budget. After a load, a wrong tag or bound is `RUNTIME-INTERNAL`, not a panic.
 
 ## 5. Memory
 
@@ -209,6 +210,6 @@ lock file), listed in the root `exclude`. The core does not change.
 ## 9. Out of scope
 
 A JIT; threads and a multi-core scheduler; TLS, TCP, HTTP, processes, `extern`
-(FFI), the environment, sockets (they fail with `PROFILE-UNSUPPORTED-BUILTIN`);
+(FFI), the environment, sockets (they fail with `RUNTIME-UNSUPPORTED-BUILTIN`);
 a compiler (the pinned `agentica compile` makes every `.agcb`); session loads
 and the REPL; reading more than one format version.

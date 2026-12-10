@@ -1,0 +1,5 @@
+# kind 9, Float32: a minimal VM refuses the file at load
+@header
+@sources-one
+@span-one
+01000000 09 03000000 312e35

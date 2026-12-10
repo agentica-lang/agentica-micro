@@ -1,0 +1,6 @@
+# source 1 with one source
+@header
+@sources-one
+01000000
+01000000 01000000 01000000 01000000 01000000
+@no-constants

@@ -1,0 +1,6 @@
+# two spans need 40 bytes, 20 follow
+@header
+@sources-one
+02000000
+00000000 01000000 01000000 01000000 01000000
+@no-constants

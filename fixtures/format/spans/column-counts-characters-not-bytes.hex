@@ -1,0 +1,8 @@
+# the same text: column 3 would be right for bytes, past the end for characters
+@header
+01000000
+01000000 6d
+03000000 c3a9 0a
+01000000
+00000000 01000000 01000000 01000000 03000000
+@no-constants

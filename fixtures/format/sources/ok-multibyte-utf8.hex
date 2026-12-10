@@ -1,0 +1,7 @@
+# multibyte UTF-8 in name and text
+@header
+01000000
+02000000 c3a9
+06000000 e697a5 e69cac
+@span-one
+@no-constants
