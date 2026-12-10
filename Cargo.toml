@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/core/diag",
+    "crates/core/format",
+    "crates/core/ports",
+    "crates/core/vm",
+    "crates/testkit",
+    "crates/tests",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+
+# For the core crates: a bad .agcb must end in a value, never in a panic.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+# An overflow is a bug in the VM, not a wrapped number. Boards also set
+# panic = "abort" in their own workspace profile (references/targets.md).
+[profile.release]
+overflow-checks = true
+
+[workspace.dependencies]
+micro-diag = { path = "crates/core/diag" }
+micro-format = { path = "crates/core/format" }
+micro-ports = { path = "crates/core/ports" }
+micro-vm = { path = "crates/core/vm" }
+micro-testkit = { path = "crates/testkit" }

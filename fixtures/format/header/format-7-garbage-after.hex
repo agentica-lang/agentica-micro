@@ -1,0 +1,2 @@
+# the version is checked before the rest is read
+@magic 07 00 00 00 ff

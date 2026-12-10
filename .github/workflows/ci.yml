@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  check:
+    runs-on: [self-hosted, agentica-lang]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # The runner image has rustup and the pinned toolchain (rustfmt, clippy,
+      # wasm32-wasip1, thumbv6m-none-eabi). A Rust bump changes
+      # rust-toolchain.toml and the image together; if they differ, rustup
+      # downloads the toolchain in the job.
+      - name: Check the toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            echo "the runner image needs rustup; see the gh-runner Dockerfile" >&2
+            exit 1
+          fi
+          rustup --version
+          rustup toolchain install --no-self-update
+          rustc --version
+          cargo --version
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves that
+      # the core is no_std + alloc and builds for a 32-bit board.
+      - name: Build the core for wasm32-wasip1
+        run: cargo build --locked --target wasm32-wasip1 -p micro-vm
+
+      - name: Build the core without std
+        run: cargo build --locked --target thumbv6m-none-eabi -p micro-vm

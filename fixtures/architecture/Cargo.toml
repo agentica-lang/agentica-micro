@@ -1,0 +1,5 @@
+# Three ways to hide a dependency from a plain `cargo tree`: a target
+# section, an optional dependency and a table. extra is not allowed in any.
+[workspace]
+resolver = "3"
+members = ["crates/core/*", "extra"]

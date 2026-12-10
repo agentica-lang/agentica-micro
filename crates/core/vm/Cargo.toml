@@ -1,0 +1,17 @@
+[package]
+name = "micro-vm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+micro-diag.workspace = true
+micro-format.workspace = true
+micro-ports.workspace = true
+
+[dev-dependencies]
+micro-testkit.workspace = true
