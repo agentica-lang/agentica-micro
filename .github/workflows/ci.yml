@@ -21,7 +21,7 @@ jobs:
     runs-on: [self-hosted, agentica-lang]
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The runner image has rustup and the pinned toolchain (rustfmt, clippy,
       # wasm32-wasip1, thumbv6m-none-eabi). A Rust bump changes
@@ -38,8 +38,13 @@ jobs:
           rustc --version
           cargo --version
 
+      # The steps below are the recipes of the justfile, as cargo commands: the
+      # runner image has no `just`.
       - name: Format
         run: cargo fmt --check
+
+      - name: Check
+        run: cargo check --locked --workspace --all-targets
 
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -54,3 +59,6 @@ jobs:
 
       - name: Build the core without std
         run: cargo build --locked --target thumbv6m-none-eabi -p micro-vm
+
+      - name: Docs
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace

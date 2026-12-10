@@ -20,15 +20,21 @@ A crate folder exists only when it has code.
 ## Commands
 
 ```sh
+just verify    # everything below, in order; also: fmt fmt-check check lint test targets doc
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                                 # seconds
 cargo build --target wasm32-wasip1 -p micro-vm
 cargo build --target thumbv6m-none-eabi -p micro-vm    # no std: proves no_std
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 ```
 
-CI runs these with `--locked`. Before the repository goes public, PR jobs need
-an ephemeral runner or an approval gate.
+Enable the pre-commit hook, which runs `just verify`, once per clone:
+`git config core.hooksPath .githooks`.
+
+CI runs the same commands with `--locked` (the runner image has no `just`).
+Before the repository goes public, PR jobs need an ephemeral runner or an
+approval gate.
 
 ## Rules
 
