@@ -50,14 +50,19 @@ Under `fixtures/`, found from the workspace root.
 
 ## Conformance tier
 
-`fixtures/conformance/` has, per `core`-profile fixture of the pinned release,
-`<name>.agc`, `<name>.agcb` (compiled by the pinned `agentica`) and
+`fixtures/conformance/MANIFEST` has one row per golden of the pinned release
+(`name`, a status, a reason). The status is computed from the compiled file by
+the rule of §18.7: `core` (every `(key, arity)` is in `PROFILE`, no narrow
+integer type), `outside` (the first pair or type that is not) or `refused` (the
+loader refuses UInt64, Float32 or Lazy). A phase adds, in its own PR, the
+`<name>.agcb` (compiled by the pinned `agentica`), `<name>.agc` and
 `<name>.expected` (the C VM's golden: `exit`, `code`, `steps`, `stdout`,
-`stderr`), and `PROFILE` (names that run; for each skipped upstream fixture, the
-builtin outside the profile). The test runs each `.agcb` through `Vm` and
-`FakeHost` and compares the five fields. The golden is what the C VM printed, so
-a difference is a bug here or one to report upstream. No `agentica` binary is
-needed at test time. Heap-limit goldens: gross cases only.
+`stderr`) of the goldens it makes pass, with the sidecars, and no others. The
+table test checks that each committed `.agcb` has the status of its row. A
+`core` row with no files is a golden that no phase runs yet. The run compares
+the five fields; the golden is what the C VM printed, so a difference is a bug
+here or one to report upstream. No `agentica` binary is needed at test time.
+Heap-limit goldens: gross cases only.
 
 Do not test private functions, assert message text, add a test per input where a
 row does it, or edit an `.expect` without understanding the difference.

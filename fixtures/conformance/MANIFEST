@@ -1,0 +1,496 @@
+# pin 0.43.0-beta.1 goldens 495
+add-overflow	core	-
+address-registry	outside	builtin Channel.address/1
+address-spawn-owning	outside	builtin Address.send/3
+aes-256-gcm	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+arithmetic	core	-
+ats-add-overflow	outside	builtin ATS.new/0
+ats-bytes-keys	outside	builtin Bytes.from_list/1
+ats-table	outside	builtin ATS.new/0
+await-timeout	core	-
+await-timeout-cancelled	core	-
+await-timeout-crash	outside	builtin Task.unobserved_crash/0
+await-timeout-cycle	core	-
+await-timeout-invalid	core	-
+await-timeout-late-crash	outside	builtin Task.unobserved_crash/0
+await-timeout-void	core	-
+base64-hex	outside	builtin String.from_bytes.bytes/1
+bdd-gherkin-arguments	core	-
+bdd-gherkin-outline	core	-
+bdd-gherkin-sections	core	-
+bdd-match-captures	core	-
+bdd-match-errors	core	-
+bdd-match-resolve	core	-
+bdd-tags	core	-
+bits-vectors	refused	LOAD-UNSUPPORTED-UINT64
+builtin-defaults	outside	builtin Zlib.crc32.bytes/2
+builtin-refs	outside	builtin Zlib.crc32.bytes/2
+bytes	outside	builtin Bytes.length/1
+bytes-at-range	outside	builtin Bytes.at/2
+bytes-build	outside	builtin Bytes.build/1
+bytes-build-closed	outside	builtin Bytes.build/1
+bytes-interpolated	outside	builtin String.bytes/1
+bytes-literal-constant	outside	builtin Bytes.length/1
+bytes-slice-range	outside	builtin Bytes.slice/3
+bytes-take-negative	outside	builtin Bytes.take/2
+bytes-to-i-range	outside	builtin Bytes.to_i/3
+callback-error	core	-
+callback-exit	core	-
+callback-overflow	core	-
+callback-unwrap	core	-
+calls	core	-
+case-float-zero	refused	LOAD-UNSUPPORTED-UINT64
+case-guards	core	-
+case-guards-error	core	-
+case-jump-table	core	-
+case-value	core	-
+channel-close	core	-
+channel-close-reason	outside	builtin Channel.address/1
+channel-deadlock	core	-
+channel-fan-in	core	-
+channel-fifo	core	-
+channel-full-empty	core	-
+channel-invalid-arguments	core	-
+channel-owner-ends	outside	builtin Task.spawn_owning/2
+channel-owner-handoff	outside	builtin Task.spawn_owning/2
+channel-pipeline	core	-
+channel-reader-closed	core	-
+channel-returned-order	core	-
+channel-task-cancelled	core	-
+channel-unbounded	outside	builtin Channel.address/1
+closures	core	-
+cmac	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+constants	core	-
+constants-alias	core	-
+constants-error	core	-
+constants-unreachable	core	-
+constants-unread	core	-
+control	core	-
+default-bytes	outside	builtin String.bytes/1
+default-constants	core	-
+default-params	core	-
+default-params-modules	core	-
+digest	outside	builtin OpenSSL.Digest.md5_hexdigest.bytes/1
+digit-separators	core	-
+divide-overflow	core	-
+division-by-zero	core	-
+dns-lookup	outside	builtin DNS.lookup/2
+doc-comments	core	-
+ecdsa-p256	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+ed25519	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+ed25519-wrong-key	outside	builtin OpenSSL.PKey.generate_key/2
+empty-literals	core	-
+enum-derivations	core	-
+enums-case	core	-
+error-kinds	refused	LOAD-UNSUPPORTED-UINT64
+error-named	core	-
+error-record	outside	builtin File.read_text/2
+file-each-line	outside	builtin Path.join/1
+file-each-line-crash	outside	builtin File.each_line/4
+file-each-line-limits	outside	builtin File.each_line/4
+file-each-line-stop-posix	outside	builtin Path.join/1
+file-each-line-stop-windows	outside	builtin Path.join/1
+file-open-block	outside	builtin Path.join/1
+file-sha256	outside	builtin Path.join/1
+files-errors	outside	builtin Path.join/1
+files-errors-posix	outside	builtin Path.join/1
+files-errors-windows	outside	builtin Path.join/1
+files-handles	outside	builtin Path.join/1
+files-kinds	outside	builtin Path.join/1
+files-large	outside	builtin Path.join/1
+files-paths	outside	builtin Path.join/1
+files-paths-absolute-posix	outside	builtin Path.join/1
+files-paths-absolute-windows	outside	builtin Path.cwd/0
+files-private	outside	builtin Path.join/1
+files-private-modes-posix	outside	builtin Path.join/1
+files-real	outside	builtin Path.join/1
+files-real-posix	outside	builtin Path.join/1
+files-real-windows	outside	builtin Path.join/1
+files-remove-refusals-posix	outside	builtin Path.join/1
+files-remove-refusals-windows	outside	builtin Path.join/1
+files-seek	outside	builtin Path.join/1
+files-text	outside	builtin Path.join/1
+float-bits	refused	LOAD-UNSUPPORTED-UINT64
+float-clamp-nan	core	-
+float-convert	core	-
+float-division-by-zero	core	-
+float-floor-infinity	core	-
+float-ops	core	-
+float-round-overflow	core	-
+float-text	core	-
+float-to-int-inf	core	-
+float-to-int-nan	core	-
+float-to-int-overflow	core	-
+float32	refused	LOAD-UNSUPPORTED-FLOAT32
+float32-literals	refused	LOAD-UNSUPPORTED-FLOAT32
+float32-vectors	refused	LOAD-UNSUPPORTED-FLOAT32
+fn-alias-block	core	-
+fn-field-call	core	-
+format	refused	LOAD-UNSUPPORTED-UINT64
+generic-functions	core	-
+generic-structs	core	-
+generic-type-aliases	core	-
+guard-modifiers	core	-
+handle-cancel-closes	outside	builtin TCP.read_line/2
+handle-close-flushed	outside	builtin File.open/3
+handle-spawn-owning	outside	builtin TCP.connect/3
+handle-spawn-owning-aggregate	outside	builtin TCP.send/3
+handle-task-return	outside	builtin TCP.connect/3
+heredoc	core	-
+heredoc-error	core	-
+hmac	outside	builtin OpenSSL.HMAC.sha256_hexdigest.bytes/2
+http-client	refused	LOAD-UNSUPPORTED-UINT64
+http-client-cancel	refused	LOAD-UNSUPPORTED-UINT64
+http-client-extra-bytes	refused	LOAD-UNSUPPORTED-UINT64
+http-errors	refused	LOAD-UNSUPPORTED-UINT64
+http-json	refused	LOAD-UNSUPPORTED-UINT64
+http-server	refused	LOAD-UNSUPPORTED-UINT64
+http-server-cancelled-body	refused	LOAD-UNSUPPORTED-UINT64
+http-server-close	refused	LOAD-UNSUPPORTED-UINT64
+http-server-crash	refused	LOAD-UNSUPPORTED-UINT64
+http-server-owner-cancel	refused	LOAD-UNSUPPORTED-UINT64
+http-server-owner-crash	refused	LOAD-UNSUPPORTED-UINT64
+http-server-slow	refused	LOAD-UNSUPPORTED-UINT64
+http-server-spawn-owning	refused	LOAD-UNSUPPORTED-UINT64
+http-server-stream	refused	LOAD-UNSUPPORTED-UINT64
+http-server-stream-backed-up	refused	LOAD-UNSUPPORTED-UINT64
+http-server-stream-reason	refused	LOAD-UNSUPPORTED-UINT64
+implicit-return	core	-
+imports	core	-
+imports-named	core	-
+imports-reexport	core	-
+index-out-of-range	core	-
+int-abs-overflow	core	-
+int-bits	core	-
+int-clamp-range	core	-
+int-gcd-overflow	core	-
+int-key-not-found	core	-
+int-pow-negative	core	-
+int-pow-overflow	core	-
+int-shift-negative	core	-
+int-shift-right-negative	core	-
+int-shift-right-unsigned-negative	core	-
+interpolation	core	-
+interpolation-error	core	-
+io-end-of-input	outside	builtin IO.read_bytes.bytes/1
+io-gets	core	-
+io-inspect	core	-
+io-read	outside	builtin IO.read_bytes.bytes/1
+io-read-empty	core	-
+io-rest	outside	builtin IO.read_bytes.bytes/1
+jit-block-calls	core	-
+jit-map-literals	outside	builtin String.interpolated.bytes/2
+json-builders	core	-
+json-canonical	outside	builtin Test.eq/2
+json-codec	outside	builtin JSON.decode/2
+json-decode	outside	builtin JSON.decode/2
+json-decode-alias	outside	builtin JSON.decode/2
+json-decode-deep	outside	builtin JSON.decode/2
+json-decode-errors	outside	builtin JSON.decode/2
+json-decode-generic	outside	builtin JSON.decode/2
+json-decode-strict	refused	LOAD-UNSUPPORTED-UINT64
+json-deep	core	-
+json-default-vectors	outside	builtin JSON.decode/2
+json-defaults	outside	builtin JSON.decode/2
+json-encode-not-finite	core	-
+json-enum	outside	builtin JSON.decode/2
+json-enum-constant	outside	builtin JSON.schema/1
+json-enum-nullary	outside	builtin JSON.decode/2
+json-enum-vectors	outside	builtin JSON.decode/2
+json-equality	core	-
+json-extract	core	-
+json-field	outside	builtin JSON.decode/2
+json-field-generic	core	-
+json-field-vectors	outside	builtin JSON.decode/2
+json-from-not-finite	core	-
+json-generic	core	-
+json-key-order	outside	builtin JSON.decode/2
+json-kind-vectors	core	-
+json-list-vectors	outside	builtin JSON.decode/2
+json-node	core	-
+json-numbers	core	-
+json-optional	outside	builtin JSON.decode/2
+json-optional-vectors	outside	builtin JSON.decode/2
+json-parse-errors	core	-
+json-round-trip	core	-
+json-schema	outside	builtin JSON.schema/1
+json-sized	refused	LOAD-UNSUPPORTED-UINT64
+json-sized-vectors	refused	LOAD-UNSUPPORTED-UINT64
+json-strict-vectors	outside	builtin JSON.decode/3
+json-unwrap-error	core	-
+jwk-jws	outside	builtin Base64.urlsafe_decode64.bytes/1
+kdf	outside	builtin OpenSSL.KDF.pbkdf2_hmac_sha256/4
+kdf-pool	outside	builtin OpenSSL.Digest.hexencode.bytes/1
+key-not-found	core	-
+lambdas	core	-
+lazy-channel	outside	builtin Task.map/4
+lazy-error-callback	outside	builtin __lazy_produce/2
+lazy-error-count	outside	builtin __lazy_list/1
+lazy-file	refused	LOAD-UNSUPPORTED-LAZY
+lazy-gives-way	outside	builtin __lazy_range/1
+lazy-pipeline	outside	builtin __lazy_list/1
+lazy-tasks	outside	builtin Task.map/4
+lazy-try	refused	LOAD-UNSUPPORTED-LAZY
+lazy-write	refused	LOAD-UNSUPPORTED-LAZY
+linked	core	-
+list-at-index	core	-
+list-callbacks	core	-
+list-chunks	core	-
+list-drop-count	core	-
+list-float32	refused	LOAD-UNSUPPORTED-FLOAT32
+list-float32-vectors	refused	LOAD-UNSUPPORTED-FLOAT32
+list-include	refused	LOAD-UNSUPPORTED-UINT64
+list-index	refused	LOAD-UNSUPPORTED-UINT64
+list-library	core	-
+list-repeat-count	core	-
+list-repeat-negative	core	-
+list-set-index	core	-
+list-sort-runs	refused	LOAD-UNSUPPORTED-UINT64
+list-take-count	core	-
+list-unboxed	refused	LOAD-UNSUPPORTED-UINT64
+list-vector	core	-
+lists	core	-
+logger-format	outside	builtin LogRegistry.floor/0
+logger-levels	outside	builtin LogRegistry.floor/0
+logger-tasks	outside	builtin LogRegistry.floor/0
+logger-time-range	outside	builtin LogRegistry.floor/0
+map-delete-order	core	-
+map-large	core	-
+map-library	core	-
+maps	core	-
+math-functions	refused	LOAD-UNSUPPORTED-UINT64
+math-helpers	core	-
+math-log-negative	core	-
+math-sqrt-negative	core	-
+math-vectors	refused	LOAD-UNSUPPORTED-UINT64
+modulo-by-zero	core	-
+multiply-overflow	core	-
+named-arguments	outside	builtin Zlib.deflate.bytes/3
+negate-overflow	core	-
+nested-builtin-names	outside	builtin TCP.listen/2
+nil-and-bool	core	-
+old-builtin-names	outside	builtin JSON.decode/2
+one-line-def	core	-
+optional-unwrap-none	core	-
+optionals	core	-
+pipe-chain	core	-
+prelude-cost	outside	builtin __lazy_list/1
+prelude-enumerable	refused	LOAD-UNSUPPORTED-UINT64
+prelude-error-callback	core	-
+prelude-error-nested	core	-
+prelude-error-slice	core	-
+prelude-error-sum	core	-
+prelude-error-tail	core	-
+process-captured-basic	outside	builtin Process.spawn_captured.options/3
+process-captured-basic-posix	outside	builtin Process.spawn_captured.options/3
+process-captured-basic-windows	outside	builtin Process.spawn_captured.options/3
+process-captured-flood	outside	builtin Process.spawn_captured.options/3
+process-captured-truncated	outside	builtin Process.spawn_captured.options/3
+process-channel-close	outside	builtin Process.channel_read_line/2
+process-channel-cut-line-posix	outside	builtin Process.spawn_channel.options/3
+process-close-async	outside	builtin Process.close/1
+process-close-cancel	outside	builtin Process.close/1
+process-close-crash	outside	builtin Process.spawn.options/3
+process-env-posix	outside	builtin Process.spawn_captured.options/3
+process-env-windows	outside	builtin Process.spawn_captured.options/3
+process-limits	outside	builtin Process.spawn.options/3
+process-streams	outside	builtin Process.spawn.options/3
+process-tasks	outside	builtin Process.spawn.options/3
+process-timeouts	outside	builtin Process.read_line/2
+profile-measure	outside	builtin Profile.measure/2
+profile-steps	outside	builtin Profile.steps/0
+random	outside	builtin Random.int/2
+random-invalid-range	outside	builtin Random.int/2
+range-enumerable	core	-
+range-size-overflow	core	-
+range-to-a-count	core	-
+ranges	core	-
+record-defaults	refused	LOAD-UNSUPPORTED-UINT64
+ref-new	outside	builtin Ref.new/0
+regex-literal	outside	builtin RegexEngine.search/7
+result-registers	core	-
+results	core	-
+rsa-keygen-pool	outside	builtin OpenSSL.PKey.generate_key/2
+rsa-oaep	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+rsa-signatures	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+ruby-forms	core	-
+safe-navigation	core	-
+same-basename	core	-
+secure-compare	outside	builtin OpenSSL.HMAC.secure_compare.bytes/2
+secure-random	outside	builtin Bytes.to_a/1
+secure-random-invalid	outside	builtin OpenSSL.Random.random_bytes.bytes/1
+set-vectors	core	-
+sets	outside	builtin Test.eq/2
+shared-small-values	outside	builtin String.from_bytes.bytes/1
+short-circuit-jumps	core	-
+signal-number	outside	builtin System.signal_number/1
+signal-quit-refused	outside	builtin System.subscribe/1
+signal-send-arguments	outside	builtin System.signal/3
+sized-add-overflow	outside	builtin Int.to_uint8!/1
+sized-bits	outside	builtin Int.to_int8!/1
+sized-convert	outside	builtin Int.to_uint8!/1
+sized-divide-minimum	outside	builtin Int.to_int8!/1
+sized-sub-below-zero	outside	builtin Int.to_uint8!/1
+sized-uint64	refused	LOAD-UNSUPPORTED-UINT64
+sized-vectors	outside	builtin Int.to_int8/1
+sort-by-error	core	-
+spawn-denied	outside	builtin Process.spawn.options/3
+stack-trace-big	core	-
+stack-trace-block	core	-
+stack-trace-import	core	-
+stack-trace-main	core	-
+stack-trace-mutual	core	-
+stack-trace-nested	core	-
+stack-trace-prelude	core	-
+stack-trace-recursion	core	-
+stack-trace-tail	core	-
+stack-trace-task	core	-
+std-binary	refused	LOAD-UNSUPPORTED-UINT64
+std-binary-vectors	refused	LOAD-UNSUPPORTED-UINT64
+std-error-kinds	refused	LOAD-UNSUPPORTED-UINT64
+std-queue	core	-
+std-regex	outside	builtin JSON.decode/2
+std-source	outside	builtin Std.source/1
+string-at-range	core	-
+string-bytes-vectors	outside	builtin String.bytes/1
+string-code-length	core	-
+string-distance	outside	builtin String.edit_distance/2
+string-each-char	core	-
+string-edit-distance-max	outside	builtin String.edit_distance/3
+string-from-code-invalid	core	-
+string-inspect	core	-
+string-library	outside	builtin Bytes.from_list/1
+string-repeat	core	-
+string-slice-range	core	-
+string-slice-walk	core	-
+string-to-float-invalid	core	-
+string-to-float-round-trip	outside	builtin Float.to_bits64/1
+string-to-int-invalid	core	-
+string-to-int-overflow	core	-
+strings	core	-
+struct-defaults	core	-
+struct-members	core	-
+struct-private-fields	core	-
+struct-update	core	-
+struct-update-vectors	core	-
+structs	core	-
+subtract-overflow	core	-
+system-args	core	-
+system-env	outside	builtin System.env/1
+system-env-case-posix	outside	builtin System.env/1
+system-env-case-windows	outside	builtin System.env/1
+system-executable	outside	builtin System.executable/0
+system-exit	core	-
+system-exit-255	core	-
+system-exit-negative	core	-
+system-exit-range	core	-
+system-exit-zero	core	-
+system-hostname	outside	builtin System.hostname/0
+system-os	outside	builtin System.os/0
+system-pid	outside	builtin System.pid/0
+tail-calls	core	-
+task-alive	outside	builtin Task.monitor/3
+task-await-cycle	core	-
+task-basic	core	-
+task-cancel	core	-
+task-cancel-await	core	-
+task-cancel-call	core	-
+task-cancel-handle	core	-
+task-cancel-tree	outside	builtin Task.spawn_owning/2
+task-concurrent	core	-
+task-crash-descendants	core	-
+task-crash-result	outside	builtin Task.unobserved_crash/0
+task-demonitor	outside	builtin Task.monitor/3
+task-exit	core	-
+task-fail	core	-
+task-fail-unawaited	core	-
+task-file-close	outside	builtin File.read_line/2
+task-file-shared	outside	builtin File.read_line/2
+task-files	outside	builtin Path.join/1
+task-link-crash	outside	builtin Task.spawn_link/2
+task-link-deep	outside	builtin Task.link/1
+task-link-ended	outside	builtin Task.link/1
+task-link-ends	outside	builtin Task.spawn_link/1
+task-link-live	outside	builtin Task.link/1
+task-link-main	outside	builtin Task.spawn_link/1
+task-link-tree	outside	builtin Task.link/1
+task-link-unobserved	outside	builtin Task.spawn_link/1
+task-map-cancel-item	outside	builtin Task.map/4
+task-map-crash	outside	builtin Task.map/4
+task-map-empty	outside	builtin Task.map/4
+task-map-flushed	outside	builtin File.open/3
+task-map-limit-high	outside	builtin Task.map/4
+task-map-limit-zero	outside	builtin Task.map/4
+task-map-nested	outside	builtin Task.map/4
+task-map-order	outside	builtin Task.map/4
+task-map-steps	outside	builtin Task.map/4
+task-map-timeout-zero	outside	builtin Task.map/4
+task-map-try	outside	builtin Task.map/4
+task-monitor-closed	outside	builtin Task.monitor/3
+task-monitor-current	outside	builtin Task.monitor_ref/3
+task-monitor-ended	outside	builtin Task.monitor/3
+task-monitor-ends	outside	builtin Task.monitor/3
+task-monitor-full	outside	builtin Task.monitor/3
+task-monitor-ref	outside	builtin Task.monitor_ref/3
+task-monitor-restart	outside	builtin Task.monitor/3
+task-monitor-runner-timer	outside	builtin Task.monitor/3
+task-pending-count	core	-
+task-preempt-exit	core	-
+task-preempt-fail	outside	builtin Task.unobserved_crash/0
+task-sleep-negative	core	-
+task-stdin	core	-
+task-steps	core	-
+task-trap-exit	outside	builtin Task.link/1
+task-trap-exit-late	outside	builtin Task.trap_exit/2
+tcp-close	outside	builtin TCP.read_line/2
+tcp-crash-delegate	outside	builtin TCP.send/3
+tcp-crash-echo	outside	builtin TCP.read_line/2
+tcp-echo	outside	builtin TCP.connect/3
+tcp-errors	outside	builtin TCP.listen/2
+tcp-exit	outside	builtin TCP.read_line/2
+tcp-limits	outside	builtin TCP.send/3
+tcp-recv-no-limit	outside	builtin TCP.recv_bytes.bytes/2
+tcp-tasks	outside	builtin TCP.connect/3
+term-decode	refused	LOAD-UNSUPPORTED-FLOAT32
+term-encode	refused	LOAD-UNSUPPORTED-UINT64
+test-assertions	outside	builtin Test.eq/2
+test-bad-index	outside	builtin Test.test/2
+test-bad-index-bytes	outside	builtin Test.test/2
+test-bytes-message	outside	builtin Bytes.from_list/1
+test-child	outside	builtin Process.channel_read_line/2
+test-crash-observed	outside	builtin Test.test/2
+test-direct	outside	builtin Test.test/2
+test-leftover-server	refused	LOAD-UNSUPPORTED-UINT64
+test-list	outside	builtin Test.test/2
+test-name-duplicate	outside	builtin Test.test/2
+test-name-empty	outside	builtin Test.test/2
+test-no-channel	outside	builtin Test.test/2
+test-protocol	outside	builtin Test.test/2
+test-report-exit	core	-
+test-report-run	core	-
+test-run-task	outside	builtin Test.run/1
+text-codecs	outside	builtin Bytes.from_list/1
+time	core	-
+time-dates	outside	builtin Time.Date.new/3
+time-math	outside	builtin Time.Date.format_iso8601/1
+time-monotonic-ns	core	-
+time-strftime	outside	builtin Time.DateTime.new/8
+time-text	outside	builtin Time.DateTime.format_iso8601/1
+time-unix	outside	builtin Time.at/1
+times-callback-error	core	-
+tls-alpn	outside	builtin TLS.client_context/1
+tls-echo	outside	builtin TLS.connect/4
+tls-errors	outside	builtin TLS.client_context/1
+tls-upgrade	outside	builtin TCP.connect/3
+triple-des-cbc	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+type-aliases	core	-
+unicode-error	core	-
+unwrap-control-error	core	-
+unwrap-error	core	-
+value-equality	refused	LOAD-UNSUPPORTED-UINT64
+written-type-names	refused	LOAD-UNSUPPORTED-UINT64
+written-type-names-files	refused	LOAD-UNSUPPORTED-UINT64
+x25519	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+zlib-bytes	outside	builtin Zlib.deflate.bytes/3
+zlib-gunzip	outside	builtin Path.join/1
+zlib-stream	outside	builtin Bytes.from_list/1

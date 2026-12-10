@@ -1,0 +1,210 @@
+//! The conformance table: one row per golden of the pinned release in
+//! `fixtures/conformance/MANIFEST`, with a status computed from its `.agcb` by
+//! the rule of §18.7: `core` (every builtin pair is in `PROFILE`, no narrow
+//! integer type), `outside` (a pair or a type outside the profile) or `refused`
+//! (the loader refuses a feature that this VM leaves out). A phase adds the
+//! `.agcb` of the goldens it makes pass; each one must have the status of its
+//! row. `MICRO_CONF_AGCB=<dir>` checks all the goldens of a compile of the pin,
+//! and with `MICRO_BLESS=1` rewrites the manifest (references/upstream-sync.md).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use micro_format::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};
+use micro_format::{Program, Type};
+
+fn folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/conformance")
+}
+
+fn profile() -> BTreeSet<String> {
+    let text = fs::read_to_string(folder().join("PROFILE")).unwrap();
+    text.lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A row of the manifest: the status and the reason.
+type Row = (String, String);
+
+/// The status of a compiled golden and why, by the rule of §18.7.
+fn classify(bytes: &[u8], profile: &BTreeSet<String>) -> Row {
+    let row = |status: &str, reason: String| (status.to_string(), reason);
+    match Program::parse(bytes) {
+        Err(e) => {
+            let code = e.code().as_str();
+            let refused = [
+                "LOAD-UNSUPPORTED-UINT64",
+                "LOAD-UNSUPPORTED-FLOAT32",
+                "LOAD-UNSUPPORTED-LAZY",
+            ];
+            assert!(refused.contains(&code), "a golden fails to load: {e:?}");
+            row("refused", code.to_string())
+        }
+        Ok(program) => {
+            let outside = program
+                .builtins
+                .iter()
+                .map(|b| format!("{}/{}", b.key, b.arity))
+                .find(|pair| !profile.contains(pair));
+            let narrow = |t: &Type| {
+                matches!(
+                    t,
+                    Type::Int8
+                        | Type::Int16
+                        | Type::Int32
+                        | Type::UInt8
+                        | Type::UInt16
+                        | Type::UInt32
+                )
+            };
+            if let Some(pair) = outside {
+                row("outside", format!("builtin {pair}"))
+            } else if program.types.iter().any(narrow) {
+                row("outside", "narrow integer type".to_string())
+            } else {
+                row("core", "-".to_string())
+            }
+        }
+    }
+}
+
+/// The manifest: a first line `# pin <version> goldens <count>`, then a line
+/// `name<TAB>status<TAB>reason` per golden, in name order.
+fn manifest() -> BTreeMap<String, Row> {
+    let text = fs::read_to_string(folder().join("MANIFEST")).unwrap();
+    let mut lines = text.lines();
+    let header = lines.next().unwrap();
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split('\t').collect()).collect();
+    assert_eq!(
+        header,
+        format!("# pin {AGENTICA_VERSION} goldens {}", rows.len()),
+        "the header names the pin and the number of rows"
+    );
+    rows.iter()
+        .map(|f| {
+            assert_eq!(f.len(), 3, "name, status and reason: {f:?}");
+            (f[0].to_string(), (f[1].to_string(), f[2].to_string()))
+        })
+        .collect()
+}
+
+#[test]
+fn the_manifest_has_one_valid_row_per_golden() {
+    let rows = manifest();
+    assert!(
+        rows.len() > 400,
+        "the manifest lists the goldens of the pin"
+    );
+    for (name, (status, reason)) in &rows {
+        assert!(!name.is_empty() && !reason.is_empty(), "{name}");
+        assert!(
+            ["core", "outside", "refused"].contains(&status.as_str()),
+            "{name}: {status}"
+        );
+        assert_eq!(status == "core", reason == "-", "{name}");
+    }
+    let text = fs::read_to_string(folder().join("MANIFEST")).unwrap();
+    let names: Vec<&str> = text
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split('\t').next())
+        .collect();
+    assert!(
+        names.windows(2).all(|w| w[0] < w[1]),
+        "names are sorted and unique"
+    );
+}
+
+/// A minimal file: one function, the given types and builtins.
+fn minimal(kinds: &[u8], builtins: &[(&str, u32)]) -> Vec<u8> {
+    let u = |n: usize| u32::try_from(n).unwrap().to_le_bytes().to_vec();
+    let text = |s: &str| [u(s.len()), s.as_bytes().to_vec()].concat();
+    let span = [u(0), u(1), u(1), u(1), u(1)].concat();
+    let pairs: Vec<u8> = builtins
+        .iter()
+        .flat_map(|(key, arity)| [text(key), u(*arity as usize)].concat())
+        .collect();
+    let function = [text("f"), u(0), u(0), u(1), u(0), u(0), u(1)].concat();
+    [
+        MAGIC.to_vec(),
+        FORMAT_VERSION.to_le_bytes().to_vec(),
+        text(AGENTICA_VERSION),
+        [u(1), text("m"), text("ab\n")].concat(),
+        [u(1), span].concat(),
+        [u(0), u(0)].concat(),
+        [u(kinds.len()), kinds.to_vec(), u(0)].concat(),
+        [u(0), u(0), u(0)].concat(),
+        [u(builtins.len()), pairs].concat(),
+        [u(1), function, vec![19, 0, 0, 0, 0, 0, 0, 0], u(0), u(0)].concat(),
+    ]
+    .concat()
+}
+
+#[test]
+fn a_file_is_classified_by_the_rule_of_18_7() {
+    let profile = profile();
+    assert_eq!(
+        classify(&minimal(&[], &[]), &profile),
+        ("core".into(), "-".into())
+    );
+    assert_eq!(
+        classify(&minimal(&[0, 3], &[("puts", 1)]), &profile).0,
+        "core"
+    );
+    assert_eq!(
+        classify(&minimal(&[], &[("Bytes.new", 1)]), &profile),
+        ("outside".into(), "builtin Bytes.new/1".into())
+    );
+    assert_eq!(
+        classify(&minimal(&[0x0e], &[]), &profile).1,
+        "narrow integer type"
+    );
+}
+
+/// The goldens that a phase committed, and the ones of `MICRO_CONF_AGCB`.
+fn compiled(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return BTreeMap::new();
+    };
+    entries
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "agcb"))
+        .map(|p| {
+            (
+                p.file_stem().unwrap().to_string_lossy().into_owned(),
+                fs::read(&p).unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn every_golden_has_the_status_of_its_row() {
+    let (profile, rows) = (profile(), manifest());
+    let committed = compiled(&folder());
+    for (name, bytes) in &committed {
+        let row = rows
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} is not in the manifest"));
+        assert_eq!(&classify(bytes, &profile), row, "{name}");
+    }
+    let Some(dir) = std::env::var_os("MICRO_CONF_AGCB") else {
+        return;
+    };
+    let found: BTreeMap<String, Row> = compiled(Path::new(&dir))
+        .iter()
+        .map(|(name, bytes)| (name.clone(), classify(bytes, &profile)))
+        .collect();
+    if std::env::var("MICRO_BLESS").is_ok_and(|v| v == "1") {
+        let mut text = format!("# pin {AGENTICA_VERSION} goldens {}\n", found.len());
+        for (name, (status, reason)) in &found {
+            text.push_str(&format!("{name}\t{status}\t{reason}\n"));
+        }
+        fs::write(folder().join("MANIFEST"), text).unwrap();
+    } else {
+        assert_eq!(found, rows, "the manifest is the classification of the pin");
+    }
+}

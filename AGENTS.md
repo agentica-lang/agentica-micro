@@ -11,7 +11,7 @@ crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  one crate per target: native wasi browser esp32 pico
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
-fixtures/         format/ (hand-built .hex + .expect), conformance/ (goldens)
+fixtures/         format/ (hand-built .hex + .expect), conformance/ (the manifest of the goldens, and the ones that pass)
 .agents/skills/   micro-development: how to work, recipes in references/
 ```
 
