@@ -5,6 +5,7 @@ members = [
     "crates/core/format",
     "crates/core/ports",
     "crates/core/vm",
+    "crates/adapters/native",
     "crates/testkit",
     "crates/tests",
 ]
