@@ -1,0 +1,17 @@
+# 2 instructions need 24 bytes, 8 follow
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+@no-builtins
+01 00 00 00
+01 00 00 00 66
+00 00 00 00
+00 00 00 00
+01 00 00 00
+00 00 00 00
+00 00 00 00
+02 00 00 00
+13 00 00 00 00 00 00 00

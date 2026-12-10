@@ -102,3 +102,16 @@ fn nested_depth(depths: &[u16], element: u32) -> Result<u16, LoadError> {
         Err(LoadError::TypeDepth)
     }
 }
+
+/// The least and the greatest value of a narrow integer type.
+pub(crate) fn narrow_range(ty: Type) -> Option<(i64, i64)> {
+    match ty {
+        Type::Int8 => Some((i64::from(i8::MIN), i64::from(i8::MAX))),
+        Type::Int16 => Some((i64::from(i16::MIN), i64::from(i16::MAX))),
+        Type::Int32 => Some((i64::from(i32::MIN), i64::from(i32::MAX))),
+        Type::UInt8 => Some((0, i64::from(u8::MAX))),
+        Type::UInt16 => Some((0, i64::from(u16::MAX))),
+        Type::UInt32 => Some((0, i64::from(u32::MAX))),
+        _ => None,
+    }
+}

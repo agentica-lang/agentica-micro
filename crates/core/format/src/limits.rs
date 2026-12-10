@@ -15,3 +15,6 @@ pub(crate) const MAX_GLOBALS: usize = 65_535;
 
 /// `AGC_MAX_TYPE_DEPTH`.
 pub(crate) const MAX_TYPE_DEPTH: u16 = 1024;
+
+/// Registers of a function: `f->registers > 65535` in `load`.
+pub(crate) const MAX_REGISTERS: usize = 65_535;

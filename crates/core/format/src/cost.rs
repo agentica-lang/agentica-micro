@@ -2,6 +2,11 @@
 //! a 64-bit host (`vm/loader.c` and `vm/value.h` of the pinned release), fixed
 //! here so that a file loads or fails the same on every target, whatever the
 //! size of a Rust type. Moving the pin may change them.
+//!
+//! They are the sizes of C, not of this crate: the host may use more (a
+//! `StructRecord` of the typed JSON records is 48 bytes here and 24 in C, a
+//! `Function` about 72 and 48). The budget is a bound on what a file may ask
+//! for, the same on every target, and every reservation is fallible.
 
 /// `sizeof(agc_string)`: byte count and character count. A string is charged
 /// this much plus its bytes.
@@ -53,3 +58,18 @@ pub(crate) const UPDATE: usize = 16;
 
 /// `sizeof(agc_value)` for each Globals slot.
 pub(crate) const GLOBAL: usize = 16;
+
+/// `sizeof(agc_function)`.
+pub(crate) const FUNCTION: usize = 48;
+
+/// `sizeof(agc_instr)`.
+pub(crate) const INSTRUCTION: usize = 8;
+
+/// The `u32` span index of each instruction.
+pub(crate) const INSTRUCTION_SPAN: usize = 4;
+
+/// `sizeof(agc_instance_def)`.
+pub(crate) const INSTANCE: usize = 24;
+
+/// `sizeof(agc_field_default)`.
+pub(crate) const FIELD_DEFAULT: usize = 8;

@@ -11,8 +11,9 @@ fn hex(text: &str) -> Vec<u8> {
 
 /// The macros of the `.hex` rows. `sources-one` is one source (name "m", text
 /// "ab\n": line 1 has 2 characters, line 2 none), `span-one` one span (source
-/// 0, 1:1 to 1:1). The `no-*` macros are empty sections. The `from-*` macros
-/// are the sections from one on to the last one read, so a row writes only the
+/// 0, 1:1 to 1:1). The `no-*` macros are empty sections and `main` is one
+/// function (`RETURN R0`) with its entry. The `from-*` macros are the sections
+/// from one on to the end of the mandatory ones, so a row writes only the
 /// sections it is about.
 pub fn macros() -> Macros {
     let len = u32::try_from(AGENTICA_VERSION.len()).unwrap().to_le_bytes();
@@ -23,7 +24,12 @@ pub fn macros() -> Macros {
     let span_one = hex("01000000 00000000 01000000 01000000 01000000 01000000");
     let no_constants = hex("00000000");
     let no_builtins = hex("00000000");
-    let from_builtins = no_builtins.clone();
+    let main = hex(
+        "01000000 01000000 66 00000000 00000000 01000000 00000000 00000000
+         01000000 1300000000000000 00000000
+         00000000",
+    );
+    let from_builtins = [&no_builtins[..], &main].concat();
     let from_globals = [&hex("00000000")[..], &from_builtins].concat();
     let from_updates = [&hex("00000000")[..], &from_globals].concat();
     let from_enums = [&hex("00000000")[..], &from_updates].concat();
@@ -46,6 +52,7 @@ pub fn macros() -> Macros {
         ("no-updates", hex("00000000")),
         ("no-globals", hex("00000000")),
         ("no-builtins", no_builtins),
+        ("main", main),
         ("through-spans", through_spans),
         ("through-constants", through_constants),
         ("after-constants", after_constants),
@@ -66,7 +73,7 @@ fn macro_bytes(name: &str) -> Vec<u8> {
 
 /// A valid file that is the macros `through-spans`, then the sections given
 /// (the whole constants table, the structs, the types with their records, the
-/// enums), then empty sections.
+/// enums), then empty sections and `main`.
 pub fn file(constants: &[u8], structs: &[u8], types: &[u8], enums: &[u8]) -> Vec<u8> {
     let empty = [0u8; 4];
     file_with(&[constants, structs, types, enums, &empty, &empty, &empty])
@@ -74,12 +81,51 @@ pub fn file(constants: &[u8], structs: &[u8], types: &[u8], enums: &[u8]) -> Vec
 
 /// A valid file that is the macros `through-spans`, then the seven sections
 /// given: constants, structs, types (with their records), enums, updates,
-/// globals and builtins.
+/// globals and builtins, then `main`.
 pub fn file_with(sections: &[&[u8]; 7]) -> Vec<u8> {
+    file_full(sections, &macro_bytes("main"))
+}
+
+/// The same with the bytes after the builtins given: the functions, the entry
+/// and the optional last sections.
+pub fn file_full(sections: &[&[u8]; 7], tail: &[u8]) -> Vec<u8> {
     let mut bytes = macro_bytes("through-spans");
     for section in sections {
         bytes.extend_from_slice(section);
     }
+    bytes.extend_from_slice(tail);
+    bytes
+}
+
+/// A valid file like `file`, with the bytes after the builtins given.
+pub fn file_ending(
+    constants: &[u8],
+    structs: &[u8],
+    types: &[u8],
+    enums: &[u8],
+    tail: &[u8],
+) -> Vec<u8> {
+    let empty = [0u8; 4];
+    file_full(
+        &[constants, structs, types, enums, &empty, &empty, &empty],
+        tail,
+    )
+}
+
+/// The Functions section and the entry (the first function): each function
+/// is named `f`, has one register and the given number of `RETURN R0`.
+pub fn functions_and_entry(instructions: &[usize]) -> Vec<u8> {
+    let mut bytes = u32_le(instructions.len());
+    for &n in instructions {
+        bytes.extend([&u32_le(1)[..], b"f"].concat());
+        bytes.extend([0; 8]);
+        bytes.extend(u32_le(1));
+        bytes.extend([0; 8]);
+        bytes.extend(u32_le(n));
+        bytes.extend([19, 0, 0, 0, 0, 0, 0, 0].repeat(n));
+        bytes.extend(u32_le(0).repeat(n));
+    }
+    bytes.extend(u32_le(0));
     bytes
 }
 

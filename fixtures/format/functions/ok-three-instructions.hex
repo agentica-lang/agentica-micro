@@ -1,0 +1,23 @@
+# the instruction count is the number of 8-byte words
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+@no-builtins
+01 00 00 00
+01 00 00 00 66
+00 00 00 00
+00 00 00 00
+01 00 00 00
+00 00 00 00
+00 00 00 00
+03 00 00 00
+13 00 00 00 00 00 00 00
+13 00 00 00 00 00 00 00
+13 00 00 00 00 00 00 00
+00 00 00 00
+00 00 00 00
+00 00 00 00
+00 00 00 00

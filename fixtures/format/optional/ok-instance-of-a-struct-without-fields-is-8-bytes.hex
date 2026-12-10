@@ -1,0 +1,19 @@
+# an instance is its struct, its name and a type per field: 8 bytes here
+@through-spans
+06 00 00 00
+04 05 00 00 00 00 00 00 00
+06 01 00 00 00 73
+04 2c 01 00 00 00 00 00 00
+04 ff 00 00 00 00 00 00 00
+04 00 01 00 00 00 00 00 00
+04 ff ff ff ff ff ff ff ff
+01 00 00 00
+01 00 00 00 5a 00 00 00 00
+01 00 00 00
+00
+00 00 00 00
+00 00 00 00
+@from-updates
+00 00 00 00
+01 00 00 00
+00 00 00 00 00 00 00 00

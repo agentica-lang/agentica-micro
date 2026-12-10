@@ -1,0 +1,7 @@
+# kind 10 has a u32 operand, an index into the Struct instances section, which has no entry here
+@through-constants
+@no-structs
+01 00 00 00
+0a 00 00 00 00
+00 00 00 00
+@from-enums

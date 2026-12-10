@@ -2,8 +2,11 @@
 
 mod common;
 
-use common::{file, file_with, file_with_constants, repeated_constants, u32_le};
-use micro_format::{LoadError, MAX_FILE_BYTES, Program};
+use common::{
+    file, file_ending, file_with, file_with_constants, functions_and_entry, repeated_constants,
+    u32_le,
+};
+use micro_format::{DefaultFault, LoadError, MAX_FILE_BYTES, Program};
 
 fn code_of(bytes: &[u8]) -> Option<&'static str> {
     Program::parse(bytes).err().map(|e| e.code().as_str())
@@ -22,10 +25,10 @@ fn a_file_over_256_mib_is_refused_before_it_is_read() {
 }
 
 // The budget is 4 times the file plus 1 MiB, charged as the C loader charges
-// (cost.rs). Here the file is 97 bytes plus the entries, and the C loader
-// allocates 157 bytes plus 16 per constant, so 12 n + 157 <= 1 MiB + 388 holds
-// up to n = 87,400. The same on every target: no size_of.
-const LAST_THAT_FITS: usize = 87_400;
+// (cost.rs). Here the file is 146 bytes plus the entries, and the C loader
+// allocates 234 bytes plus 16 per constant, so 12 n + 234 <= 1 MiB + 584 holds
+// up to n = 87,410. The same on every target: no size_of.
+const LAST_THAT_FITS: usize = 87_410;
 
 #[test]
 fn void_constants_are_charged_16_bytes_each_at_the_boundary() {
@@ -66,7 +69,7 @@ fn string_payloads_are_charged_although_they_are_borrowed() {
 /// (12 bytes of budget each: 16 charged, 4 gained) and `Bytes` of one byte
 /// (1 each: 25 charged, 24 gained).
 fn constants_leaving(slack: i64, build: &dyn Fn(&[u8]) -> Vec<u8>, charge: usize) -> Vec<u8> {
-    // Header 29, one source 108, one span 20 and the empty constants table.
+    // Header 29, one source 108 and one span 20.
     const FIXED: i64 = 29 + 108 + 20;
     let empty_table = u32_le(0);
     let len = i64::try_from(build(&empty_table).len()).unwrap();
@@ -83,9 +86,14 @@ fn constants_leaving(slack: i64, build: &dyn Fn(&[u8]) -> Vec<u8>, charge: usize
     [&u32_le(count)[..], &entries].concat()
 }
 
+/// The charge of `main`, which every file of the cases has: its table entry
+/// 48, its name 17 and its instruction 8 + 4.
+const MAIN: usize = 48 + 17 + 8 + 4;
+
 /// A table of `charge` bytes, as the C loader charges it, must load with
 /// nothing to spare and fail with one byte less.
 fn assert_charged(name: &str, charge: usize, build: &dyn Fn(&[u8]) -> Vec<u8>) {
+    let charge = charge + MAIN;
     let exact = build(&constants_leaving(0, build, charge));
     assert!(
         Program::parse(&exact).is_ok(),
@@ -148,14 +156,7 @@ fn every_table_is_charged_by_the_c_sizes() {
         let one = [&u32_le(0)[..], &u32_le(1)].concat();
         [&u32_le(n)[..], &one.repeat(n)].concat()
     };
-    let record = [
-        &u32_le(1)[..],
-        &u32_le(0),
-        &u32_le(0),
-        &u32_le(0),
-        &u32_le(0),
-    ]
-    .concat();
+    let record = [&u32_le(1)[..], &u32_le(0), &u32_le(0), &u32_le(0)].concat();
 
     let cases: Vec<Case> = vec![
         // 3 structs of no field and no name: 3 * (40 + 16).
@@ -236,8 +237,296 @@ fn every_table_is_charged_by_the_c_sizes() {
                 )
             }),
         ),
+        // 3 more functions of one instruction: 3 * (48 + 17 + 8 + 4).
+        (
+            "function",
+            3 * (48 + 17 + 8 + 4),
+            Box::new(|c| {
+                file_ending(
+                    c,
+                    &empty,
+                    &no_types,
+                    &empty,
+                    &functions_and_entry(&[1, 1, 1, 1]),
+                )
+            }),
+        ),
+        // One more function of 5 instructions: 48 + 17 + 5 * (8 + 4).
+        (
+            "instruction",
+            48 + 17 + 5 * (8 + 4),
+            Box::new(|c| file_ending(c, &empty, &no_types, &empty, &functions_and_entry(&[1, 5]))),
+        ),
+        // 3 enums with a record each: 3 * (40 + 16), the names array 3 * 8 and
+        // the 3 names of one byte 3 * 17.
+        (
+            "decodable enum",
+            3 * (40 + 16) + 3 * 8 + 3 * 17,
+            Box::new(|c| {
+                let records: Vec<u8> = b"abc"
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, name)| [&u32_le(i)[..], &u32_le(1), &[*name]].concat())
+                    .collect();
+                let optional = [&u32_le(3)[..], &records].concat();
+                file_ending(
+                    c,
+                    &empty,
+                    &no_types,
+                    &enums(3),
+                    &[&functions_and_entry(&[1])[..], &optional].concat(),
+                )
+            }),
+        ),
+        // One variant with 5 payload items: 40 + 16 + 24 + 16; one type 8 + 2;
+        // the names array 8, the empty name 16 and 5 type indexes 5 * 4.
+        (
+            "payload type",
+            40 + 16 + 24 + 16 + (8 + 2) + 8 + 16 + 5 * 4,
+            Box::new(|c| {
+                let optional = [&u32_le(1)[..], &u32_le(0), &u32_le(0), &[0; 20]].concat();
+                file_ending(
+                    c,
+                    &empty,
+                    &types(1),
+                    &with_variants(5, 1),
+                    &[&functions_and_entry(&[1])[..], &optional].concat(),
+                )
+            }),
+        ),
+        // S(f) 82 and one type 10; 3 instances of S: 3 * (24 + 17 for a name of
+        // one byte + 4 type index), and the names array of the 3 names 3 * 8.
+        (
+            "struct instance",
+            (40 + 17 + 8 + 17) + (8 + 2) + 3 * (24 + 17 + 4) + 3 * 8,
+            Box::new(|c| {
+                let instances: Vec<u8> = b"abc"
+                    .iter()
+                    .flat_map(|name| [&u32_le(0)[..], &u32_le(1), &[*name], &u32_le(0)].concat())
+                    .collect();
+                let optional = [&u32_le(0)[..], &u32_le(3), &instances].concat();
+                file_ending(
+                    c,
+                    &one_field,
+                    &types(1),
+                    &empty,
+                    &[&functions_and_entry(&[1])[..], &optional].concat(),
+                )
+            }),
+        ),
+        // S(f, f) 107 and T(f, f, f) 132, the types Int and List 2 * (8 + 2),
+        // their records (names array 2 * 8, names of one byte 2 * 17, 5 type
+        // indexes 5 * 4), the names array of the comparison 2 * 8, the array of
+        // defaults of the structs 2 * 8 and the 2 and 3 field defaults of S and
+        // T 5 * 8.
+        (
+            "field default",
+            (40 + 17 + 16 + 34)
+                + (40 + 17 + 24 + 51)
+                + 2 * (8 + 2)
+                + (2 * 8 + 2 * 17 + 5 * 4)
+                + 2 * 8
+                + 2 * 8
+                + 5 * 8,
+            Box::new(|c| {
+                let record = |index: usize, name: u8, fields: usize| {
+                    [
+                        &u32_le(index)[..],
+                        &u32_le(1),
+                        &[name],
+                        &u32_le(1).repeat(fields),
+                    ]
+                    .concat()
+                };
+                let types = [
+                    &u32_le(2)[..],
+                    &[0, 4],
+                    &u32_le(0),
+                    &u32_le(2),
+                    &record(0, b'a', 2),
+                    &record(1, b'b', 3),
+                ]
+                .concat();
+                let default =
+                    |s: usize| [&u32_le(s)[..], &u32_le(0), &u32_le(2), &u32_le(0)].concat();
+                let optional = [
+                    &u32_le(0)[..],
+                    &u32_le(0),
+                    &u32_le(2),
+                    &default(0),
+                    &default(1),
+                ]
+                .concat();
+                let structs = [&u32_le(2)[..], &wide(2)[4..], &wide(3)[4..]].concat();
+                file_ending(
+                    c,
+                    &structs,
+                    &types,
+                    &empty,
+                    &[&functions_and_entry(&[1])[..], &optional].concat(),
+                )
+            }),
+        ),
     ];
     for (name, charge, build) in &cases {
         assert_charged(name, *charge, build.as_ref());
     }
+}
+
+#[test]
+fn a_default_that_does_not_fit_is_refused_before_its_array_is_charged() {
+    // S(f) 82, the type Int 10, its record (names array 8, empty name 16, one
+    // type index 4) and the names array of the comparison 8, the array of
+    // defaults of the structs 8: then the 8 bytes of the field defaults of S
+    // are charged, after the default is checked: an empty List is no Int.
+    let build = |c: &[u8]| {
+        let types = [&u32_le(1)[..], &[0], &u32_le(1), &[0; 12]].concat();
+        let default = [&u32_le(0)[..], &u32_le(0), &u32_le(2), &u32_le(0)].concat();
+        let optional = [&u32_le(0)[..], &u32_le(0), &u32_le(1), &default].concat();
+        let structs = [
+            &u32_le(1)[..],
+            &u32_le(1),
+            b"S",
+            &u32_le(1),
+            &u32_le(1),
+            b"f",
+        ]
+        .concat();
+        file_ending(
+            c,
+            &structs,
+            &types,
+            &[0; 4],
+            &[&functions_and_entry(&[1])[..], &optional].concat(),
+        )
+    };
+    let charged_before = MAIN + (40 + 17 + 8 + 17) + (8 + 2) + (8 + 16 + 4) + 8 + 8;
+    let bytes = build(&constants_leaving(0, &build, charged_before));
+    assert_eq!(
+        Program::parse(&bytes).err(),
+        Some(LoadError::FieldDefault {
+            what: DefaultFault::Type
+        })
+    );
+}
+
+#[test]
+fn many_defaults_and_many_instances_load_in_linear_time() {
+    // A struct of 65,535 fields with a default each, and 100,000 instances of
+    // another struct: a scan of all the instances for every default would be
+    // 6.5e9 steps. The instances of a struct are found by a search instead.
+    const FIELDS: usize = 65_535;
+    const OTHERS: usize = 100_000;
+    let name = |bytes: &[u8]| [&u32_le(bytes.len())[..], bytes].concat();
+    let structs = [
+        &u32_le(2)[..],
+        &name(b"A"),
+        &u32_le(FIELDS),
+        &u32_le(0).repeat(FIELDS),
+        &name(b"Z"),
+        &u32_le(0),
+    ]
+    .concat();
+    let instance_of_a = [&u32_le(0)[..], &name(b"a"), &u32_le(0).repeat(FIELDS)].concat();
+    let instances_of_z: Vec<u8> = (0..OTHERS)
+        .flat_map(|i| [&u32_le(1)[..], &name(format!("z{i}").as_bytes())].concat())
+        .collect();
+    let defaults: Vec<u8> = (0..FIELDS)
+        .flat_map(|field| [u32_le(0), u32_le(field), u32_le(1), u32_le(0)].concat())
+        .collect();
+    let optional = [
+        &u32_le(0)[..],
+        &u32_le(OTHERS + 1),
+        &instance_of_a,
+        &instances_of_z,
+        &u32_le(FIELDS),
+        &defaults,
+    ]
+    .concat();
+    let constants = [&u32_le(1)[..], &[4], &[0; 8]].concat();
+    let types = [&u32_le(1)[..], &[0], &u32_le(0)].concat();
+    let bytes = file_ending(
+        &constants,
+        &structs,
+        &types,
+        &[0; 4],
+        &[&functions_and_entry(&[1])[..], &optional].concat(),
+    );
+    let start = std::time::Instant::now();
+    assert!(Program::parse(&bytes).is_ok());
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "the load took {:?}",
+        start.elapsed()
+    );
+}
+
+/// A table is charged when its count is read, before any of its records: with
+/// room for everything before the table and one byte too little for it, the
+/// load fails with `LOAD-TOO-MUCH-MEMORY` although the records are invalid.
+fn assert_refused_at_the_table(
+    name: &str,
+    charged_before: usize,
+    table: usize,
+    build: &dyn Fn(&[u8]) -> Vec<u8>,
+) {
+    let slack = i64::try_from(table).unwrap() - 1;
+    let bytes = build(&constants_leaving(slack, build, charged_before));
+    assert_eq!(
+        Program::parse(&bytes).err(),
+        Some(LoadError::TooMuchMemory),
+        "{name}"
+    );
+}
+
+#[test]
+fn a_table_is_charged_before_its_records_are_read() {
+    let empty = [0u8; 4];
+    // 3 functions of zeros: the first has no register, which is its own error
+    // if the table was not charged first.
+    assert_refused_at_the_table("function", 0, 3 * 48, &|c| {
+        file_ending(
+            c,
+            &empty,
+            &[0; 8],
+            &empty,
+            &[&u32_le(3)[..], &[0; 108]].concat(),
+        )
+    });
+    // S(f) 82 and one type 10 are before the 3 instances of 24; their records
+    // are cut short.
+    let structs = [
+        &u32_le(1)[..],
+        &u32_le(1),
+        b"S",
+        &u32_le(1),
+        &u32_le(1),
+        b"f",
+    ]
+    .concat();
+    let types = [&u32_le(1)[..], &[0], &u32_le(0)].concat();
+    assert_refused_at_the_table("struct instance", MAIN + 82 + 10, 3 * 24, &|c| {
+        let optional = [&u32_le(0)[..], &u32_le(3), &[0; 24]].concat();
+        file_ending(
+            c,
+            &structs,
+            &types,
+            &empty,
+            &[&functions_and_entry(&[1])[..], &optional].concat(),
+        )
+    });
+    // One variant with 5 payload items (96), one type (10), the names array
+    // and the empty name (8 + 16) are before the 5 type indexes of 4, and the
+    // indexes are out of range.
+    let enums = [&u32_le(1)[..], &enum_entry(&[("", 5)])].concat();
+    assert_refused_at_the_table("payload type", MAIN + 96 + 10 + 8 + 16, 5 * 4, &|c| {
+        let optional = [&u32_le(1)[..], &u32_le(0), &u32_le(0), &u32_le(9).repeat(5)].concat();
+        file_ending(
+            c,
+            &empty,
+            &types,
+            &enums,
+            &[&functions_and_entry(&[1])[..], &optional].concat(),
+        )
+    });
 }
