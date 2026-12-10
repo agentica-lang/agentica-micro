@@ -111,7 +111,7 @@ reasons! {
 reasons! {
     /// What is wrong with a function record.
     FunctionFault {
-        None = "none",
+        NoFunctions = "none",
         PreludeFlag = "prelude flag",
         Registers = "registers",
         Empty = "empty",

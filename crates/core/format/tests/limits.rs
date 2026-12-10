@@ -69,9 +69,8 @@ fn string_payloads_are_charged_although_they_are_borrowed() {
 /// (12 bytes of budget each: 16 charged, 4 gained) and `Bytes` of one byte
 /// (1 each: 25 charged, 24 gained).
 fn constants_leaving(slack: i64, build: &dyn Fn(&[u8]) -> Vec<u8>, charge: usize) -> Vec<u8> {
-    // Header 29, one source 108, one span 20, and `main`: its table entry 48,
-    // its name 17 and its instruction 8 + 4.
-    const FIXED: i64 = 29 + 108 + 20 + 48 + 17 + 8 + 4;
+    // Header 29, one source 108 and one span 20.
+    const FIXED: i64 = 29 + 108 + 20;
     let empty_table = u32_le(0);
     let len = i64::try_from(build(&empty_table).len()).unwrap();
     let before = 4 * len + 1_048_576 - FIXED - i64::try_from(charge).unwrap();
@@ -87,9 +86,14 @@ fn constants_leaving(slack: i64, build: &dyn Fn(&[u8]) -> Vec<u8>, charge: usize
     [&u32_le(count)[..], &entries].concat()
 }
 
+/// The charge of `main`, which every file of the cases has: its table entry
+/// 48, its name 17 and its instruction 8 + 4.
+const MAIN: usize = 48 + 17 + 8 + 4;
+
 /// A table of `charge` bytes, as the C loader charges it, must load with
 /// nothing to spare and fail with one byte less.
 fn assert_charged(name: &str, charge: usize, build: &dyn Fn(&[u8]) -> Vec<u8>) {
+    let charge = charge + MAIN;
     let exact = build(&constants_leaving(0, build, charge));
     assert!(
         Program::parse(&exact).is_ok(),
@@ -396,7 +400,7 @@ fn a_default_that_does_not_fit_is_refused_before_its_array_is_charged() {
             &[&functions_and_entry(&[1])[..], &optional].concat(),
         )
     };
-    let charged_before = (40 + 17 + 8 + 17) + (8 + 2) + (8 + 16 + 4) + 8 + 8;
+    let charged_before = MAIN + (40 + 17 + 8 + 17) + (8 + 2) + (8 + 16 + 4) + 8 + 8;
     let bytes = build(&constants_leaving(0, &build, charged_before));
     assert_eq!(
         Program::parse(&bytes).err(),
@@ -404,4 +408,125 @@ fn a_default_that_does_not_fit_is_refused_before_its_array_is_charged() {
             what: DefaultFault::Type
         })
     );
+}
+
+#[test]
+fn many_defaults_and_many_instances_load_in_linear_time() {
+    // A struct of 65,535 fields with a default each, and 100,000 instances of
+    // another struct: a scan of all the instances for every default would be
+    // 6.5e9 steps. The instances of a struct are found by a search instead.
+    const FIELDS: usize = 65_535;
+    const OTHERS: usize = 100_000;
+    let name = |bytes: &[u8]| [&u32_le(bytes.len())[..], bytes].concat();
+    let structs = [
+        &u32_le(2)[..],
+        &name(b"A"),
+        &u32_le(FIELDS),
+        &u32_le(0).repeat(FIELDS),
+        &name(b"Z"),
+        &u32_le(0),
+    ]
+    .concat();
+    let instance_of_a = [&u32_le(0)[..], &name(b"a"), &u32_le(0).repeat(FIELDS)].concat();
+    let instances_of_z: Vec<u8> = (0..OTHERS)
+        .flat_map(|i| [&u32_le(1)[..], &name(format!("z{i}").as_bytes())].concat())
+        .collect();
+    let defaults: Vec<u8> = (0..FIELDS)
+        .flat_map(|field| [u32_le(0), u32_le(field), u32_le(1), u32_le(0)].concat())
+        .collect();
+    let optional = [
+        &u32_le(0)[..],
+        &u32_le(OTHERS + 1),
+        &instance_of_a,
+        &instances_of_z,
+        &u32_le(FIELDS),
+        &defaults,
+    ]
+    .concat();
+    let constants = [&u32_le(1)[..], &[4], &[0; 8]].concat();
+    let types = [&u32_le(1)[..], &[0], &u32_le(0)].concat();
+    let bytes = file_ending(
+        &constants,
+        &structs,
+        &types,
+        &[0; 4],
+        &[&functions_and_entry(&[1])[..], &optional].concat(),
+    );
+    let start = std::time::Instant::now();
+    assert!(Program::parse(&bytes).is_ok());
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "the load took {:?}",
+        start.elapsed()
+    );
+}
+
+/// A table is charged when its count is read, before any of its records: with
+/// room for everything before the table and one byte too little for it, the
+/// load fails with `LOAD-TOO-MUCH-MEMORY` although the records are invalid.
+fn assert_refused_at_the_table(
+    name: &str,
+    charged_before: usize,
+    table: usize,
+    build: &dyn Fn(&[u8]) -> Vec<u8>,
+) {
+    let slack = i64::try_from(table).unwrap() - 1;
+    let bytes = build(&constants_leaving(slack, build, charged_before));
+    assert_eq!(
+        Program::parse(&bytes).err(),
+        Some(LoadError::TooMuchMemory),
+        "{name}"
+    );
+}
+
+#[test]
+fn a_table_is_charged_before_its_records_are_read() {
+    let empty = [0u8; 4];
+    // 3 functions of zeros: the first has no register, which is its own error
+    // if the table was not charged first.
+    assert_refused_at_the_table("function", 0, 3 * 48, &|c| {
+        file_ending(
+            c,
+            &empty,
+            &[0; 8],
+            &empty,
+            &[&u32_le(3)[..], &[0; 108]].concat(),
+        )
+    });
+    // S(f) 82 and one type 10 are before the 3 instances of 24; their records
+    // are cut short.
+    let structs = [
+        &u32_le(1)[..],
+        &u32_le(1),
+        b"S",
+        &u32_le(1),
+        &u32_le(1),
+        b"f",
+    ]
+    .concat();
+    let types = [&u32_le(1)[..], &[0], &u32_le(0)].concat();
+    assert_refused_at_the_table("struct instance", MAIN + 82 + 10, 3 * 24, &|c| {
+        let optional = [&u32_le(0)[..], &u32_le(3), &[0; 24]].concat();
+        file_ending(
+            c,
+            &structs,
+            &types,
+            &empty,
+            &[&functions_and_entry(&[1])[..], &optional].concat(),
+        )
+    });
+    // One variant with 5 payload items (96), one type (10), the names array
+    // and the empty name (8 + 16) are before the 5 type indexes of 4, and the
+    // indexes are out of range.
+    let enums = [&u32_le(1)[..], &enum_entry(&[("", 5)])].concat();
+    assert_refused_at_the_table("payload type", MAIN + 96 + 10 + 8 + 16, 5 * 4, &|c| {
+        let optional = [&u32_le(1)[..], &u32_le(0), &u32_le(0), &u32_le(9).repeat(5)].concat();
+        file_ending(
+            c,
+            &empty,
+            &types,
+            &enums,
+            &[&functions_and_entry(&[1])[..], &optional].concat(),
+        )
+    });
 }

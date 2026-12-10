@@ -35,6 +35,10 @@ pub(crate) struct Records<'a> {
     structs: Vec<StructRecord<'a>>,
     enums: Vec<(u32, &'a str)>,
     instances: Vec<StructRecord<'a>>,
+    /// The indexes of `instances`, sorted by struct and then by index, so the
+    /// instances of one struct are found by a binary search and keep the file
+    /// order. Not charged: C has no such table.
+    instances_by_struct: Vec<u32>,
 }
 
 impl<'a> Records<'a> {
@@ -194,6 +198,12 @@ impl<'a> Records<'a> {
                 field_types,
             });
         }
+        self.instances_by_struct = r.reserve(count)?;
+        self.instances_by_struct
+            .extend((0..count).filter_map(|i| u32::try_from(i).ok()));
+        let instances = &self.instances;
+        self.instances_by_struct
+            .sort_by_key(|&i| instances.get(i as usize).map(|x| x.struct_index));
         let named = (self.structs.len())
             .saturating_add(self.enums.len())
             .saturating_add(self.instances.len());
@@ -244,7 +254,7 @@ impl<'a> Records<'a> {
     }
 
     /// The default must fit the field type in the struct record and in each
-    /// instance of the struct; the struct needs one of them.
+    /// instance of the struct, in file order; the struct needs one of them.
     fn check_default_fits(
         &self,
         t: &Tables<'_, 'a>,
@@ -253,10 +263,17 @@ impl<'a> Records<'a> {
         default: (u32, u32),
     ) -> Result<(), LoadError> {
         let record = self.struct_record(struct_index);
+        let first = self.instances_by_struct.partition_point(|&i| {
+            self.instances
+                .get(i as usize)
+                .is_some_and(|x| x.struct_index < struct_index)
+        });
         let instances = self
-            .instances
+            .instances_by_struct
             .iter()
-            .filter(|i| i.struct_index == struct_index);
+            .skip(first)
+            .filter_map(|&i| self.instances.get(i as usize))
+            .take_while(|x| x.struct_index == struct_index);
         let mut built = false;
         for built_from in record.into_iter().chain(instances) {
             built = true;

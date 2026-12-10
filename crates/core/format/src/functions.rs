@@ -6,7 +6,8 @@ use crate::{EntryFault, FunctionFault, IndexKind, LoadError, Table, cost};
 
 /// A function as the file stores it. The instruction words (`op a b c`, four
 /// little-endian `u16`) and the span index of each instruction (`u32`) stay as
-/// the bytes of the file.
+/// the bytes of the file, unchecked until the instruction rules land: C checks
+/// the span indexes with the instructions (`check_function`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Function<'a> {
     pub name: &'a str,
@@ -32,7 +33,7 @@ pub(crate) fn read<'a>(
     let count = r.count(36, Table::Function)?;
     if count == 0 {
         return Err(LoadError::Function {
-            what: FunctionFault::None,
+            what: FunctionFault::NoFunctions,
         });
     }
     let mut functions = r.table(count, cost::FUNCTION)?;
