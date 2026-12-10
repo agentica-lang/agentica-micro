@@ -41,10 +41,7 @@ jobs:
       # The steps below are the recipes of the justfile, as cargo commands: the
       # runner image has no `just`.
       - name: Format
-        run: cargo fmt --check
-
-      - name: Check
-        run: cargo check --locked --workspace --all-targets
+        run: cargo fmt --all -- --check
 
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -61,4 +58,4 @@ jobs:
         run: cargo build --locked --target thumbv6m-none-eabi -p micro-vm
 
       - name: Docs
-        run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items

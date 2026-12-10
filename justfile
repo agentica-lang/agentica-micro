@@ -6,9 +6,6 @@ fmt:
 fmt-check:
     cargo fmt --all -- --check
 
-check:
-    cargo check --locked --workspace --all-targets
-
 lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings
 
@@ -21,6 +18,6 @@ targets:
     cargo build --locked --target thumbv6m-none-eabi -p micro-vm
 
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 
-verify: fmt-check check lint test targets doc
+verify: fmt-check lint test targets doc
