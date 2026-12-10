@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::fmt;
 
 use crate::{LoadError, cost};
 
@@ -11,10 +12,20 @@ const BUDGET_EXTRA: u64 = 1 << 20;
 /// A cursor over the file with the memory budget of the load. Every read is
 /// bounds checked, and every allocation the C loader would make is charged
 /// first (`cost.rs`).
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct Reader<'a> {
     rest: &'a [u8],
     budget: u64,
+}
+
+impl fmt::Debug for Reader<'_> {
+    /// The lengths only: a derived `Debug` would print the whole file.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reader")
+            .field("left", &self.rest.len())
+            .field("budget", &self.budget)
+            .finish()
+    }
 }
 
 impl<'a> Reader<'a> {

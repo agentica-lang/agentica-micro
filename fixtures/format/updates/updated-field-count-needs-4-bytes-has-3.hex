@@ -1,0 +1,10 @@
+# 1 updated field needs 4 bytes, 3 follow
+@through-constants
+01 00 00 00
+01 00 00 00 50 02 00 00 00 01 00 00 00 78 01 00 00 00 79
+@no-types
+@no-enums
+01 00 00 00
+00 00 00 00
+01 00 00 00
+aa bb cc

@@ -1,0 +1,10 @@
+# the struct record is needed right after the types, before the enums are read (C order)
+@through-constants
+01 00 00 00
+01 00 00 00 53 01 00 00 00 01 00 00 00 78
+01 00 00 00
+06 00 00 00 00
+00 00 00 00
+01 00 00 00
+0a 00 00 00 4a 53 4f 4e 2e 46 69 65 6c 64 01 00 00 00 06 00 00 00 41 62 73 65 6e 74 00 00 00 00
+@from-updates

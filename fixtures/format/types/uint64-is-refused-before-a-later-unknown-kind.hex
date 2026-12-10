@@ -1,0 +1,5 @@
+# the one place where the first fault differs from C: C reads kind 17 as a scalar and then refuses kind 22 (LOAD-TYPE-KIND)
+@through-constants
+@no-structs
+02 00 00 00
+11 16

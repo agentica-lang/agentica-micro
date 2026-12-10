@@ -1,0 +1,4 @@
+# 1 type needs 1 byte, 0 follow
+@through-constants
+@no-structs
+01 00 00 00

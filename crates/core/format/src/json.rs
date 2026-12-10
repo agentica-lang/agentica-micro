@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 use crate::reader::Reader;
-use crate::{LoadError, Struct, cost};
+use crate::{IndexKind, LoadError, RecordKind, Struct, cost};
 
 /// The records, as far as the loader needs them to check the types.
 #[derive(Default)]
@@ -28,10 +28,12 @@ impl Records {
             let index = r.u32()?;
             let target = structs
                 .get(index as usize)
-                .ok_or(LoadError::IndexOutOfRange { what: "struct" })?;
+                .ok_or(LoadError::IndexOutOfRange {
+                    what: IndexKind::Struct,
+                })?;
             if indexes.last().is_some_and(|&last| index <= last) {
                 return Err(LoadError::RecordOrder {
-                    what: "decodable structs",
+                    what: RecordKind::DecodableStructs,
                 });
             }
             let name = r.str()?;
@@ -61,7 +63,9 @@ fn skip_field_types(r: &mut Reader<'_>, count: usize, type_count: usize) -> Resu
     r.charge(count.saturating_mul(cost::INDEX))?;
     for _ in 0..count {
         if r.u32()? as usize >= type_count {
-            return Err(LoadError::IndexOutOfRange { what: "type" });
+            return Err(LoadError::IndexOutOfRange {
+                what: IndexKind::Type,
+            });
         }
     }
     Ok(())

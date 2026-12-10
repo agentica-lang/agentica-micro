@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use crate::reader::Reader;
-use crate::{LoadError, Struct, cost};
+use crate::{IndexKind, LoadError, Struct, UpdateFault, cost};
 
 /// A struct update (`STRUCT_WITH`): the struct and the fields it overwrites,
 /// strictly increasing and below the field count of the struct.
@@ -18,19 +18,27 @@ pub(crate) fn read(r: &mut Reader<'_>, structs: &[Struct<'_>]) -> Result<Vec<Upd
         let struct_index = r.u32()?;
         let target = structs
             .get(struct_index as usize)
-            .ok_or(LoadError::IndexOutOfRange { what: "struct" })?;
+            .ok_or(LoadError::IndexOutOfRange {
+                what: IndexKind::Struct,
+            })?;
         let field_count = r.count(4, "updated field")?;
         if field_count == 0 || field_count > target.fields.len() {
-            return Err(LoadError::UpdateFields { what: "count" });
+            return Err(LoadError::UpdateFields {
+                what: UpdateFault::Count,
+            });
         }
         let mut fields: Vec<u32> = r.table(field_count, cost::INDEX)?;
         for _ in 0..field_count {
             let field = r.u32()?;
             if field as usize >= target.fields.len() {
-                return Err(LoadError::UpdateFields { what: "field" });
+                return Err(LoadError::UpdateFields {
+                    what: UpdateFault::Field,
+                });
             }
             if fields.last().is_some_and(|&last| field <= last) {
-                return Err(LoadError::UpdateFields { what: "order" });
+                return Err(LoadError::UpdateFields {
+                    what: UpdateFault::Order,
+                });
             }
             fields.push(field);
         }

@@ -1,8 +1,8 @@
 use alloc::vec::Vec;
 
-use crate::limits::MAX_U16;
+use crate::limits::MAX_ARITY;
 use crate::reader::Reader;
-use crate::{LoadError, cost};
+use crate::{BuiltinFault, Limit, LoadError, cost};
 
 /// An enum: its name and its variants, which are numbered over all enums in
 /// file order (`first_variant` is the number of the first).
@@ -32,8 +32,8 @@ pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Enum<'a>>, Vec<Variant
         for _ in 0..variant_count {
             let name = r.str()?;
             let arity = r.u32()?;
-            if arity as usize > MAX_U16 {
-                return Err(LoadError::TooMany { what: "arity" });
+            if arity as usize > MAX_ARITY {
+                return Err(LoadError::TooMany { what: Limit::Arity });
             }
             if arity == 0 {
                 r.charge(cost::NULLARY_VARIANT)?;
@@ -51,7 +51,9 @@ pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Enum<'a>>, Vec<Variant
 }
 
 fn too_many_variants() -> LoadError {
-    LoadError::TooMany { what: "variants" }
+    LoadError::TooMany {
+        what: Limit::Variants,
+    }
 }
 
 /// The variants of all the enums, counted on a copy of the reader, so the
@@ -106,6 +108,24 @@ impl BuiltinEnum {
             Self::Optional => &[("None", 0), ("Some", 1)],
         }
     }
+
+    fn twice_label(self) -> BuiltinFault {
+        match self {
+            Self::JsonField => BuiltinFault::JsonFieldTwice,
+            Self::JsonNode => BuiltinFault::JsonNodeTwice,
+            Self::Optional => BuiltinFault::OptionalTwice,
+        }
+    }
+
+    /// The fault of a wrong shape, or `None` for the enum that is an ordinary
+    /// enum when it has another shape.
+    fn shape_label(self) -> Option<BuiltinFault> {
+        match self {
+            Self::JsonField => Some(BuiltinFault::JsonFieldShape),
+            Self::JsonNode => Some(BuiltinFault::JsonNodeShape),
+            Self::Optional => None,
+        }
+    }
 }
 
 /// Whether the file declares the builtin enum. A second one is an error, and
@@ -130,28 +150,18 @@ pub(crate) fn find_builtin(
                     .zip(expected)
                     .all(|(v, (name, arity))| v.name == *name && v.arity == *arity)
         });
-        let strict = which != BuiltinEnum::Optional;
-        if !strict && !shape {
+        if !shape && which.shape_label().is_none() {
             continue;
         }
         if found {
             return Err(LoadError::BuiltinEnum {
-                what: match which {
-                    BuiltinEnum::JsonField => "JSON.Field twice",
-                    BuiltinEnum::JsonNode => "JSON.Node twice",
-                    BuiltinEnum::Optional => "Optional twice",
-                },
+                what: which.twice_label(),
             });
         }
-        if !shape {
-            return Err(LoadError::BuiltinEnum {
-                what: match which {
-                    BuiltinEnum::JsonField => "JSON.Field shape",
-                    _ => "JSON.Node shape",
-                },
-            });
+        match which.shape_label() {
+            Some(what) if !shape => return Err(LoadError::BuiltinEnum { what }),
+            _ => found = true,
         }
-        found = true;
     }
     Ok(found)
 }

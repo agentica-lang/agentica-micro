@@ -3,7 +3,7 @@
 mod common;
 
 use common::{file, macros, u32_le};
-use micro_format::{Constant, LoadError, Program};
+use micro_format::{Constant, Limit, LoadError, Program};
 use micro_testkit::{Case, check_cases, hex_cases};
 
 /// What a row of a folder shows of the program it loads: the sections that the
@@ -217,7 +217,9 @@ fn a_struct_has_at_most_65535_fields() {
     assert!(Program::parse(&with_structs(&struct_with(65_535))).is_ok());
     assert_eq!(
         Program::parse(&with_structs(&struct_with(65_536))).err(),
-        Some(LoadError::TooMany { what: "fields" })
+        Some(LoadError::TooMany {
+            what: Limit::Fields
+        })
     );
 }
 
@@ -226,7 +228,7 @@ fn a_file_has_at_most_65535_types() {
     assert!(Program::parse(&with_types(65_535, &vec![0; 65_535])).is_ok());
     assert_eq!(
         Program::parse(&with_types(65_536, &vec![0; 65_536])).err(),
-        Some(LoadError::TooMany { what: "types" })
+        Some(LoadError::TooMany { what: Limit::Types })
     );
 }
 

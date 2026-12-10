@@ -2,6 +2,88 @@ use core::fmt;
 
 use micro_diag::Code;
 
+/// A small enum of the causes of one code, with the text that tests and
+/// messages show.
+macro_rules! reasons {
+    ($(#[$doc:meta])* $name:ident { $($variant:ident = $text:literal,)* }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($variant,)*
+        }
+
+        impl $name {
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $text,)*
+                }
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+reasons! {
+    /// What a count is above.
+    Limit {
+        Fields = "fields",
+        Types = "types",
+        Globals = "globals",
+        Variants = "variants",
+        Arity = "arity",
+    }
+}
+
+reasons! {
+    /// What an index names.
+    IndexKind {
+        Struct = "struct",
+        Enum = "enum",
+        Type = "type",
+    }
+}
+
+reasons! {
+    /// What a type needs and the file lacks.
+    Needs {
+        StructRecord = "struct record",
+        JsonFieldEnum = "JSON.Field enum",
+        OptionalEnum = "Optional enum",
+    }
+}
+
+reasons! {
+    /// Records that must come in increasing order.
+    RecordKind {
+        DecodableStructs = "decodable structs",
+    }
+}
+
+reasons! {
+    /// Why a builtin enum is refused.
+    BuiltinFault {
+        JsonFieldShape = "JSON.Field shape",
+        JsonFieldTwice = "JSON.Field twice",
+        JsonNodeShape = "JSON.Node shape",
+        JsonNodeTwice = "JSON.Node twice",
+        OptionalTwice = "Optional twice",
+    }
+}
+
+reasons! {
+    /// What is wrong with a struct update.
+    UpdateFault {
+        Count = "count",
+        Field = "field",
+        Order = "order",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadError {
     Truncated,
@@ -28,10 +110,10 @@ pub enum LoadError {
     UnsupportedFloat32,
     /// A count above what a `u16` operand can hold, or the like.
     TooMany {
-        what: &'static str,
+        what: Limit,
     },
     IndexOutOfRange {
-        what: &'static str,
+        what: IndexKind,
     },
     TypeKind {
         kind: u8,
@@ -41,19 +123,19 @@ pub enum LoadError {
     TypeDepth,
     /// A type that needs a record or an enum the file does not have.
     TypeNeeds {
-        what: &'static str,
+        what: Needs,
     },
     RecordOrder {
-        what: &'static str,
+        what: RecordKind,
     },
     DuplicateJsonName,
     /// A List or Map JSON target must have exactly one field.
     JsonRoot,
     BuiltinEnum {
-        what: &'static str,
+        what: BuiltinFault,
     },
     UpdateFields {
-        what: &'static str,
+        what: UpdateFault,
     },
 }
 
@@ -95,12 +177,12 @@ impl LoadError {
     pub fn reason(&self) -> Option<&'static str> {
         match self {
             Self::CountExceedsFile { table } => Some(table),
-            Self::TooMany { what }
-            | Self::IndexOutOfRange { what }
-            | Self::TypeNeeds { what }
-            | Self::RecordOrder { what }
-            | Self::BuiltinEnum { what }
-            | Self::UpdateFields { what } => Some(what),
+            Self::TooMany { what } => Some(what.as_str()),
+            Self::IndexOutOfRange { what } => Some(what.as_str()),
+            Self::TypeNeeds { what } => Some(what.as_str()),
+            Self::RecordOrder { what } => Some(what.as_str()),
+            Self::BuiltinEnum { what } => Some(what.as_str()),
+            Self::UpdateFields { what } => Some(what.as_str()),
             _ => None,
         }
     }

@@ -1,13 +1,17 @@
 use alloc::vec::Vec;
 
-use crate::limits::{MAX_TYPE_DEPTH, MAX_U16};
+use crate::limits::{MAX_TYPE_DEPTH, MAX_TYPES};
 use crate::reader::Reader;
-use crate::{LoadError, cost};
+use crate::{IndexKind, Limit, LoadError, cost};
 
 /// A type of the type table, used by typed JSON only. An operand of a
 /// container is an earlier type; the operand of `Struct`, `Enum` and
 /// `Instance` is an index into their own table. UInt64 and Float32 are
 /// refused at load, so they have no variant.
+///
+/// The one place where the first fault differs from the C loader: kinds 17 and
+/// 18 are refused at the kind byte, so `[UInt64, kind 22]` is
+/// `LOAD-UNSUPPORTED-UINT64` here and `LOAD-TYPE-KIND` in C.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Int,
@@ -34,8 +38,8 @@ pub enum Type {
 
 pub(crate) fn read(r: &mut Reader<'_>, struct_count: usize) -> Result<Vec<Type>, LoadError> {
     let count = r.count(1, "type")?;
-    if count > MAX_U16 {
-        return Err(LoadError::TooMany { what: "types" });
+    if count > MAX_TYPES {
+        return Err(LoadError::TooMany { what: Limit::Types });
     }
     let mut types = r.table(count, cost::TYPE)?;
     let mut depths: Vec<u16> = r.table(count, cost::TYPE_DEPTH)?;
@@ -61,7 +65,9 @@ pub(crate) fn read(r: &mut Reader<'_>, struct_count: usize) -> Result<Vec<Type>,
             6 => {
                 let index = r.u32()?;
                 if index as usize >= struct_count {
-                    return Err(LoadError::IndexOutOfRange { what: "struct" });
+                    return Err(LoadError::IndexOutOfRange {
+                        what: IndexKind::Struct,
+                    });
                 }
                 (Type::Struct(index), 0)
             }

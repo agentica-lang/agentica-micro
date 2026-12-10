@@ -1,0 +1,6 @@
+# 1 field name needs 4 bytes, 3 follow
+@through-constants
+01 00 00 00
+01 00 00 00 50
+01 00 00 00
+aa bb cc

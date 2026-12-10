@@ -2,11 +2,12 @@ use alloc::vec::Vec;
 
 use crate::enums::BuiltinEnum;
 use crate::json::Records;
-use crate::limits::MAX_U16;
+use crate::limits::MAX_GLOBALS;
 use crate::reader::Reader;
 use crate::{
-    Builtin, Constant, Enum, Header, LoadError, Source, SpanRecord, Struct, Type, Update, Variant,
-    builtins, constants, cost, enums, sources, spans, structs, types, updates,
+    Builtin, Constant, Enum, Header, IndexKind, Limit, LoadError, Needs, Source, SpanRecord,
+    Struct, Type, Update, Variant, builtins, constants, cost, enums, sources, spans, structs,
+    types, updates,
 };
 
 /// A `.agcb` file read up to its builtins: every section of §18.3 from the
@@ -74,8 +75,10 @@ impl<'a> Program<'a> {
 fn read_globals(r: &mut Reader<'_>) -> Result<u32, LoadError> {
     let globals = r.u32()?;
     let slots = globals as usize;
-    if slots > MAX_U16 {
-        return Err(LoadError::TooMany { what: "globals" });
+    if slots > MAX_GLOBALS {
+        return Err(LoadError::TooMany {
+            what: Limit::Globals,
+        });
     }
     r.charge(slots.saturating_mul(cost::GLOBAL))?;
     Ok(globals)
@@ -88,7 +91,7 @@ fn check_struct_types(types: &[Type], records: &Records) -> Result<(), LoadError
         .any(|&ty| matches!(ty, Type::Struct(i) if !records.has_struct(i)));
     if missing {
         return Err(LoadError::TypeNeeds {
-            what: "struct record",
+            what: Needs::StructRecord,
         });
     }
     Ok(())
@@ -106,19 +109,21 @@ fn check_enum_types(
         .iter()
         .any(|&ty| matches!(ty, Type::Enum(i) if i as usize >= enums.len()))
     {
-        return Err(LoadError::IndexOutOfRange { what: "enum" });
+        return Err(LoadError::IndexOutOfRange {
+            what: IndexKind::Enum,
+        });
     }
     let json_field = enums::find_builtin(BuiltinEnum::JsonField, enums, variants)?;
     if !json_field && types.iter().any(|ty| matches!(ty, Type::JsonField(_))) {
         return Err(LoadError::TypeNeeds {
-            what: "JSON.Field enum",
+            what: Needs::JsonFieldEnum,
         });
     }
     enums::find_builtin(BuiltinEnum::JsonNode, enums, variants)?;
     let optional = enums::find_builtin(BuiltinEnum::Optional, enums, variants)?;
     if !optional && types.iter().any(|ty| matches!(ty, Type::Optional(_))) {
         return Err(LoadError::TypeNeeds {
-            what: "Optional enum",
+            what: Needs::OptionalEnum,
         });
     }
     Ok(())
