@@ -81,7 +81,14 @@ pub fn parse(text: &str) -> Result<Golden, String> {
         let value = value.trim_end_matches(',');
         match key {
             "exit" => exit = Some(value.parse().map_err(|_| "bad exit")?),
-            "steps" => steps = Some(value.parse().map_err(|_| "bad steps")?),
+            "steps" => {
+                let n: u64 = value.parse().map_err(|_| "bad steps")?;
+                steps = Some(
+                    n.checked_sub(1)
+                        .map(|_| n)
+                        .ok_or("a golden has at least 1 step")?,
+                );
+            }
             "code" => {
                 code = Some(
                     value
@@ -137,14 +144,17 @@ fn steps_allowed(golden: u64) -> u64 {
     golden.saturating_add((golden / 10).max(10))
 }
 
+fn same_outcome(golden: &Golden, seen: &Observed) -> bool {
+    golden.exit == seen.exit
+        && golden.code == seen.code
+        && golden.stdout == seen.stdout
+        && golden.stderr == seen.stderr
+}
+
 /// A run against its golden: exit code, stdout, stderr, diagnostic code, and
 /// the steps when the runner sees them.
 pub fn check(golden: &Golden, seen: &Observed) -> Result<(), String> {
-    let same = golden.exit == seen.exit
-        && golden.code == seen.code
-        && golden.stdout == seen.stdout
-        && golden.stderr == seen.stderr;
-    if !same {
+    if !same_outcome(golden, seen) {
         return Err(format!("expected {golden:?}\n  got {seen:?}"));
     }
     match seen.steps {
@@ -157,74 +167,208 @@ pub fn check(golden: &Golden, seen: &Observed) -> Result<(), String> {
     }
 }
 
-/// A run under `--max-steps`: the golden outcome, or exit 1 with
-/// `RUNTIME-STEP-LIMIT` and a prefix of the golden's stdout and stderr.
-pub fn check_limited(golden: &Golden, seen: &Observed) -> Result<(), String> {
-    let stopped = seen.exit == 1
-        && seen.code.as_deref() == Some("RUNTIME-STEP-LIMIT")
-        && golden.stdout.starts_with(&seen.stdout)
-        && golden.stderr.starts_with(&seen.stderr);
-    if stopped {
-        return Ok(());
-    }
-    check(golden, seen)
+/// The last limit of a sweep, which must finish.
+fn last_limit(steps: u64) -> u64 {
+    steps
+        .saturating_mul(2)
+        .saturating_add(100)
+        .max(steps.saturating_add(4000))
 }
 
-/// The limits of the sweep for a golden of `steps`: the first 50, then the
-/// ones around the end.
+/// The limits of a full sweep, as upstream's `sweep_limits` (every limit up to
+/// 200 steps, else the first 100 and every `steps / 50`), with the limit that
+/// must already finish and the last one. Sorted, with no repeats.
 pub fn sweep_limits(steps: u64) -> Vec<u64> {
-    let mut limits: Vec<u64> = (1..=steps.min(50)).collect();
-    limits.extend([
-        steps.saturating_sub(1).max(1),
-        steps,
-        steps.saturating_add(1),
-    ]);
+    let mut limits: Vec<u64> = if steps <= 200 {
+        (1..=steps).collect()
+    } else {
+        let every = usize::try_from(steps / 50).unwrap_or(usize::MAX);
+        (1..=100)
+            .chain((100..steps).step_by(every))
+            .chain([steps - 1, steps])
+            .collect()
+    };
+    limits.extend([steps_allowed(steps), last_limit(steps)]);
+    limits.sort_unstable();
     limits.dedup();
     limits
+}
+
+/// A few limits for a runner that starts a process per limit: the first stop,
+/// the middle, the end of the golden, the limit that must finish and the last.
+pub fn end_limits(steps: u64) -> Vec<u64> {
+    let mut limits = vec![
+        1,
+        steps / 2,
+        steps.saturating_sub(1),
+        steps,
+        steps_allowed(steps),
+        last_limit(steps),
+    ];
+    limits.retain(|n| *n >= 1);
+    limits.sort_unstable();
+    limits.dedup();
+    limits
+}
+
+/// The runs of a sweep, in order of their limit, against the golden (18.7 and
+/// upstream's `check_sweep` and `check_step_allowance`). A run gives the golden
+/// outcome or exit 1 with `RUNTIME-STEP-LIMIT` and a prefix of the golden's
+/// stdout and stderr; from the step allowance on it must give the outcome (a
+/// VM that charges more steps than the golden allows fails here); once a limit
+/// finishes so must the larger ones, and the last one must.
+pub fn check_sweep(golden: &Golden, runs: &[(u64, Observed)]) -> Result<(), String> {
+    let allowed = steps_allowed(golden.steps);
+    let mut finished = false;
+    for (limit, seen) in runs {
+        let done = same_outcome(golden, seen);
+        let stopped = seen.exit == 1
+            && seen.code.as_deref() == Some("RUNTIME-STEP-LIMIT")
+            && golden.stdout.starts_with(&seen.stdout)
+            && golden.stderr.starts_with(&seen.stderr);
+        let message = |why: &str| format!("--max-steps {limit}: {why}\n  got {seen:?}");
+        if !done && !stopped {
+            return Err(message("neither the golden outcome nor a step-limit stop"));
+        }
+        if !done && *limit >= allowed {
+            return Err(message(&format!(
+                "stops, but the golden has {} steps and allows {allowed}",
+                golden.steps
+            )));
+        }
+        if finished && !done {
+            return Err(message("stops after a smaller limit finished"));
+        }
+        finished = done;
+    }
+    if finished {
+        Ok(())
+    } else {
+        Err("the last limit does not finish".to_string())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_golden_is_read_and_a_step_limit_is_a_prefix() {
-        let text = "{\n  \"exit\": 3,\n  \"code\": null,\n  \"steps\": 9,\n  \"stdout\": [\n    \"a\\tb\",\n    \"\"\n  ],\n  \"stderr\": []\n}\n";
-        let golden = parse(text).unwrap();
-        assert_eq!(golden.stdout, "a\tb\n");
-        assert_eq!(
-            (golden.exit, golden.steps, golden.stderr.as_str()),
-            (3, 9, "")
-        );
-        let seen = |exit, code: Option<&str>, stdout: &str| Observed {
+    fn golden(steps: u64) -> Golden {
+        Golden {
+            exit: 3,
+            code: None,
+            steps,
+            stdout: "a\tb\n".to_string(),
+            stderr: String::new(),
+        }
+    }
+
+    fn seen(exit: i32, code: Option<&str>, stdout: &str, steps: u64) -> Observed {
+        Observed {
             exit,
             code: code.map(str::to_string),
-            steps: Some(9),
+            steps: Some(steps),
             stdout: stdout.to_string(),
             stderr: String::new(),
+        }
+    }
+
+    /// The runs of a VM that charges `cost` steps, at the limits of `sweep`.
+    fn vm(golden: &Golden, cost: u64, limits: &[u64]) -> Vec<(u64, Observed)> {
+        limits
+            .iter()
+            .map(|&limit| {
+                let run = if limit >= cost {
+                    seen(3, None, "a\tb\n", cost)
+                } else {
+                    seen(1, Some("RUNTIME-STEP-LIMIT"), &golden.stdout[..1], limit)
+                };
+                (limit, run)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_golden_is_read() {
+        let text = "{\n  \"exit\": 3,\n  \"code\": null,\n  \"steps\": 9,\n  \"stdout\": [\n    \"a\\tb\\\"\\\\\\u00e9\",\n    \"\"\n  ],\n  \"stderr\": []\n}\n";
+        let read = parse(text).unwrap();
+        assert_eq!(read.stdout, "a\tb\"\\\u{e9}\n");
+        assert_eq!((read.exit, read.steps, read.stderr.as_str()), (3, 9, ""));
+        assert_eq!(read.code, None);
+        let coded = text.replace("\"code\": null", "\"code\": \"RUNTIME-X\"");
+        assert_eq!(parse(&coded).unwrap().code.as_deref(), Some("RUNTIME-X"));
+        assert!(parse(&text.replace("\"steps\": 9", "\"steps\": 0")).is_err());
+    }
+
+    #[test]
+    fn the_step_allowance_is_the_larger_of_10_and_a_tenth() {
+        let steps = |n| seen(3, None, "a\tb\n", n);
+        assert!(
+            check(&golden(9), &steps(1)).is_ok(),
+            "fewer steps are allowed"
+        );
+        assert!(check(&golden(9), &steps(19)).is_ok(), "9 + max(10, 0)");
+        assert!(check(&golden(9), &steps(20)).is_err());
+        assert!(check(&golden(200), &steps(220)).is_ok(), "200 + 200 / 10");
+        assert!(check(&golden(200), &steps(221)).is_err());
+    }
+
+    #[test]
+    fn a_sweep_wants_the_outcome_from_the_allowance_on() {
+        let g = golden(200);
+        let limits = sweep_limits(200);
+        assert!(limits.contains(&220) && limits.contains(&4200));
+        assert!(check_sweep(&g, &vm(&g, 200, &limits)).is_ok());
+        assert!(check_sweep(&g, &vm(&g, 3, &limits)).is_ok(), "fewer steps");
+        assert!(
+            check_sweep(&g, &vm(&g, 220, &limits)).is_ok(),
+            "the allowance"
+        );
+        for cost in [221, 400] {
+            let found = check_sweep(&g, &vm(&g, cost, &limits));
+            assert!(found.is_err(), "charging {cost} for 200 passed");
+            assert!(check_sweep(&g, &vm(&g, cost, &end_limits(200))).is_err());
+        }
+        let wrong_golden = golden(30);
+        assert!(check_sweep(&wrong_golden, &vm(&wrong_golden, 66, &end_limits(30))).is_err());
+    }
+
+    #[test]
+    fn a_sweep_is_monotonic_and_each_stop_is_a_prefix() {
+        let g = golden(9);
+        let done = seen(3, None, "a\tb\n", 9);
+        let stop = seen(1, Some("RUNTIME-STEP-LIMIT"), "a", 4);
+        let run = |rows: Vec<Observed>| -> Vec<(u64, Observed)> {
+            rows.into_iter().zip(1u64..).map(|(o, l)| (l, o)).collect()
         };
-        assert!(check_limited(&golden, &seen(1, Some("RUNTIME-STEP-LIMIT"), "a")).is_ok());
-        assert!(check_limited(&golden, &seen(1, Some("RUNTIME-STEP-LIMIT"), "b")).is_err());
-        let other_stderr = Observed {
-            stderr: "x".to_string(),
-            ..seen(1, Some("RUNTIME-STEP-LIMIT"), "a")
-        };
-        assert!(check_limited(&golden, &other_stderr).is_err());
-        assert!(check(&golden, &seen(3, None, "a\tb\n")).is_ok());
-        let steps = |n| Observed {
-            steps: Some(n),
-            ..seen(3, None, "a\tb\n")
-        };
-        assert!(check(&golden, &steps(1)).is_ok(), "fewer steps are allowed");
-        assert!(check(&golden, &steps(19)).is_ok(), "9 + max(10, 0)");
-        assert!(check(&golden, &steps(20)).is_err());
-        let long = Golden {
-            steps: 200,
-            ..golden.clone()
-        };
-        assert!(check(&long, &steps(220)).is_ok(), "200 + 200 / 10");
-        assert!(check(&long, &steps(221)).is_err());
-        let (rest, code) = split_diagnostic(1, "x\n{\"code\":\"RUNTIME-X\",\"file\":\"f\"}\n");
+        assert!(check_sweep(&g, &run(vec![stop.clone(), done.clone(), done.clone()])).is_ok());
+        assert!(check_sweep(&g, &run(vec![done.clone(), stop.clone(), done.clone()])).is_err());
+        assert!(
+            check_sweep(&g, &run(vec![stop.clone(), stop.clone()])).is_err(),
+            "no finish"
+        );
+        let other = seen(1, Some("RUNTIME-STEP-LIMIT"), "b", 4);
+        assert!(
+            check_sweep(&g, &run(vec![other, done.clone()])).is_err(),
+            "not a prefix"
+        );
+        let mut stderr = stop;
+        stderr.stderr = "x".to_string();
+        assert!(
+            check_sweep(&g, &run(vec![stderr, done])).is_err(),
+            "stderr not a prefix"
+        );
+    }
+
+    #[test]
+    fn the_diagnostic_line_is_cut_from_an_exit_1_only() {
+        let line = "{\"code\":\"RUNTIME-X\",\"file\":\"f\"}\n";
+        let text = format!("x\n{line}");
+        let (rest, code) = split_diagnostic(1, &text);
         assert_eq!((rest.as_str(), code.as_deref()), ("x\n", Some("RUNTIME-X")));
+        assert_eq!(split_diagnostic(0, &text), (text.clone(), None));
+        assert_eq!(split_diagnostic(1, "x\n"), ("x\n".to_string(), None));
+        assert_eq!(split_diagnostic(1, ""), (String::new(), None));
+        let task = "{\"code\":\"RUNTIME-X\",\"task\":true}\n";
+        assert_eq!(split_diagnostic(1, task), (task.to_string(), None));
     }
 }

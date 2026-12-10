@@ -1,11 +1,12 @@
 //! The goldens that a phase committed in `fixtures/conformance/`, run in
 //! process on `FakeHost` (18.7 of the format spec): each must be in the `core`
 //! profile by its row of the MANIFEST, give its exit code, stdout, stderr,
-//! diagnostic code and steps, and give the golden outcome or stop at
-//! `RUNTIME-STEP-LIMIT` with a prefix of it under `--max-steps`.
+//! diagnostic code and steps, and pass the `--max-steps` sweep of
+//! `micro_testkit::golden::check_sweep`.
 //!
-//! `MICRO_GOLDEN_DIR=<dir>` runs the `.agcb` and `.expected` of that folder
-//! instead and only reports which pass (how a phase picks the goldens it adds).
+//! `MICRO_GOLDEN_DIR=<absolute dir>` runs the `.agcb` and `.expected` of that
+//! folder instead and only reports which pass (how a phase picks the goldens
+//! it adds); it is refused when `CI` is set.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,8 +19,8 @@ fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/conformance")
 }
 
-fn run(bytes: &[u8], limit: Option<u64>) -> Observed {
-    let mut vm = Vm::load(bytes).unwrap();
+fn run(bytes: &[u8], limit: Option<u64>) -> Result<Observed, String> {
+    let mut vm = Vm::load(bytes).map_err(|e| format!("refused: {e}"))?;
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }
@@ -33,63 +34,71 @@ fn run(bytes: &[u8], limit: Option<u64>) -> Observed {
     let (exit, code) = match status {
         Status::Finished(Exit::Code(raw)) => (u8::try_from(raw).map_or(0, i32::from), None),
         Status::Finished(Exit::Failed(d)) => (1, Some(d.code.as_str().to_string())),
-        other => panic!("{other:?}"),
+        Status::Waiting(_) | Status::Yielded => return Err("the run waits".to_string()),
     };
-    Observed {
+    Ok(Observed {
         exit,
         code,
         steps: Some(vm.steps()),
-        stdout: String::from_utf8(host.stdout().to_vec()).unwrap(),
-        stderr: String::from_utf8(host.stderr().to_vec()).unwrap(),
-    }
+        stdout: String::from_utf8(host.stdout().to_vec()).map_err(|e| e.to_string())?,
+        stderr: String::from_utf8(host.stderr().to_vec()).map_err(|e| e.to_string())?,
+    })
 }
 
 fn check(name: &str, bytes: &[u8], golden: &Golden) -> Result<(), String> {
-    golden::check(golden, &run(bytes, None)).map_err(|e| format!("{name}: {e}"))?;
-    for limit in golden::sweep_limits(golden.steps) {
-        golden::check_limited(golden, &run(bytes, Some(limit)))
-            .map_err(|e| format!("{name} --max-steps {limit}: {e}"))?;
-    }
-    Ok(())
+    let found = run(bytes, None).and_then(|seen| golden::check(golden, &seen));
+    found.map_err(|e| format!("{name}: {e}"))?;
+    let runs = golden::sweep_limits(golden.steps)
+        .into_iter()
+        .map(|limit| run(bytes, Some(limit)).map(|seen| (limit, seen)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("{name}: {e}"))?;
+    golden::check_sweep(golden, &runs).map_err(|e| format!("{name} {e}"))
 }
 
-fn goldens(dir: &Path) -> Vec<(String, Vec<u8>, Golden)> {
+/// The `.agcb` of a folder with their goldens; a golden that cannot be read is
+/// the error, which the picking mode reports and the table test refuses.
+fn goldens(dir: &Path) -> Vec<(String, Vec<u8>, Result<Golden, String>)> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()
-        .filter_map(|e| {
-            e.unwrap()
-                .path()
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-        })
-        .filter(|n| dir.join(format!("{n}.agcb")).is_file())
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "agcb"))
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    names.dedup();
     names
         .into_iter()
         .map(|n| {
             let bytes = fs::read(dir.join(format!("{n}.agcb"))).unwrap();
-            let text = fs::read_to_string(dir.join(format!("{n}.expected"))).unwrap();
-            let golden = golden::parse(&text).unwrap_or_else(|e| panic!("{n}.expected: {e}"));
+            let golden = fs::read_to_string(dir.join(format!("{n}.expected")))
+                .map_err(|e| format!("{n}.expected: {e}"))
+                .and_then(|text| golden::parse(&text));
             (n, bytes, golden)
         })
         .collect()
 }
 
+fn pick(dir: &Path) {
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "MICRO_GOLDEN_DIR is not for CI"
+    );
+    assert!(
+        dir.is_absolute(),
+        "MICRO_GOLDEN_DIR must be an absolute path"
+    );
+    for (name, bytes, golden) in goldens(dir) {
+        match golden.and_then(|g| check(&name, &bytes, &g)) {
+            Ok(()) => println!("pass {name}"),
+            Err(why) => println!("FAIL {name} {}", why.lines().next().unwrap_or_default()),
+        }
+    }
+}
+
 #[test]
 fn every_committed_golden_passes_in_process() {
     if let Some(dir) = std::env::var_os("MICRO_GOLDEN_DIR") {
-        for (name, bytes, golden) in goldens(Path::new(&dir)) {
-            let loads = Vm::load(&bytes).is_ok();
-            let verdict = if loads {
-                check(&name, &bytes, &golden)
-            } else {
-                Err("refused".into())
-            };
-            println!("{} {name}", if verdict.is_ok() { "pass" } else { "FAIL" });
-        }
-        return;
+        return pick(Path::new(&dir));
     }
     let manifest = fs::read_to_string(folder().join("MANIFEST")).unwrap();
     let all = goldens(&folder());
@@ -109,6 +118,6 @@ fn every_committed_golden_passes_in_process() {
                 "{name}: {sidecar}"
             );
         }
-        check(&name, &bytes, &golden).unwrap();
+        check(&name, &bytes, &golden.unwrap()).unwrap();
     }
 }

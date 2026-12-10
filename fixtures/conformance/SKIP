@@ -161,7 +161,7 @@ string-at-range	pending: phase 3	builtin String.at/2
 string-code-length	pending: phase 3	builtin String.code/1
 string-each-char	pending: phase 5	opcode CallValue
 string-from-code-invalid	pending: phase 3	builtin String.from_code/1
-string-inspect	pending: phase 3	debug text escapes the non-printable characters of Unicode
+string-inspect	pending: phase 3	known gap: debug text escapes the non-printable characters of Unicode
 string-repeat	pending: phase 3	builtin String.multiply/2
 string-slice-range	pending: phase 3	builtin String.slice/3
 string-slice-walk	pending: phase 4	opcode List

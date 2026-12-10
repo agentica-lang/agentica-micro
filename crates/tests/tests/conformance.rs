@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use micro_format::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};
-use micro_format::{Program, Type};
+use micro_format::{Op, Program, Type};
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/conformance")
@@ -268,6 +268,24 @@ fn skip() -> BTreeMap<String, Row> {
         .collect()
 }
 
+/// A SKIP reason is `builtin <pair of PROFILE>`, `opcode <name of the table>`,
+/// `runs now; ...` (it passes, its golden comes with the phase) or `known gap:
+/// ...`.
+fn reason_is_checkable(reason: &str) -> bool {
+    if let Some(pair) = reason.strip_prefix("builtin ") {
+        return profile().contains(pair);
+    }
+    if let Some(name) = reason.strip_prefix("opcode ") {
+        return (0..=u16::MAX)
+            .map_while(|word| Some(Op::from_u16(word)))
+            .flatten()
+            .any(|op| format!("{op:?}") == name);
+    }
+    ["runs now; ", "known gap: "]
+        .iter()
+        .any(|p| reason.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
+}
+
 #[test]
 fn every_core_golden_is_committed_or_waits_for_a_phase() {
     let (rows, skip) = (manifest(), skip());
@@ -286,7 +304,7 @@ fn every_core_golden_is_committed_or_waits_for_a_phase() {
             matches!(number, "3" | "4" | "5" | "6" | "7" | "8"),
             "{name}: {phase}"
         );
-        assert!(!reason.is_empty(), "{name}");
+        assert!(reason_is_checkable(reason), "{name}: {reason}");
     }
     for (name, (status, _)) in &rows {
         if status == "core" {
@@ -294,6 +312,21 @@ fn every_core_golden_is_committed_or_waits_for_a_phase() {
                 committed.contains_key(name) != skip.contains_key(name),
                 "{name} is a core golden: commit it, or give it a SKIP row"
             );
+        }
+    }
+    for name in committed.keys() {
+        for extension in ["agc", "expected"] {
+            assert!(
+                folder().join(format!("{name}.{extension}")).is_file(),
+                "{name}.{extension} is missing"
+            );
+        }
+    }
+    for entry in fs::read_dir(folder()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some() {
+            let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+            assert!(committed.contains_key(&stem), "{path:?} has no .agcb");
         }
     }
     let text = fs::read_to_string(folder().join("SKIP")).unwrap();

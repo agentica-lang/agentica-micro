@@ -84,16 +84,25 @@ table test checks that each committed `.agcb` has the status of its row. A
 runners take every committed golden: `crates/tests/tests/golden.rs` in process
 and `adapters/native/tests/conformance.rs` through the binary with `--json`.
 Both compare exit, diagnostic code, stdout and stderr (the in-process one also
-the steps, with the allowance of §18.7), then sweep `--max-steps`: the golden
-outcome, or `RUNTIME-STEP-LIMIT` with a prefix of its output. The golden is
+the steps, with the allowance of §18.7) and run the `--max-steps` sweep of
+`micro_testkit::golden::check_sweep`: each limit gives the golden outcome or
+`RUNTIME-STEP-LIMIT` with a prefix of its output, from the step allowance on it
+must give the outcome (so a VM that over-charges, or a golden with the wrong
+`steps`, fails), and once a limit finishes the larger ones do. The in-process
+runner takes every limit up to 200 steps, the native one a few. The golden is
 what the C VM printed, so a difference is a bug here or one to report
 upstream. No `agentica` binary is needed at test time. A golden with a sidecar
-(`.args`, `.stdin`, `.env`) is committed with the runner support for it.
-To choose the goldens of a phase, compile the pin as in `upstream-sync.md` and
-run `MICRO_GOLDEN_DIR=$SCRATCH cargo test -p micro-tests --test golden --
---nocapture`: it prints `pass` or `FAIL` per golden; move the passing ones in,
-delete their SKIP rows, and give the others a phase. Heap-limit goldens: gross
-cases only.
+(`.args`, `.stdin`, `.env`) is committed with the runner support for it. The
+table test also wants `<name>.agc`, `.expected` and `.agcb` together, and no
+file whose `.agcb` is not committed. A SKIP reason is `builtin <pair of
+PROFILE>`, `opcode <name>`, `runs now; ...` or `known gap: ...`.
+To choose the goldens of a phase, compile the pin as in `upstream-sync.md`, copy
+the `.expected` of the tag next to the `.agcb` (`cp
+TAG_CHECKOUT/tests/fixtures/vm/*.expected $SCRATCH/`) and run
+`MICRO_GOLDEN_DIR=$SCRATCH cargo test -p micro-tests --test golden --
+--nocapture` (an absolute path; not in CI): it prints `pass` or `FAIL` per
+golden; move the passing ones in, delete their SKIP rows, and give the others a
+phase. Heap-limit goldens: gross cases only.
 
 Do not test private functions, assert message text, add a test per input where a
 row does it, or edit an `.expect` without understanding the difference.
