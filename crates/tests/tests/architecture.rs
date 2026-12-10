@@ -22,7 +22,7 @@ const RULES: &[(&str, &str, &[&str])] = &[
     ("micro-esp32", "adapters/esp32", &["micro-vm", "micro-ports"]),
     ("micro-pico", "adapters/pico", &["micro-vm", "micro-ports"]),
     ("micro-testkit", "testkit", &["micro-ports"]),
-    ("micro-tests", "tests", &["micro-testkit", "micro-vm", "micro-diag"]),
+    ("micro-tests", "tests", &["micro-testkit", "micro-vm", "micro-diag", "micro-format"]),
 ];
 
 /// Outside crates, as (crate that uses it, name). The policy is in AGENTS.md.

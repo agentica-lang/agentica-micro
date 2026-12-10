@@ -40,7 +40,7 @@ repositories or service layers: a VM has no use for them.
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region. | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
-| `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, diag |
+| `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, diag, format |
 
 The cuts, one line each:
 
@@ -214,7 +214,8 @@ crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
 crates/adapters/{native,wasi,browser,esp32,pico}/
 crates/{testkit,tests}/
 fixtures/format/<area>/<case>.hex + .expect      hand built
-fixtures/conformance/<name>.agcb + .expected     upstream goldens
+fixtures/conformance/MANIFEST, PROFILE; <name>.agcb + .agc + .expected
+                                                 upstream goldens, per phase
 ```
 
 A board with a HAL crate or its own toolchain (Xtensa for ESP32) becomes a
