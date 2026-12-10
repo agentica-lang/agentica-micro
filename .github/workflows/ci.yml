@@ -38,24 +38,20 @@ jobs:
           rustc --version
           cargo --version
 
-      # The steps below are the recipes of the justfile, as cargo commands: the
-      # runner image has no `just`.
+      # The steps are the recipes of the justfile; the runners have just 1.21.0.
       - name: Format
-        run: cargo fmt --all -- --check
+        run: just fmt-check
 
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: just lint
 
       - name: Test
-        run: cargo test --locked --workspace
+        run: just test
 
       # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves that
       # the core is no_std + alloc and builds for a 32-bit board.
-      - name: Build the core for wasm32-wasip1
-        run: cargo build --locked --target wasm32-wasip1 -p micro-vm
-
-      - name: Build the core without std
-        run: cargo build --locked --target thumbv6m-none-eabi -p micro-vm
+      - name: Build the core for wasm32-wasip1 and without std
+        run: just targets
 
       - name: Docs
-        run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
+        run: just doc

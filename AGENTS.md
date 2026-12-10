@@ -32,8 +32,9 @@ RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-p
 `just` is needed for `just verify` and for the pre-commit hook, which runs it.
 Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
-CI runs the same commands (the runner image has no `just` yet). Before the
-repository goes public, PR jobs need an ephemeral runner or an approval gate.
+CI runs the recipes of the justfile (the runners have `just` 1.21.0: keep the
+recipes within it). Before the repository goes public, PR jobs need an
+ephemeral runner or an approval gate.
 
 ## Rules
 
@@ -43,8 +44,12 @@ repository goes public, PR jobs need an ephemeral runner or an approval gate.
 - Dependencies point inward: adapters use `vm` and `ports`; `vm` the other core
   crates; `diag` and `ports` nothing; dev: `micro-testkit` only. The
   architecture test enforces it; a new crate or edge changes it and the design.
-- A `.agcb` is untrusted: validate in `format`. Core lints deny `unwrap`,
-  `expect`, `panic`, indexing, unchecked arithmetic and narrowing casts.
+- The loader trusts bytecode from the pinned compiler: a malformed or hostile
+  `.agcb` is the problem of whoever made it. It checks only what keeps the VM
+  from panicking or misbehaving, and returns a `LOAD-` error for it; any
+  `LOAD-` code for a bad file is fine, with no order of faults to match the C
+  loader. The load budget stays. Core lints deny `unwrap`, `expect`, `panic`,
+  indexing, unchecked arithmetic and narrowing casts.
 - Memory: `docs/design.md` section 5. `RUNTIME-HEAP-LIMIT`, never a crash.
 - Errors are stable codes in `micro-diag`: `LOAD-` (only here), `RUNTIME-` (as
   the upstream goldens). Tests assert codes, not text.
@@ -67,10 +72,12 @@ repository goes public, PR jobs need an ephemeral runner or an approval gate.
 - Tables, not one function per case. An empty table or an orphan `.expect`
   fails. `MICRO_CASE=name` runs one row; `MICRO_BLESS=1` rewrites `.expect`
   files (read the diff). A reader and a writer of one shape get a round trip.
-- A new opcode, builtin or loader rule ships with its rows; a bug fix starts
-  with the failing row (skill: `references/testing.md`).
+- A new opcode, builtin or loader rule ships with a few rows: the main valid
+  shapes and one or two errors, not a row per constant or per order of faults.
+  A bug fix starts with the failing row (skill: `references/testing.md`).
 
 Conventions: Rust 2024, `cargo fmt` defaults, few comments, modules named after
 the domain (no `utils`). Open work is in issues. Docs: simple words,
 80 columns, no history words, one home per fact; no new `docs/` files without
-approval. A PR body says what, why, how checked, and `Closes #N`.
+approval. A PR body says what, why, how checked, and `Closes #N`. A PR is
+about 200 to 900 changed lines, fixtures counted.

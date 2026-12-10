@@ -17,8 +17,8 @@ Under `fixtures/`, found from the workspace root.
   section it is about). `.expect`: one plain line the test renders: `ok
   structs=[...]` or `err LOAD-INDEX-OUT-OF-RANGE struct` (the code, then the
   reason when the code has several). Name a file after its reason; one reason
-  to fail per file. An error row ends where its section ends, so a count the
-  file cannot hold is the first fault.
+  to fail per file. A few rows per section: the main valid shapes and one or
+  two errors.
 - Add a row: write the two files. Run one: `MICRO_CASE=name cargo test -p
   micro-format --test program <folder>`. Rewrite many on purpose:
   `MICRO_BLESS=1` (refused when `CI` is set), then read the `git diff`.
@@ -31,10 +31,12 @@ Under `fixtures/`, found from the workspace root.
 
 ## Rows to write
 
-- **Loader rule** (`docs/vm/08` §8): a row named after its reason. Also a
-  truncation sweep (cut a valid file at every byte: a `LOAD-*` error, never a
-  panic or `ok`), a fixed-seed byte-flip sweep (`ok` or `LOAD-*`), and a hostile
-  count of `u32::MAX` that fails before it allocates.
+- **Loader rule** (`docs/vm/08` §8): the loader trusts the pinned compiler
+  (`AGENTS.md`), so a rule that keeps the VM from panicking gets a row named
+  after its reason, and the main valid shapes get a row each. No row per
+  constant or minimum, no order of faults, no time bound for hostile input. The
+  truncation and byte-flip sweeps stay (a `LOAD-*` error or `ok`, never a
+  panic). The load budget is tested once or twice, not per size.
 - **Opcode:** a table in `core/vm/tests/`: the normal result; each error code,
   with the span when it matters; the edges (`i64` min and max, empty list or
   string); a wrong tag from a hand-made file (`RUNTIME-INTERNAL`, no panic); the
