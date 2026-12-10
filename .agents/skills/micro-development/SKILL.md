@@ -35,8 +35,9 @@ or a trait is missing in `ports`.
 
 - **Opcode:** keep the upstream number (`docs/vm/03` §4.2 of the pinned tag).
   `format`: opcode list and the operand rules that keep the VM from
-  panicking, a fixture row for the main shapes and one or two errors. `vm`: checked accessors (a wrong tag is `RUNTIME-INTERNAL`),
-  charge steps as upstream. Rows: `references/testing.md`.
+  panicking, a fixture row for the main shapes and one or two errors. `vm`:
+  checked accessors (a wrong tag is `RUNTIME-INTERNAL`), charge steps as
+  upstream. Rows: `references/testing.md`.
 - **Builtin:** key and arity are upstream's catalog, not the written name. Add
   it to the `core` table or leave it out (it refuses). One that runs user code
   returns `Call` and is resumed. Results are built through `value`, big buffers
