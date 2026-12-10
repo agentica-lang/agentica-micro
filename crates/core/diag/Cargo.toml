@@ -1,6 +1,6 @@
 [package]
-name = "micro-heap"
-description = "Values, objects and the precise collector."
+name = "micro-diag"
+description = "Stable diagnostic codes and the diagnostic type."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

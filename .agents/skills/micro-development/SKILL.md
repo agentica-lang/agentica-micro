@@ -28,13 +28,15 @@ the reference your change needs.
 | Change | Home |
 |---|---|
 | a field of the file, a loader rule, an opcode number | `crates/core/format` |
-| a value kind, an object, the collector | `crates/core/heap` |
+| a value kind, the heap budget, how a value is dropped | `crates/core/value` |
 | a builtin or a profile entry | `crates/core/builtins` |
-| an instruction's behavior, a call, a task, a timer, a limit | `crates/core/vm` |
+| an instruction's behavior, a call, a task, a timer, a limit, a resource (channel, task) | `crates/core/vm` |
+| a diagnostic code | `crates/core/diag` |
 | something the host must give | a trait in `crates/core/ports`, an impl in `testkit` (`FakeHost`) and in each adapter that has it |
 | a target (board, runtime) | `crates/adapters/<target>` (`references/targets.md`) |
 
-Recipes and the checklist for each: `references/design.md`.
+Recipes and the checklist for each: `references/design.md`. A crate folder is
+created with its first code (`AGENTS.md`).
 
 ## Before you push
 
@@ -43,7 +45,7 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo build --target thumbv6m-none-eabi -p micro-vm   # a core crate changed
-cargo build --target wasm32-wasip1 -p micro-vm -p micro-wasi
+cargo build --target wasm32-wasip1 -p micro-vm
 ```
 
 After you change a `Cargo.toml`, run `cargo test --locked` once, so the

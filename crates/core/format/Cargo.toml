@@ -9,5 +9,8 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+micro-diag.workspace = true
+
 [dev-dependencies]
 micro-testkit.workspace = true

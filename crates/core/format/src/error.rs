@@ -1,6 +1,9 @@
 use core::fmt;
 
+use micro_diag::Code;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LoadError {
     Truncated,
     BadMagic,
@@ -11,13 +14,13 @@ pub enum LoadError {
 
 impl LoadError {
     /// The stable code. Tests assert it, never the message.
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> Code {
         match self {
-            Self::Truncated => "LOAD-TRUNCATED",
-            Self::BadMagic => "LOAD-BAD-MAGIC",
-            Self::BadUtf8 => "LOAD-BAD-UTF8",
-            Self::FormatVersion { .. } => "LOAD-FORMAT-VERSION",
-            Self::AgenticaVersion => "LOAD-AGENTICA-VERSION",
+            Self::Truncated => Code::LoadTruncated,
+            Self::BadMagic => Code::LoadBadMagic,
+            Self::BadUtf8 => Code::LoadBadUtf8,
+            Self::FormatVersion { .. } => Code::LoadFormatVersion,
+            Self::AgenticaVersion => Code::LoadAgenticaVersion,
         }
     }
 }
@@ -41,3 +44,5 @@ impl fmt::Display for LoadError {
         }
     }
 }
+
+impl core::error::Error for LoadError {}

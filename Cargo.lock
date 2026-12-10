@@ -3,55 +3,15 @@
 version = 4
 
 [[package]]
-name = "micro-browser"
+name = "micro-diag"
 version = "0.0.0"
-dependencies = [
- "micro-ports",
- "micro-vm",
-]
-
-[[package]]
-name = "micro-builtins"
-version = "0.0.0"
-dependencies = [
- "micro-heap",
- "micro-ports",
- "micro-testkit",
-]
-
-[[package]]
-name = "micro-esp32"
-version = "0.0.0"
-dependencies = [
- "micro-ports",
- "micro-vm",
-]
 
 [[package]]
 name = "micro-format"
 version = "0.0.0"
 dependencies = [
+ "micro-diag",
  "micro-testkit",
-]
-
-[[package]]
-name = "micro-heap"
-version = "0.0.0"
-
-[[package]]
-name = "micro-native"
-version = "0.0.0"
-dependencies = [
- "micro-ports",
- "micro-vm",
-]
-
-[[package]]
-name = "micro-pico"
-version = "0.0.0"
-dependencies = [
- "micro-ports",
- "micro-vm",
 ]
 
 [[package]]
@@ -68,26 +28,13 @@ dependencies = [
 [[package]]
 name = "micro-tests"
 version = "0.0.0"
-dependencies = [
- "micro-testkit",
- "micro-vm",
-]
 
 [[package]]
 name = "micro-vm"
 version = "0.0.0"
 dependencies = [
- "micro-builtins",
+ "micro-diag",
  "micro-format",
- "micro-heap",
  "micro-ports",
  "micro-testkit",
-]
-
-[[package]]
-name = "micro-wasi"
-version = "0.0.0"
-dependencies = [
- "micro-ports",
- "micro-vm",
 ]

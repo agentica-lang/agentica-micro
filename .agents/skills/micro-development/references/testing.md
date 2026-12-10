@@ -1,7 +1,7 @@
 # Testing
 
-The rules are in `AGENTS.md` ("Tests"). This file has the recipes. A section
-marked (planned) describes a tool that lands with the code it tests.
+The rules are in `AGENTS.md` ("Tests"). This file has the recipes. Tools that
+a section names are written with the first code that needs them.
 
 ## Why the core is easy to test
 
@@ -12,12 +12,17 @@ test puts a fake:
 |---|---|
 | the bytes of a program | a `.hex` fixture, or `testkit::agcb::Writer` |
 | time, stdout, stderr, stdin | `testkit::FakeHost` (time moves only by `advance_to`) |
-| waiting | the test's own loop over the `Status` of `Vm::run` (planned) |
-| memory pressure | a heap budget set by the test (planned) |
-| the C VM | its goldens in `fixtures/conformance/` (planned) |
+| waiting | the `wait` callback of `micro_vm::run_to_end` |
+| memory | the heap limit, a parameter of the VM |
+| the C VM | its goldens in `fixtures/conformance/` |
 
 So a test needs no thread, socket, file outside `fixtures/`, real clock or
 sleep. If a test needs one, the code is missing a port; fix the design.
+
+`FakeHost` details: `with_stdin(bytes)` serves bytes then EOF;
+`with_stdin_script(vec![Chunk, Pending, Eof, ...])` says exactly what each read
+finds; `with_closed_stdout()` makes writes fail; the clock moves only through
+`advance_to`.
 
 ## Tiers
 
@@ -25,12 +30,15 @@ sleep. If a test needs one, the code is missing a port; fix the design.
 |---|---|---|
 | unit: one module's rule | `#[cfg(test)]` in the file | microseconds |
 | table: rows of fixtures | `crates/<x>/tests/*.rs` | milliseconds |
-| architecture | `crates/tests/tests/architecture.rs` | milliseconds |
-| conformance (planned) | `crates/tests/tests/conformance.rs` | seconds in all |
+| architecture | `crates/tests/tests/architecture.rs` | tens of milliseconds |
+| conformance | `crates/tests/tests/conformance.rs` | seconds in all |
 
-`cargo test --workspace` runs all of them and must stay in seconds. Add a slow
-tier (an `#[ignore]` or a feature, run in CI only) only for stress and
-sweeps, and say so in the PR.
+`cargo test --workspace` runs all of them and must stay in seconds. A slow tier
+(`#[ignore]` or a feature, run in CI only) is for stress and sweeps, and the PR
+says so.
+
+A `no_std` crate has no `std` in its unit tests; put a test that needs `std`
+in `crates/<x>/tests/`.
 
 ## Fixtures
 
@@ -41,21 +49,32 @@ so tests do not depend on the working directory.
 
 - `.hex`: hex bytes; `#` starts a comment; spaces and line breaks are free. A
   comment says what the bytes are. Keep each file to one reason to fail.
+- `@name` in a `.hex` is a macro the test passes in: the header test defines
+  `@magic`, `@format`, `@agentica` and `@header` from the constants of
+  `version.rs`, so moving the pin touches no fixture that only needs a valid
+  header. A row that tests a refusal of a specific value keeps the literal bytes
+  (`format-5`, `format-7-garbage-after`, `agentica-other`); that duplicate is
+  intended, and the row changes only if the pin moves onto its value.
 - `.expect`: one line, the rendered result. The test decides the rendering and
-  keeps it plain, for example `ok format=6 agentica=0.43.0-beta.1` or
-  `err LOAD-TRUNCATED`.
+  keeps it plain: `ok rest=0` or `err LOAD-TRUNCATED`.
 - Name the file after the reason: `length-past-end`, `format-7-garbage-after`.
 
 The test is a table:
 
 ```rust
-check_cases(&hex_cases("format/header"), |case| render(&case.bytes));
+check_cases(&hex_cases("format/header", &macros()), |case| render(&case.bytes));
 ```
 
-`check_cases` runs every row, lists all that differ, and fails on an empty
-table. See `crates/core/format/tests/header.rs`.
+`check_cases` runs every row and lists all that differ. It fails on an empty
+table, and `hex_cases` fails on an `.expect` with no `.hex`. See
+`crates/core/format/tests/header.rs`.
 
-To add a row: write the two files. No Rust changes.
+- Add a row: write the two files. No Rust changes.
+- Run one row: `CASE=format-5 cargo test -p micro-format --test header`.
+- Change many results on purpose: `BLESS=1 cargo test ...` writes the actual
+  output into each `.expect` that differs (refused when `CI` is set). Read the
+  `git diff` of the fixtures before you commit; a blessed diff you do not
+  understand is a bug.
 
 ## Loader tests
 
@@ -63,17 +82,20 @@ Each rule of `docs/vm/08-loader-and-cli.md` §8 gets a row named after its
 reason, as the C VM's `loader_test.c` does. Also:
 
 - Truncation sweep: build a valid file with the writer, cut it at every byte,
-  and require an error that is a `LOAD-*` code (never a panic, never `ok`).
-- Hostile counts: a length or count of `u32::MAX` must fail before it allocates.
+  and require a `LOAD-*` error (never a panic, never `ok`).
+- Mutation sweep: flip bytes of a valid file with a fixed-seed generator (a few
+  lines in the testkit, no crate) and require `ok` or a `LOAD-*` error.
+- Hostile counts: a length or count of `u32::MAX` must fail before it
+  allocates.
 - Round trip: what the writer writes, the reader reads back unchanged
   (`header_written_by_the_testkit_reads_back`).
 
-## Opcode tests (planned)
+## Opcode tests
 
 A new opcode ships with rows in a table in `crates/core/vm/tests/`. A row is a
-program built with the testkit (`Writer`, and the `Program` builder that lands
-with the first opcode), a `FakeHost`, and the expected result:
-exit code, diagnostic code, stdout. Required rows:
+program built with the testkit (`Writer`, and the `Program` builder written with
+the first opcode), a `FakeHost`, and the expected result: exit code,
+diagnostic code, stdout. Required rows:
 
 1. the normal result;
 2. each error code the opcode can give (`RUNTIME-INTEGER-OVERFLOW`, index out of
@@ -82,25 +104,39 @@ exit code, diagnostic code, stdout. Required rows:
 4. a wrong tag, from a hand-made file: `RUNTIME-INTERNAL`, not a panic;
 5. the step charge, where the opcode has one.
 
-The same table runs a second time with the collector in stress mode (collect at
-every safe point) once the collector exists, so a missing root fails at once.
+## Scheduler and timer tests
 
-## Scheduler and timer tests (planned)
+Use `run_to_end` with a `wait` that moves the fake clock:
 
-Use the test loop, not the clock:
-
-```text
-loop: match vm.run(&mut host, budget)
-        Yielded                 -> continue
-        Waiting { until_ns, .. } -> host.advance_to(until_ns)
-        Finished(exit)          -> stop
+```rust
+run_to_end(&mut vm, &mut host, budget, |host, w| {
+    host.advance_to(w.until_ns.unwrap());
+})
 ```
 
 A program that sleeps 3,600 s then prints finishes in microseconds, and the
-test can assert the clock read exactly 3,600 s. A `Waiting` with no deadline and
-no stdin to wait for is a deadlock: assert the diagnostic.
+test can assert that the clock reads exactly 3,600 s. `Err(Stuck)` is a wait for
+nothing: assert it for a program that parks with no timer and no input.
+`crates/core/vm/tests/run_to_end.rs` plays a scripted VM through it.
 
-## Conformance tier (planned)
+## Heap-limit tests
+
+The limit is a parameter, so a test runs a program in a tiny region (a few
+KiB). Required rows for the first code of `value` and for each new builtin that
+allocates:
+
+1. a loop that grows a list, and one that doubles a string, end with
+   `RUNTIME-HEAP-LIMIT` and its exit code, the output before it intact;
+2. the boundary: the exact size runs, one byte less fails;
+3. after the error and the drop of the VM, the budget reads zero (no leak, no
+   double credit);
+4. a deep value (a list nested a million times) drops without overflowing the
+   stack: run it on a thread with a small stack (64 KiB).
+
+The same program with a large limit must give the upstream result, so the limit
+only ever changes whether a run ends, never its answer.
+
+## Conformance tier
 
 The C VM's goldens are the contract. `fixtures/conformance/` holds, for each
 fixture of the `core` profile of the pinned release:
@@ -119,13 +155,13 @@ difference is a bug here, or a bug there to report upstream. It needs no
 `agentica` binary at test time, since the `.agcb` files are checked in.
 Refreshing them is `references/upstream-sync.md`.
 
-Stdout of a fixture that reads stdin, or that sleeps, uses `FakeHost` with the
-fixture's own input and the clock loop above.
+A fixture that reads stdin or sleeps uses `FakeHost` with the fixture's own
+input and a `wait` that moves the clock.
 
 ## Do not
 
-- Test private functions through `pub(crate)` holes; test through the crate's
-  public API so internals can change.
+- Test private functions through `pub(crate)` holes; test through the public
+  API of the crate so internals can change.
 - Assert message text; assert the code.
 - Add a test per input when a table row does it.
 - Use `sleep`, `Instant::now`, the network or a path outside `fixtures/`.

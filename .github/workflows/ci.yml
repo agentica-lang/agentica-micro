@@ -19,19 +19,25 @@ env:
 jobs:
   check:
     runs-on: [self-hosted, agentica-lang]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
-      # The version, the components and the targets come from rust-toolchain.toml,
-      # so CI and a developer machine run the same compiler.
-      - name: Install Rust
+      - name: Install rustup
         run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
           if ! command -v rustup >/dev/null; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          "$HOME/.cargo/bin/rustup" toolchain install
-          "$HOME/.cargo/bin/rustc" --version
+          rustup --version
+
+      # The version, the components and the targets come from rust-toolchain.toml,
+      # so CI and a developer machine run the same compiler.
+      - name: Install the pinned toolchain
+        run: |
+          rustup toolchain install
+          rustc --version
 
       - name: Format
         run: cargo fmt --check
@@ -45,7 +51,7 @@ jobs:
       # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves that
       # the core is no_std + alloc and builds for a 32-bit board.
       - name: Build the core for wasm32-wasip1
-        run: cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-wasi
+        run: cargo build --locked --target wasm32-wasip1 -p micro-vm
 
       - name: Build the core without std
         run: cargo build --locked --target thumbv6m-none-eabi -p micro-vm

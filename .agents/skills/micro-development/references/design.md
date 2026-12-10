@@ -6,10 +6,11 @@ the checklist for the usual changes.
 ## Layer check
 
 Before you add an import, ask which way it points. An adapter may use `vm` and
-`ports`. `vm` may use `format`, `heap`, `builtins`, `ports`. `builtins` may use
-`heap` and `ports`. `format`, `heap` and `ports` use nothing of the workspace.
-If the import you want points outward or sideways, the code is in the wrong
-crate, or a trait is missing in `ports`. `architecture.rs` fails on a bad edge.
+`ports`. `vm` may use `format`, `value`, `builtins`, `diag`, `ports`. `builtins`
+may use `value`, `diag` and `ports`. `format` and `value` use `diag`; `diag` and
+`ports` use nothing of the workspace. If the import you want points outward or
+sideways, the code is in the wrong crate, or a trait is missing in `ports`.
+`architecture.rs` fails on a bad edge, a transitive one too.
 
 ## A new opcode
 
@@ -33,10 +34,22 @@ crate, or a trait is missing in `ports`. `architecture.rs` fails on a bad edge.
    unlisted key already refuses with `PROFILE-UNSUPPORTED-BUILTIN`.
 3. A builtin that runs user code returns `Call` and is resumed; it never calls
    the interpreter.
-4. A builtin that allocates a lot checks the heap budget and returns an error
-   value, not a panic.
+4. A builtin builds its results through the constructors of `value`, which
+   charge the heap budget, and returns the error value of a full budget
+   (`RUNTIME-HEAP-LIMIT`), never a panic. It never keeps a raw buffer.
 5. Table rows: normal results, each error code, and the edges (empty, largest
    Int, invalid UTF-8 where it applies).
+
+## A new value kind or resource
+
+- A value is immutable and holds `Rc` payloads. Mutating code uses
+  `Rc::make_mut`, never interior mutability, so a cycle cannot form.
+- A thing that must change after it is made (a channel, a task) is a resource:
+  an entry in the table of `vm`, addressed by id, freed on close or end. A value
+  may name it by id only.
+- Its constructor charges the `Budget` before it allocates and its drop credits
+  the budget. Its `Drop` is iterative if it can hold children of its own kind.
+- Tests: the limit rows and the deep-drop row of `references/testing.md`.
 
 ## A new port
 
@@ -52,9 +65,10 @@ needs something from the host and a test has to replace it. In the same PR:
 
 ## A new diagnostic code
 
-Prefix by area: `LOAD-` (the file), `RUNTIME-` (the same as upstream; check the
-goldens for the exact code), `PROFILE-` (only here). A code is stable once it
-is merged. It has a test that asserts the code.
+Add it to `Code` in `micro-diag`: the variant, `ALL`, `as_str`, and the table of
+the test there. Prefix by area: `LOAD-` (the file), `RUNTIME-` (the same as
+upstream; check the goldens for the exact code), `PROFILE-` (only here). A code
+is stable once it is merged.
 
 ## A new crate
 

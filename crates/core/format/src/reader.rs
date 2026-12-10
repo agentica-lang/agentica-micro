@@ -10,6 +10,10 @@ impl<'a> Reader<'a> {
         Self { rest: bytes }
     }
 
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        self.rest
+    }
+
     pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], LoadError> {
         let (head, tail) = self.rest.split_at_checked(n).ok_or(LoadError::Truncated)?;
         self.rest = tail;

@@ -10,10 +10,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+micro-diag.workspace = true
 micro-format.workspace = true
-micro-heap.workspace = true
 micro-ports.workspace = true
-micro-builtins.workspace = true
 
 [dev-dependencies]
 micro-testkit.workspace = true

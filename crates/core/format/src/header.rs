@@ -11,8 +11,8 @@ pub struct Header<'a> {
 impl<'a> Header<'a> {
     /// Reads the header and refuses a file this VM does not read. The format
     /// version is checked before the string, since another format may lay the
-    /// rest out differently.
-    pub fn parse(bytes: &'a [u8]) -> Result<Self, LoadError> {
+    /// rest out differently. Also returns the bytes after the header.
+    pub fn parse(bytes: &'a [u8]) -> Result<(Self, &'a [u8]), LoadError> {
         let mut r = Reader::new(bytes);
         if r.take(MAGIC.len())? != MAGIC {
             return Err(LoadError::BadMagic);
@@ -27,9 +27,10 @@ impl<'a> Header<'a> {
         if agentica_version != AGENTICA_VERSION {
             return Err(LoadError::AgenticaVersion);
         }
-        Ok(Self {
+        let header = Self {
             format_version,
             agentica_version,
-        })
+        };
+        Ok((header, r.rest()))
     }
 }

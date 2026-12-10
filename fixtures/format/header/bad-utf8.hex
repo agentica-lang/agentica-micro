@@ -1,3 +1,3 @@
-41 47 43 42
-06 00 00 00
+# a string of two bytes that are not UTF-8
+@magic @format
 02 00 00 00 ff fe

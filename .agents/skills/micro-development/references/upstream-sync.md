@@ -8,12 +8,12 @@ Moving it is a PR of its own.
    touches the bytecode (opcodes, file layout, `AGC_FORMAT_VERSION`) or the
    semantics of a builtin in the `core` profile. The upstream issues carry a
    label for these.
-2. Read `docs/vm/03-ir-and-bytecode.md` §4 and `docs/vm/08-loader-and-cli.md` §8
-   of the new tag (or `18-bytecode-format.md` when it exists) against `format`.
-3. Change the constants. The header fixtures in `fixtures/format/header/` use
-   the old version in their bytes: update `ok.hex` and the other rows that
-   carry the version string, and add a row for the old release, which must now
-   be refused.
+2. Read `docs/vm/18-bytecode-format.md` (§18.1 says when each version changes)
+   and `docs/vm/08-loader-and-cli.md` §8 of the new tag against `format`.
+3. Change the constants. The header fixtures take the pinned values from
+   macros, so only the rows with a literal version can need a change
+   (`format-5`, `format-7-garbage-after`, `agentica-other`: each must still be
+   refused). Add a row for the old release, which must now be refused.
 4. Refresh `fixtures/conformance/`: build `dist/agentica` of the new tag, copy
    the `.agc` and `.expected` of the `core` profile from
    `tests/fixtures/vm/`, compile each with `agentica compile prog.agc -o
