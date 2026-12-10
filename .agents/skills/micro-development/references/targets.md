@@ -29,5 +29,6 @@ and `overflow-checks = true`). The root `Cargo.toml` lists it in `exclude`, the
 architecture test follows, and a CI job builds it with its toolchain. Document
 flashing here.
 
-Every PR: `micro-vm` builds for `wasm32-wasip1` and for `thumbv6m-none-eabi`
-(no `std`: it proves the core is `no_std`).
+Every PR: `micro-vm` and `micro-value` build for `wasm32-wasip1` and for
+`thumbv6m-none-eabi` (no `std`: it proves the core is `no_std`). A core crate
+that `micro-vm` does not use yet is added to this list with its first code.

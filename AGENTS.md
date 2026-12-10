@@ -11,9 +11,9 @@ crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  one crate per target: native wasi browser esp32 pico
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
-fixtures/         format/ (hand-built .hex + .expect), cli/ (files of the
-                  command line tests), conformance/ (the manifest of the
-                  goldens, and the ones that pass)
+fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
+                  cli/ (files of the command line tests), conformance/ (the
+                  manifest of the goldens, and the ones that pass)
 .agents/skills/   micro-development: how to work, recipes in references/
 ```
 
@@ -26,8 +26,8 @@ just verify    # runs the commands below, in order (`just fmt` formats)
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace                                 # seconds
-cargo build --locked --target wasm32-wasip1 -p micro-vm
-cargo build --locked --target thumbv6m-none-eabi -p micro-vm    # no std: proves no_std
+cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value
+cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value  # no std
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
 

@@ -1,0 +1,126 @@
+use alloc::rc::Rc;
+use core::fmt::{self, Write};
+
+use crate::float_text::write_float;
+
+#[derive(Debug, Clone)]
+enum Repr {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Nil,
+    Void,
+    String(Rc<str>),
+}
+
+/// A value of the language. Immutable, and shared by counting: a clone of a
+/// String is a count.
+#[derive(Debug, Clone)]
+pub struct Value(Repr);
+
+impl Value {
+    pub fn int(n: i64) -> Self {
+        Self(Repr::Int(n))
+    }
+
+    pub fn float(x: f64) -> Self {
+        Self(Repr::Float(x))
+    }
+
+    pub fn bool(b: bool) -> Self {
+        Self(Repr::Bool(b))
+    }
+
+    pub fn nil() -> Self {
+        Self(Repr::Nil)
+    }
+
+    pub fn void() -> Self {
+        Self(Repr::Void)
+    }
+
+    pub fn string(s: impl Into<Rc<str>>) -> Self {
+        Self(Repr::String(s.into()))
+    }
+
+    pub fn as_int(&self) -> Option<i64> {
+        match self.0 {
+            Repr::Int(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn as_float(&self) -> Option<f64> {
+        match self.0 {
+            Repr::Float(x) => Some(x),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self.0 {
+            Repr::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match &self.0 {
+            Repr::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn is_nil(&self) -> bool {
+        matches!(self.0, Repr::Nil)
+    }
+
+    pub fn is_void(&self) -> bool {
+        matches!(self.0, Repr::Void)
+    }
+
+    /// The text form (2.4): a String as it is, anything else in debug form.
+    /// `Err` when the sink fails, and for a Void, which has no text form (the
+    /// checker rejects one).
+    pub fn write_text(&self, out: &mut impl Write) -> fmt::Result {
+        match &self.0 {
+            Repr::String(s) => out.write_str(s),
+            _ => self.write_debug(out),
+        }
+    }
+
+    /// The debug form (2.4). A String is quoted with the escapes of 2.3; a
+    /// character outside ASCII prints raw (the table of those that need an
+    /// escape comes with the first golden that has one).
+    pub fn write_debug(&self, out: &mut impl Write) -> fmt::Result {
+        match &self.0 {
+            Repr::Int(n) => write!(out, "{n}"),
+            Repr::Float(x) => write_float(out, *x),
+            Repr::Bool(b) => write!(out, "{b}"),
+            Repr::Nil => out.write_str("nil"),
+            Repr::Void => Err(fmt::Error),
+            Repr::String(s) => write_quoted(out, s),
+        }
+    }
+}
+
+fn write_quoted(out: &mut impl Write, s: &str) -> fmt::Result {
+    out.write_char('"')?;
+    for c in s.chars() {
+        match c {
+            '"' => out.write_str("\\\"")?,
+            '\\' => out.write_str("\\\\")?,
+            '\x07' => out.write_str("\\a")?,
+            '\x08' => out.write_str("\\b")?,
+            '\t' => out.write_str("\\t")?,
+            '\n' => out.write_str("\\n")?,
+            '\x0b' => out.write_str("\\v")?,
+            '\x0c' => out.write_str("\\f")?,
+            '\r' => out.write_str("\\r")?,
+            '\x1b' => out.write_str("\\e")?,
+            c if c.is_ascii_control() => write!(out, "\\u{:04X}", u32::from(c))?,
+            c => out.write_char(c)?,
+        }
+    }
+    out.write_char('"')
+}

@@ -42,6 +42,11 @@ Under `fixtures/`, found from the workspace root.
   with the span when it matters; the edges (`i64` min and max, empty list or
   string); a wrong tag from a hand-made file (`RUNTIME-INTERNAL`, no panic); the
   step charge.
+- **Text form** (`core/value/tests/text.rs`): Float rows are
+  `fixtures/value/float-text.tsv` (bits, text of the C VM). Add a case by
+  running `python3 fixtures/value/float_text.py` on the `float_text_test.c` of
+  the pinned tag (it reads those cases, checks its port against them, and writes
+  the file); never write a text by hand.
 - **Scheduler and timers:** `run_to_end(&mut vm, &mut host, budget, |host, w|
   host.wait_for(w.until_ns))`. An hour of sleep ends in microseconds and the
   clock reads exactly an hour; a park with no timer or input is `Err(Stuck)`.
