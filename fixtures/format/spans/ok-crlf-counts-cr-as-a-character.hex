@@ -1,0 +1,7 @@
+# the text is a, CR, LF, b: line 1 is a and CR, 2 characters, so column 3 is valid
+@header
+01000000
+01000000 6d 04000000 61 0d 0a 62
+01000000
+00000000 01000000 01000000 01000000 03000000
+@no-constants

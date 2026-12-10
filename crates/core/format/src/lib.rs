@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod constants;
+mod cost;
 mod error;
 mod head;
 mod header;

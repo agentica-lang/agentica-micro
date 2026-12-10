@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
-use crate::LoadError;
 use crate::reader::Reader;
+use crate::{LoadError, cost};
 
 /// A source file of the program: its path as the compiler wrote it, and the
 /// whole text. Both borrow the bytes of the `.agcb`.
@@ -30,13 +30,17 @@ impl LineChars {
 
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Source<'a>>, LineChars), LoadError> {
     let count = r.count(8, "source")?;
-    let mut sources = r.table(count)?;
-    let mut lines = r.table(count)?;
+    let mut sources = r.table(count, cost::SOURCE)?;
+    let mut lines = r.reserve(count)?;
     for _ in 0..count {
         let source = Source {
             name: r.str()?,
             text: r.str()?,
         };
+        // C keeps a copy of a name without its "./" prefix.
+        if let Some(stored) = source.name.strip_prefix("./") {
+            r.charge(cost::STRING_HEADER, stored.len())?;
+        }
         lines.push(line_chars(r, source.text)?);
         sources.push(source);
     }
@@ -49,7 +53,7 @@ fn line_chars(r: &mut Reader<'_>, text: &str) -> Result<Vec<u32>, LoadError> {
         .filter(|&b| b == b'\n')
         .count()
         .saturating_add(1);
-    let mut chars = r.table(line_count)?;
+    let mut chars = r.table(line_count, cost::LINE)?;
     for line in text.split('\n') {
         chars.push(u32::try_from(line.chars().count()).unwrap_or(u32::MAX));
     }

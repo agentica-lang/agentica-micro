@@ -1,35 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
 
-use micro_format::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};
+mod common;
+
+use common::macros;
 use micro_format::{Constant, Head, LoadError};
 use micro_testkit::{Case, check_cases, hex_cases};
 
-fn macros() -> Vec<(&'static str, Vec<u8>)> {
-    let len = u32::try_from(AGENTICA_VERSION.len()).unwrap().to_le_bytes();
-    let header = [
-        &MAGIC[..],
-        &FORMAT_VERSION.to_le_bytes(),
-        &len,
-        AGENTICA_VERSION.as_bytes(),
-    ]
-    .concat();
-    let hex = |text: &str| micro_testkit::hex::parse(text, &[]).unwrap();
-    vec![
-        ("header", header),
-        // One source: name "m", text "ab\n" (line 1 has 2 characters, line 2 none).
-        ("sources-one", hex("01000000 01000000 6d 03000000 61 62 0a")),
-        // One span: source 0, from 1:1 to 1:1.
-        (
-            "span-one",
-            hex("01000000 00000000 01000000 01000000 01000000 01000000"),
-        ),
-        ("no-constants", hex("00000000")),
-    ]
-}
-
 fn run(case: &Case, show: impl Fn(&Head) -> String) -> String {
     match Head::parse(&case.bytes) {
-        Ok(head) => format!("ok {} rest={}", show(&head), head.rest.len()),
+        Ok(head) => format!("ok {} rest={}", show(&head), head.rest().len()),
         Err(e) => format!("err {}", e.code()),
     }
 }
@@ -76,7 +55,7 @@ fn constants_rows() {
 /// Every complete valid file of the rows above, to cut and to damage.
 fn valid_files() -> Vec<Case> {
     let macros = macros();
-    let files: Vec<Case> = ["sources", "spans", "constants"]
+    let files: Vec<Case> = ["header", "sources", "spans", "constants"]
         .into_iter()
         .flat_map(|dir| hex_cases(&format!("format/{dir}"), &macros))
         .filter(|c| c.expect.starts_with("ok ") && c.expect.ends_with("rest=0"))

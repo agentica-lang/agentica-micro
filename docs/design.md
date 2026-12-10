@@ -113,13 +113,19 @@ bytes (.agcb, untrusted)
 
 The loader follows `docs/vm/08-loader-and-cli.md` §8: a file is at most 256
 MiB, counts are checked against the bytes left before anything is allocated,
-and each table is charged to a budget of 4 times the file plus 1 MiB before it
-is allocated. Strings and byte constants borrow from the file, so they cost no
-budget. After a load, a wrong tag or bound is `RUNTIME-INTERNAL`, not a panic.
+and the load has a budget of 4 times the file plus 1 MiB. Each table, string and
+byte constant is charged before it is allocated, by the size the C loader
+allocates for it (`format/src/cost.rs`, fixed per entry and not `size_of`), so
+a file loads or fails as in the C VM on any target. This holds although the
+strings here borrow from the file. The budget stays with the reader through all
+the sections. A load that runs out fails with `LOAD-TOO-MUCH-MEMORY`;
+`RUNTIME-HEAP-LIMIT` is for the run. After a load, a wrong tag or bound is
+`RUNTIME-INTERNAL`, not a panic.
 
 ## 5. Memory
 
-There is no tracing collector.
+There is no tracing collector. This section is the run; the loader has its own
+budget (section 4).
 
 - **Values are immutable, so they cannot form a cycle.** Payloads are
   `alloc::rc::Rc` (not `Arc`: one thread). Counting frees a value when its last

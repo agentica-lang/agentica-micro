@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use crate::LoadError;
+use crate::{LoadError, cost};
 
 /// The largest file the loader reads (`AGC_MAX_FILE_BYTES` upstream).
 pub const MAX_FILE_BYTES: usize = 256 * 1024 * 1024;
@@ -9,7 +9,9 @@ const BUDGET_FILE_FACTOR: u64 = 4;
 const BUDGET_EXTRA: u64 = 1 << 20;
 
 /// A cursor over the file with the memory budget of the load. Every read is
-/// bounds checked, and every table the loader builds is charged first.
+/// bounds checked, and every allocation the C loader would make is charged
+/// first (`cost.rs`).
+#[derive(Debug)]
 pub(crate) struct Reader<'a> {
     rest: &'a [u8],
     budget: u64,
@@ -62,16 +64,24 @@ impl<'a> Reader<'a> {
         Ok(i64::from_le_bytes(self.u64()?.to_le_bytes()))
     }
 
-    /// A `u32` byte length, then UTF-8 bytes.
+    /// A `u32` byte length, then UTF-8 bytes. Charged as the C loader's copy
+    /// of it, although this one borrows from the file.
     pub(crate) fn str(&mut self) -> Result<&'a str, LoadError> {
         let len = self.u32()? as usize;
-        core::str::from_utf8(self.take(len)?).map_err(|_| LoadError::BadUtf8)
+        let text = core::str::from_utf8(self.take(len)?).map_err(|_| LoadError::BadUtf8)?;
+        self.charge(cost::STRING_HEADER, len)?;
+        Ok(text)
     }
 
-    /// A `u32` byte length, then that many bytes of any content.
+    /// A `u32` length, then that many bytes of any content. The empty one costs
+    /// nothing, as in C.
     pub(crate) fn bytes(&mut self) -> Result<&'a [u8], LoadError> {
         let len = self.u32()? as usize;
-        self.take(len)
+        let bytes = self.take(len)?;
+        if len > 0 {
+            self.charge(cost::BYTES_HEADER, len)?;
+        }
+        Ok(bytes)
     }
 
     /// The `u32` count of a table. It fails unless `count * min_entry` bytes
@@ -90,18 +100,35 @@ impl<'a> Reader<'a> {
         Ok(count as usize)
     }
 
-    /// An empty table with room for `len` entries, paid from the budget before
-    /// the allocation and allocated without aborting.
-    pub(crate) fn table<T>(&mut self, len: usize) -> Result<Vec<T>, LoadError> {
-        self.budget = len
-            .checked_mul(size_of::<T>())
+    /// Takes `fixed + len` bytes from the budget, or fails with
+    /// `LoadError::TooMuchMemory`.
+    pub(crate) fn charge(&mut self, fixed: usize, len: usize) -> Result<(), LoadError> {
+        self.budget = fixed
+            .checked_add(len)
             .and_then(|bytes| u64::try_from(bytes).ok())
             .and_then(|bytes| self.budget.checked_sub(bytes))
             .ok_or(LoadError::TooMuchMemory)?;
+        Ok(())
+    }
+
+    /// An empty table with room for `len` entries, allocated without aborting.
+    /// It is not charged: the caller charges what C allocates for it.
+    pub(crate) fn reserve<T>(&self, len: usize) -> Result<Vec<T>, LoadError> {
         let mut table = Vec::new();
         table
             .try_reserve_exact(len)
             .map_err(|_| LoadError::TooMuchMemory)?;
         Ok(table)
+    }
+
+    /// A table of `len` entries that C allocates `entry_bytes` each for:
+    /// charged first, then reserved.
+    pub(crate) fn table<T>(&mut self, len: usize, entry_bytes: usize) -> Result<Vec<T>, LoadError> {
+        self.charge(
+            len.checked_mul(entry_bytes)
+                .ok_or(LoadError::TooMuchMemory)?,
+            0,
+        )?;
+        self.reserve(len)
     }
 }

@@ -4,14 +4,15 @@ use crate::reader::Reader;
 use crate::{Constant, Header, LoadError, Source, SpanRecord, constants, sources, spans};
 
 /// The file up to its constants: header, sources, spans and constants, each
-/// checked. The bytes after them are left in `rest` for the later sections.
+/// checked. The reader, with the budget that is left, stays in the value, so
+/// the later sections continue the same budget.
 #[derive(Debug)]
 pub struct Head<'a> {
     pub header: Header<'a>,
     pub sources: Vec<Source<'a>>,
     pub spans: Vec<SpanRecord>,
     pub constants: Vec<Constant<'a>>,
-    pub rest: &'a [u8],
+    reader: Reader<'a>,
 }
 
 impl<'a> Head<'a> {
@@ -28,7 +29,12 @@ impl<'a> Head<'a> {
             sources,
             spans,
             constants,
-            rest: r.rest(),
+            reader: r,
         })
+    }
+
+    /// The bytes after the constants: the sections not read yet.
+    pub fn rest(&self) -> &'a [u8] {
+        self.reader.rest()
     }
 }

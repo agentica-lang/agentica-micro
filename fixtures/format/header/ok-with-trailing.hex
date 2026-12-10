@@ -1,2 +1,2 @@
-# a valid header, then bytes of the first section
-@header 01 02 03
+# a valid header, the smallest sections, and 3 bytes after them
+@header @tail 01 02 03

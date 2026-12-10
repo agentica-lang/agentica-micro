@@ -1,0 +1,7 @@
+# the same text: column 4 is past a, CR and the end
+@header
+01000000
+01000000 6d 04000000 61 0d 0a 62
+01000000
+00000000 01000000 01000000 01000000 04000000
+@no-constants
