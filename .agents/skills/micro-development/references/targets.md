@@ -1,0 +1,33 @@
+# Targets
+
+An adapter implements the ports and owns the entry point, the wait and the
+memory region. It uses `micro-vm` and `micro-ports` only (load through
+`Vm::load`) and may dev-depend on `micro-testkit`. A platform crate (a HAL,
+`wasm-bindgen`) belongs to the adapter. If logic is copied between adapters, it
+belongs in the core or a port.
+
+| Target | Rust target | Wait | Memory |
+|---|---|---|---|
+| `native` (desktop, CI) | host | `thread::sleep` or poll | system allocator, counting wrapper |
+| `wasi` (first spike target; run under wasmtime) | `wasm32-wasip1` | `poll_oneoff` | same |
+| `browser` | `wasm32-unknown-unknown` | JS event loop: one turn, then `setTimeout` | same |
+| `esp32` | Xtensa (the `esp` toolchain) or RISC-V | light sleep until the deadline or a pin | static array under a global allocator |
+| `pico` | `thumbv6m-none-eabi` (RP2040), `thumbv8m.main-none-eabihf` (RP2350) | `wfe` until the deadline | same |
+
+An adapter: reserves the region and installs the counting allocator that answers
+`Memory::available()` (the one place `unsafe` is allowed); builds a `Host`; gets
+the `.agcb` bytes; sets `max_steps`; calls `Vm::load`, then `run_to_end` with
+its own `wait`; maps `Exit` to the target's exit and prints a diagnostic's
+`code`. Start with a host that prints, to get `hello` running first. Put logic
+that cannot run on the host in a function over `Host`, tested with `FakeHost`,
+and keep the entry point thin.
+
+A board with a HAL crate or special toolchain moves to its own workspace under
+`adapters/<board>/` (own `Cargo.toml` with `[workspace]`, `rust-toolchain.toml`,
+`Cargo.lock`; path dependencies on the core; release profile `panic = "abort"`
+and `overflow-checks = true`). The root `Cargo.toml` lists it in `exclude`, the
+architecture test follows, and a CI job builds it with its toolchain. Document
+flashing here.
+
+Every PR: `micro-vm` builds for `wasm32-wasip1` and for `thumbv6m-none-eabi`
+(no `std`: it proves the core is `no_std`).

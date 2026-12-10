@@ -1,0 +1,214 @@
+# Design
+
+A small VM for Agentica bytecode (`.agcb`) on WASI, the browser, ESP32 and
+Raspberry Pi Pico. Plan and reasons: issue #1. Rules: `AGENTS.md`. A crate
+folder is created with its first code, so the tree in section 8 lists crates
+that may not exist yet.
+
+## 1. Shape
+
+The VM is a pure function from a program, a host and a budget to a series of
+effects. Everything that touches the machine is behind a trait, so the same
+core runs on four kinds of target and in a unit test with no I/O.
+
+```text
+  adapters    native   wasi   browser   esp32   pico
+  (outside)   one crate per target: a host, an entry point, the wait
+                          | depend inward
+                          v
+  core        vm --> builtins --> value --+
+  (inside)     |         |                +--> diag
+               +--> format ----------------+
+               +--> ports (traits)
+              no_std + alloc, no unsafe, no I/O, no clock, no threads
+```
+
+Hexagonal (ports and adapters) fits because there are four real adapters and a
+fifth, the fake host of the tests. Bounded contexts fit where parts change for
+different reasons (format, values, library, execution). No aggregates,
+repositories or service layers: a VM has no use for them.
+
+## 2. Contexts
+
+| Crate (folder) | Owns | Depends on |
+|---|---|---|
+| `micro-diag` (`core/diag`) | Every stable code (`Code`, one macro list), `Diagnostic` (code, optional span). | nothing |
+| `micro-format` (`core/format`) | The `.agcb` file: header, versions, sections, opcodes, loader rules, `Program`. | diag |
+| `micro-ports` (`core/ports`) | Host traits: `Clock`, `Console`, `Memory`, `Files`. No logic. | nothing |
+| `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks. | diag |
+| `micro-builtins` (`core/builtins`) | The `core` profile, by upstream key and arity; JSON; the refusal outside it. | value, diag, ports |
+| `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
+| `adapters/*` | One host per target: entry point, wait, memory region. | vm, ports |
+| `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
+| `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm |
+
+The cuts, one line each:
+
+- `format` knows no values or builtins: it checks structure before any value
+  exists; the linker in `vm` resolves builtin names.
+- `builtins` never calls the interpreter. A builtin that runs user code
+  (`List.map`) is a state machine returning `Done`, `Fail`, `Call` or `Wait`,
+  as in the C VM (`docs/vm/03-ir-and-bytecode.md` §4.3), so a task can block
+  inside a callback with one stack.
+- `diag` is a crate of its own because `builtins` and `vm` both return
+  diagnostics and may not depend on each other. Per-context code constants were
+  rejected: shared codes need one owner, and the goldens' codes are one list.
+- `Vm::load(bytes)` wraps `format`; adapters never import it.
+- Interpreter and scheduler share task state, so they stay in `vm` (modules
+  `interp`, `sched`) until the crate outgrows review size.
+- `testkit` and `tests` sit outside the core: they use `std`, and `tests` needs
+  `vm` and `testkit`, which a dev-dependency of `vm` could not give.
+
+The dependency rule is in `AGENTS.md`. The architecture test reads
+`cargo tree --target all --all-features` (a dependency behind a target or a
+feature counts), checks `#![no_std]` and `#![forbid(unsafe_code)]` as whole
+lines, and that every crate under `crates/` is a member or excluded. CI builds
+`micro-vm` for `thumbv6m-none-eabi`, which has no `std`.
+
+## 3. Ports and waiting
+
+```text
+Clock    now_ns() -> u64                monotonic
+Console  write_stdout / write_stderr -> Result<(), WriteError>
+         read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof     never blocks
+Memory   available() -> usize           bytes left in the region (section 5)
+Files    where the target has a disk (issue #1)
+```
+
+`Memory` and `Files` are added with their first user. The core never waits, so
+there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
+`Run` trait with its first interpreter step) runs until the turn budget ends,
+the program ends, or every task is parked:
+
+```text
+Status::Yielded            the budget is used; call run again
+Status::Waiting(Wait)      nothing runs before until_ns or input
+Status::Finished(Exit)     main returned, or a diagnostic ended it
+```
+
+`run_to_end(vm, host, budget, wait)` is the one loop over it, and `wait` is the
+one place that waits: `poll_oneoff` on WASI, a light sleep on a board,
+`thread::sleep` on a desktop. The browser cannot block, so its adapter runs one
+turn and schedules the next with `setTimeout`. A test's `wait` is
+`FakeHost::wait_for(until_ns)`: it moves the clock, and fails the test after too
+many waits. A program that sleeps an hour runs in microseconds; waiting for
+nothing (no deadline, no input) is `Err(Stuck)`. Timers are VM state compared
+with `Clock::now_ns`.
+
+## 4. Data flow
+
+```text
+bytes (.agcb, untrusted)
+  -> Vm::load: format (bounds-checked Reader, header and versions, sections,
+       structural rules -> Program | LoadError); vm links each (builtin key,
+       arity) to an entry or a refusal, builds constants, globals, the entry
+  -> run_to_end(vm, host, budget, wait), or the adapter's own loop:
+       scheduler picks a task; interpreter runs a turn:
+         STEP charges the budget (RUNTIME-STEP-LIMIT, ends the turn)
+         CALL_BUILTIN -> builtins(args, host) -> Done | Fail | Call | Wait
+         a big allocation asks Memory first (RUNTIME-HEAP-LIMIT)
+       -> Status; Waiting -> the adapter waits, then runs again
+  -> Console writes and the exit code
+```
+
+The loader follows `docs/vm/08-loader-and-cli.md` §8: counts are checked
+against the bytes left before anything is allocated, and the load asks `Memory`
+before it allocates what a count implies. After a load, a wrong tag or bound is
+`RUNTIME-INTERNAL`, not a panic.
+
+## 5. Memory
+
+There is no tracing collector.
+
+- **Values are immutable, so they cannot form a cycle.** Payloads are
+  `alloc::rc::Rc` (not `Arc`: one thread). Counting frees a value when its last
+  owner goes: no roots, no safe points, no pause.
+- **`List` and `Map` are persistent**, like the C VM's 32-way trie
+  (`docs/vm/17-lists.md`): an update copies the path to the changed leaf and
+  shares the rest, O(log n) bytes. The VM cannot rely on a sole owner:
+  `kept = kept.push(x)` copies `kept` into a call window, so the count is 2 and
+  a flat vector would copy everything each time (O(n²)). `Rc::make_mut` on a
+  node held alone is an optimization only.
+- **Mutable runtime resources are not values.** Channels, tasks and ATS tables
+  live in a resource table in `vm`. An id is an index plus a generation, so a
+  stale id never reaches a reused slot (the lookup fails with a diagnostic). A
+  value holds an `Rc` handle token; when the last copy drops, the token queues
+  its id and the VM frees the entry at the next turn boundary. A closed
+  resource is freed at once. A task is owned by the scheduler until it ends; its
+  result stays in the entry while a handle lives (awaited or not) and is dropped
+  at once if none does. The one leak, a channel whose buffer holds its own
+  handle, is bounded by the heap limit.
+- **The allocator is the counter.** Each target reserves one fixed region; its
+  allocator knows the live bytes. On a board: a global allocator over a static
+  array (first-fit to start; size-class pools only if fragmentation shows). On a
+  hosted target: the system allocator in a counting wrapper with a limit. Both
+  live in the adapter, where `unsafe` is allowed. Drops free by `dealloc`;
+  nothing is credited by hand. The region is the target's `--max-heap`.
+- **Ask before a big allocation.** Big buffers grow with `try_reserve`, which
+  asks the real allocator (fragmentation included) and fails softly: the run
+  ends with `RUNTIME-HEAP-LIMIT` (code and exit 70 of the C VM, `docs/vm/05`
+  §6.3). Small nodes (`Rc::new`) abort on failure, so at each `STEP` the VM
+  reads `Memory::available()` and ends the run below a margin larger than any
+  one instruction allocates unasked. If a first-fit list still fails small
+  requests, a size-class pool for small nodes fixes it.
+- **Deep values never recurse.** Drop, equality, printing, hashing and JSON
+  encoding use an explicit stack; JSON decoding and any walk that cannot be
+  iterative stop at a depth limit with a diagnostic. Drop moves children out
+  with `Option::take` or `mem::take` onto a work list, continuing only for
+  children held alone (`Rc::try_unwrap`). If the list cannot grow (only at the
+  limit) the rest is forgotten: never recursion, never an abort.
+- **No raw mutable buffer** reaches a program; that would be a language change.
+- **The boundary differs from the C VM's:** it counts its own bytes, this VM
+  counts the allocator's. Conformance checks only gross cases (the code, exit
+  70, stdout a prefix of the unlimited run's); the exact byte is tested here.
+
+Tests: `testkit` has a counting allocator (live and total bytes, limit,
+`available()`), installed with `#[global_allocator]`; `FakeHost` reports
+`Memory` from it. Rows: growth and doubling loops end with the limit and exit
+code, output before it intact; the exact size runs, one byte less fails; live
+bytes return to the start after the error; n and 2n pushes allocate under 2.5
+times (a flat vector gives about 4), the same for `Map.put`; a million channels
+created and dropped are reclaimed and a stale id is refused; a million-deep
+list drops, compares and prints on a small-stack thread.
+
+## 6. Decisions
+
+- Rust, `no_std` + alloc, no `unsafe` in the core. If the spike shows speed or
+  size needs it, one module of `value` takes it, with a recorded decision.
+- Limits are set by the adapter: `max_steps` and the region. A board gives a
+  small region; running out is a diagnostic, not an abort.
+- A profile, not an accidental subset: `core` is a table in `builtins` (Int,
+  Float, String, List, Map, JSON, tasks, timers, stdio, files where the target
+  has them). An unlisted builtin links to a refusal, so a program that never
+  calls it still runs.
+- One bytecode version, no code for older files (as in the C VM).
+- Pull model for waiting (section 3): it makes the browser possible and the
+  tests instant.
+
+## 7. Versions
+
+The format is specified upstream in `docs/vm/18-bytecode-format.md` (PR #2228,
+branch `docs/bytecode-spec`; until it is in the master, `docs/vm/03` §4 and
+`docs/vm/08` §8 hold the same facts). Its §18.1 says when each version changes
+and that a reader accepts a file only when both versions match.
+
+## 8. Folder tree
+
+```text
+crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
+crates/adapters/{native,wasi,browser,esp32,pico}/
+crates/{testkit,tests}/
+fixtures/format/<area>/<case>.hex + .expect      hand built
+fixtures/conformance/<name>.agcb + .expected     upstream goldens
+```
+
+A board with a HAL crate or its own toolchain (Xtensa for ESP32) becomes a
+workspace of its own under `adapters/<board>/` (own `rust-toolchain.toml` and
+lock file), listed in the root `exclude`. The core does not change.
+
+## 9. Out of scope
+
+A JIT; threads and a multi-core scheduler; TLS, TCP, HTTP, processes, `extern`
+(FFI), the environment, sockets (they fail with `PROFILE-UNSUPPORTED-BUILTIN`);
+a compiler (the pinned `agentica compile` makes every `.agcb`); session loads
+and the REPL; reading more than one format version.

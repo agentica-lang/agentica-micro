@@ -1,0 +1,56 @@
+# Testing
+
+Rules: `AGENTS.md`. Every outside thing is a seam where a test puts a fake: the
+bytes (a `.hex` fixture), time and I/O (`FakeHost`), waiting (the `wait` of
+`run_to_end`), memory (a counting allocator with a limit), the C VM (its
+goldens).
+A test needing a thread, socket, real clock or sleep means a port is missing.
+
+## Fixtures
+
+Under `fixtures/`, found from the workspace root.
+
+- `format/<area>/<case>.hex` + `<case>.expect`. `.hex`: hex bytes, `#`
+  comments, free spacing, `@name` expands a macro the test passes in (the header
+  test defines `@magic @format @agentica @header` from `version.rs`). `.expect`:
+  one plain line the test renders: `ok rest=0` or `err LOAD-TRUNCATED`.
+  Name a file after its reason; one reason to fail per file.
+- Add a row: write the two files. Run one: `MICRO_CASE=name cargo test -p
+  micro-format --test header`. Rewrite many on purpose: `MICRO_BLESS=1` (refused
+  when `CI` is set), then read the `git diff`.
+- A table: `check_cases(&hex_cases(dir, &macros), |c| render(&c.bytes))`.
+- `ok-literal` holds the literal bytes of the pinned header: update it when the
+  pin moves. Rows with a literal refused value (`format-5`,
+  `format-7-garbage-after`, `agentica-other`) change only if the pin moves onto
+  that value.
+- A `no_std` crate has no `std` in unit tests: put such a test in `tests/`.
+
+## Rows to write
+
+- **Loader rule** (`docs/vm/08` §8): a row named after its reason. Also a
+  truncation sweep (cut a valid file at every byte: a `LOAD-*` error, never a
+  panic or `ok`), a fixed-seed byte-flip sweep (`ok` or `LOAD-*`), and a hostile
+  count of `u32::MAX` that fails before it allocates.
+- **Opcode:** a table in `core/vm/tests/`: the normal result; each error code,
+  with the span when it matters; the edges (`i64` min and max, empty list or
+  string); a wrong tag from a hand-made file (`RUNTIME-INTERNAL`, no panic); the
+  step charge.
+- **Scheduler and timers:** `run_to_end(&mut vm, &mut host, budget, |host, w|
+  host.wait_for(w.until_ns))`. An hour of sleep ends in microseconds and the
+  clock reads exactly an hour; a park with no timer or input is `Err(Stuck)`.
+- **Memory:** the rows listed in `docs/design.md` section 5; the same program
+  with a large limit must give the upstream result.
+
+## Conformance tier
+
+`fixtures/conformance/` has, per `core`-profile fixture of the pinned release,
+`<name>.agc`, `<name>.agcb` (compiled by the pinned `agentica`) and
+`<name>.expected` (the C VM's golden: `exit`, `code`, `steps`, `stdout`,
+`stderr`), and `PROFILE` (names that run; for each skipped upstream fixture, the
+builtin outside the profile). The test runs each `.agcb` through `Vm` and
+`FakeHost` and compares the five fields. The golden is what the C VM printed, so
+a difference is a bug here or one to report upstream. No `agentica` binary is
+needed at test time. Heap-limit goldens: gross cases only.
+
+Do not test private functions, assert message text, add a test per input where a
+row does it, or edit an `.expect` without understanding the difference.

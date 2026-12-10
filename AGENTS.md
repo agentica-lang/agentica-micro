@@ -1,0 +1,70 @@
+# agentica-micro
+
+A small Rust VM for Agentica bytecode (`.agcb`) on WASI, the browser, ESP32 and
+Pico. The official `agentica` compiles; this VM loads and runs. Plan: issue #1.
+Architecture: `docs/design.md`.
+
+## Map
+
+```text
+crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
+crates/adapters/  one crate per target: native wasi browser esp32 pico
+crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
+                  tests (architecture rule, conformance)
+fixtures/         format/ (hand-built .hex + .expect), conformance/ (goldens)
+.agents/skills/   micro-development: how to work, recipes in references/
+```
+
+A crate folder exists only when it has code.
+
+## Commands
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace                                 # seconds
+cargo build --target wasm32-wasip1 -p micro-vm
+cargo build --target thumbv6m-none-eabi -p micro-vm    # no std: proves no_std
+```
+
+CI runs these with `--locked`. Before the repository goes public, PR jobs need
+an ephemeral runner or an approval gate.
+
+## Rules
+
+- Pure core: `crates/core/` has no `std`, `unsafe`, clock, files, stdio, threads
+  or sleeps (`#![no_std]`, `#![forbid(unsafe_code)]`). The machine comes in
+  through `micro-ports` traits. The core never waits: it returns a status.
+- Dependencies point inward: adapters use `vm` and `ports`; `vm` the other core
+  crates; `diag` and `ports` nothing; dev: `micro-testkit` only. The
+  architecture test enforces it; a new crate or edge changes it and the design.
+- A `.agcb` is untrusted: validate in `format`. Core lints deny `unwrap`,
+  `expect`, `panic`, indexing, unchecked arithmetic and narrowing casts.
+- Memory: `docs/design.md` section 5. `RUNTIME-HEAP-LIMIT`, never a crash.
+- Errors are stable codes in `micro-diag`: `LOAD-`, `RUNTIME-` (as the upstream
+  goldens), `PROFILE-` (only here). Tests assert codes, not text.
+- A builtin outside the `core` profile fails with `PROFILE-UNSUPPORTED-BUILTIN`
+  when called; it never gives a different result from the C VM.
+- One bytecode format and one upstream release, pinned in
+  `crates/core/format/src/version.rs` only; any other file is refused. Moving
+  the pin is its own PR. Spec: upstream `docs/vm/18-bytecode-format.md`
+  (PR #2228 until it is in the master).
+- Dependencies: `core` and `alloc` first. A crate needs a reason, an exact
+  version, a `[workspace.dependencies]` entry and an `EXTERNAL` row in the
+  architecture test. The core takes none, and no build script or proc macro; an
+  adapter may take its platform's crate. `Cargo.lock` is committed. Ask first.
+
+## Tests
+
+- Fast, in memory, fixture-driven: no sleep, real clock, network or path outside
+  `fixtures/`. Time moves by `FakeHost::wait_for`.
+- Tables, not one function per case. An empty table or an orphan `.expect`
+  fails. `MICRO_CASE=name` runs one row; `MICRO_BLESS=1` rewrites `.expect`
+  files (read the diff). A reader and a writer of one shape get a round trip.
+- A new opcode, builtin or loader rule ships with its rows; a bug fix starts
+  with the failing row (skill: `references/testing.md`).
+
+Conventions: Rust 2024, `cargo fmt` defaults, few comments, modules named after
+the domain (no `utils`). Open work is in issues. Docs: simple words,
+80 columns, no history words, one home per fact; no new `docs/` files without
+approval. A PR body says what, why, how checked, and `Closes #N`.
