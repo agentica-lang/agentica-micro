@@ -56,7 +56,8 @@ Run `just verify` (the commands of `AGENTS.md`); after changing a
 `Cargo.toml`, `cargo test --locked` once so `Cargo.lock` is current. The CI
 runner image has the Rust version of `rust-toolchain.toml` preinstalled, so a
 Rust bump changes both together. The architecture test reads `--target all`;
-with `--offline` run `cargo fetch --locked` once when a crate that is only for one target appears.
+with `--offline` run `cargo fetch --locked` once when a crate that is only for
+one target appears.
 
 ## References
 
