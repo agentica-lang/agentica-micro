@@ -55,3 +55,7 @@ jobs:
 
       - name: Docs
         run: just doc
+
+      # Printed so that a regression of the binary shows from the start.
+      - name: Size and start of the native binary
+        run: just size

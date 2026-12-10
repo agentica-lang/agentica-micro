@@ -59,7 +59,14 @@ Under `fixtures/`, found from the workspace root.
 
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
-  `fixtures/cli/`. Exit 2 is a refusal or a bad command line.
+  `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2
+  is a refusal or a bad command line, 1 a failure, 141 a reader that left (an
+  explicit exit of 1 to 255 wins; the raw code decides, so `System.exit(-1)`
+  stays 0). A `--json` line is compared byte for byte with what the pinned
+  `agentica run --json` printed, with that run named in the row; this holds for
+  a failure in one frame only until the `stack` member (phase 5). The plain form
+  is pinned by its first line only. `fixtures/cli/flood.agc` is the one program
+  of the rows that is not a golden (compiled by the same recipe).
 
 ## Conformance tier
 

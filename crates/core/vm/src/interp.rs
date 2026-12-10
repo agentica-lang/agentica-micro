@@ -11,6 +11,7 @@ use micro_value::Value;
 use crate::run::{Exit, Run, Status};
 
 mod builtin;
+mod report;
 mod scalar;
 mod text;
 
@@ -67,7 +68,7 @@ enum Flow {
     Yield,
     Done,
     /// `System.exit`: the whole run ends with this code.
-    Exit(i32),
+    Exit(i64),
 }
 
 struct Turn {

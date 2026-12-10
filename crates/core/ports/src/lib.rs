@@ -9,6 +9,9 @@ pub trait Clock {
     fn now_ns(&self) -> u64;
 }
 
+/// The exit code of a run whose reader is gone (`AGC_EXIT_READER_GONE`).
+pub const READER_GONE: i64 = 141;
+
 /// Why a write failed. A full buffer is not an error: the adapter waits for
 /// room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

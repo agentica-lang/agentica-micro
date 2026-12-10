@@ -239,18 +239,10 @@ fn flush_and_program_name() {
 }
 
 #[test]
-fn exit_ends_the_run_with_its_code_between_1_and_255() {
-    let rows = [
-        (3, "exit 3"),
-        (1, "exit 1"),
-        (255, "exit 255"),
-        (256, "exit 0"),
-        (0, "exit 0"),
-        (-1, "exit 0"),
-        (i64::MIN, "exit 0"),
-        (i64::MAX, "exit 0"),
-    ];
-    for (n, expected) in rows {
+fn exit_ends_the_run_with_its_raw_code() {
+    let rows = [3, 1, 255, 256, 0, -1, i64::MIN, i64::MAX];
+    for n in rows {
+        let expected = format!("exit {n}");
         let builtins = [("System.exit", 1), ("puts", 1)];
         let bytes = calls(
             &builtins,

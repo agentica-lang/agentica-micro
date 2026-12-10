@@ -10,6 +10,7 @@ name = "agentica-micro"
 path = "src/main.rs"
 
 [dependencies]
+micro-ports.workspace = true
 micro-vm.workspace = true
 
 [dev-dependencies]

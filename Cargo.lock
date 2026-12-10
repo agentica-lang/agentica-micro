@@ -27,6 +27,7 @@ dependencies = [
 name = "micro-native"
 version = "0.0.0"
 dependencies = [
+ "micro-ports",
  "micro-testkit",
  "micro-vm",
 ]

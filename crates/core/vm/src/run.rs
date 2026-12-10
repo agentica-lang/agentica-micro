@@ -18,7 +18,7 @@ pub struct Wait {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
-    Code(i32),
+    Code(i64),
     Failed(Diagnostic),
 }
 

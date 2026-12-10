@@ -1,38 +1,49 @@
 //! `agentica-micro run [--max-steps N] [--json] -- prog.agcb ARGS`.
 //!
-//! Phase 1: the file is loaded and checked, and the run is not there yet, so a
-//! file that loads exits 0 with no output. A refusal exits 2, as `agentica run`
-//! does. `--max-steps` is checked here and used by the run phase, and so are
-//! the program arguments.
+//! The file is loaded and run. The exit codes are those of `vm/launch.c`: 0
+//! for a normal end, 1 for a failure (stdout flushed, then the diagnostic on
+//! stderr), 1 to 255 for `System.exit`, 141 for a reader that left, and 2 as
+//! `agentica run` does for a file that is refused or a bad command line.
+//! `--max-steps` limits the run; the program arguments are for `System.args`
+//! (phase 3).
 
 use std::ffi::OsString;
 use std::fs;
+use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use micro_vm::Vm;
+use micro_ports::{Clock, Console, READER_GONE, StdinRead, WriteError};
+use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
 const USAGE: &str = "usage: agentica-micro run [--max-steps N] [--json] -- FILE.agcb [ARGS]";
 
 /// Digits only; zero is refused and a value past `i64::MAX` is as large as it.
-fn check_max_steps(value: &str) -> Result<(), &'static str> {
+fn parse_max_steps(value: &str) -> Result<u64, &'static str> {
     const BAD: &str = "--max-steps needs a positive integer";
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
         return Err(BAD);
     }
     match value.parse::<u64>() {
         Ok(0) => Err(BAD),
-        _ => Ok(()),
+        Ok(n) => Ok(n.min(i64::MAX.unsigned_abs())),
+        Err(_) => Ok(i64::MAX.unsigned_abs()),
     }
 }
 
-/// The file to load; the options are checked and the rest is for the run phase.
-fn parse(args: &[OsString]) -> Result<PathBuf, String> {
+struct Options {
+    file: PathBuf,
+    json: bool,
+    max_steps: Option<u64>,
+}
+
+fn parse(args: &[OsString]) -> Result<Options, String> {
     let mut args = args.iter();
     if args.next().and_then(|a| a.to_str()) != Some("run") {
         return Err(USAGE.to_string());
     }
-    let (mut json, mut max_steps) = (false, false);
+    let (mut json, mut max_steps) = (false, None);
     let mut file = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -40,12 +51,12 @@ fn parse(args: &[OsString]) -> Result<PathBuf, String> {
                 file = args.next();
                 break;
             }
-            // Accepted and unused until the run phase.
             Some("--json") if !json => json = true,
-            Some("--max-steps") if !max_steps => {
+            Some("--max-steps") if max_steps.is_none() => {
                 let value = args.next().and_then(|v| v.to_str());
-                check_max_steps(value.ok_or("--max-steps needs a positive integer")?)?;
-                max_steps = true;
+                max_steps = Some(parse_max_steps(
+                    value.ok_or("--max-steps needs a positive integer")?,
+                )?);
             }
             Some(option @ ("--json" | "--max-steps")) => {
                 return Err(format!("{option} is repeated"));
@@ -59,22 +70,122 @@ fn parse(args: &[OsString]) -> Result<PathBuf, String> {
             }
         }
     }
-    file.map(PathBuf::from).ok_or_else(|| USAGE.to_string())
+    let file = file.map(PathBuf::from).ok_or_else(|| USAGE.to_string())?;
+    Ok(Options {
+        file,
+        json,
+        max_steps,
+    })
 }
 
-fn run(args: &[OsString]) -> Result<(), String> {
-    let file = parse(args).map_err(|e| format!("agentica-micro run: {e}"))?;
-    let bytes = fs::read(&file)
-        .map_err(|e| format!("agentica-micro run: cannot read {}: {e}", file.display()))?;
-    Vm::load(&bytes)
-        .map(drop)
-        .map_err(|e| format!("agentica-micro run: invalid bytecode: {e}"))
+fn classify(error: &io::Error) -> WriteError {
+    if error.kind() == ErrorKind::BrokenPipe {
+        WriteError::Gone
+    } else {
+        WriteError::Failed
+    }
+}
+
+/// Standard output is buffered as the C VM's is, so a reader that leaves is
+/// found when the buffer fills or at the end, not at the first line; a
+/// terminal gets every write at once. A closed descriptor 1 (`prog >&-`) is
+/// not seen: Rust reopens it on `/dev/null` before `main`.
+struct Native {
+    start: Instant,
+    stdout: BufWriter<io::Stdout>,
+    tty: bool,
+}
+
+impl Clock for Native {
+    fn now_ns(&self) -> u64 {
+        u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+}
+
+impl Console for Native {
+    fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        self.stdout.write_all(bytes).map_err(|e| classify(&e))?;
+        if self.tty {
+            self.stdout.flush().map_err(|e| classify(&e))?;
+        }
+        Ok(())
+    }
+
+    fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        io::stderr().write_all(bytes).map_err(|e| classify(&e))
+    }
+
+    /// Phase 3 reads standard input.
+    fn read_stdin(&mut self, _buf: &mut [u8]) -> StdinRead {
+        StdinRead::Eof
+    }
+}
+
+/// The exit status of a raw `System.exit` code: 1 to 255 stay, any other is 0.
+fn status(raw: i64) -> i32 {
+    u8::try_from(raw).map_or(0, i32::from)
+}
+
+/// The exit status once the run is over, and the diagnostic to print. As in
+/// `vm/launch.c`: a failure is 1; a reader that left turns a plain end or an
+/// exit of 0 into 141 (the raw code decides, so `System.exit(256)` stays 0);
+/// another write failure at the end is `RUNTIME-INTERNAL`.
+fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
+    let internal = || Diagnostic::new(Code::RuntimeInternal).at(Span(0));
+    match (exit, flushed) {
+        (Exit::Failed(d), _) => (1, Some(d)),
+        (Exit::Code(raw), Ok(())) => (status(raw), None),
+        (Exit::Code(raw), Err(e)) if e.kind() == ErrorKind::BrokenPipe => {
+            (status(if raw == 0 { READER_GONE } else { raw }), None)
+        }
+        (Exit::Code(_), Err(_)) => (1, Some(internal())),
+    }
+}
+
+fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
+    let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
+    vm.set_program_name(&options.file.to_string_lossy());
+    if let Some(limit) = options.max_steps {
+        vm.set_max_steps(limit);
+    }
+    let mut host = Native {
+        start: Instant::now(),
+        stdout: BufWriter::new(io::stdout()),
+        tty: io::stdout().is_terminal(),
+    };
+    let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+        if let Some(until) = wait.until_ns {
+            std::thread::sleep(Duration::from_nanos(until.saturating_sub(host.now_ns())));
+        }
+    })
+    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+    let (code, diagnostic) = settle(exit, host.stdout.flush());
+    if let Some(d) = diagnostic {
+        let line = if options.json {
+            vm.diagnostic_json(&d)
+        } else {
+            vm.diagnostic_text(&d)
+        };
+        let _ = io::stderr().write_all(line.as_bytes());
+    }
+    Ok(code)
 }
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    match run(&args) {
-        Ok(()) => ExitCode::SUCCESS,
+    let result = parse(&args)
+        .map_err(|e| format!("agentica-micro run: {e}"))
+        .and_then(|options| {
+            let bytes = fs::read(&options.file).map_err(|e| {
+                format!(
+                    "agentica-micro run: cannot read {}: {e}",
+                    options.file.display()
+                )
+            })?;
+            run(&options, &bytes).map_err(|e| format!("agentica-micro run: {e}"))
+        });
+    match result {
+        Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Err(message) => {
             eprintln!("{message}");
             ExitCode::from(2)

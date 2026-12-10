@@ -31,6 +31,9 @@ cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value  # n
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
 
+`just size` prints the size of the native binary and the time to start it and
+run a small program (CI runs it; no gate).
+
 `just` is needed for `just verify` and for the pre-commit hook, which runs it.
 Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
