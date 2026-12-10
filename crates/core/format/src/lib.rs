@@ -9,6 +9,7 @@ mod constants;
 mod cost;
 mod enums;
 mod error;
+mod functions;
 mod header;
 mod json;
 mod limits;
@@ -24,7 +25,11 @@ pub mod version;
 pub use builtins::Builtin;
 pub use constants::Constant;
 pub use enums::{Enum, Variant};
-pub use error::{BuiltinFault, IndexKind, Limit, LoadError, Needs, RecordKind, Table, UpdateFault};
+pub use error::{
+    BuiltinFault, DefaultFault, EmptySection, EntryFault, FunctionFault, IndexKind, Limit,
+    LoadError, Needs, RecordKind, Table, UpdateFault,
+};
+pub use functions::Function;
 pub use header::Header;
 pub use program::Program;
 pub use reader::MAX_FILE_BYTES;

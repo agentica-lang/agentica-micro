@@ -1,0 +1,19 @@
+# a function has an instruction at least (more bytes follow, so the count is not refused first)
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+@no-builtins
+01 00 00 00
+01 00 00 00 66
+00 00 00 00
+00 00 00 00
+01 00 00 00
+00 00 00 00
+00 00 00 00
+00 00 00 00
+00 00 00 00
+00 00 00 00
+00 00 00 00

@@ -91,6 +91,33 @@ fn show_builtins(p: &Program) -> String {
     format!("builtins={list:?}")
 }
 
+fn show_functions(p: &Program) -> String {
+    let list: Vec<_> = p
+        .functions
+        .iter()
+        .map(|f| {
+            (
+                f.name,
+                f.params,
+                f.captures,
+                f.registers,
+                f.prelude,
+                f.instruction_count(),
+            )
+        })
+        .collect();
+    format!("functions={list:?} entry={}", p.entry)
+}
+
+fn show_optional(p: &Program) -> String {
+    format!(
+        "types={} enums={} structs={}",
+        p.types.len(),
+        p.enums.len(),
+        p.structs.len()
+    )
+}
+
 /// A test for each folder of `fixtures/format/`, with what its rows show.
 macro_rules! folder_tests {
     ($($folder:ident => $show:ident),* $(,)?) => {
@@ -118,13 +145,18 @@ folder_tests! {
     updates => show_updates,
     globals => show_globals,
     builtins => show_builtins,
+    functions => show_functions,
+    optional => show_optional,
 }
 
-/// The valid files of the rows, to cut and to damage.
-fn valid_files() -> Vec<Case> {
+/// The valid files of the rows, to cut and to damage. The optional last
+/// sections may end a file at their borders, so a cut is refused only for the
+/// files without them (`cuttable`).
+fn valid_files(cuttable: bool) -> Vec<Case> {
     let macros = macros();
     let files: Vec<Case> = FOLDERS
         .iter()
+        .filter(|folder| !cuttable || **folder != "optional")
         .flat_map(|folder| hex_cases(&format!("format/{folder}"), &macros))
         .filter(|c| c.expect.starts_with("ok"))
         .collect();
@@ -138,7 +170,7 @@ fn code_of(bytes: &[u8]) -> Option<&'static str> {
 
 #[test]
 fn a_file_cut_at_any_byte_is_refused() {
-    for case in valid_files() {
+    for case in valid_files(true) {
         for cut in 0..case.bytes.len() {
             let code = code_of(&case.bytes[..cut]);
             assert!(
@@ -152,7 +184,7 @@ fn a_file_cut_at_any_byte_is_refused() {
 
 #[test]
 fn a_damaged_byte_gives_ok_or_a_load_code_and_never_a_panic() {
-    for case in valid_files() {
+    for case in valid_files(false) {
         for at in 0..case.bytes.len() {
             for mask in [0x01, 0x80, 0xff] {
                 let mut bytes = case.bytes.clone();
@@ -163,16 +195,6 @@ fn a_damaged_byte_gives_ok_or_a_load_code_and_never_a_panic() {
             }
         }
     }
-}
-
-#[test]
-fn the_bytes_after_the_builtins_are_left_for_the_next_section() {
-    let bytes = [
-        &common::file(&[0; 4], &[0; 4], &[0; 8], &[0; 4])[..],
-        &[0xaa, 0xbb],
-    ]
-    .concat();
-    assert_eq!(Program::parse(&bytes).unwrap().rest(), [0xaa, 0xbb]);
 }
 
 #[test]

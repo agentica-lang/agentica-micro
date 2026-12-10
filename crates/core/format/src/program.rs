@@ -1,19 +1,18 @@
 use alloc::vec::Vec;
 
 use crate::enums::BuiltinEnum;
-use crate::json::Records;
+use crate::json::{Records, Tables};
 use crate::limits::MAX_GLOBALS;
 use crate::reader::Reader;
 use crate::{
-    Builtin, Constant, Enum, Header, IndexKind, Limit, LoadError, Needs, Source, SpanRecord,
-    Struct, Type, Update, Variant, builtins, constants, cost, enums, sources, spans, structs,
-    types, updates,
+    Builtin, Constant, Enum, Function, Header, IndexKind, Limit, LoadError, Needs, Source,
+    SpanRecord, Struct, Type, Update, Variant, builtins, constants, cost, enums, functions,
+    sources, spans, structs, types, updates,
 };
 
-/// A `.agcb` file read up to its builtins: every section of §18.3 from the
-/// header to the Builtins section, each checked as its own rules say. Strings
-/// and byte constants borrow from the bytes. The reader, with the memory
-/// budget that is left, stays in the value for the sections that follow.
+/// A checked `.agcb` file: every section of §18.3, each as its own rules say.
+/// Strings, byte constants and instruction words borrow from the bytes. The
+/// typed JSON records are checked and then dropped.
 #[derive(Debug)]
 pub struct Program<'a> {
     pub header: Header<'a>,
@@ -28,12 +27,14 @@ pub struct Program<'a> {
     /// The number of Globals slots; the slots are not in the file.
     pub globals: u32,
     pub builtins: Vec<Builtin<'a>>,
-    reader: Reader<'a>,
+    pub functions: Vec<Function<'a>>,
+    pub entry: u32,
 }
 
 impl<'a> Program<'a> {
-    /// Reads and checks the sections in file order, charging the memory budget
-    /// of the load (4 times the file plus 1 MiB) before each table.
+    /// Reads and checks the whole file in order, charging the memory budget of
+    /// the load (4 times the file plus 1 MiB) before each table. The checks
+    /// that look at instructions come with the instruction rules.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, LoadError> {
         let mut r = Reader::new(bytes)?;
         let header = Header::read(&mut r)?;
@@ -42,13 +43,27 @@ impl<'a> Program<'a> {
         let constants = constants::read(&mut r)?;
         let structs = structs::read(&mut r)?;
         let types = types::read(&mut r, structs.len())?;
-        let records = Records::read_structs(&mut r, &structs, types.len())?;
+        let mut records = Records::read_structs(&mut r, &structs, types.len())?;
         check_struct_types(&types, &records)?;
         let (enums, variants) = enums::read(&mut r)?;
         check_enum_types(&types, &enums, &variants)?;
         let updates = updates::read(&mut r, &structs)?;
         let globals = read_globals(&mut r)?;
         let builtins = builtins::read(&mut r)?;
+        let functions = functions::read(&mut r, spans.len())?;
+        let entry = functions::read_entry(&mut r, &functions)?;
+        let tables = Tables {
+            structs: &structs,
+            types: &types,
+            enums: &enums,
+            variants: &variants,
+            constants: &constants,
+        };
+        records.read_optional(&mut r, &tables)?;
+        if r.left() != 0 {
+            return Err(LoadError::TrailingBytes);
+        }
+        check_records_of_types(&types, &records)?;
         Ok(Self {
             header,
             sources,
@@ -61,13 +76,9 @@ impl<'a> Program<'a> {
             updates,
             globals,
             builtins,
-            reader: r,
+            functions,
+            entry,
         })
-    }
-
-    /// The bytes after the builtins: the sections not read yet.
-    pub fn rest(&self) -> &'a [u8] {
-        self.reader.rest()
     }
 }
 
@@ -85,7 +96,7 @@ fn read_globals(r: &mut Reader<'_>) -> Result<u32, LoadError> {
 }
 
 /// A Struct type needs the record of its struct.
-fn check_struct_types(types: &[Type], records: &Records) -> Result<(), LoadError> {
+fn check_struct_types(types: &[Type], records: &Records<'_>) -> Result<(), LoadError> {
     let missing = types
         .iter()
         .any(|&ty| matches!(ty, Type::Struct(i) if !records.has_struct(i)));
@@ -125,6 +136,27 @@ fn check_enum_types(
         return Err(LoadError::TypeNeeds {
             what: Needs::OptionalEnum,
         });
+    }
+    Ok(())
+}
+
+/// What a type needs from the optional sections, checked after them: an Enum
+/// type needs the payload types of its enum, an Instance type an instance.
+fn check_records_of_types(types: &[Type], records: &Records<'_>) -> Result<(), LoadError> {
+    for ty in types {
+        match *ty {
+            Type::Enum(index) if !records.has_enum(index) => {
+                return Err(LoadError::TypeNeeds {
+                    what: Needs::EnumRecord,
+                });
+            }
+            Type::Instance(index) if index as usize >= records.instance_count() => {
+                return Err(LoadError::IndexOutOfRange {
+                    what: IndexKind::Instance,
+                });
+            }
+            _ => {}
+        }
     }
     Ok(())
 }

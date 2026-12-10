@@ -44,6 +44,12 @@ reasons! {
         StructUpdate = "struct update",
         UpdatedField = "updated field",
         Builtin = "builtin",
+        Function = "function",
+        Instruction = "instruction",
+        DecodableEnum = "decodable enum",
+        PayloadType = "payload type",
+        StructInstance = "struct instance",
+        FieldDefault = "field default",
     }
 }
 
@@ -64,6 +70,11 @@ reasons! {
         Struct = "struct",
         Enum = "enum",
         Type = "type",
+        Span = "span",
+        Entry = "entry",
+        Field = "field",
+        Constant = "constant",
+        Instance = "instance",
     }
 }
 
@@ -73,6 +84,7 @@ reasons! {
         StructRecord = "struct record",
         JsonFieldEnum = "JSON.Field enum",
         OptionalEnum = "Optional enum",
+        EnumRecord = "enum record",
     }
 }
 
@@ -80,6 +92,8 @@ reasons! {
     /// Records that must come in increasing order.
     RecordKind {
         DecodableStructs = "decodable structs",
+        DecodableEnums = "decodable enums",
+        FieldDefaults = "field defaults",
     }
 }
 
@@ -91,6 +105,44 @@ reasons! {
         JsonNodeShape = "JSON.Node shape",
         JsonNodeTwice = "JSON.Node twice",
         OptionalTwice = "Optional twice",
+    }
+}
+
+reasons! {
+    /// What is wrong with a function record.
+    FunctionFault {
+        None = "none",
+        PreludeFlag = "prelude flag",
+        Registers = "registers",
+        Empty = "empty",
+    }
+}
+
+reasons! {
+    /// Why the entry function is refused.
+    EntryFault {
+        Parameters = "parameters",
+        Captures = "captures",
+    }
+}
+
+reasons! {
+    /// An optional section that has a count of 0 and nothing after it.
+    EmptySection {
+        DecodableEnums = "decodable enums",
+        StructInstances = "struct instances",
+        FieldDefaults = "field defaults",
+    }
+}
+
+reasons! {
+    /// What is wrong with a field default.
+    DefaultFault {
+        Number = "number",
+        Variant = "variant",
+        Kind = "kind",
+        Type = "type",
+        Unbuildable = "struct JSON.decode cannot build",
     }
 }
 
@@ -156,6 +208,21 @@ pub enum LoadError {
     UpdateFields {
         what: UpdateFault,
     },
+    Function {
+        what: FunctionFault,
+    },
+    Entry {
+        what: EntryFault,
+    },
+    EmptySection {
+        what: EmptySection,
+    },
+    FieldDefault {
+        what: DefaultFault,
+    },
+    /// Bytes after the last section: fewer than 4, or the three optional
+    /// sections already read.
+    TrailingBytes,
 }
 
 impl LoadError {
@@ -188,6 +255,11 @@ impl LoadError {
             Self::JsonRoot => Code::LoadJsonRoot,
             Self::BuiltinEnum { .. } => Code::LoadBuiltinEnum,
             Self::UpdateFields { .. } => Code::LoadUpdateFields,
+            Self::Function { .. } => Code::LoadFunction,
+            Self::Entry { .. } => Code::LoadEntry,
+            Self::EmptySection { .. } => Code::LoadEmptySection,
+            Self::FieldDefault { .. } => Code::LoadFieldDefault,
+            Self::TrailingBytes => Code::LoadTrailingBytes,
         }
     }
 
@@ -202,6 +274,10 @@ impl LoadError {
             Self::RecordOrder { what } => Some(what.as_str()),
             Self::BuiltinEnum { what } => Some(what.as_str()),
             Self::UpdateFields { what } => Some(what.as_str()),
+            Self::Function { what } => Some(what.as_str()),
+            Self::Entry { what } => Some(what.as_str()),
+            Self::EmptySection { what } => Some(what.as_str()),
+            Self::FieldDefault { what } => Some(what.as_str()),
             _ => None,
         }
     }
@@ -246,6 +322,11 @@ impl fmt::Display for LoadError {
             Self::JsonRoot => f.write_str("a List or Map JSON target needs exactly one field"),
             Self::BuiltinEnum { what } => write!(f, "bad builtin enum: {what}"),
             Self::UpdateFields { what } => write!(f, "bad struct update: {what}"),
+            Self::Function { what } => write!(f, "bad function: {what}"),
+            Self::Entry { what } => write!(f, "the entry function has {what}"),
+            Self::EmptySection { what } => write!(f, "the {what} section is empty"),
+            Self::FieldDefault { what } => write!(f, "bad field default: {what}"),
+            Self::TrailingBytes => f.write_str("the file has bytes after its last section"),
         }
     }
 }

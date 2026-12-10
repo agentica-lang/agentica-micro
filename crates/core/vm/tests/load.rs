@@ -7,9 +7,20 @@ fn code_of(bytes: &[u8]) -> Option<Code> {
     Vm::load(bytes).err().map(|e| e.code())
 }
 
-/// The sections after the constants: structs, types and records, enums,
-/// updates, globals and builtins, all empty.
-const AFTER_CONSTANTS: [u8; 28] = [0; 28];
+/// The sections after the constants: empty tables, one function and the entry.
+const AFTER_CONSTANTS: [u8; 77] = {
+    let mut bytes = [0u8; 77];
+    // structs, types and records, enums, updates, globals, builtins: all empty
+    // (28 bytes of zeros), then one function named "f" with 1 register and one
+    // instruction, RETURN R0 (op 19), and the entry 0.
+    bytes[28] = 1; // function count
+    bytes[32] = 1; // name length
+    bytes[36] = b'f';
+    bytes[45] = 1; // registers
+    bytes[57] = 1; // instruction count
+    bytes[61] = 19; // RETURN
+    bytes
+};
 
 /// A header, one source, one span, then the given constants table.
 fn file_with_constants(constants: &[u8]) -> Vec<u8> {

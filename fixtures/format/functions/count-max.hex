@@ -1,0 +1,9 @@
+# u32::MAX functions fail before anything is allocated
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+@no-builtins
+ffffffff

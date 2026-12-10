@@ -44,10 +44,6 @@ impl<'a> Reader<'a> {
         })
     }
 
-    pub(crate) fn rest(&self) -> &'a [u8] {
-        self.rest
-    }
-
     /// The count of bytes not read yet.
     pub(crate) fn left(&self) -> usize {
         self.rest.len()

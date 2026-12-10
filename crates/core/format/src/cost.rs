@@ -53,3 +53,16 @@ pub(crate) const UPDATE: usize = 16;
 
 /// `sizeof(agc_value)` for each Globals slot.
 pub(crate) const GLOBAL: usize = 16;
+
+/// `sizeof(agc_function)`.
+pub(crate) const FUNCTION: usize = 48;
+
+/// `sizeof(agc_instr)`, and the `u32` span index of each instruction.
+pub(crate) const INSTRUCTION: usize = 8;
+pub(crate) const INSTRUCTION_SPAN: usize = 4;
+
+/// `sizeof(agc_instance_def)`.
+pub(crate) const INSTANCE: usize = 24;
+
+/// `sizeof(agc_field_default)`.
+pub(crate) const FIELD_DEFAULT: usize = 8;

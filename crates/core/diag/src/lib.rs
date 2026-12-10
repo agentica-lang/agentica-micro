@@ -54,6 +54,11 @@ codes! {
     LoadJsonRoot = "LOAD-JSON-ROOT",
     LoadBuiltinEnum = "LOAD-BUILTIN-ENUM",
     LoadUpdateFields = "LOAD-UPDATE-FIELDS",
+    LoadEmptySection = "LOAD-EMPTY-SECTION",
+    LoadFieldDefault = "LOAD-FIELD-DEFAULT",
+    LoadFunction = "LOAD-FUNCTION",
+    LoadEntry = "LOAD-ENTRY",
+    LoadTrailingBytes = "LOAD-TRAILING-BYTES",
     RuntimeHeapLimit = "RUNTIME-HEAP-LIMIT",
     RuntimeUnsupportedBuiltin = "RUNTIME-UNSUPPORTED-BUILTIN",
 }

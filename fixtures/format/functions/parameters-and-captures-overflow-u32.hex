@@ -1,0 +1,19 @@
+# 4294967295 + 4294967295 is more than 65535, and does not wrap
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+@no-builtins
+01 00 00 00
+01 00 00 00 66
+ff ff ff ff
+ff ff ff ff
+01 00 00 00
+00 00 00 00
+00 00 00 00
+01 00 00 00
+13 00 00 00 00 00 00 00
+00 00 00 00
+00 00 00 00
