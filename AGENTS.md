@@ -26,8 +26,8 @@ just verify    # runs the commands below, in order (`just fmt` formats)
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace                                 # seconds
-cargo build --locked --target wasm32-wasip1 -p micro-vm
-cargo build --locked --target thumbv6m-none-eabi -p micro-vm    # no std: proves no_std
+cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value
+cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value  # no std
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
 

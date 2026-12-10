@@ -1,8 +1,9 @@
 """Writes float-text.tsv beside this file: the cases of the C test of the pin
 (`python3 float_text.py TAG_CHECKOUT/vm/tests/float_text_test.c`), then fixed
-cases and random ones (seed 8) whose text comes from a port of the reference
-formatter of that test: the exact digits, then the first length 1 to 17 that
-reads back. The port is checked against the C cases first."""
+cases and random ones (seed 8). Rows 1-40 are the C VM; the rest come from a
+port of the reference formatter of that test (the exact digits, then the first
+length 1 to 17 that reads back), which the C test proves equal to the VM. The
+port is checked against the 40 C cases first."""
 import math, os, random, re, struct, sys
 from decimal import Decimal
 
@@ -68,6 +69,8 @@ while len(extra) < 120:                      # short decimals at every magnitude
     if not math.isinf(x): extra.append(to_bits(x))
 for k in range(1, 40):                       # powers of two and neighbours
     extra.append(to_bits(2.0 ** rng.randint(-1074, 1023)))
+for bits in (0x3e60000000000000, 0x4310000000000001):   # exact ties
+    extra.append(bits)
 for text in ['1e12','1e13','1.5e13','1e14','1.2e14','123456789012345.0','1234567890123456.0','1e15','1.5e15','1e-4','1.5e-4','1.5e-5','0.5','100.0']:
     extra.append(to_bits(float(text)))
 for bits in extra:
@@ -77,6 +80,6 @@ for bits, text in cases:
     if bits in seen: continue
     seen.add(bits); lines.append("%016x\t%s" % (bits, text))
 open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "float-text.tsv"), "w").write(
-    "# bits (hex) and the text of the C VM of the pin; the first lines are vm/tests/float_text_test.c\n"
+    "# bits (hex) and text. Rows 1-40: C VM of the pin (vm/tests/float_text_test.c); the rest: port of the C reference, which the C test proves equal to the VM\n"
     + "\n".join(lines) + "\n")
 print(len(lines))
