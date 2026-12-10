@@ -1,0 +1,5 @@
+# kind 8, UInt64: a minimal VM refuses the file at load
+@header
+@sources-one
+@span-one
+01000000 08 0100000000000000

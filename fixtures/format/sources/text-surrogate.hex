@@ -1,0 +1,3 @@
+# text holds a surrogate (ed a0 80)
+@header
+01000000 00000000 03000000 eda080

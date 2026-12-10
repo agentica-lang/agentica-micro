@@ -33,8 +33,18 @@ codes! {
     LoadBadUtf8 = "LOAD-BAD-UTF8",
     LoadFormatVersion = "LOAD-FORMAT-VERSION",
     LoadAgenticaVersion = "LOAD-AGENTICA-VERSION",
+    LoadFileTooLarge = "LOAD-FILE-TOO-LARGE",
+    LoadTooMuchMemory = "LOAD-TOO-MUCH-MEMORY",
+    LoadCountExceedsFile = "LOAD-COUNT-EXCEEDS-FILE",
+    LoadNoSpans = "LOAD-NO-SPANS",
+    LoadSpanSource = "LOAD-SPAN-SOURCE",
+    LoadSpanPosition = "LOAD-SPAN-POSITION",
+    LoadSpanOrder = "LOAD-SPAN-ORDER",
+    LoadConstantKind = "LOAD-CONSTANT-KIND",
+    LoadUnsupportedUint64 = "LOAD-UNSUPPORTED-UINT64",
+    LoadUnsupportedFloat32 = "LOAD-UNSUPPORTED-FLOAT32",
     RuntimeHeapLimit = "RUNTIME-HEAP-LIMIT",
-    ProfileUnsupportedBuiltin = "PROFILE-UNSUPPORTED-BUILTIN",
+    RuntimeUnsupportedBuiltin = "RUNTIME-UNSUPPORTED-BUILTIN",
 }
 
 impl fmt::Display for Code {
@@ -74,11 +84,7 @@ mod tests {
     fn codes_have_a_known_prefix_and_are_unique() {
         for (i, code) in Code::ALL.iter().enumerate() {
             let text = code.as_str();
-            assert!(
-                ["LOAD-", "RUNTIME-", "PROFILE-"]
-                    .iter()
-                    .any(|p| text.starts_with(p))
-            );
+            assert!(["LOAD-", "RUNTIME-"].iter().any(|p| text.starts_with(p)));
             assert!(
                 !Code::ALL.iter().skip(i + 1).any(|c| c.as_str() == text),
                 "{text}"

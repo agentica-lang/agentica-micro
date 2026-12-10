@@ -1,0 +1,5 @@
+# a Float may be any bit pattern, NaN included
+@header
+@sources-one
+@span-one
+01000000 05 000000000000f87f

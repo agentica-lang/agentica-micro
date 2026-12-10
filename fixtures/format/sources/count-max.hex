@@ -1,0 +1,3 @@
+# u32::MAX sources fail before anything is allocated
+@header
+ffffffff

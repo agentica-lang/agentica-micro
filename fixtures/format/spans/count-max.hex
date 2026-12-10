@@ -1,0 +1,5 @@
+# u32::MAX spans fail before anything is allocated
+@header
+@sources-one
+ffffffff
+@no-constants

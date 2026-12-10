@@ -1,0 +1,7 @@
+# two sources, in file order
+@header
+02000000
+01000000 61  00000000
+01000000 62  01000000 7a
+@span-one
+@no-constants

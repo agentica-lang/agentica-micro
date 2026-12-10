@@ -1,0 +1,5 @@
+# a file with no source cannot have a span
+@header
+00000000
+@span-one
+@no-constants

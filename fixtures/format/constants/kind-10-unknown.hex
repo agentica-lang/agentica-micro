@@ -1,0 +1,5 @@
+# kind 10 is not a constant kind
+@header
+@sources-one
+@span-one
+01000000 0a

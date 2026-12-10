@@ -1,0 +1,5 @@
+# u32::MAX constants fail before anything is allocated
+@header
+@sources-one
+@span-one
+ffffffff

@@ -1,0 +1,7 @@
+# the same text: column 3 would fit 2 bytes, but line 2 has 1 character
+@header
+01000000
+01000000 6d 04000000 61 0a c3a9
+01000000
+00000000 02000000 01000000 02000000 03000000
+@no-constants

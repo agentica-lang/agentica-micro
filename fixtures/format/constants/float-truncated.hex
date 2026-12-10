@@ -1,0 +1,5 @@
+# a Float needs 8 bytes, none follow
+@header
+@sources-one
+@span-one
+01000000 05

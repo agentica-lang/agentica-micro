@@ -1,2 +1,2 @@
-# a valid header and nothing after it
-@header
+# a valid header and the smallest valid sections after it
+@header @tail

@@ -1,0 +1,5 @@
+# a count of 1 and a 4 byte entry
+@header
+@sources-one
+01000000 00000000
+@no-constants

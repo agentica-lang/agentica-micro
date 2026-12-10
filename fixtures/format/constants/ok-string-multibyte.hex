@@ -1,0 +1,5 @@
+# a String with multibyte UTF-8
+@header
+@sources-one
+@span-one
+01000000 06 06000000 e697a5 e69cac

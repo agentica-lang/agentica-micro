@@ -41,10 +41,11 @@ an ephemeral runner or an approval gate.
 - A `.agcb` is untrusted: validate in `format`. Core lints deny `unwrap`,
   `expect`, `panic`, indexing, unchecked arithmetic and narrowing casts.
 - Memory: `docs/design.md` section 5. `RUNTIME-HEAP-LIMIT`, never a crash.
-- Errors are stable codes in `micro-diag`: `LOAD-`, `RUNTIME-` (as the upstream
-  goldens), `PROFILE-` (only here). Tests assert codes, not text.
-- A builtin outside the `core` profile fails with `PROFILE-UNSUPPORTED-BUILTIN`
-  when called; it never gives a different result from the C VM.
+- Errors are stable codes in `micro-diag`: `LOAD-` (only here), `RUNTIME-` (as
+  the upstream goldens). Tests assert codes, not text.
+- A builtin outside the `core` profile fails with `RUNTIME-UNSUPPORTED-BUILTIN`
+  when called (as the upstream spec, 18.5.1); it never gives a different
+  result from the C VM.
 - One bytecode format and one upstream release, pinned in
   `crates/core/format/src/version.rs` only; any other file is refused. Moving
   the pin is its own PR. Spec: upstream `docs/vm/18-bytecode-format.md`
