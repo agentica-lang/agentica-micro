@@ -13,7 +13,8 @@ Under `fixtures/`, found from the workspace root.
 - `format/<area>/<case>.hex` + `<case>.expect`. `.hex`: hex bytes, `#`
   comments, free spacing, `@name` expands a macro the test passes in
   (`crates/core/format/tests/common/mod.rs`: the header, one source and span,
-  the empty sections, `main`, and the `from-*` tails, so a row writes only the
+  the empty sections, `main`, the `ins-*` tables of the instruction rows, and
+  the `from-*` tails, so a row writes only the
   section it is about). `.expect`: one plain line the test renders: `ok
   structs=[...]` or `err LOAD-INDEX-OUT-OF-RANGE struct` (the code, then the
   reason when the code has several). Name a file after its reason; one reason

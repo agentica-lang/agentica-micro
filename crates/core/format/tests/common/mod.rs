@@ -14,7 +14,9 @@ fn hex(text: &str) -> Vec<u8> {
 /// 0, 1:1 to 1:1). The `no-*` macros are empty sections and `main` is one
 /// function (`RETURN R0`) with its entry. The `from-*` macros are the sections
 /// from one on to the end of the mandatory ones, so a row writes only the
-/// sections it is about.
+/// sections it is about. `ins-tables` is the tables that the instruction rows
+/// refer to: one Int constant, the struct S(x, y), no types, the enum E(A, B(1))
+/// and one update of S; `ins-builtins` is `puts/1` and `__fail_arg/1`.
 pub fn macros() -> Macros {
     let len = u32::try_from(AGENTICA_VERSION.len()).unwrap().to_le_bytes();
     let agentica = [&len[..], AGENTICA_VERSION.as_bytes()].concat();
@@ -35,6 +37,13 @@ pub fn macros() -> Macros {
     let from_enums = [&hex("00000000")[..], &from_updates].concat();
     let from_types = [&hex("00000000 00000000")[..], &from_enums].concat();
     let after_constants = [&hex("00000000")[..], &from_types].concat();
+    let ins_tables = hex("01000000 04 0100000000000000
+         01000000 01000000 53 02000000 01000000 78 01000000 79
+         00000000 00000000
+         01000000 01000000 45 02000000 01000000 41 00000000 01000000 42 01000000
+         01000000 00000000 01000000 00000000");
+    let ins_builtins = hex("02000000 04000000 70757473 01000000
+         0a000000 5f5f6661696c5f617267 01000000");
     let through_spans = [&header[..], &sources_one, &span_one].concat();
     let through_constants = [&through_spans[..], &no_constants].concat();
     let tail = [&sources_one[..], &span_one, &no_constants, &after_constants].concat();
@@ -53,6 +62,8 @@ pub fn macros() -> Macros {
         ("no-globals", hex("00000000")),
         ("no-builtins", no_builtins),
         ("main", main),
+        ("ins-tables", ins_tables),
+        ("ins-builtins", ins_builtins),
         ("through-spans", through_spans),
         ("through-constants", through_constants),
         ("after-constants", after_constants),
@@ -113,7 +124,8 @@ pub fn file_ending(
 }
 
 /// The Functions section and the entry (the first function): each function
-/// is named `f`, has one register and the given number of `RETURN R0`.
+/// is named `f`, has one register and the given number of instructions: `STEP 1`
+/// and a last `RETURN R0`.
 pub fn functions_and_entry(instructions: &[usize]) -> Vec<u8> {
     let mut bytes = u32_le(instructions.len());
     for &n in instructions {
@@ -122,7 +134,8 @@ pub fn functions_and_entry(instructions: &[usize]) -> Vec<u8> {
         bytes.extend(u32_le(1));
         bytes.extend([0; 8]);
         bytes.extend(u32_le(n));
-        bytes.extend([19, 0, 0, 0, 0, 0, 0, 0].repeat(n));
+        bytes.extend([2, 0, 1, 0, 0, 0, 0, 0].repeat(n.saturating_sub(1)));
+        bytes.extend([19, 0, 0, 0, 0, 0, 0, 0]);
         bytes.extend(u32_le(0).repeat(n));
     }
     bytes.extend(u32_le(0));

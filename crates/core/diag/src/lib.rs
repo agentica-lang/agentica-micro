@@ -59,6 +59,8 @@ codes! {
     LoadFunction = "LOAD-FUNCTION",
     LoadEntry = "LOAD-ENTRY",
     LoadTrailingBytes = "LOAD-TRAILING-BYTES",
+    LoadInstruction = "LOAD-INSTRUCTION",
+    LoadUnsupportedLazy = "LOAD-UNSUPPORTED-LAZY",
     RuntimeHeapLimit = "RUNTIME-HEAP-LIMIT",
     RuntimeUnsupportedBuiltin = "RUNTIME-UNSUPPORTED-BUILTIN",
 }

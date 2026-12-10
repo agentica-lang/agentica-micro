@@ -7,7 +7,7 @@ use crate::reader::Reader;
 use crate::{
     Builtin, Constant, Enum, Function, Header, IndexKind, Limit, LoadError, Needs, Source,
     SpanRecord, Struct, Type, Update, Variant, builtins, constants, cost, enums, functions,
-    sources, spans, structs, types, updates,
+    instructions, sources, spans, structs, types, updates,
 };
 
 /// A checked `.agcb` file: every section of §18.3, each as its own rules say.
@@ -33,8 +33,8 @@ pub struct Program<'a> {
 
 impl<'a> Program<'a> {
     /// Reads and checks the whole file in order, charging the memory budget of
-    /// the load (4 times the file plus 1 MiB) before each table. The checks
-    /// that look at instructions come with the instruction rules.
+    /// the load (4 times the file plus 1 MiB) before each table, then checks
+    /// every instruction and function.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, LoadError> {
         let mut r = Reader::new(bytes)?;
         let header = Header::read(&mut r)?;
@@ -64,6 +64,17 @@ impl<'a> Program<'a> {
             return Err(LoadError::TrailingBytes);
         }
         check_records_of_types(&types, &records)?;
+        instructions::check_all(&instructions::Context {
+            spans: spans.len(),
+            constants: constants.len(),
+            globals,
+            structs: &structs,
+            variants: &variants,
+            updates: &updates,
+            builtins: &builtins,
+            functions: &functions,
+            entry,
+        })?;
         Ok(Self {
             header,
             sources,
