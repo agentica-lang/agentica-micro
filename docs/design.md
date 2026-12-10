@@ -36,7 +36,7 @@ repositories or service layers: a VM has no use for them.
 | `micro-format` (`core/format`) | The `.agcb` file: header, versions, sections, opcodes, loader rules, `Program`. | diag |
 | `micro-ports` (`core/ports`) | Host traits: `Clock`, `Console`, `Memory`, `Files`. No logic. | nothing |
 | `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks. | diag |
-| `micro-builtins` (`core/builtins`) | The `core` profile, by upstream key and arity; JSON; the refusal outside it. | value, diag, ports |
+| `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries; JSON. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region. | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
@@ -45,11 +45,12 @@ repositories or service layers: a VM has no use for them.
 The cuts, one line each:
 
 - `format` knows no values or builtins: it checks structure before any value
-  exists; the linker in `vm` resolves builtin names.
+  exists; `vm` links each builtin pair through the table of `builtins`.
 - `builtins` never calls the interpreter. A builtin that runs user code
-  (`List.map`) is a state machine returning `Done`, `Fail`, `Call` or `Wait`,
-  as in the C VM (`docs/vm/03-ir-and-bytecode.md` §4.3), so a task can block
-  inside a callback with one stack.
+  (`List.map`) is a state machine returning `Done`, `Fail`, `Call` or `Wait`
+  (and `Exit`, for `System.exit`), as in the C VM
+  (`docs/vm/03-ir-and-bytecode.md` §4.3), so a task can block inside a callback
+  with one stack.
 - `diag` is a crate of its own because `builtins` and `vm` both return
   diagnostics and may not depend on each other. Per-context code constants were
   rejected: shared codes need one owner, and the goldens' codes are one list.
@@ -74,6 +75,12 @@ Console  write_stdout / write_stderr -> Result<(), WriteError>
 Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
 ```
+
+A write fails with `Gone` (the reader is gone) or `Failed`. The core ends the
+run at the first `Gone`, quietly, with exit 141; an adapter's final flush must
+follow `vm/launch.c`, where an explicit exit code of 1 to 255 wins over a gone
+reader. A full buffer is not a promise of the port: it becomes a waiting item
+with the tasks (phase 7).
 
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
@@ -105,7 +112,7 @@ bytes (.agcb)
   -> run_to_end(vm, host, budget, wait), or the adapter's own loop:
        scheduler picks a task; interpreter runs a turn:
          STEP charges the budget (RUNTIME-STEP-LIMIT, ends the turn)
-         CALL_BUILTIN -> builtins(args, host) -> Done | Fail | Call | Wait
+         CALL_BUILTIN -> builtins(args, host) -> Done | Fail | Exit | Call | Wait
          a big allocation asks Memory first (RUNTIME-HEAP-LIMIT)
        -> Status; Waiting -> the adapter waits, then runs again
   -> Console writes and the exit code
