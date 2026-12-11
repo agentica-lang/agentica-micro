@@ -1,6 +1,6 @@
 //! `List.*` of the profile that call no block (`vm/builtins.c`, `vm/list.c`).
-//! `List.sort` and the block entries wait for later phases. A list is
-//! immutable: every entry returns a new list that shares what it can.
+//! The block entries wait for later phases. A list is immutable: every entry
+//! returns a new list that shares what it can.
 
 use micro_diag::Code;
 use micro_value::{List, Value};
@@ -18,6 +18,7 @@ pub enum Lst {
     Take,
     Drop,
     Reverse,
+    Sort,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Lst> {
@@ -31,6 +32,7 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Lst> {
         ("List.take", 2) => Lst::Take,
         ("List.drop", 2) => Lst::Drop,
         ("List.reverse", 1) => Lst::Reverse,
+        ("List.sort", 1) => Lst::Sort,
         _ => return None,
     })
 }
@@ -85,6 +87,7 @@ pub(crate) fn call(entry: Lst, args: &[Value]) -> Outcome {
             let backwards = (0..items.len()).filter_map(|k| items.get(last.saturating_sub(k)));
             built(items.len(), backwards.cloned())
         }
+        (Lst::Sort, Some(_)) => crate::sort::sort_list(first).map_or_else(|err| err, Outcome::Done),
         (Lst::Append, Some(items)) => second.map_or(WRONG, |item| list(items.push(item.clone()))),
         (Lst::Concat, Some(items)) => match second.and_then(Value::as_list) {
             None => WRONG,

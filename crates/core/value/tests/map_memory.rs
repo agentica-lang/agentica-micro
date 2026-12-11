@@ -64,3 +64,27 @@ fn a_map_built_from_pairs_is_asked_for_first() {
     let bad = [(Value::float(1.0), Value::nil())].into_iter();
     assert_eq!(Map::try_build(1, bad).err(), Some(BuildError::BadKey));
 }
+
+fn put_bytes(n: usize) -> usize {
+    let mut kept = Vec::with_capacity(n);
+    let before = Counting::live();
+    let mut map = Map::new();
+    for i in 0..n {
+        map = map.put(Value::int(i as i64), Value::int(i as i64)).unwrap();
+        kept.push(map.clone());
+    }
+    let used = Counting::live() - before;
+    drop(kept);
+    drop(map);
+    used
+}
+
+#[test]
+fn doubled_map_puts_stay_under_two_and_a_half_times() {
+    let one = put_bytes(N);
+    let two = put_bytes(2 * N);
+    assert!(
+        two * 10 < one * 25,
+        "2n puts ({two}) >= 2.5 * n puts ({one})"
+    );
+}

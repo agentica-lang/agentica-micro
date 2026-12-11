@@ -141,6 +141,25 @@ fn a_hundred_thousand_levels_print_and_compare_on_a_small_stack() {
 }
 
 #[test]
+fn a_million_deep_list_compares_and_prints_on_a_small_stack() {
+    thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            const DEPTH: usize = 1_000_000;
+            let (a, b) = (deep(DEPTH), deep(DEPTH));
+            assert_eq!(a.deep_equal(&b), Some(true));
+            assert_eq!(a.deep_equal(&deep(DEPTH - 1)), Some(false));
+            let mut text = String::new();
+            a.write_debug(&mut text).unwrap();
+            assert_eq!(text.len(), DEPTH * 2 + 1);
+            assert!(text.starts_with("[[[[") && text.ends_with("]]]]"));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn a_void_in_a_list_has_no_form_and_no_equality_with_a_value() {
     let with_void = Value::list([Value::int(1), Value::void()].into_iter().collect());
     assert!(with_void.write_debug(&mut String::new()).is_err());

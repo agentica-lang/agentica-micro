@@ -1,4 +1,4 @@
-use micro_builtins::{Builtin, Int, Nat, link};
+use micro_builtins::{Builtin, Int, Lst, Nat, link};
 
 #[test]
 fn a_pair_links_by_key_and_arity() {
@@ -27,6 +27,8 @@ fn a_pair_links_by_key_and_arity() {
         ("Int.upto", 2, None),
         ("List.reduce", 3, Some(Builtin::Native(Nat::Reduce))),
         ("List.reduce", 2, None),
+        ("List.sort", 1, Some(Builtin::List(Lst::Sort))),
+        ("List.sort", 2, None),
         ("List.sort_by", 2, Some(Builtin::Native(Nat::SortBy))),
         ("Range.each", 2, Some(Builtin::Native(Nat::RangeEach))),
         ("Int.wrapping_add", 2, None),
