@@ -2,7 +2,6 @@
 //! deep equality. A million-deep value uses heap, never the call stack. The
 //! stack grows with `try_reserve`; when it cannot, the walk fails.
 
-use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
@@ -42,39 +41,42 @@ fn push<T>(stack: &mut Vec<T>, item: T) -> Option<()> {
     Some(())
 }
 
-/// Two lists being compared, and the identity of the pair when both are shared.
+/// Two lists being compared. `shared` is the identity of the pair when both
+/// have another owner; `last` is the shared pair that the latest child frame
+/// found equal.
 struct Frame<'a> {
     left: Iter<'a>,
     right: Iter<'a>,
     shared: Option<(usize, usize)>,
+    last: Option<(usize, usize)>,
 }
 
 /// `Value.equal`. Kinds differ: false. Floats by IEEE 754, so a list with a
 /// NaN is not equal to itself. A Void is equal to a Void, as in the C VM.
 ///
-/// A pair of lists that was found equal is not walked again. Both must have
-/// another owner to turn up twice, so unshared values pay nothing, and a
-/// value built as `x = [x, x]` repeatedly costs one walk per level where the
-/// plain walk costs two to the power of the depth. Only equal pairs are kept,
-/// and an unequal one ends the walk, so the answer is the plain walk's.
+/// A pair of shared lists (both with another owner) that was just found equal
+/// is skipped when its parent meets it again as the next item, so `x = [x, x]`
+/// repeated costs one walk per level where the plain walk costs two to the
+/// power of the depth. Only the last equal pair of a frame is remembered, so
+/// the walk allocates nothing beyond its frames, and an unequal pair ends the
+/// walk: the answer is the plain walk's.
 pub(crate) fn deep_equal(a: &Value, b: &Value) -> Option<bool> {
     let mut frames: Vec<Frame<'_>> = Vec::new();
-    let mut known: BTreeSet<(usize, usize)> = BTreeSet::new();
-    if !compare(a, b, &mut frames, &known)? {
+    if !compare(a, b, &mut frames)? {
         return Some(false);
     }
     while let Some(frame) = frames.last_mut() {
         match (frame.left.next(), frame.right.next()) {
             (Some(x), Some(y)) => {
-                if !compare(x, y, &mut frames, &known)? {
+                if !compare(x, y, &mut frames)? {
                     return Some(false);
                 }
             }
             _ => {
-                if let Some(pair) = frame.shared {
-                    known.insert(pair);
+                let done = frames.pop().and_then(|f| f.shared);
+                if let (Some(parent), Some(pair)) = (frames.last_mut(), done) {
+                    parent.last = Some(pair);
                 }
-                frames.pop();
             }
         }
     }
@@ -82,26 +84,22 @@ pub(crate) fn deep_equal(a: &Value, b: &Value) -> Option<bool> {
 }
 
 /// One pair: scalars are decided here, two lists of one length are queued.
-fn compare<'a>(
-    a: &'a Value,
-    b: &'a Value,
-    frames: &mut Vec<Frame<'a>>,
-    known: &BTreeSet<(usize, usize)>,
-) -> Option<bool> {
+fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Option<bool> {
     match (&a.0, &b.0) {
         (Repr::List(x), Repr::List(y)) => {
             if x.len() != y.len() {
                 return Some(false);
             }
-            let both_shared = Rc::strong_count(x) > 1 && Rc::strong_count(y) > 1;
-            let pair = (Rc::as_ptr(x).addr(), Rc::as_ptr(y).addr());
-            if both_shared && known.contains(&pair) {
+            let shared = (Rc::strong_count(x) > 1 && Rc::strong_count(y) > 1)
+                .then(|| (Rc::as_ptr(x).addr(), Rc::as_ptr(y).addr()));
+            if shared.is_some() && frames.last().and_then(|f| f.last) == shared {
                 return Some(true);
             }
             let frame = Frame {
                 left: x.iter(),
                 right: y.iter(),
-                shared: both_shared.then_some(pair),
+                shared,
+                last: None,
             };
             push(frames, frame)?;
             Some(true)
