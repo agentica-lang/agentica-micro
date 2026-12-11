@@ -152,10 +152,19 @@ impl Value {
 
 impl Drop for Value {
     fn drop(&mut self) {
-        if matches!(&self.0, Repr::List(list) if Rc::strong_count(list) == 1)
-            && let Repr::List(list) = mem::replace(&mut self.0, Repr::Nil)
-        {
-            drop_list(list);
+        match &self.0 {
+            Repr::List(list) if Rc::strong_count(list) == 1 => {
+                if let Repr::List(list) = mem::replace(&mut self.0, Repr::Nil) {
+                    drop_list(list);
+                }
+            }
+            Repr::List(_)
+            | Repr::Int(_)
+            | Repr::Float(_)
+            | Repr::Bool(_)
+            | Repr::Nil
+            | Repr::Void
+            | Repr::String(_) => {}
         }
     }
 }

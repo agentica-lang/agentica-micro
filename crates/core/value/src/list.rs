@@ -409,9 +409,12 @@ mod tests {
 
     #[test]
     fn one_shape_whichever_way_the_list_was_built() {
-        let items: Vec<Value> = (0..4200).map(Value::int).collect();
+        let items: Vec<Value> = (0..34_000).map(Value::int).collect();
         let big = List::from(items.clone());
-        for n in [0, 1, 32, 33, 64, 1024, 1056, 1057, 1088, 1089, 2048, 4100] {
+        for n in [
+            0, 1, 32, 33, 64, 1024, 1056, 1057, 1088, 1089, 2048, 4100, 32_800, 32_801, 33_824,
+            33_825,
+        ] {
             let bulk = List::from(items[..n].to_vec());
             let pushes = items[..n]
                 .iter()

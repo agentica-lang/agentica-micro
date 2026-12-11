@@ -27,6 +27,12 @@ fn pushed(items: &[i64]) -> List {
 fn same(list: &List, model: &[i64]) {
     assert_eq!(list.len(), model.len());
     assert_eq!(contents(list), model);
+    assert_eq!(list.iter().len(), model.len());
+    if model.len() > 40 {
+        let mut it = list.iter();
+        it.nth(39);
+        assert_eq!(it.len(), model.len() - 40);
+    }
     for (i, &n) in model.iter().enumerate() {
         assert_eq!(list.get(i).and_then(Value::as_int), Some(n), "get {i}");
     }
@@ -209,4 +215,10 @@ fn a_shared_child_survives_the_drop_of_its_parent() {
     let parent = Value::list([child.clone(), child.clone()].into_iter().collect());
     drop(parent);
     assert_eq!(contents(child.as_list().unwrap()), [1, 2, 3]);
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn a_value_is_24_bytes() {
+    assert_eq!(std::mem::size_of::<Value>(), 24);
 }
