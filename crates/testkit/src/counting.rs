@@ -11,6 +11,7 @@ thread_local! {
     static ATTEMPTS: Cell<usize> = const { Cell::new(0) };
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static PEAK: Cell<usize> = const { Cell::new(0) };
+    static REQUIRED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
@@ -42,11 +43,17 @@ impl Counting {
     /// Bytes left before the current thread's limit, or `usize::MAX` when
     /// unlimited.
     pub fn available() -> usize {
+        let live = Self::live();
+        REQUIRED.with(|required| {
+            if let Some((margin, peak)) = required.get() {
+                required.set(Some((margin, peak.max(live.saturating_add(margin)))));
+            }
+        });
         let limit = LIMIT.with(Cell::get);
         if limit == usize::MAX {
             usize::MAX
         } else {
-            limit.saturating_sub(Self::live())
+            limit.saturating_sub(live)
         }
     }
 
@@ -67,6 +74,16 @@ impl Counting {
         let out = f();
         let extra = PEAK.with(Cell::get).saturating_sub(before);
         (extra, out)
+    }
+
+    pub fn required_room_of<T>(margin: usize, f: impl FnOnce() -> T) -> (usize, T) {
+        let baseline = Self::live();
+        REQUIRED.set(Some((margin, baseline)));
+        let result = Self::with_absolute_limit(usize::MAX - 1, f);
+        let room = REQUIRED
+            .take()
+            .map_or(0, |(_, peak)| peak.saturating_sub(baseline));
+        (room, result)
     }
 
     /// Runs `f` with `room` bytes of heap above the current thread's live
@@ -99,6 +116,13 @@ unsafe impl GlobalAlloc for Counting {
                     return false;
                 }
                 live.set(next);
+                if limit != usize::MAX {
+                    let _ = REQUIRED.try_with(|required| {
+                        if let Some((margin, peak)) = required.get() {
+                            required.set(Some((margin, peak.max(next))));
+                        }
+                    });
+                }
                 let _ = PEAK.try_with(|peak| peak.set(peak.get().max(next)));
                 true
             })
