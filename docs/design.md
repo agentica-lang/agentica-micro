@@ -109,6 +109,12 @@ the C VM exits 1.
 `Console` has no flush: `IO.flush` is a no-op and the adapter flushes at the
 end. `read_stdin` returns `Eof` in the native adapter until phase 3.
 
+The core has no libm (`core::f64` has `abs` only). `Float.floor`, `ceil`, `round`
+and `Math.sqrt` are written on the bits and are exact; `Math.exp`, `log`,
+`log10`, `sin` and `cos` are not linked yet, because glibc, which the C VM
+calls, is not reproducible to the last bit by another libm, and the `libm`
+crate is a dependency to approve (AGENTS.md: ask first).
+
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
 `Run` trait with its first interpreter step) runs until the turn budget ends,

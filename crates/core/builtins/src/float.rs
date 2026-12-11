@@ -1,0 +1,197 @@
+//! `Float.*` and `Math.sqrt` of the profile (§18.5.1), with the errors of
+//! `vm/numbers.c`. The core has no libm, so `trunc` and `sqrt` are written out
+//! on the bits; both are exact. `Float.to_int` gives a `Result` and waits for
+//! phase 5; `Math.exp`, `log`, `log10`, `sin` and `cos` wait for a libm.
+
+use micro_diag::Code;
+use micro_value::Value;
+
+use crate::{Outcome, WRONG};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Float {
+    FromInt,
+    ToIntBang,
+    Abs,
+    Floor,
+    Ceil,
+    Round,
+    Clamp,
+    Sqrt,
+}
+
+pub(crate) fn link(key: &str, arity: u32) -> Option<Float> {
+    Some(match (key, arity) {
+        ("Float.from_int", 1) => Float::FromInt,
+        ("Float.to_int!", 1) => Float::ToIntBang,
+        ("Float.abs", 1) => Float::Abs,
+        ("Float.floor", 1) => Float::Floor,
+        ("Float.ceil", 1) => Float::Ceil,
+        ("Float.round", 1) => Float::Round,
+        ("Float.clamp", 3) => Float::Clamp,
+        ("Math.sqrt", 1) => Float::Sqrt,
+        _ => return None,
+    })
+}
+
+const FRACTION_BITS: u32 = 52;
+const EXPONENT_MASK: u64 = 0x7ff;
+const FRACTION_MASK: u64 = (1 << FRACTION_BITS) - 1;
+
+fn float(x: f64) -> Outcome {
+    Outcome::Done(Value::float(x))
+}
+
+/// The integer part (the sign of a zero result is not kept: every caller
+/// converts to an Int). NaN, the infinities and every value
+/// of 2^52 or more are returned as they are.
+#[allow(clippy::arithmetic_side_effects)] // the exponent is 11 bits
+fn trunc(x: f64) -> f64 {
+    let bits = x.to_bits();
+    let exponent = i64::try_from((bits >> FRACTION_BITS) & EXPONENT_MASK).unwrap_or(0) - 1023;
+    if exponent >= i64::from(FRACTION_BITS) {
+        return x;
+    }
+    if exponent < 0 {
+        return 0.0;
+    }
+    let fraction = FRACTION_MASK
+        .checked_shr(u32::try_from(exponent).unwrap_or(0))
+        .unwrap_or(0);
+    f64::from_bits(bits & !fraction)
+}
+
+fn floor(x: f64) -> f64 {
+    let t = trunc(x);
+    if x < t { t - 1.0 } else { t }
+}
+
+fn ceil(x: f64) -> f64 {
+    let t = trunc(x);
+    if x > t { t + 1.0 } else { t }
+}
+
+/// Halves away from zero, as C `round`. `x - t` is exact below 2^52, so the
+/// largest value under 0.5 does not round up.
+fn round(x: f64) -> f64 {
+    let t = trunc(x);
+    if (x - t).abs() >= 0.5 {
+        t + if x < 0.0 { -1.0 } else { 1.0 }
+    } else {
+        t
+    }
+}
+
+/// The correctly rounded square root of a finite `x > 0`: the integer square
+/// root of the mantissa shifted to 127 bits, rounded to 53 bits to nearest
+/// even with the remainder as the sticky bit.
+#[allow(clippy::arithmetic_side_effects)] // every operand is bounded by the 128 bits and the 11-bit exponent
+fn sqrt_positive(x: f64) -> f64 {
+    let bits = x.to_bits();
+    let biased = (bits >> FRACTION_BITS) & EXPONENT_MASK;
+    let (mut mantissa, mut exponent) = if biased == 0 {
+        (bits & FRACTION_MASK, -1074_i64)
+    } else {
+        (
+            (bits & FRACTION_MASK) | (1 << FRACTION_BITS),
+            i64::try_from(biased).unwrap_or(0) - 1075,
+        )
+    };
+    while mantissa < 1 << FRACTION_BITS {
+        mantissa <<= 1;
+        exponent -= 1;
+    }
+    if exponent % 2 != 0 {
+        mantissa <<= 1;
+        exponent -= 1;
+    }
+    // value = mantissa * 2^exponent, mantissa in [2^52, 2^54), exponent even.
+    let wide = u128::from(mantissa) << 72;
+    let (mut root, mut rest, mut bit) = (0_u128, wide, 1_u128 << 126);
+    while bit > wide {
+        bit >>= 2;
+    }
+    while bit != 0 {
+        if rest >= root + bit {
+            rest -= root + bit;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    // sqrt = root * 2^((exponent - 72) / 2), root has 63 or 64 bits.
+    let sticky = rest != 0;
+    let width = 128 - root.leading_zeros();
+    let drop = width - 53;
+    let low = root & ((1 << drop) - 1);
+    let half = 1_u128 << (drop - 1);
+    let mut kept = root >> drop;
+    if low > half || (low == half && (sticky || kept & 1 == 1)) {
+        kept += 1;
+    }
+    // `kept` cannot reach 2^53: the doubles just below 4^k are 2^(2k-53)
+    // apart, and the root of the largest one is under the halfway point
+    // below 2^k, so a root never rounds up to a power of two.
+    let scale = (exponent - 72) / 2 + i64::from(drop);
+    let biased = u64::try_from(scale + 1075).unwrap_or(0);
+    let fraction = u64::try_from(kept).unwrap_or(0) & FRACTION_MASK;
+    f64::from_bits((biased << FRACTION_BITS) | fraction)
+}
+
+fn sqrt(x: f64) -> Outcome {
+    if x < 0.0 {
+        return Outcome::FailAt(Code::RuntimeInvalidNumber, 1);
+    }
+    if x == 0.0 || !x.is_finite() {
+        return float(x);
+    }
+    float(sqrt_positive(x))
+}
+
+/// An Int from an integral `x`, or the error that C `float_value_to_int`
+/// gives: NaN and the infinities are `RUNTIME-INVALID-NUMBER`, a value outside
+/// Int is `RUNTIME-INTEGER-OVERFLOW`.
+#[allow(clippy::cast_possible_truncation)] // the range is checked on the line before
+fn to_int(x: f64) -> Outcome {
+    if !x.is_finite() {
+        return Outcome::FailAt(Code::RuntimeInvalidNumber, 0);
+    }
+    if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&x) {
+        return Outcome::Done(Value::int(x as i64));
+    }
+    Outcome::FailAt(Code::RuntimeIntegerOverflow, 0)
+}
+
+/// A NaN `x` is returned as it is; a NaN bound is no range.
+fn clamp(x: f64, low: f64, high: f64) -> Outcome {
+    if low.partial_cmp(&high).is_none_or(|order| order.is_gt()) {
+        return Outcome::FailAt(Code::RuntimeInvalidRange, 0);
+    }
+    float(if x < low {
+        low
+    } else if x > high {
+        high
+    } else {
+        x
+    })
+}
+
+#[allow(clippy::cast_precision_loss)] // the round to nearest even is the rule
+pub(crate) fn call(entry: Float, args: &[Value]) -> Outcome {
+    let float_at = |i: usize| args.get(i).and_then(Value::as_float);
+    match (entry, args.first().and_then(Value::as_int), float_at(0)) {
+        (Float::FromInt, Some(n), _) => float(n as f64),
+        (Float::ToIntBang, _, Some(x)) => to_int(x),
+        (Float::Abs, _, Some(x)) => float(x.abs()),
+        (Float::Floor, _, Some(x)) => to_int(floor(x)),
+        (Float::Ceil, _, Some(x)) => to_int(ceil(x)),
+        (Float::Round, _, Some(x)) => to_int(round(x)),
+        (Float::Sqrt, _, Some(x)) => sqrt(x),
+        (Float::Clamp, _, Some(x)) => match (float_at(1), float_at(2)) {
+            (Some(low), Some(high)) => clamp(x, low, high),
+            _ => WRONG,
+        },
+        _ => WRONG,
+    }
+}

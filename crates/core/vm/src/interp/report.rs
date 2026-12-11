@@ -19,6 +19,7 @@ fn message(code: Code) -> &'static str {
         Code::RuntimeDivisionByZero => "division by zero",
         Code::RuntimeStepLimit => "execution step budget exhausted",
         Code::RuntimeStackOverflow => "call depth limit exceeded",
+        Code::RuntimeInvalidNumber => "number is outside the domain",
         Code::RuntimeInvalidCount => "count must be nonnegative",
         Code::RuntimeInvalidRange => "min must not be above max",
         Code::RuntimeHeapLimit => "heap limit exceeded",

@@ -7,14 +7,18 @@
 
 extern crate alloc;
 
+mod float;
 mod int;
 mod stdio;
+mod string;
 
 use micro_diag::Code;
 use micro_ports::Host;
 use micro_value::Value;
 
+pub use float::Float;
 pub use int::Int;
+pub use string::Str;
 
 /// An entry of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +31,8 @@ pub enum Builtin {
     ProgramName,
     Exit,
     Int(Int),
+    Float(Float),
+    Str(Str),
 }
 
 /// What an entry gets from the run besides its arguments.
@@ -63,7 +69,12 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("IO.flush", 0) => Builtin::Flush,
         ("System.program_name", 0) => Builtin::ProgramName,
         ("System.exit", 1) => Builtin::Exit,
-        _ => return int::link(key, arity).map(Builtin::Int),
+        _ => {
+            return int::link(key, arity)
+                .map(Builtin::Int)
+                .or_else(|| float::link(key, arity).map(Builtin::Float))
+                .or_else(|| string::link(key, arity).map(Builtin::Str));
+        }
     })
 }
 
@@ -72,6 +83,8 @@ impl Builtin {
     pub fn call<H: Host>(self, args: &[Value], host: &mut H, env: &Env<'_>) -> Outcome {
         match self {
             Builtin::Int(entry) => int::call(entry, args),
+            Builtin::Float(entry) => float::call(entry, args),
+            Builtin::Str(entry) => string::call(entry, args),
             Builtin::Puts
             | Builtin::Print
             | Builtin::Warn

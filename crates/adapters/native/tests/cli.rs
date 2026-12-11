@@ -316,11 +316,11 @@ fn without_message(line: &str) -> String {
     format!("{}{}", &line[..start], &line[end..])
 }
 
-/// The lines of the C VM (0.43.0-beta.1 `agentica run --json`) for the `Int.*`
-/// goldens: the code, the file and the range, which for an argument error is
+/// The lines of the C VM (0.43.0-beta.1 `agentica run --json`) for the `Int.*`,
+/// `Float.*` and `Math.sqrt` goldens: the code, the file and the range, which for an argument error is
 /// the range of the argument (two spans after the call).
 #[test]
-fn an_int_error_is_reported_at_the_call_or_at_its_argument() {
+fn a_number_error_is_reported_at_the_call_or_at_its_argument() {
     let rows = [
         (
             "int-abs-overflow",
@@ -333,6 +333,22 @@ fn an_int_error_is_reported_at_the_call_or_at_its_argument() {
         (
             "int-pow-negative",
             "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-pow-negative.agc\",\"range\":{\"end\":{\"column\":19,\"line\":3},\"start\":{\"column\":14,\"line\":3}}}\n",
+        ),
+        (
+            "math-sqrt-negative",
+            "{\"code\":\"RUNTIME-INVALID-NUMBER\",\"file\":\"math-sqrt-negative.agc\",\"range\":{\"end\":{\"column\":28,\"line\":3},\"start\":{\"column\":18,\"line\":3}}}\n",
+        ),
+        (
+            "float-to-int-nan",
+            "{\"code\":\"RUNTIME-INVALID-NUMBER\",\"file\":\"float-to-int-nan.agc\",\"range\":{\"end\":{\"column\":25,\"line\":5},\"start\":{\"column\":8,\"line\":5}}}\n",
+        ),
+        (
+            "float-clamp-nan",
+            "{\"code\":\"RUNTIME-INVALID-RANGE\",\"file\":\"float-clamp-nan.agc\",\"range\":{\"end\":{\"column\":33,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
+        ),
+        (
+            "float-round-overflow",
+            "{\"code\":\"RUNTIME-INTEGER-OVERFLOW\",\"file\":\"float-round-overflow.agc\",\"range\":{\"end\":{\"column\":20,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
         ),
         (
             "int-shift-right-negative",
