@@ -373,8 +373,9 @@ impl Map {
     }
 
     /// This map with each of `pairs` added, in order: a key that is in keeps
-    /// its place and its value. `n` is how many pairs come; the room for them
-    /// is asked of the heap first, once, as in `try_build`.
+    /// its place and its value. `n` is how many pairs come, those whose key is
+    /// in already too (an over-ask); the room for them is asked of the heap
+    /// first, once, as in `try_build`.
     pub fn try_extend(
         &self,
         n: usize,
@@ -492,6 +493,23 @@ impl Map {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn add_leaves_a_member_alone() {
+        let first = Map::new().add(Value::int(1), Value::int(10)).unwrap();
+        let again = first.add(Value::int(1), Value::int(20)).unwrap();
+        assert_eq!(
+            again.get(&Value::int(1)).unwrap().and_then(Value::as_int),
+            Some(10)
+        );
+        assert_eq!(again.len(), 1);
+        let (a, b) = (first.root(), again.root());
+        assert!(matches!((a, b), (Some(a), Some(b)) if Rc::ptr_eq(&a, &b)));
+        assert_eq!(
+            first.add(Value::float(1.0), Value::nil()).err(),
+            Some(BadKey)
+        );
+    }
 
     /// A hash that sends keys to chosen slots: the key `n` is the hash `n`
     /// times a stride, so small keys share long prefixes of the hash.

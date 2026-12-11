@@ -2,7 +2,7 @@ use micro_builtins::{Builtin, Env, Outcome};
 use micro_diag::Code;
 use micro_ports::Host;
 
-use super::{At, Fault, Flow, INTERNAL, Vm};
+use super::{At, Fault, Flow, INTERNAL, Turn, Vm};
 
 impl Vm<'_> {
     /// `CALL_BUILTIN a bx`: the window `R[a .. a+arity]` is the arguments and
@@ -14,6 +14,7 @@ impl Vm<'_> {
         base: usize,
         a: usize,
         index: usize,
+        turn: &mut Turn,
     ) -> Result<Flow, Fault> {
         let entry =
             (*self.links.get(index).ok_or(INTERNAL)?).ok_or(Code::RuntimeUnsupportedBuiltin)?;
@@ -39,6 +40,7 @@ impl Vm<'_> {
             }
             Outcome::Exit(code) => Ok(Flow::Exit(code)),
             Outcome::Wait => Ok(Flow::Wait),
+            Outcome::Start(machine) => self.start_native(machine, start, turn),
             Outcome::Fail(code) => Err(Fault { code, at: At::Zero }),
             Outcome::FailAt(code, n) => Err(Fault {
                 code,

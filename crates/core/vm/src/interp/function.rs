@@ -26,6 +26,21 @@ impl Vm<'_> {
     /// captures follow the parameters, and the result goes to `R[a]`.
     pub(super) fn call_value(&mut self, base: usize, a: usize, argc: usize) -> Result<(), Fault> {
         let value = self.register(base, a)?.clone();
+        let at = base.saturating_add(a);
+        self.enter(&value, at.saturating_add(1), at, argc, &[])
+    }
+
+    /// Pushes a frame for the function value `value` with its parameters at
+    /// `new_base`: the `args` are written there first, or already are when
+    /// `args` is empty. The captures follow the parameters.
+    pub(super) fn enter(
+        &mut self,
+        value: &Value,
+        new_base: usize,
+        result: usize,
+        argc: usize,
+        args: &[Value],
+    ) -> Result<(), Fault> {
         let (number, captured) = value.as_function().ok_or(WRONG_TAG)?;
         let function = usize::try_from(number).map_err(|_| INTERNAL)?;
         let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
@@ -34,13 +49,15 @@ impl Vm<'_> {
         {
             return Err(INTERNAL.into());
         }
-        if self.frames.len() >= MAX_FRAMES {
+        if self.depth() >= MAX_FRAMES {
             return Err(Code::RuntimeStackOverflow.into());
         }
-        let new_base = base.saturating_add(a).saturating_add(1);
         let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
         let floor = self.registers.len();
         self.grow(new_base.saturating_add(registers))?;
+        for (k, item) in args.iter().enumerate() {
+            *self.register_mut(new_base, k)? = item.clone();
+        }
         for (k, item) in captured.iter().enumerate() {
             *self.register_mut(new_base, argc.saturating_add(k))? = item.clone();
         }
@@ -51,10 +68,16 @@ impl Vm<'_> {
             function,
             pc: 0,
             base: new_base,
-            result: base.saturating_add(a),
+            result,
             floor,
+            native: false,
         });
         Ok(())
+    }
+
+    /// The frames that count toward `MAX_FRAMES`: native frames do not.
+    pub(super) fn depth(&self) -> usize {
+        self.frames.len().saturating_sub(self.natives.len())
     }
 
     fn captures_of(&self, function: usize) -> Result<usize, Fault> {

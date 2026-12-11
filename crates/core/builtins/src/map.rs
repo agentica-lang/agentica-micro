@@ -119,6 +119,7 @@ fn union(first: &Value, second: &Value, a: &Map, b: &Map) -> Outcome {
     };
     let pairs = keys.iter().map(|e| (e.key().clone(), Value::nil()));
     match a.try_extend(keys.len(), pairs) {
+        Ok(map) if map.len() == a.len() => done(first.clone()),
         Ok(map) => done(Value::set(map)),
         Err(BuildError::Heap) => HEAP,
         Err(BuildError::BadKey) => WRONG,

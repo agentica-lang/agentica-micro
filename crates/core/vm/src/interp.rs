@@ -14,6 +14,7 @@ mod builtin;
 mod function;
 mod list;
 mod map;
+mod native;
 mod range;
 mod report;
 mod scalar;
@@ -36,6 +37,10 @@ struct Frame {
     /// The length of the register file before this frame's call: what a frame
     /// below may still use, and where `RETURN` cuts back to.
     floor: usize,
+    /// A native builtin's frame (`List.map` and the like): it has no
+    /// instructions, its state is the top of `natives`, and it does not count
+    /// toward `MAX_FRAMES`.
+    native: bool,
 }
 
 /// Where a fault is reported: the instruction's own span plus an offset, or
@@ -43,6 +48,8 @@ struct Frame {
 enum At {
     Offset(u32),
     Zero,
+    /// A span of the file: the call that started a native frame.
+    Index(u32),
 }
 
 struct Fault {
@@ -95,6 +102,9 @@ pub struct Vm<'a> {
     globals: Vec<Value>,
     registers: Vec<Value>,
     frames: Vec<Frame>,
+    natives: Vec<native::Active>,
+    /// The span of the instruction that runs.
+    span: u32,
     steps: u64,
     max_steps: Option<u64>,
     exit: Option<Exit>,
@@ -154,6 +164,7 @@ impl<'a> Vm<'a> {
             base: 0,
             result: 0,
             floor: 0,
+            native: false,
         });
         Ok(Self {
             program,
@@ -165,6 +176,8 @@ impl<'a> Vm<'a> {
             globals,
             registers: file,
             frames,
+            natives: Vec::new(),
+            span: 0,
             steps: 0,
             max_steps: None,
             exit: None,
@@ -236,6 +249,7 @@ impl<'a> Vm<'a> {
         let mut turn = Turn { budget, used: 0 };
         loop {
             let (instr, span) = self.fetch().map_err(|f| Diagnostic::new(f.code))?;
+            self.span = span;
             match self.exec(instr, &mut turn, host) {
                 Ok(Flow::Next) => {}
                 Ok(Flow::Wait) => {
@@ -248,6 +262,7 @@ impl<'a> Vm<'a> {
                     let span = match f.at {
                         At::Zero => 0,
                         At::Offset(n) => span.saturating_add(n),
+                        At::Index(n) => n,
                     };
                     return Err(Diagnostic::new(f.code).at(Span(span)));
                 }
@@ -283,7 +298,7 @@ impl<'a> Vm<'a> {
             Op::CallValue => self.call_value(base, a, b)?,
             Op::Closure => self.closure(base, a, bx)?,
             Op::TailCall => self.tail_call(base, a, bx)?,
-            Op::Return => return self.ret(base, a),
+            Op::Return => return self.ret(base, a, turn),
             Op::Global => {
                 let value = self.globals.get(bx).ok_or(INTERNAL)?;
                 if value.is_void() {
@@ -307,7 +322,7 @@ impl<'a> Vm<'a> {
                     self.jump(bx)?;
                 }
             }
-            Op::CallBuiltin => return self.call_builtin(host, base, a, bx),
+            Op::CallBuiltin => return self.call_builtin(host, base, a, bx, turn),
             Op::Concat | Op::ToText | Op::Inspect => self.text(i, base)?,
             Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
             Op::Map | Op::MapGet => self.map(i, base)?,
@@ -346,7 +361,7 @@ impl<'a> Vm<'a> {
 
     fn call(&mut self, base: usize, a: usize, function: usize) -> Result<(), Fault> {
         let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
-        if self.frames.len() >= MAX_FRAMES {
+        if self.depth() >= MAX_FRAMES {
             return Err(Code::RuntimeStackOverflow.into());
         }
         let new_base = base.saturating_add(a);
@@ -362,6 +377,7 @@ impl<'a> Vm<'a> {
             base: new_base,
             result: new_base,
             floor,
+            native: false,
         });
         Ok(())
     }
@@ -388,7 +404,7 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
-    fn ret(&mut self, base: usize, a: usize) -> Result<Flow, Fault> {
+    fn ret(&mut self, base: usize, a: usize, turn: &mut Turn) -> Result<Flow, Fault> {
         // Moved out, so R[a] is nil afterwards: unlike the C VM, which copies.
         // Not visible in compiler output.
         let value = mem::replace(self.register_mut(base, a)?, Value::nil());
@@ -399,6 +415,9 @@ impl<'a> Vm<'a> {
         }
         *self.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
         self.registers.truncate(done.floor);
+        if self.frames.last().is_some_and(|f| f.native) {
+            return self.resume_native(turn, true);
+        }
         Ok(Flow::Next)
     }
 }
