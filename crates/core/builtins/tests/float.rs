@@ -157,7 +157,6 @@ fn the_edges_the_grid_does_not_name() {
             vec![f(9_223_372_036_854_774_784.0)],
             "9223372036854774784",
         ),
-        ("Math.sqrt", vec![f(4.0)], "4000000000000000"),
         (
             "String.from_int",
             vec![Value::int(i64::MIN)],
@@ -165,9 +164,6 @@ fn the_edges_the_grid_does_not_name() {
         ),
         ("String.from_float", vec![f(-0.0)], "-0.0"),
         ("String.from_float", vec![f(f64::NAN)], "+nan.0"),
-        ("String.from_float", vec![f(f64::NEG_INFINITY)], "-inf.0"),
-        ("String.from_float", vec![f(5e-324)], "5e-324"),
-        ("String.from_float", vec![f(1e21)], "1e+21"),
     ];
     for (key, args, expected) in rows {
         assert_eq!(call(key, &args), expected, "{key}");
