@@ -15,7 +15,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use micro_builtins::{Env, Outcome, link};
+use micro_builtins::{Env, Outcome, Stdin, link};
 use micro_ports::{Clock, Console, StdinRead, WriteError};
 use micro_value::{List, Value};
 
@@ -76,7 +76,14 @@ const N: usize = 1 << 20;
 
 fn call(key: &str, args: &[Value]) -> Outcome {
     let entry = link(key, args.len() as u32).unwrap();
-    entry.call(args, &mut NoHost, &Env { program_name: "" })
+    entry.call(
+        args,
+        &mut NoHost,
+        &mut Env {
+            program_name: "",
+            stdin: &mut Stdin::default(),
+        },
+    )
 }
 
 /// What the call adds at its peak, and its result.

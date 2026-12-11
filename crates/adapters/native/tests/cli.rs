@@ -507,3 +507,90 @@ fn an_argument_that_is_not_utf8_has_one_question_mark_per_bad_sequence() {
         );
     }
 }
+
+/// Standard input through the binary, given in pieces with a pause between them
+/// (the VM waits for the thread that reads it), against the lines of the C VM
+/// (0.43.0-beta.1) for the same bytes.
+#[test]
+fn standard_input_is_read_in_pieces_as_the_c_vm_reads_it() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let program =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/stdin-lines.agcb");
+    let rows: [(&[&[u8]], &str); 3] = [
+        (
+            &[b"ab\r", b"\ncd\n", b"\r\xff\xc3", b"(e"],
+            "\"ab\"\n\"cd\"\n\"\"\n\"\u{fffd}\u{fffd}(e\"\n\"\"\n",
+        ),
+        (&[], "\"\"\n"),
+        (&[b"x\r"], "\"x\"\n\"\"\n"),
+    ];
+    for (pieces, stdout) in rows {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json", "--"])
+            .arg(&program)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // Written in pieces (they may arrive as one read).
+        for piece in pieces {
+            stdin.write_all(piece).unwrap();
+            stdin.flush().unwrap();
+        }
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), stdout, "{pieces:?}");
+        assert_eq!(out.status.code(), Some(1));
+        let line = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            without_message(&line),
+            "{\"code\":\"RUNTIME-END-OF-INPUT\",\"file\":\"stdin-lines.agc\",\"range\":{\"end\":{\"column\":18,\"line\":6},\"start\":{\"column\":8,\"line\":6}}}\n"
+        );
+    }
+}
+
+/// A read that fails is not an end of input: `RUNTIME-INTERNAL` at span 0, as
+/// the C VM gives (reading a directory is the failure).
+#[test]
+fn a_standard_input_that_cannot_be_read_is_an_internal_error() {
+    let program =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/stdin-lines.agcb");
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--json", "--"])
+        .arg(&program)
+        .stdin(std::process::Stdio::from(std::fs::File::open(".").unwrap()))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        without_message(&String::from_utf8(out.stderr).unwrap()),
+        "{\"code\":\"RUNTIME-INTERNAL\",\"file\":\"stdin-lines.agc\",\"range\":{\"end\":{\"column\":1,\"line\":8},\"start\":{\"column\":1,\"line\":1}}}\n"
+    );
+}
+
+/// One `IO.gets!` takes one chunk of 64 KiB from a file and no more, as the C
+/// VM does: the thread reads only when asked.
+#[test]
+fn a_program_that_reads_one_line_takes_one_chunk_of_the_input() {
+    use std::io::Seek as _;
+
+    let program =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/stdin-one-line.agcb");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stdin-200k.txt");
+    std::fs::write(&path, format!("{}\n", "x".repeat(98)).repeat(2000)).unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--"])
+        .arg(&program)
+        .stdin(std::process::Stdio::from(file.try_clone().unwrap()))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout.len(), 99);
+    assert_eq!(file.stream_position().unwrap(), 65536);
+}

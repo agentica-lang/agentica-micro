@@ -78,6 +78,10 @@ Under `fixtures/`, found from the workspace root.
   `to_float!` (Python's correctly rounded `float`), `multiply` and `replace`,
   against Python only: there is no pinned-binary step. Its error rows carry the
   offset of the span (`E:count@2`); the 256 MiB repeat is an `--ignored` test.
+  `input.tsv` (`input_peer.py`) does it for `IO.gets!` and `IO.read` over
+  inputs with every line ending and invalid UTF-8 (`splitlines`, `decode`);
+  the test feeds each input in pieces of 1, 2, 3 and 4096 bytes, with and
+  without `Pending` between them, and the result must not change.
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2

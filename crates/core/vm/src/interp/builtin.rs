@@ -28,15 +28,17 @@ impl Vm<'_> {
             .registers
             .get(start..start.saturating_add(arity))
             .ok_or(INTERNAL)?;
-        let env = Env {
+        let mut env = Env {
             program_name: &self.program_name,
+            stdin: &mut self.stdin,
         };
-        match entry.call(args, host, &env) {
+        match entry.call(args, host, &mut env) {
             Outcome::Done(value) => {
                 *self.register_mut(base, a)? = value;
                 Ok(Flow::Next)
             }
             Outcome::Exit(code) => Ok(Flow::Exit(code)),
+            Outcome::Wait => Ok(Flow::Wait),
             Outcome::Fail(code) => Err(Fault { code, at: At::Zero }),
             Outcome::FailAt(code, n) => Err(Fault {
                 code,

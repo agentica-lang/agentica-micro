@@ -27,6 +27,7 @@ fn message(code: Code) -> &'static str {
         Code::RuntimeInvalidCharacter => "invalid character",
         Code::RuntimeInvalidCount => "count is out of range",
         Code::RuntimeInvalidRange => "min must not be above max",
+        Code::RuntimeEndOfInput => "IO.gets reached the end of input",
         Code::RuntimeHeapLimit => "heap limit exceeded",
         Code::RuntimeUnsupportedBuiltin => "builtin is not supported by this VM",
         _ => "internal error",

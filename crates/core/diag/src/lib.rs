@@ -68,6 +68,7 @@ codes! {
     RuntimeInvalidCount = "RUNTIME-INVALID-COUNT",
     RuntimeInvalidNumber = "RUNTIME-INVALID-NUMBER",
     RuntimeInvalidRange = "RUNTIME-INVALID-RANGE",
+    RuntimeEndOfInput = "RUNTIME-END-OF-INPUT",
     RuntimeInternal = "RUNTIME-INTERNAL",
     RuntimeIntegerOverflow = "RUNTIME-INTEGER-OVERFLOW",
     RuntimeStackOverflow = "RUNTIME-STACK-OVERFLOW",

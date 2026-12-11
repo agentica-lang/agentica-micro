@@ -56,7 +56,6 @@ imports-reexport	pending: phase 5	opcode CallValue
 int-key-not-found	pending: phase 4	opcode Map
 io-gets	pending: phase 5	opcode IsOk
 io-inspect	pending: phase 5	builtin ok/1
-io-read-empty	pending: phase 3	builtin IO.read/0
 jit-block-calls	pending: phase 5	opcode Closure
 json-builders	pending: phase 8	builtin JSON.null/0
 json-deep	pending: phase 8	builtin JSON.parse/1
