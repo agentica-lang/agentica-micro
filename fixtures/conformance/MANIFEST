@@ -1,4 +1,4 @@
-# pin 0.43.0 goldens 496
+# pin 0.43.0 goldens 497
 add-overflow	core	-
 address-registry	outside	builtin Channel.address/1
 address-spawn-owning	outside	builtin Address.send/3
@@ -211,6 +211,7 @@ json-node	core	-
 json-numbers	core	-
 json-optional	outside	builtin JSON.decode/2
 json-optional-vectors	outside	builtin JSON.decode/2
+json-parse-equality	core	-
 json-parse-errors	core	-
 json-round-trip	core	-
 json-schema	outside	builtin JSON.schema/1

@@ -1016,3 +1016,28 @@ fn invalid_heap_sizes_match_the_pinned_cli() {
         assert_eq!(out.stderr, expected.as_bytes(), "{args:?}");
     }
 }
+
+#[test]
+fn json_parse_beyond_the_heap_budget_exits_70() {
+    let path = program("json-deep-parse.agcb");
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json"])
+            .args(extra)
+            .arg("--")
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let unlimited = run(&[]);
+    assert_eq!(unlimited.status.code(), Some(0));
+    assert_eq!(unlimited.stdout, b"parsing\nok(<JSON.Value>)\n");
+    let limited = run(&["--max-heap", "1M"]);
+    assert_eq!(limited.status.code(), Some(70));
+    assert_eq!(limited.stdout, b"parsing\n");
+    assert!(
+        String::from_utf8(limited.stderr)
+            .unwrap()
+            .contains("\"code\":\"RUNTIME-HEAP-LIMIT\"")
+    );
+}

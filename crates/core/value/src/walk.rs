@@ -8,6 +8,7 @@ use alloc::vec::{self, Vec};
 use core::fmt::{self, Write};
 use core::slice;
 
+use crate::json::JsonNode;
 use crate::list::Iter;
 use crate::map::{Entry, Map, Walk};
 use crate::result::{LOCATION, Shown, printed};
@@ -304,6 +305,15 @@ fn shared_pair<T: ?Sized>(x: &Rc<T>, y: &Rc<T>) -> Option<(usize, usize)> {
 /// size are queued.
 fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Option<bool> {
     match (&a.0, &b.0) {
+        (Repr::Json(x), Repr::Json(y)) => match (&x.data, &y.data) {
+            (JsonNode::Array(a), JsonNode::Array(b)) if a.len() == b.len() => {
+                queue(frames, Cursor::Items(a.iter(), b.iter()), shared_pair(x, y))
+            }
+            (JsonNode::Object(a), JsonNode::Object(b)) if a.len() == b.len() => {
+                queue(frames, Cursor::Maps(a.walk(), b), shared_pair(x, y))
+            }
+            (a, b) => Some(a.scalar_equal(b)),
+        },
         (Repr::List(x), Repr::List(y)) => {
             if x.len() != y.len() {
                 return Some(false);

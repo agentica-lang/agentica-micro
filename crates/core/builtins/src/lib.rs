@@ -13,6 +13,7 @@ mod float;
 mod format;
 mod input;
 mod int;
+mod json;
 mod list;
 mod map;
 mod native;
@@ -56,6 +57,7 @@ pub enum Builtin {
     EnumName,
     EnumParse,
     FailArg,
+    JsonParse,
     Int(Int),
     Float(Float),
     Str(Str),
@@ -124,6 +126,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("Enum.name", 1) => Builtin::EnumName,
         ("Enum.parse", 3) => Builtin::EnumParse,
         ("__fail_arg", 3) => Builtin::FailArg,
+        ("JSON.parse", 1) => Builtin::JsonParse,
         _ => {
             return int::link(key, arity)
                 .map(Builtin::Int)
@@ -154,6 +157,7 @@ impl Builtin {
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
             Builtin::Result(_) => WRONG,
+            Builtin::JsonParse => json::parse(args),
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)

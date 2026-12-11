@@ -55,8 +55,8 @@ them.
 | `micro-diag` (`core/diag`) | Every stable code (`Code`, one macro list), `Diagnostic` (code, optional span). | nothing |
 | `micro-format` (`core/format`) | The `.agcb` file: header, versions, sections, opcodes, loader rules, `Program`. | diag |
 | `micro-ports` (`core/ports`) | Host traits: `Clock`, `Console`, `Memory`, `Files`. No logic. | nothing |
-| `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks. | diag |
-| `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries; JSON. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
+| `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks, JSON values and their parser. | diag |
+| `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region. | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
@@ -410,9 +410,10 @@ values). This section covers the run. The loader has its own budget (section 4).
   builders check each trie node as they build it. Text already in a String
   buffer can be shared without copying its bytes.
 - **Deep values never recurse.** Drop, equality, printing, hashing and JSON
-  encoding use an explicit stack, which is a list the code manages itself. JSON
-  decoding, and any walk that cannot be made iterative, stop at a depth limit
-  with a diagnostic. Drop links uniquely owned values through a slot in each
+  encoding use an explicit stack, which is a list the code manages itself.
+  JSON parsing uses a heap work stack with no fixed depth limit, like the C
+  VM. If the stack or tree cannot grow, the run ends with
+  `RUNTIME-HEAP-LIMIT`. Drop links uniquely owned values through a slot in each
   existing allocation. It removes the link before it drains that value's
   children. So shared values are visited only when their last owner drops. The
   list and map trie walks are bounded by their index and hash widths. Value
