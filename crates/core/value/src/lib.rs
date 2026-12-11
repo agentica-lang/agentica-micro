@@ -7,11 +7,15 @@ extern crate alloc;
 
 mod drop;
 mod float_text;
+mod hash;
 mod list;
+mod map;
 mod print_ranges;
 mod quote;
 mod value;
 mod walk;
 
+pub use hash::key_hash;
 pub use list::{Iter, List};
+pub use map::{BadKey, Entry, Map, Walk};
 pub use value::Value;
