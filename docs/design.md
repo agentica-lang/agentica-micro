@@ -238,7 +238,13 @@ budget (section 4).
   shares the rest, O(log n) bytes. The VM cannot rely on a sole owner:
   `kept = kept.push(x)` copies `kept` into a call window, so the count is 2 and
   a flat vector would copy everything each time (O(n²)). `Rc::make_mut` on a
-  node held alone is an optimization only.
+  node held alone is an optimization only. The `Map` is a 32-way hash trie
+  whose entries carry their insertion number; its keys come in the order of
+  first insertion (a repeated key keeps its place, a key deleted and put again
+  goes last), found by sorting the numbers (n log n, where the C VM walks a key list in
+  n: the table stays a plain trie with no list to compact), so a walk of the
+  keys reserves one pointer per entry first. Keys are Ints and Strings, hashed on `u64` with a
+  fixed key (the C VM draws one per run), so a run is the same on every board.
 - **Mutable runtime resources are not values.** Channels, tasks and ATS tables
   live in a resource table in `vm`. An id is an index plus a generation, so a
   stale id never reaches a reused slot (the lookup fails with a diagnostic). A

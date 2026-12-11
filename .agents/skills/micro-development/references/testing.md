@@ -66,7 +66,10 @@ Under `fixtures/`, found from the workspace root.
   `list.tsv` and `range.tsv` (`list_peer.py`) check `List.*` against Python
   lists (lists of 0 to 65 items, counts and indexes from `i64::MIN` to
   `i64::MAX`) and `Range.*` against Python integers (ends around 2^20 and the
-  ends of Int).
+  ends of Int). `hash.tsv` and `map.tsv` (`map_peer.py`) check the hash of Int
+  and String keys (written again in Python from the definitions) and the
+  entries of a `Map` in order after scripts of puts and deletes (a Python
+  dict).
   `text.tsv` (`text_peer.py`) checks case mapping, `trim` and the quoted form
   of a String against Python's `str` and `unicodedata` (Unicode 15.1): named
   rows, and a digest per plane of the results for every code point that Python

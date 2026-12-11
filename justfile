@@ -41,6 +41,7 @@ peers:
     python3 -I fixtures/builtins/string_peer.py
     python3 -I fixtures/builtins/text_peer.py
     python3 -I fixtures/builtins/list_peer.py
+    python3 -I fixtures/builtins/map_peer.py
     python3 -I fixtures/builtins/number_text_peer.py
     python3 -I fixtures/builtins/input_peer.py
     python3 -I fixtures/builtins/format_peer.py
