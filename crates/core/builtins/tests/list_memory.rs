@@ -6,7 +6,7 @@
 )]
 //! `List.repeat`, `reverse`, `drop` and `concat` of a million items: the peak
 //! of memory they add is what the result holds (the items, once) and a few per
-//! cent for its nodes, and under a limit smaller than that they fail with
+//! cent for its nodes, which the result keeps, and under a limit smaller than that they fail with
 //! `RUNTIME-HEAP-LIMIT` instead of aborting. One test in this file, so nothing
 //! else allocates while it runs.
 
@@ -101,9 +101,12 @@ fn a_big_list_is_built_once_and_a_limit_is_an_error() {
     ];
     for (key, args, items) in &rows {
         let asked = items * std::mem::size_of::<Value>();
+        let before = LIVE.load(Ordering::SeqCst);
         let (extra, out) = peak_of(key, args);
+        let kept = LIVE.load(Ordering::SeqCst) - before;
         assert!(matches!(out, Outcome::Done(_)), "{key}");
-        assert!(extra >= asked, "{key}: {extra} of {asked}");
+        assert!(kept >= asked, "{key} keeps {kept} of {asked}");
+        assert!(kept <= asked + asked / 10, "{key} keeps {kept} of {asked}");
         assert!(extra <= asked + asked / 10, "{key}: {extra} of {asked}");
         drop(out);
         LIMIT.store(

@@ -344,8 +344,11 @@ impl List {
 
 /// Asks for the room of `n` items, and gives it back at once: the one question
 /// to the heap before a build of `n` items, which then makes its nodes.
+///
+/// The leaves, the branches and the counts of the nodes weigh a few per cent
+/// on the items, so the question is for `n + n / 16` of them.
 fn probe(n: usize) -> Result<(), TryReserveError> {
-    Vec::<Value>::new().try_reserve_exact(n)
+    Vec::<Value>::new().try_reserve_exact(n.saturating_add(n / 16))
 }
 
 fn reserved<T>(n: usize) -> Result<Vec<T>, TryReserveError> {
@@ -370,9 +373,12 @@ impl List {
         let mut items = items.take(n);
         let mut level: Vec<Node> = reserved(off >> BITS)?;
         for _ in 0..off >> BITS {
-            level.push(Node::Leaf(items.by_ref().take(WIDTH).collect()));
+            let leaf: Rc<[Value]> = items.by_ref().take(WIDTH).collect();
+            debug_assert_eq!(leaf.len(), WIDTH, "try_build: the iterator is short");
+            level.push(Node::Leaf(leaf));
         }
         let tail: Rc<[Value]> = items.collect();
+        debug_assert_eq!(tail.len(), tail_len(n), "try_build: the iterator is short");
         if level.is_empty() {
             return Ok(Self {
                 len: n,
@@ -398,9 +404,9 @@ impl List {
 }
 
 impl From<Vec<Value>> for List {
-    /// For lists that the program text bounds (tests, the 255 items of a
-    /// `LIST`); an amount of data that a program chooses is `try_build`. A
-    /// heap that cannot hold it aborts, as any allocation of the crate does.
+    /// For tests and for lists that the program text bounds; an amount of data
+    /// that a program chooses is `try_build`. A heap that cannot hold it
+    /// aborts, as any allocation of the crate does.
     fn from(items: Vec<Value>) -> Self {
         let n = items.len();
         match List::try_build(n, items.into_iter()) {
@@ -531,5 +537,13 @@ mod tests {
         let joined = big.concat(&build(0, 33)).unwrap();
         assert_eq!(joined.len(), 33_857);
         assert_eq!(joined.get(33_856).and_then(Value::as_int), Some(32));
+    }
+
+    /// An iterator shorter than `n` would break the shape; a debug build says so.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "the iterator is short")]
+    fn a_short_iterator_is_caught() {
+        let _ = List::try_build(33, (0..32).map(Value::int));
     }
 }
