@@ -7,14 +7,20 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use micro_diag::Code;
-use micro_value::Value;
+use micro_value::{Value, write_quoted};
 
 use crate::{HEAP, Outcome, WRONG};
 
 const BAD_NUMBER: Outcome = Outcome::FailAt(Code::RuntimeInvalidNumber, 0);
-const OVERFLOW: Outcome = Outcome::FailAt(Code::RuntimeIntegerOverflow, 0);
+const REPEAT_TOO_LONG: Outcome = Outcome::FailAtWithMessage(
+    Code::RuntimeInvalidCount,
+    2,
+    "the repeated string would be over 268435456 bytes",
+);
+pub(crate) const INT_RANGE: &str = "Int result is outside the 64-bit range";
 /// The count is the second argument, two spans after the call.
-const BAD_COUNT: Outcome = Outcome::FailAt(Code::RuntimeInvalidCount, 2);
+const BAD_COUNT: Outcome =
+    Outcome::FailAtWithMessage(Code::RuntimeInvalidCount, 2, "count must be nonnegative");
 
 /// The longest result of `multiply`.
 const REPEAT_MAX_BYTES: usize = 256 * 1024 * 1024;
@@ -32,12 +38,40 @@ fn unsigned(s: &str) -> &str {
 }
 
 /// `[+-]digits`, ASCII only: no space, no underscore, no base prefix.
-pub(crate) fn to_int(s: &str) -> Outcome {
+pub(crate) fn to_int(s: &str, bang: bool) -> Outcome {
     if !digits(unsigned(s)) {
-        return BAD_NUMBER;
+        return invalid_number(s, " to Int", bang);
     }
-    s.parse::<i64>()
-        .map_or(OVERFLOW, |n| Outcome::Done(Value::int(n)))
+    match s.parse::<i64>() {
+        Ok(n) if bang => Outcome::Done(Value::int(n)),
+        Ok(n) => Outcome::Done(Value::result(true, Value::int(n))),
+        Err(_) if bang => Outcome::FailAt(Code::RuntimeIntegerOverflow, 0),
+        Err(_) => Outcome::ErrorResult("number.range", Value::string(INT_RANGE)),
+    }
+}
+
+fn invalid_number(s: &str, suffix: &str, bang: bool) -> Outcome {
+    let prefix = "cannot convert ";
+    let mut message = String::new();
+    let capacity = s
+        .len()
+        .saturating_mul(6)
+        .saturating_add(prefix.len())
+        .saturating_add(suffix.len())
+        .saturating_add(2);
+    if message.try_reserve_exact(capacity).is_err() {
+        return HEAP;
+    }
+    message.push_str(prefix);
+    if write_quoted(&mut message, s).is_err() {
+        return WRONG;
+    }
+    message.push_str(suffix);
+    if bang {
+        Outcome::FailAtWithText(Code::RuntimeInvalidNumber, 0, message)
+    } else {
+        Outcome::ErrorResult("number.parse", Value::string(message))
+    }
 }
 
 /// `[+-]digits[.digits][(e|E)[+-]digits]`, or one of the three texts a Float
@@ -66,7 +100,7 @@ pub(crate) fn to_float(s: &str) -> Outcome {
         _ => {}
     }
     let Some(integer) = float_grammar(s) else {
-        return BAD_NUMBER;
+        return invalid_number(s, " to Float", true);
     };
     let Ok(x) = s.parse::<f64>() else {
         return BAD_NUMBER;
@@ -85,16 +119,16 @@ pub(crate) fn multiply(whole: &Value, s: &str, count: i64) -> Outcome {
         return Outcome::Done(whole.clone());
     }
     let Ok(count) = usize::try_from(count) else {
-        return BAD_COUNT;
+        return REPEAT_TOO_LONG;
     };
     if REPEAT_MAX_BYTES
         .checked_div(s.len())
         .is_none_or(|room| count > room)
     {
-        return BAD_COUNT;
+        return REPEAT_TOO_LONG;
     }
     let Some(size) = s.len().checked_mul(count) else {
-        return BAD_COUNT;
+        return REPEAT_TOO_LONG;
     };
     let mut out: Vec<u8> = Vec::new();
     if out.try_reserve_exact(size).is_err() {

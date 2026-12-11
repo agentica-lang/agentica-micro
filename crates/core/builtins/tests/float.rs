@@ -49,7 +49,7 @@ fn call(key: &str, args: &[Value]) -> String {
             (_, Some(n)) => n.to_string(),
             _ => value.as_str().unwrap().to_string(),
         },
-        Outcome::FailAt(code, _) => match code.as_str() {
+        Outcome::FailAt(code, _) | Outcome::FailAtWithMessage(code, _, _) => match code.as_str() {
             "RUNTIME-INVALID-NUMBER" => "E:number",
             "RUNTIME-INTEGER-OVERFLOW" => "E:overflow",
             "RUNTIME-INVALID-RANGE" => "E:range",

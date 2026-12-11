@@ -41,7 +41,11 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Int> {
 const OVERFLOW: Outcome = Outcome::FailAt(Code::RuntimeIntegerOverflow, 0);
 /// An argument error is reported at the span of the argument, which follows
 /// the span of the call: the second argument is two on.
-const BAD_COUNT: Outcome = Outcome::FailAt(Code::RuntimeInvalidCount, 2);
+const BAD_COUNT: Outcome = Outcome::FailAtWithMessage(
+    Code::RuntimeInvalidCount,
+    2,
+    "shift count must be nonnegative",
+);
 
 fn done(n: i64) -> Outcome {
     Outcome::Done(Value::int(n))
@@ -58,7 +62,11 @@ fn shift_count(count: i64) -> Result<u32, Outcome> {
 /// are left means the result would too (|n| >= 2).
 fn pow(mut base: i64, mut exponent: i64) -> Outcome {
     if exponent < 0 {
-        return BAD_COUNT;
+        return Outcome::FailAtWithMessage(
+            Code::RuntimeInvalidCount,
+            2,
+            "pow needs an exponent >= 0",
+        );
     }
     let mut result: i64 = 1;
     while exponent > 0 {
@@ -103,7 +111,7 @@ pub(crate) fn call(entry: Int, args: &[Value]) -> Outcome {
         (Int::BitOr, Some(b), _) => done(a | b),
         (Int::BitXor, Some(b), _) => done(a ^ b),
         (Int::Clamp, Some(low), Some(high)) if low > high => {
-            Outcome::FailAt(Code::RuntimeInvalidRange, 0)
+            Outcome::FailAtWithMessage(Code::RuntimeInvalidRange, 0, "clamp needs min <= max")
         }
         (Int::Clamp, Some(low), Some(high)) => done(a.max(low).min(high)),
         (Int::ShiftLeft, Some(count), _) => match shift_count(count) {

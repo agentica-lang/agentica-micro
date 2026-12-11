@@ -66,7 +66,7 @@ fn text(hex: &str) -> String {
 fn seen(key: &str, args: &[Value]) -> String {
     match run(key, args) {
         Outcome::Done(value) => hex(value.as_str().unwrap()),
-        Outcome::FailAt(code, offset) => {
+        Outcome::FailAt(code, offset) | Outcome::FailAtWithMessage(code, offset, _) => {
             assert_eq!(code.as_str(), "RUNTIME-INVALID-COUNT", "{key}");
             format!("E:count@{offset}")
         }

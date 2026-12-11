@@ -1,0 +1,12 @@
+7
+-9223372036854775808
+number.parse conversion-results.agc:11:8: cannot convert "1_000" to Int
+number.parse conversion-results.agc:12:8: cannot convert " \t1" to Int
+number.parse conversion-results.agc:13:8: cannot convert "0x10" to Int
+number.range conversion-results.agc:14:8: Int result is outside the 64-bit range
+-1
+-9223372036854775808
+number.range conversion-results.agc:17:8: Int result is outside the 64-bit range
+number.range conversion-results.agc:19:8: cannot convert +inf.0 to Int
+number.range conversion-results.agc:20:8: cannot convert -inf.0 to Int
+number.range conversion-results.agc:21:8: cannot convert +nan.0 to Int

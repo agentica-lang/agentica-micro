@@ -7,7 +7,7 @@ mod common;
 
 use common::*;
 use micro_testkit::FakeHost;
-use micro_vm::{Exit, Run, Status, Vm};
+use micro_vm::{Code, Diagnostic, Exit, LoadError, Run, Span, Status, Vm};
 
 fn line_of(bytes: &[u8], limit: Option<u64>) -> String {
     let mut vm = Vm::load(bytes).unwrap();
@@ -113,11 +113,73 @@ fn a_failure_is_one_json_line_with_the_message_of_its_code() {
             line_of(&unsupported_builtin(), None),
             json(
                 "RUNTIME-UNSUPPORTED-BUILTIN",
-                "builtin is not supported by this VM",
+                "Bytes.new/1 is not in this VM's profile",
             ),
         ),
     ];
     for (seen, expected) in rows {
         assert_eq!(seen, expected);
+    }
+}
+
+fn diagnostic_file(source: &str, span: [u32; 5]) -> Vec<u8> {
+    let bytes = include_bytes!("../../../../fixtures/conformance/division-by-zero.agcb");
+    let original = include_str!("../../../../fixtures/conformance/division-by-zero.agc");
+    let start = bytes
+        .windows(original.len())
+        .position(|window| window == original.as_bytes())
+        .unwrap();
+    let spans = bytes.get(start.saturating_add(original.len())..).unwrap();
+    let (count, records) = spans.split_first_chunk().unwrap();
+    let count = u32::from_le_bytes(*count);
+    let mut patched = bytes.get(..start.saturating_sub(4)).unwrap().to_vec();
+    patched.extend(u32::try_from(source.len()).unwrap().to_le_bytes());
+    patched.extend_from_slice(source.as_bytes());
+    patched.extend(count.to_le_bytes());
+    for _ in 0..count {
+        patched.extend(span.into_iter().flat_map(u32::to_le_bytes));
+    }
+    let records_size = usize::try_from(count).unwrap().saturating_mul(20);
+    patched.extend_from_slice(records.get(records_size..).unwrap());
+    patched
+}
+
+#[test]
+fn plain_diagnostics_mark_source_columns_as_the_c_vm_does() {
+    let rows = [
+        (
+            "\té界 abc\n",
+            [0, 1, 5, 1, 7],
+            "division-by-zero.agc:1:5 error[RUNTIME-DIVISION-BY-ZERO]\ndivision by zero\n\n1 | \té界 abc\n  | \t   ^^\n",
+        ),
+        (
+            "abcde\nxy\n",
+            [0, 1, 3, 2, 2],
+            "division-by-zero.agc:1:3 error[RUNTIME-DIVISION-BY-ZERO]\ndivision by zero\n\n1 | abcde\n  |   ^^^\n",
+        ),
+        (
+            "abc\n",
+            [0, 1, 4, 1, 4],
+            "division-by-zero.agc:1:4 error[RUNTIME-DIVISION-BY-ZERO]\ndivision by zero\n\n1 | abc\n  |    ^\n",
+        ),
+    ];
+    let diagnostic = Diagnostic::new(Code::RuntimeDivisionByZero);
+    for (source, span, expected) in rows {
+        let bytes = diagnostic_file(source, span);
+        let vm = Vm::load(&bytes).unwrap();
+        assert_eq!(vm.diagnostic_text(&diagnostic.at(Span(0))), expected);
+        assert_eq!(vm.diagnostic_text(&diagnostic), expected);
+        assert_eq!(
+            vm.diagnostic_text(&diagnostic.at(Span(u32::MAX))),
+            ":0:0 error[RUNTIME-DIVISION-BY-ZERO]\ndivision by zero\n\n0 | \n  | ^\n",
+        );
+    }
+
+    for (span, expected) in [
+        ([1, 1, 1, 1, 1], LoadError::SpanSource),
+        ([0, 3, 1, 3, 1], LoadError::SpanPosition),
+    ] {
+        let bytes = diagnostic_file("abc\n", span);
+        assert_eq!(Vm::load(&bytes).err(), Some(expected));
     }
 }

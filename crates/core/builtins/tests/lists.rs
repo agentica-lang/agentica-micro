@@ -84,7 +84,9 @@ fn seen(outcome: Outcome) -> String {
             .map(|n| n.to_string())
             .or_else(|| v.as_bool().map(|b| b.to_string()))
             .unwrap(),
-        Outcome::FailAt(code, _) => match code.as_str() {
+        Outcome::FailAt(code, _)
+        | Outcome::FailAtWithMessage(code, _, _)
+        | Outcome::FailAtWithText(code, _, _) => match code.as_str() {
             "RUNTIME-INDEX-OUT-OF-RANGE" => "E:index".into(),
             "RUNTIME-INVALID-COUNT" => "E:count".into(),
             "RUNTIME-INTEGER-OVERFLOW" => "E:overflow".into(),
@@ -181,7 +183,9 @@ fn the_range_grid_agrees_with_the_python_peer() {
 
 fn fail_at(outcome: Outcome) -> (String, u32) {
     match outcome {
-        Outcome::FailAt(code, at) => (code.as_str().to_string(), at),
+        Outcome::FailAt(code, at)
+        | Outcome::FailAtWithMessage(code, at, _)
+        | Outcome::FailAtWithText(code, at, _) => (code.as_str().to_string(), at),
         other => panic!("{other:?}"),
     }
 }

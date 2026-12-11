@@ -2,11 +2,14 @@
 //! neither an Int nor a String, is `WRONG_TAG`; a key that is not in the map
 //! is `RUNTIME-KEY-NOT-FOUND` at the instruction's span.
 
+use alloc::string::String;
+use core::fmt::Write;
+
 use micro_diag::Code;
 use micro_format::{Instr, Op};
 use micro_value::{BuildError, Map, Value};
 
-use super::{Fault, Vm, WRONG_TAG};
+use super::{Fault, Vm, WRONG_TAG, object::Sink};
 
 impl Vm<'_> {
     pub(super) fn map(&mut self, i: Instr, base: usize) -> Result<(), Fault> {
@@ -33,10 +36,20 @@ impl Vm<'_> {
                 .as_map()
                 .ok_or(WRONG_TAG)?;
             let key = self.register(base, usize::from(i.c))?;
-            map.get(key)
-                .map_err(|_| WRONG_TAG)?
-                .ok_or(Code::RuntimeKeyNotFound)?
-                .clone()
+            let Some(value) = map.get(key).map_err(|_| WRONG_TAG)? else {
+                let mut sink = Sink {
+                    text: String::new(),
+                    full: false,
+                };
+                sink.write_str("key ").map_err(|_| Code::RuntimeHeapLimit)?;
+                key.try_debug(&mut sink)
+                    .map_err(|_| Code::RuntimeHeapLimit)?;
+                sink.write_str(" is not in the map")
+                    .map_err(|_| Code::RuntimeHeapLimit)?;
+                self.note = Some(sink.text.into());
+                return Err(Code::RuntimeKeyNotFound.into());
+            };
+            value.clone()
         };
         *self.register_mut(base, usize::from(i.a))? = value;
         Ok(())

@@ -94,7 +94,9 @@ fn seen(key: &str, args: &[Value]) -> String {
             _ if value.as_list().is_some() => list(&value),
             _ => panic!("{key}: {value:?}"),
         },
-        Outcome::FailAt(code, _) => match code.as_str() {
+        Outcome::FailAt(code, _)
+        | Outcome::FailAtWithMessage(code, _, _)
+        | Outcome::FailAtWithText(code, _, _) => match code.as_str() {
             "RUNTIME-INDEX-OUT-OF-RANGE" => "E:range",
             "RUNTIME-INVALID-CHARACTER" => "E:char",
             other => panic!("{other}"),

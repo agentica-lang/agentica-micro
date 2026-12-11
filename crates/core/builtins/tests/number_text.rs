@@ -74,7 +74,9 @@ fn seen(key: &str, args: &[Value]) -> String {
             (_, _, Some(s)) => hex(s),
             _ => panic!("{key}: {value:?}"),
         },
-        Outcome::FailAt(code, offset) => {
+        Outcome::FailAt(code, offset)
+        | Outcome::FailAtWithMessage(code, offset, _)
+        | Outcome::FailAtWithText(code, offset, _) => {
             let name = match code.as_str() {
                 "RUNTIME-INVALID-NUMBER" => "E:number",
                 "RUNTIME-INTEGER-OVERFLOW" => "E:overflow",
@@ -104,6 +106,15 @@ fn the_rows_agree_with_the_python_peer() {
                     f[3],
                     "{s:?}"
                 );
+                match run("String.to_int", &[Value::string(s.as_str())]) {
+                    Outcome::Done(value) => {
+                        let (ok, integer) = value.as_result().unwrap();
+                        assert!(ok, "{s:?}");
+                        assert_eq!(integer.as_int().unwrap().to_string(), f[2], "{s:?}");
+                    }
+                    Outcome::ErrorResult(kind, _) => assert_eq!(kind, f[2], "{s:?}"),
+                    other => panic!("{s:?}: {other:?}"),
+                }
                 counts[0] += 1;
             }
             "to_float" => {
