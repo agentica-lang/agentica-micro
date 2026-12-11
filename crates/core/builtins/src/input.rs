@@ -51,10 +51,31 @@ pub struct Stdin {
     /// An end of input that a reader saw and the next one must see again, as
     /// a terminal that could give more would not.
     pending_eof: bool,
+    pending_failure: bool,
 }
 
 impl Stdin {
+    pub fn poll(&mut self, host: &mut impl Console) -> Result<bool, Code> {
+        match self.fill(host) {
+            Ok(Fill::Data) => Ok(true),
+            Ok(Fill::Eof) => {
+                self.pending_eof = true;
+                Ok(true)
+            }
+            Err(Outcome::Wait) => Ok(false),
+            Err(Outcome::Fail(_)) => {
+                self.pending_failure = true;
+                Ok(true)
+            }
+            Err(Outcome::FailAt(code, _)) => Err(code),
+            Err(_) => Err(Code::RuntimeInternal),
+        }
+    }
+
     fn fill(&mut self, host: &mut impl Console) -> Result<Fill, Outcome> {
+        if core::mem::take(&mut self.pending_failure) {
+            return Err(Outcome::Fail(Code::RuntimeInternal));
+        }
         if self.pending_eof {
             self.pending_eof = false;
             return Ok(Fill::Eof);

@@ -48,6 +48,7 @@ impl Vm<'_> {
         arity: usize,
     ) -> Result<Value, (Fault, Option<String>)> {
         let args = self
+            .state
             .registers
             .get(start..start.saturating_add(arity))
             .ok_or((INTERNAL.into(), None))?;
@@ -150,7 +151,7 @@ impl Vm<'_> {
         }
         text.push_str(message);
         let code = Code::from_name(code).unwrap_or(INTERNAL);
-        let at = At::Exact(self.reported(self.span, index));
+        let at = At::Exact(self.reported(self.state.span, index));
         (Fault { code, at }, Some(text))
     }
 
@@ -158,6 +159,7 @@ impl Vm<'_> {
     /// register of the call, worded with the text of its error.
     pub(super) fn unwrap_failure(&mut self, start: usize) -> Result<Fault, Fault> {
         let payload = self
+            .state
             .registers
             .get(start)
             .and_then(Value::as_result)

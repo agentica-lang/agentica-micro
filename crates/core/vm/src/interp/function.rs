@@ -12,6 +12,7 @@ impl Vm<'_> {
         let n = self.captures_of(function)?;
         let from = base.saturating_add(a);
         let held = self
+            .state
             .registers
             .get(from..from.saturating_add(n))
             .ok_or(INTERNAL)?;
@@ -57,7 +58,7 @@ impl Vm<'_> {
             return Err(Code::RuntimeStackOverflow.into());
         }
         let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
-        let floor = self.registers.len();
+        let floor = self.state.registers.len();
         self.grow(new_base.saturating_add(registers))?;
         for (k, item) in args.iter().enumerate() {
             *self.register_mut(new_base, k)? = item.clone();
@@ -65,10 +66,11 @@ impl Vm<'_> {
         for (k, item) in captured.iter().enumerate() {
             *self.register_mut(new_base, argc.saturating_add(k))? = item.clone();
         }
-        self.frames
+        self.state
+            .frames
             .try_reserve(1)
             .map_err(|_| Code::RuntimeHeapLimit)?;
-        self.frames.push(Frame {
+        self.state.frames.push(Frame {
             function,
             pc: 0,
             base: new_base,
@@ -82,7 +84,10 @@ impl Vm<'_> {
 
     /// The frames that count toward `MAX_FRAMES`: native frames do not.
     pub(super) fn depth(&self) -> usize {
-        self.frames.len().saturating_sub(self.natives.len())
+        self.state
+            .frames
+            .len()
+            .saturating_sub(self.state.natives.len())
     }
 
     fn captures_of(&self, function: usize) -> Result<usize, Fault> {

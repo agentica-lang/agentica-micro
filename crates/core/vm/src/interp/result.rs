@@ -26,7 +26,7 @@ impl Vm<'_> {
             Op::IsOk => *self.register_mut(base, a)? = Value::bool(ok),
             Op::ResultValue => *self.register_mut(base, a)? = value,
             _ if ok => *self.register_mut(base, a)? = value,
-            _ if self.frames.len() == 1 => return Err(INTERNAL.into()),
+            _ if self.state.frames.len() == 1 => return Err(INTERNAL.into()),
             _ => return self.ret(base, b, turn, host),
         }
         Ok(Flow::Next)

@@ -159,8 +159,10 @@ input needs no ending. An end of input that `IO.eof?` saw, or that ended a line
 at a `\r`, is seen again by the next reader.
 
 When the host says `Pending`, a builtin returns `Outcome::Wait`. The interpreter
-keeps the instruction. It answers `Status::Waiting` with `stdin` set. Then it
-runs the same call again, which finds the bytes that came into the buffer.
+keeps the instruction and parks the task. The scheduler checks for input
+between turns and puts woken readers at the back of the ready queue. It
+returns `Status::Waiting` with `stdin` set when no task is ready. A woken task
+retries the call.
 
 `Float.floor`, `ceil`, `round` and `Math.sqrt` work directly on the bit pattern
 of the number, and their results are exact. `Math.exp`, `log`, `log10`, `sin`
@@ -213,12 +215,13 @@ zero flag does not apply to NaN, `Inf` and `-Inf`. `String.split` and `join`
 size their result (a List or a text) first, like the other builtins.
 
 `Memory` and `Files` are added with their first user. The core never waits, so
-there is no `sleep` or `poll` port. `Vm::run(host, budget)` runs until the turn
-budget ends, the program ends, or every task is parked (waiting, and unable to
-run). `Vm` implements the `Run` trait with its first interpreter step:
+there is no `sleep` or `poll` port. `Vm::run(host, budget)` runs at most one
+turn. The scheduler uses one FIFO. New, yielded, and woken tasks join at the
+back. Each turn allows 2,000 steps. A merged `STEP` charges its full count
+before yielding, and a smaller caller budget can split a turn into slices.
 
 ```text
-Status::Yielded            the budget is used; call run again
+Status::Yielded            the turn or slice ended; call run again
 Status::Waiting(Wait)      nothing runs before until_ns or input
 Status::Finished(Exit)     main returned, or a diagnostic ended it
 ```
@@ -380,9 +383,12 @@ values). This section covers the run. The loader has its own budget (section 4).
   drops, the token queues its id. The VM frees the entry at the next turn
   boundary, the point where one turn ends and the next begins. A closed resource
   is freed at once. The scheduler owns a task until it ends. Its result stays in
-  the entry while a handle lives, whether or not it was awaited. If no handle
-  lives, the result is dropped at once. The one leak is a channel whose buffer
-  holds its own handle. That leak is bounded by the heap limit.
+  the entry while an awaitable `Task[R]` handle lives, whether or not anyone
+  awaited it. The entry and its result are freed at a turn boundary after the
+  task finishes and its last awaitable handle drops. A `TaskRef` keeps the
+  task's identity and settled state without keeping the result, so returning
+  `Task.current` cannot retain the entry. A channel whose buffer holds its own
+  handle can keep itself alive. The heap limit bounds that leak.
 - **The allocator is the counter.** Each target reserves one fixed region. Its
   allocator knows the live bytes, which are the bytes in use now. On a board,
   the allocator is a global allocator over a static array. It uses first fit
@@ -448,8 +454,8 @@ from it. The rows check these things:
 - live bytes return to the start after the error;
 - n and 2n pushes allocate under 2.5 times (a flat vector gives about 4), and
   the same holds for `Map.put`;
-- a million channels created and dropped are reclaimed, and a stale id is
-  refused;
+- a million tasks that return their own references are reclaimed, a stale task
+  id is refused, and a million channels created and dropped are reclaimed;
 - a million-deep list drops, compares and prints on a small-stack thread.
 
 The heap sweep runs every committed golden in its own process, with its

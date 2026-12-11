@@ -57,6 +57,7 @@ impl Vm<'_> {
             arity,
         };
         let value = match entry {
+            Builtin::Task(task) => return self.task_builtin(task, start, arity),
             Builtin::EnumName | Builtin::EnumParse | Builtin::FailArg => {
                 self.vm_builtin(entry, start, arity)?
             }
@@ -83,6 +84,7 @@ impl Vm<'_> {
             String::new()
         };
         let args = self
+            .state
             .registers
             .get(start..start.saturating_add(arity))
             .ok_or(INTERNAL)?;
@@ -115,6 +117,7 @@ impl Vm<'_> {
             arity,
         } = call;
         let args = self
+            .state
             .registers
             .get(start..start.saturating_add(arity))
             .ok_or(INTERNAL)?;

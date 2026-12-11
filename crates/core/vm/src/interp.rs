@@ -10,7 +10,7 @@ use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
 use micro_ports::Host;
 use micro_value::{List, StructType, Value};
 
-use crate::run::{Exit, Run, Status, Wait};
+use crate::run::{Exit, Run, Status};
 
 mod builtin;
 mod enums;
@@ -24,6 +24,7 @@ mod range;
 mod report;
 mod result;
 mod scalar;
+mod task;
 mod text;
 
 /// Frames of a task (`AGC_MAX_DEPTH`); one more is `RUNTIME-STACK-OVERFLOW`.
@@ -96,6 +97,7 @@ enum Flow {
     Exit(i64),
     /// A call has no input yet: the task waits, and the call runs again.
     Wait,
+    Park,
 }
 
 struct Turn {
@@ -121,15 +123,11 @@ pub struct Vm<'a> {
     args: Value,
     stdin: Stdin,
     globals: Vec<Value>,
-    registers: Vec<Value>,
-    frames: Vec<Frame>,
-    natives: Vec<native::Active>,
-    /// The span of the instruction that runs.
-    span: u32,
+    state: task::State,
+    scheduler: task::Scheduler,
     steps: u64,
     max_steps: Option<u64>,
     exit: Option<Exit>,
-    result: Option<Value>,
 }
 
 fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
@@ -216,14 +214,15 @@ impl<'a> Vm<'a> {
             .map_err(|_| LoadError::TooMuchMemory)?,
             stdin: Stdin::default(),
             globals,
-            registers: file,
-            frames,
-            natives: Vec::new(),
-            span: 0,
+            state: task::State {
+                registers: file,
+                frames,
+                ..task::State::default()
+            },
+            scheduler: task::Scheduler::new()?,
             steps: 0,
             max_steps: None,
             exit: None,
-            result: None,
         })
     }
 
@@ -266,23 +265,25 @@ impl<'a> Vm<'a> {
 
     /// What `main` returned, once the run has finished without a failure.
     pub fn result(&self) -> Option<&Value> {
-        self.result.as_ref()
+        self.state.result.as_ref()
     }
 
     fn register(&self, base: usize, r: usize) -> Result<&Value, Fault> {
-        self.registers
+        self.state
+            .registers
             .get(base.saturating_add(r))
             .ok_or(INTERNAL.into())
     }
 
     fn register_mut(&mut self, base: usize, r: usize) -> Result<&mut Value, Fault> {
-        self.registers
+        self.state
+            .registers
             .get_mut(base.saturating_add(r))
             .ok_or(INTERNAL.into())
     }
 
     fn top(&self) -> Result<Frame, Fault> {
-        self.frames.last().copied().ok_or(INTERNAL.into())
+        self.state.frames.last().copied().ok_or(INTERNAL.into())
     }
 
     /// Makes the register file `len` long, new registers nil.
@@ -290,26 +291,30 @@ impl<'a> Vm<'a> {
         if len > MAX_REGISTERS {
             return Err(Code::RuntimeStackOverflow.into());
         }
-        if let Some(more) = len.checked_sub(self.registers.len()) {
-            self.registers
+        if let Some(more) = len.checked_sub(self.state.registers.len()) {
+            self.state
+                .registers
                 .try_reserve(more)
                 .map_err(|_| Code::RuntimeHeapLimit)?;
-            self.registers.resize(len, Value::nil());
+            self.state.registers.resize(len, Value::nil());
         }
         Ok(())
     }
 
-    fn turn<H: Host>(&mut self, host: &mut H, budget: u32) -> Result<Flow, Diagnostic> {
-        let mut turn = Turn { budget, used: 0 };
+    fn turn<H: Host>(&mut self, host: &mut H, turn: &mut Turn) -> Result<Flow, Diagnostic> {
         loop {
             let (instr, span) = self.fetch().map_err(|f| Diagnostic::new(f.code))?;
-            self.span = span;
-            match self.exec(instr, &mut turn, host) {
+            self.state.span = span;
+            match self.exec(instr, turn, host) {
                 Ok(Flow::Next) => {}
-                Ok(Flow::Wait) => {
-                    let frame = self.frames.last_mut().ok_or(Diagnostic::new(INTERNAL))?;
+                Ok(flow @ (Flow::Wait | Flow::Park)) => {
+                    let frame = self
+                        .state
+                        .frames
+                        .last_mut()
+                        .ok_or(Diagnostic::new(INTERNAL))?;
                     frame.pc = frame.pc.saturating_sub(1);
-                    return Ok(Flow::Wait);
+                    return Ok(flow);
                 }
                 Ok(flow) => return Ok(flow),
                 Err(f) => {
@@ -327,7 +332,7 @@ impl<'a> Vm<'a> {
 
     /// The next instruction and its span index; the pc moves past it.
     fn fetch(&mut self) -> Result<(Instr, u32), Fault> {
-        let frame = self.frames.last_mut().ok_or(INTERNAL)?;
+        let frame = self.state.frames.last_mut().ok_or(INTERNAL)?;
         let function = self.program.functions.get(frame.function).ok_or(INTERNAL)?;
         let instr = function.instruction(frame.pc).ok_or(INTERNAL)?;
         let span = function.span_of(frame.pc).ok_or(INTERNAL)?;
@@ -397,7 +402,7 @@ impl<'a> Vm<'a> {
     }
 
     fn jump(&mut self, target: usize) -> Result<(), Fault> {
-        self.frames.last_mut().ok_or(INTERNAL)?.pc = target;
+        self.state.frames.last_mut().ok_or(INTERNAL)?.pc = target;
         Ok(())
     }
 
@@ -438,12 +443,13 @@ impl<'a> Vm<'a> {
         }
         let new_base = base.saturating_add(a);
         let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
-        let floor = self.registers.len();
+        let floor = self.state.registers.len();
         self.grow(new_base.saturating_add(registers))?;
-        self.frames
+        self.state
+            .frames
             .try_reserve(1)
             .map_err(|_| Code::RuntimeHeapLimit)?;
-        self.frames.push(Frame {
+        self.state.frames.push(Frame {
             function,
             pc: 0,
             base: new_base,
@@ -468,10 +474,11 @@ impl<'a> Vm<'a> {
             *self.register_mut(base, n)? = value;
         }
         let floor = self.top()?.floor;
-        self.registers
+        self.state
+            .registers
             .truncate(floor.max(base.saturating_add(params)));
         self.grow(base.saturating_add(registers))?;
-        let frame = self.frames.last_mut().ok_or(INTERNAL)?;
+        let frame = self.state.frames.last_mut().ok_or(INTERNAL)?;
         frame.function = function;
         frame.pc = 0;
         frame.tail = true;
@@ -488,14 +495,14 @@ impl<'a> Vm<'a> {
         // Moved out, so R[a] is nil afterwards: unlike the C VM, which copies.
         // Not visible in compiler output.
         let value = mem::replace(self.register_mut(base, a)?, Value::nil());
-        let done = self.frames.pop().ok_or(INTERNAL)?;
-        if self.frames.is_empty() {
-            self.result = Some(value);
+        let done = self.state.frames.pop().ok_or(INTERNAL)?;
+        if self.state.frames.is_empty() {
+            self.state.result = Some(value);
             return Ok(Flow::Done);
         }
-        *self.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
-        self.registers.truncate(done.floor);
-        if self.frames.last().is_some_and(|f| f.native) {
+        *self.state.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
+        self.state.registers.truncate(done.floor);
+        if self.state.frames.last().is_some_and(|f| f.native) {
             return self.resume_native(turn, true, host);
         }
         Ok(Flow::Next)
@@ -507,18 +514,12 @@ impl<H: Host> Run<H> for Vm<'_> {
         if let Some(exit) = self.exit {
             return Status::Finished(exit);
         }
-        let exit = match self.turn(host, budget) {
-            Ok(Flow::Yield) => return Status::Yielded,
-            Ok(Flow::Wait) => {
-                return Status::Waiting(Wait {
-                    until_ns: None,
-                    stdin: true,
-                });
-            }
-            Ok(Flow::Exit(code)) => Exit::Code(code),
-            Ok(_) => Exit::Code(0),
+        let exit = match self.run_scheduled(host, budget) {
+            Ok(Status::Finished(exit)) => exit,
+            Ok(status) => return status,
             Err(diagnostic) => Exit::Failed(diagnostic),
         };
+        self.stop_tasks();
         self.exit = Some(exit);
         Status::Finished(exit)
     }

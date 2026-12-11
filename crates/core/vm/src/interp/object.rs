@@ -223,6 +223,7 @@ impl Vm<'_> {
             return Err(INTERNAL.into());
         };
         let node = self
+            .state
             .registers
             .get(register)
             .and_then(Value::as_json)
@@ -265,7 +266,8 @@ impl Vm<'_> {
     /// The `n` registers from `first` of this frame.
     fn window(&self, base: usize, first: usize, n: usize) -> Result<&[Value], Fault> {
         let from = base.saturating_add(first);
-        self.registers
+        self.state
+            .registers
             .get(from..from.saturating_add(n))
             .ok_or(WRONG_TAG)
     }
