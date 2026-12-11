@@ -96,9 +96,14 @@ fn decode(arg: &std::ffi::OsStr) -> String {
     text
 }
 
+/// Only Unix is tested: elsewhere a valid argument is kept as it is, and bad
+/// text becomes `?` (a real U+FFFD in it is lost too).
 #[cfg(not(unix))]
 fn decode(arg: &std::ffi::OsStr) -> String {
-    arg.to_string_lossy().replace('\u{fffd}', "?")
+    arg.to_str().map_or_else(
+        || arg.to_string_lossy().replace('\u{fffd}', "?"),
+        str::to_string,
+    )
 }
 
 fn classify(error: &io::Error) -> WriteError {
@@ -168,7 +173,7 @@ fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
 fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
     vm.set_program_name(&options.file.to_string_lossy());
-    vm.set_args(&options.args);
+    let args_set = vm.set_args(&options.args);
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
@@ -177,12 +182,15 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
         stdout: BufWriter::new(io::stdout()),
         tty: io::stdout().is_terminal(),
     };
-    let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
-        if let Some(until) = wait.until_ns {
-            std::thread::sleep(Duration::from_nanos(until.saturating_sub(host.now_ns())));
-        }
-    })
-    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+    let exit = match args_set {
+        Err(d) => Exit::Failed(d),
+        Ok(()) => run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            if let Some(until) = wait.until_ns {
+                std::thread::sleep(Duration::from_nanos(until.saturating_sub(host.now_ns())));
+            }
+        })
+        .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)))),
+    };
     let (code, diagnostic) = settle(exit, host.stdout.flush());
     if let Some(d) = diagnostic {
         let line = if options.json {

@@ -447,7 +447,7 @@ fn the_arguments_after_the_file_are_system_args() {
 fn an_argument_that_is_not_utf8_has_one_question_mark_per_bad_sequence() {
     use std::os::unix::ffi::OsStrExt;
 
-    let rows: [(&[u8], &str); 7] = [
+    let rows: [(&[u8], &str); 9] = [
         (b"a\xffb", "a?b"),
         (b"\xed\xa0\x80", "???"),
         (b"\xe2\x82", "?"),
@@ -455,6 +455,8 @@ fn an_argument_that_is_not_utf8_has_one_question_mark_per_bad_sequence() {
         (b"\xef\xbf\xbd", "\u{fffd}"),
         (b"\xf4\x90\x80\x80", "????"),
         (b"\xc0\xaf", "??"),
+        (b"\xf0\x9f\x98", "?"),
+        (b"\xffa", "?a"),
     ];
     let path = golden("system-args");
     for (bytes, text) in rows {

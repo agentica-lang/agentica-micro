@@ -21,7 +21,8 @@ fn folder() -> PathBuf {
 
 fn run(bytes: &[u8], args: &[String], limit: Option<u64>) -> Result<Observed, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("refused: {e}"))?;
-    vm.set_args(args);
+    vm.set_args(args)
+        .map_err(|d| format!("arguments: {}", d.code))?;
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }

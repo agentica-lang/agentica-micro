@@ -101,7 +101,8 @@ runner takes every limit up to 200 steps, the native one a few. The golden is
 what the C VM printed, so a difference is a bug here or one to report
 upstream. No `agentica` binary is needed at test time. A golden with a sidecar
 (`.args`, `.stdin`, `.env`) is committed with the runner support for it (`.args`
-is supported: a list of quoted strings in parentheses). The
+is supported: a list of quoted strings in parentheses, with the escapes
+`\\`, `\"`, `\t`, `\n` and `\r` only, and no interpolation). The
 table test also wants `<name>.agc`, `.expected` and `.agcb` together, and no
 file whose `.agcb` is not committed. A SKIP reason is `builtin <pair of
 PROFILE>`, `opcode <name>`, `runs now; ...` or `known gap: ...`.

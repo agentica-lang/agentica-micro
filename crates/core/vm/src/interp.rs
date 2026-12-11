@@ -175,9 +175,17 @@ impl<'a> Vm<'a> {
         self.program_name = String::from(name);
     }
 
-    /// What `System.args` gives: the program's arguments, in order.
-    pub fn set_args<S: AsRef<str>>(&mut self, args: &[S]) {
-        self.args = Value::list(args.iter().map(|a| Value::string(a.as_ref())).collect());
+    /// What `System.args` gives: the program's arguments, in order. The
+    /// vector is reserved (`RUNTIME-HEAP-LIMIT`); the strings and the nodes of
+    /// the list are not, as in `CONCAT`.
+    pub fn set_args<S: AsRef<str>>(&mut self, args: &[S]) -> Result<(), Diagnostic> {
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(args.len())
+            .map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
+        items.extend(args.iter().map(|a| Value::string(a.as_ref())));
+        self.args = Value::list(List::from(items));
+        Ok(())
     }
 
     /// The steps charged so far.
