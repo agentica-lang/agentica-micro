@@ -394,3 +394,53 @@ fn channel_heap_limit_and_self_cycle_reclamation() {
     drop(vm);
     assert_eq!(Counting::live(), baseline);
 }
+
+#[test]
+fn million_channels_created_and_dropped_are_reclaimed() {
+    let bytes = file_with(
+        &[("Channel.new", 0), ("Channel.send", 3)],
+        &[
+            K::Int(0),
+            K::Int(1),
+            K::Int(1_000_000),
+            K::Int(5000),
+            K::Int(42),
+        ],
+        0,
+        &[F {
+            params: 0,
+            registers: 7,
+            code: vec![
+                op(STEP, 1, 0, 0),
+                opx(CONST, 0, 0),
+                opx(CONST, 1, 1),
+                opx(CONST, 2, 2),
+                // pc=4: loop head
+                op(STEP, 4, 0, 0),
+                op(LT_I, 3, 0, 2),
+                opx(JUMP_IF_FALSE, 3, 14),
+                opx(CALL_BUILTIN, 4, 0), // r4 = Channel.new()
+                opx(CONST, 6, 4),        // r6 = 42
+                op(LIST, 5, 6, 1),       // r5 = [42] (heap value)
+                opx(CONST, 6, 3),        // r6 = 5000
+                opx(CALL_BUILTIN, 4, 1), // ch.send([42], 5000); drops ch with [42] buffered
+                op(ADD_I, 0, 0, 1),
+                opx(JUMP, 0, 4),
+                op(RETURN, 0, 0, 0),
+            ],
+        }],
+        0,
+    );
+
+    let start = Counting::live();
+    let (peak, exit) = Counting::peak_of(|| {
+        let mut vm = Vm::load(&bytes).unwrap();
+        let mut host = FakeHost::new().with_max_waits(0);
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            host.wait_for(wait.until_ns)
+        })
+    });
+    assert_eq!(exit, Ok(Exit::Code(0)));
+    assert_eq!(Counting::live(), start);
+    assert!(peak < 512 * 1024, "live allocations peaked at {peak} bytes");
+}
