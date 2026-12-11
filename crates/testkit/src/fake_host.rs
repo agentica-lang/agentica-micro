@@ -113,7 +113,7 @@ impl Console for FakeHost {
             }
             *after -= 1;
         }
-        self.stdout.extend_from_slice(bytes);
+        Counting::without_limit(|| self.stdout.extend_from_slice(bytes));
         Ok(())
     }
 
@@ -124,7 +124,7 @@ impl Console for FakeHost {
             }
             *after -= 1;
         }
-        self.stderr.extend_from_slice(bytes);
+        Counting::without_limit(|| self.stderr.extend_from_slice(bytes));
         Ok(())
     }
 

@@ -11,6 +11,7 @@ thread_local! {
     static ATTEMPTS: Cell<usize> = const { Cell::new(0) };
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static PEAK: Cell<usize> = const { Cell::new(0) };
+    static REQUIRED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
@@ -21,11 +22,11 @@ thread_local! {
 /// must allocate and free on one thread.
 pub struct Counting;
 
-struct ResetLimit;
+struct ResetLimit(usize);
 
 impl Drop for ResetLimit {
     fn drop(&mut self) {
-        Counting::reset_limit();
+        Counting::set_limit(self.0);
     }
 }
 
@@ -42,11 +43,17 @@ impl Counting {
     /// Bytes left before the current thread's limit, or `usize::MAX` when
     /// unlimited.
     pub fn available() -> usize {
+        let live = Self::live();
+        REQUIRED.with(|required| {
+            if let Some((margin, peak)) = required.get() {
+                required.set(Some((margin, peak.max(live.saturating_add(margin)))));
+            }
+        });
         let limit = LIMIT.with(Cell::get);
         if limit == usize::MAX {
             usize::MAX
         } else {
-            limit.saturating_sub(Self::live())
+            limit.saturating_sub(live)
         }
     }
 
@@ -69,11 +76,28 @@ impl Counting {
         (extra, out)
     }
 
+    pub fn required_room_of<T>(margin: usize, f: impl FnOnce() -> T) -> (usize, T) {
+        let baseline = Self::live();
+        REQUIRED.set(Some((margin, baseline)));
+        let result = Self::with_absolute_limit(usize::MAX - 1, f);
+        let room = REQUIRED
+            .take()
+            .map_or(0, |(_, peak)| peak.saturating_sub(baseline));
+        (room, result)
+    }
+
     /// Runs `f` with `room` bytes of heap above the current thread's live
-    /// bytes, resetting the limit afterward.
+    /// bytes, restoring the previous limit afterward.
     pub fn with_limit<T>(room: usize, f: impl FnOnce() -> T) -> T {
-        Self::set_limit(Self::live().saturating_add(room));
-        let _reset = ResetLimit;
+        Self::with_absolute_limit(Self::live().saturating_add(room), f)
+    }
+
+    pub(crate) fn without_limit<T>(f: impl FnOnce() -> T) -> T {
+        Self::with_absolute_limit(usize::MAX, f)
+    }
+
+    fn with_absolute_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
+        let _reset = ResetLimit(LIMIT.with(|current| current.replace(limit)));
         f()
     }
 }
@@ -92,6 +116,13 @@ unsafe impl GlobalAlloc for Counting {
                     return false;
                 }
                 live.set(next);
+                if limit != usize::MAX {
+                    let _ = REQUIRED.try_with(|required| {
+                        if let Some((margin, peak)) = required.get() {
+                            required.set(Some((margin, peak.max(next))));
+                        }
+                    });
+                }
                 let _ = PEAK.try_with(|peak| peak.set(peak.get().max(next)));
                 true
             })

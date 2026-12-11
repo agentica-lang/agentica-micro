@@ -1,4 +1,4 @@
-use micro_diag::Diagnostic;
+use micro_diag::{Code, Diagnostic};
 use micro_ports::Host;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +20,16 @@ pub struct Wait {
 pub enum Exit {
     Code(i64),
     Failed(Diagnostic),
+}
+
+impl Exit {
+    pub fn process_code(self) -> i32 {
+        match self {
+            Self::Code(raw) => u8::try_from(raw).map_or(0, i32::from),
+            Self::Failed(d) if d.code == Code::RuntimeHeapLimit => 70,
+            Self::Failed(_) => 1,
+        }
+    }
 }
 
 /// Waiting with no deadline and no input to wait for: nothing can ever run.

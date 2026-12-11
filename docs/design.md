@@ -360,6 +360,17 @@ times (a flat vector gives about 4), the same for `Map.put`; a million channels
 created and dropped are reclaimed and a stale id is refused; a million-deep
 list drops, compares and prints on a small-stack thread.
 
+The heap sweep runs every committed golden in its own process with its
+arguments and stdin. The counting allocator measures the exact budget
+needed by allocation requests and step checks. Both tiers include zero,
+the step margin and its neighbors, the allocation peak, the measured
+budget and one byte less. The fast tier adds a midpoint and
+`MICRO_SLOW=1` adds up to 31 evenly spaced limits. The outcome must match
+the golden at and above the measured budget. Below it, exit 70 must come
+with the exact heap diagnostic and prefixes of golden stdout and program
+stderr. The VM drops with a zero limit and live bytes must return to the
+baseline.
+
 ## 6. Decisions
 
 - Rust, `no_std` + alloc, no `unsafe` in the core. If the spike shows speed or

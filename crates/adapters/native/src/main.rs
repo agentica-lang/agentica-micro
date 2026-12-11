@@ -319,24 +319,19 @@ impl Console for Native {
     }
 }
 
-/// The exit status of a raw `System.exit` code: 1 to 255 stay, any other is 0.
-fn status(raw: i64) -> i32 {
-    u8::try_from(raw).map_or(0, i32::from)
-}
-
 /// The exit status once the run is over, and the diagnostic to print. As in
-/// `vm/launch.c`: a failure is 1; a reader that left turns a plain end or an
+/// `vm/launch.c`: a reader that left turns a plain end or an
 /// exit of 0 into 141 (the raw code decides, so `System.exit(256)` stays 0);
 /// another write failure at the end is `RUNTIME-INTERNAL`.
 fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
     let internal = || Diagnostic::new(Code::RuntimeInternal).at(Span(0));
     match (exit, flushed) {
-        (Exit::Failed(d), _) if d.code == Code::RuntimeHeapLimit => (70, Some(d)),
-        (Exit::Failed(d), _) => (1, Some(d)),
-        (Exit::Code(raw), Ok(())) => (status(raw), None),
-        (Exit::Code(raw), Err(e)) if e.kind() == ErrorKind::BrokenPipe => {
-            (status(if raw == 0 { READER_GONE } else { raw }), None)
-        }
+        (Exit::Failed(d), _) => (exit.process_code(), Some(d)),
+        (Exit::Code(_), Ok(())) => (exit.process_code(), None),
+        (Exit::Code(raw), Err(e)) if e.kind() == ErrorKind::BrokenPipe => (
+            Exit::Code(if raw == 0 { READER_GONE } else { raw }).process_code(),
+            None,
+        ),
         (Exit::Code(_), Err(_)) => (1, Some(internal())),
     }
 }
