@@ -63,6 +63,8 @@ codes! {
     LoadUnsupportedLazy = "LOAD-UNSUPPORTED-LAZY",
     RuntimeHeapLimit = "RUNTIME-HEAP-LIMIT",
     RuntimeDivisionByZero = "RUNTIME-DIVISION-BY-ZERO",
+    RuntimeInvalidCount = "RUNTIME-INVALID-COUNT",
+    RuntimeInvalidRange = "RUNTIME-INVALID-RANGE",
     RuntimeInternal = "RUNTIME-INTERNAL",
     RuntimeIntegerOverflow = "RUNTIME-INTEGER-OVERFLOW",
     RuntimeStackOverflow = "RUNTIME-STACK-OVERFLOW",

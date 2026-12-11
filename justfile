@@ -33,4 +33,10 @@ size:
     end=$(date +%s%N)
     echo "start and run: $(( (end - start) / 200000 )) us per run"
 
+# Reruns the Python peers and fails if a grid they write changes. Not part of
+# verify: it needs python3, which the Rust steps do not.
+peers:
+    python3 -I fixtures/builtins/int_peer.py
+    git diff --exit-code -- fixtures/builtins
+
 verify: fmt-check lint test targets doc

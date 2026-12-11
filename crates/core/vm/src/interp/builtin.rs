@@ -34,6 +34,10 @@ impl Vm<'_> {
             }
             Outcome::Exit(code) => Ok(Flow::Exit(code)),
             Outcome::Fail(code) => Err(Fault { code, at: At::Zero }),
+            Outcome::FailAt(code, n) => Err(Fault {
+                code,
+                at: At::Offset(n),
+            }),
         }
     }
 }

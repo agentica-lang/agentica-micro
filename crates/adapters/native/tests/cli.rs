@@ -307,3 +307,54 @@ fn stdout_is_flushed_before_the_diagnostic() {
     assert_eq!(child.wait().unwrap().code(), Some(1));
     assert_eq!(text, format!("3\n{ZERO}"));
 }
+
+/// The `--json` line without its `message`, which this VM words once per code
+/// where the C VM words each builtin (`docs/design.md`).
+fn without_message(line: &str) -> String {
+    let start = line.find(",\"message\":").unwrap();
+    let end = line.find(",\"range\"").unwrap();
+    format!("{}{}", &line[..start], &line[end..])
+}
+
+/// The lines of the C VM (0.43.0-beta.1 `agentica run --json`) for the `Int.*`
+/// goldens: the code, the file and the range, which for an argument error is
+/// the range of the argument (two spans after the call).
+#[test]
+fn an_int_error_is_reported_at_the_call_or_at_its_argument() {
+    let rows = [
+        (
+            "int-abs-overflow",
+            "{\"code\":\"RUNTIME-INTEGER-OVERFLOW\",\"file\":\"int-abs-overflow.agc\",\"range\":{\"end\":{\"column\":17,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
+        ),
+        (
+            "int-clamp-range",
+            "{\"code\":\"RUNTIME-INVALID-RANGE\",\"file\":\"int-clamp-range.agc\",\"range\":{\"end\":{\"column\":21,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
+        ),
+        (
+            "int-pow-negative",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-pow-negative.agc\",\"range\":{\"end\":{\"column\":19,\"line\":3},\"start\":{\"column\":14,\"line\":3}}}\n",
+        ),
+        (
+            "int-shift-right-negative",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-right-negative.agc\",\"range\":{\"end\":{\"column\":29,\"line\":3},\"start\":{\"column\":27,\"line\":3}}}\n",
+        ),
+        (
+            "int-shift-right-unsigned-negative",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-right-unsigned-negative.agc\",\"range\":{\"end\":{\"column\":60,\"line\":3},\"start\":{\"column\":36,\"line\":3}}}\n",
+        ),
+        (
+            "int-shift-negative",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-negative.agc\",\"range\":{\"end\":{\"column\":26,\"line\":4},\"start\":{\"column\":21,\"line\":4}}}\n",
+        ),
+    ];
+    for (name, expected) in rows {
+        let path = golden(name);
+        let out = run(
+            &["run", "--json", "--", path.to_str().unwrap()],
+            std::process::Stdio::piped(),
+        );
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        let line = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(without_message(&line), expected, "{name}");
+    }
+}

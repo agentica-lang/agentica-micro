@@ -87,10 +87,12 @@ one `--json` line of the C VM (`code`, `file`, `message`, `range`). The line is
 byte for byte the C VM's only for a failure in a single frame: the `stack`
 member comes with phase 5. The plain form (`Vm::diagnostic_text`) is the first
 line, `file:line:column error[CODE]`, and the message; the C VM adds a source
-excerpt with a caret, and this VM does not. `RUNTIME-INTERNAL` has one message
-here (the C VM words each site), `RUNTIME-UNSUPPORTED-BUILTIN` does not name the
-key and arity, and the shape of `RUNTIME-HEAP-LIMIT` and its exit code 70 come
-with the memory phase (#12).
+excerpt with a caret, and this VM does not. A code has one message here, where
+the C VM words each site (`RUNTIME-INTERNAL`, `RUNTIME-INVALID-COUNT` for `pow`
+and for a shift), so a row of a builtin error compares the line without its
+`message`. An argument error is at the span of the argument, as in the C VM.
+`RUNTIME-UNSUPPORTED-BUILTIN` does not name the key and arity, and the shape of
+`RUNTIME-HEAP-LIMIT` and its exit code 70 come with the memory phase (#12).
 
 `System.exit` carries the raw `Int` in `Exit::Code`, as the C VM keeps it, and
 the adapter maps it at the very end: 1 to 255 stay, any other value is 0. The

@@ -1,12 +1,9 @@
 use alloc::string::String;
 
-use micro_diag::Code;
 use micro_ports::{Console, Host, READER_GONE, WriteError};
 use micro_value::Value;
 
-use crate::{Builtin, Env, Outcome};
-
-const WRONG: Outcome = Outcome::Fail(Code::RuntimeInternal);
+use crate::{Builtin, Env, Outcome, WRONG};
 
 #[derive(Clone, Copy)]
 enum Stream {
@@ -67,10 +64,13 @@ pub(crate) fn call<H: Host>(
     match entry {
         Builtin::Flush => Outcome::Done(Value::void()),
         Builtin::ProgramName => Outcome::Done(Value::string(env.program_name)),
-        _ => match args.first() {
-            Some(arg) => unary(entry, arg, host),
-            None => WRONG,
-        },
+        Builtin::Puts | Builtin::Print | Builtin::Warn | Builtin::Inspect | Builtin::Exit => {
+            match args.first() {
+                Some(arg) => unary(entry, arg, host),
+                None => WRONG,
+            }
+        }
+        Builtin::Int(_) => WRONG,
     }
 }
 
@@ -98,6 +98,6 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
             Some(n) => Outcome::Exit(n),
             None => WRONG,
         },
-        Builtin::Flush | Builtin::ProgramName => WRONG,
+        Builtin::Flush | Builtin::ProgramName | Builtin::Int(_) => WRONG,
     }
 }

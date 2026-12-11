@@ -12,6 +12,7 @@ crates/adapters/  one crate per target: native wasi browser esp32 pico
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
 fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
+                  builtins/ (grids from Python peers),
                   cli/ (files of the command line tests), conformance/ (the
                   manifest and skip list of the goldens, and the ones that
                   pass)
@@ -31,6 +32,9 @@ cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value
 cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value  # no std
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
+
+`just peers` reruns the Python peers of `fixtures/builtins/` and fails if a grid
+changes (it needs python3; not part of `just verify`).
 
 `just size` prints the size of the native binary and the time to start it and
 run a small program (CI runs it; no gate).
