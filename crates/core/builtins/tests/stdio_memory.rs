@@ -12,7 +12,7 @@
 //! value unchanged, and writes the exact expected bytes without a limit.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::Counting;
 use micro_value::{List, Map, Value};
 
@@ -37,6 +37,12 @@ impl CaptureHost {
 impl Clock for CaptureHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for CaptureHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 

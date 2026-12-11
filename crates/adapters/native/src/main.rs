@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use micro_ports::{Clock, Console, READER_GONE, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, READER_GONE, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
 const USAGE: &str = "usage: agentica-micro run [--max-steps N] [--json] -- FILE.agcb [ARGS]";
@@ -240,6 +240,12 @@ impl Clock for Native {
     }
 }
 
+impl Memory for Native {
+    fn available(&self) -> usize {
+        usize::MAX
+    }
+}
+
 impl Console for Native {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
         self.stdout.write_all(bytes).map_err(|e| classify(&e))?;
@@ -270,6 +276,7 @@ fn status(raw: i64) -> i32 {
 fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
     let internal = || Diagnostic::new(Code::RuntimeInternal).at(Span(0));
     match (exit, flushed) {
+        (Exit::Failed(d), _) if d.code == Code::RuntimeHeapLimit => (70, Some(d)),
         (Exit::Failed(d), _) => (1, Some(d)),
         (Exit::Code(raw), Ok(())) => (status(raw), None),
         (Exit::Code(raw), Err(e)) if e.kind() == ErrorKind::BrokenPipe => {
@@ -340,5 +347,16 @@ fn main() -> ExitCode {
             eprintln!("{message}");
             ExitCode::from(2)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heap_limit_settles_with_exit_70_and_diagnostic() {
+        let d = Diagnostic::new(Code::RuntimeHeapLimit).at(Span(0));
+        assert_eq!(settle(Exit::Failed(d), Ok(())), (70, Some(d)));
     }
 }

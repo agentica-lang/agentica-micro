@@ -34,6 +34,17 @@ impl Counting {
         LIVE.with(Cell::get)
     }
 
+    /// Bytes left before the current thread's limit, or `usize::MAX` when
+    /// unlimited.
+    pub fn available() -> usize {
+        let limit = LIMIT.with(Cell::get);
+        if limit == usize::MAX {
+            usize::MAX
+        } else {
+            limit.saturating_sub(Self::live())
+        }
+    }
+
     /// Sets the allocation limit for the current thread.
     pub fn set_limit(limit: usize) {
         LIMIT.with(|l| l.set(limit));

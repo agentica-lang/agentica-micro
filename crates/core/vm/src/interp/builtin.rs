@@ -143,7 +143,7 @@ impl Vm<'_> {
             }
             Outcome::Exit(code) => Ok(Flow::Exit(code)),
             Outcome::Wait => Ok(Flow::Wait),
-            Outcome::Start(machine) => self.start_native(machine, start, turn),
+            Outcome::Start(machine) => self.start_native(machine, start, turn, host),
             Outcome::FailAtWithText(code, n, message) => {
                 self.note = Some(message.into());
                 Err(Fault {

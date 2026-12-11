@@ -10,7 +10,7 @@
 //! peak and fails one byte below it.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::Counting;
 use micro_value::Value;
 
@@ -22,6 +22,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 

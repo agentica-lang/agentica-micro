@@ -33,6 +33,10 @@ pub const MAX_REGISTERS: usize = 1 << 24;
 /// The steps of a turn (`AGC_TURN_STEPS`).
 pub const TURN_STEPS: u32 = 2000;
 
+/// Minimum free heap bytes required at each `STEP` so small unasked
+/// allocations (`Rc::new`, short headers) never hit the real limit.
+pub const HEAP_MARGIN: usize = 4096;
+
 #[derive(Debug, Clone, Copy)]
 struct Frame {
     function: usize,
@@ -324,12 +328,12 @@ impl<'a> Vm<'a> {
                 let value = self.constants.get(bx).cloned().ok_or(INTERNAL)?;
                 *self.register_mut(base, a)? = value;
             }
-            Op::Step => return self.step(u32::from(i.a), turn),
+            Op::Step => return self.step(u32::from(i.a), turn, host),
             Op::Call => self.call(base, a, bx)?,
             Op::CallValue => self.call_value(base, a, b)?,
             Op::Closure => self.closure(base, a, bx)?,
             Op::TailCall => self.tail_call(base, a, bx)?,
-            Op::Return => return self.ret(base, a, turn),
+            Op::Return => return self.ret(base, a, turn, host),
             Op::Global => {
                 let value = self.globals.get(bx).ok_or(INTERNAL)?;
                 if value.is_void() {
@@ -358,7 +362,7 @@ impl<'a> Vm<'a> {
             Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
             Op::Map | Op::MapGet => self.map(i, base)?,
             Op::Range | Op::RangeBounds => self.range(i, base)?,
-            Op::Try | Op::IsOk | Op::ResultValue => return self.result_op(i, base, turn),
+            Op::Try | Op::IsOk | Op::ResultValue => return self.result_op(i, base, turn, host),
             Op::Struct
             | Op::StructWith
             | Op::Field
@@ -379,7 +383,8 @@ impl<'a> Vm<'a> {
 
     /// Charges `n` steps. Past the limit the run fails at span `s + k`, `k`
     /// being the steps that were left, and those `k` count as run (18.4.4).
-    fn step(&mut self, n: u32, turn: &mut Turn) -> Result<Flow, Fault> {
+    /// Also checks the heap margin so small unasked allocations cannot abort.
+    fn step<H: Host>(&mut self, n: u32, turn: &mut Turn, host: &mut H) -> Result<Flow, Fault> {
         let left = self
             .max_steps
             .map_or(u64::MAX, |max| max.saturating_sub(self.steps));
@@ -392,6 +397,9 @@ impl<'a> Vm<'a> {
         }
         self.steps = self.steps.saturating_add(u64::from(n));
         turn.used = turn.used.saturating_add(n);
+        if host.available() < HEAP_MARGIN {
+            return Err(Code::RuntimeHeapLimit.into());
+        }
         Ok(if turn.used >= turn.budget {
             Flow::Yield
         } else {
@@ -446,7 +454,13 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
-    fn ret(&mut self, base: usize, a: usize, turn: &mut Turn) -> Result<Flow, Fault> {
+    fn ret<H: Host>(
+        &mut self,
+        base: usize,
+        a: usize,
+        turn: &mut Turn,
+        host: &mut H,
+    ) -> Result<Flow, Fault> {
         // Moved out, so R[a] is nil afterwards: unlike the C VM, which copies.
         // Not visible in compiler output.
         let value = mem::replace(self.register_mut(base, a)?, Value::nil());
@@ -458,7 +472,7 @@ impl<'a> Vm<'a> {
         *self.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
         self.registers.truncate(done.floor);
         if self.frames.last().is_some_and(|f| f.native) {
-            return self.resume_native(turn, true);
+            return self.resume_native(turn, true, host);
         }
         Ok(Flow::Next)
     }

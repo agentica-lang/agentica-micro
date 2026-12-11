@@ -485,8 +485,31 @@ fn text_opcodes_fail_at_the_reservation_boundary() {
             }],
             0,
         );
+        struct UnlimitedMemory(FakeHost);
+        impl micro_ports::Clock for UnlimitedMemory {
+            fn now_ns(&self) -> u64 {
+                self.0.now_ns()
+            }
+        }
+        impl micro_ports::Console for UnlimitedMemory {
+            fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), micro_ports::WriteError> {
+                self.0.write_stdout(bytes)
+            }
+            fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), micro_ports::WriteError> {
+                self.0.write_stderr(bytes)
+            }
+            fn read_stdin(&mut self, buf: &mut [u8]) -> micro_ports::StdinRead {
+                self.0.read_stdin(buf)
+            }
+        }
+        impl micro_ports::Memory for UnlimitedMemory {
+            fn available(&self) -> usize {
+                usize::MAX
+            }
+        }
+
         let baseline = Counting::live();
-        let mut host = FakeHost::new();
+        let mut host = UnlimitedMemory(FakeHost::new());
         let mut vm = Vm::load(&bytes).unwrap();
         let (room, status) = Counting::peak_of(|| vm.run(&mut host, 100));
         assert_eq!(status, Status::Finished(Exit::Code(0)));

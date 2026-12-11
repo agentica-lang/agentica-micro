@@ -14,6 +14,7 @@ impl Vm<'_> {
         i: Instr,
         base: usize,
         turn: &mut Turn,
+        host: &mut impl micro_ports::Host,
     ) -> Result<Flow, Fault> {
         let (a, b) = (usize::from(i.a), usize::from(i.b));
         let (ok, value) = self
@@ -26,7 +27,7 @@ impl Vm<'_> {
             Op::ResultValue => *self.register_mut(base, a)? = value,
             _ if ok => *self.register_mut(base, a)? = value,
             _ if self.frames.len() == 1 => return Err(INTERNAL.into()),
-            _ => return self.ret(base, b, turn),
+            _ => return self.ret(base, b, turn, host),
         }
         Ok(Flow::Next)
     }

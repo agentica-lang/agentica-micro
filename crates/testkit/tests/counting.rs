@@ -4,10 +4,27 @@
 use std::sync::mpsc;
 use std::thread;
 
-use micro_testkit::Counting;
+use micro_ports::Memory;
+use micro_testkit::{Counting, FakeHost};
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
+
+#[test]
+fn available_reports_remaining_bytes_and_unlimited() {
+    let host = FakeHost::new();
+    assert_eq!(Counting::available(), usize::MAX);
+    assert_eq!(host.available(), usize::MAX);
+    Counting::with_limit(4096, || {
+        assert_eq!(host.available(), 4096);
+        let buf = vec![0_u8; 1024];
+        std::hint::black_box(&buf);
+        assert!(host.available() <= 3072);
+        drop(buf);
+        assert_eq!(host.available(), 4096);
+    });
+    assert_eq!(host.available(), usize::MAX);
+}
 
 #[test]
 fn allocations_on_another_thread_do_not_change_a_count_or_limit() {
