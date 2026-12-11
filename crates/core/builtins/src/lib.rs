@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+mod convert;
 mod float;
 mod int;
 mod stdio;

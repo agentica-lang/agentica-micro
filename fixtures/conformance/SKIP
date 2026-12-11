@@ -123,11 +123,7 @@ stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 std-queue	pending: phase 5	builtin Result.unwrap!/1
 string-each-char	pending: phase 5	opcode CallValue
-string-repeat	pending: phase 3	builtin String.multiply/2
 string-slice-walk	pending: phase 4	opcode List
-string-to-float-invalid	pending: phase 3	builtin String.to_float!/1
-string-to-int-invalid	pending: phase 3	builtin String.to_int!/1
-string-to-int-overflow	pending: phase 3	builtin String.to_int!/1
 struct-defaults	pending: phase 4	opcode Enum
 struct-members	pending: phase 5	opcode Closure
 struct-private-fields	pending: phase 8	builtin JSON.encode/1
