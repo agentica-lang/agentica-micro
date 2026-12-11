@@ -13,8 +13,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use micro_testkit::golden::{self, Golden, Observed};
-use micro_testkit::{FakeHost, StdinEvent};
-use micro_vm::{Exit, Run, Status, TURN_STEPS, Vm};
+use micro_testkit::{Counting, FakeHost, StdinEvent};
+use micro_vm::{Code, Exit, HEAP_MARGIN, Run, Status, TURN_STEPS, Vm};
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/conformance")
@@ -26,33 +29,49 @@ fn run(
     stdin: Option<&[u8]>,
     limit: Option<u64>,
 ) -> Result<Observed, String> {
-    let mut vm = Vm::load(bytes).map_err(|e| format!("refused: {e}"))?;
-    vm.set_args(args)
-        .map_err(|d| format!("arguments: {}", d.code))?;
+    let mut vm = load(bytes, args)?;
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }
-    let mut host = match stdin {
+    let mut host = host(stdin);
+    observe(finish(&mut vm, &mut host)?, vm.steps(), &host)
+}
+
+fn load<'a>(bytes: &'a [u8], args: &[String]) -> Result<Vm<'a>, String> {
+    let mut vm = Vm::load(bytes).map_err(|e| format!("refused: {e}"))?;
+    vm.set_args(args)
+        .map_err(|d| format!("arguments: {}", d.code))?;
+    Ok(vm)
+}
+
+fn host(stdin: Option<&[u8]>) -> FakeHost {
+    match stdin {
         Some(bytes) if !bytes.is_empty() => {
             FakeHost::new().with_stdin_script(vec![StdinEvent::Chunk(bytes.to_vec())])
         }
         _ => FakeHost::new(),
-    };
-    let status = loop {
-        match vm.run(&mut host, TURN_STEPS) {
+    }
+}
+
+fn finish(vm: &mut Vm<'_>, host: &mut FakeHost) -> Result<Exit, &'static str> {
+    loop {
+        match vm.run(host, TURN_STEPS) {
             Status::Yielded => {}
-            other => break other,
+            Status::Finished(exit) => return Ok(exit),
+            Status::Waiting(_) => return Err("the run waits"),
         }
-    };
-    let (exit, code) = match status {
-        Status::Finished(Exit::Code(raw)) => (u8::try_from(raw).map_or(0, i32::from), None),
-        Status::Finished(Exit::Failed(d)) => (1, Some(d.code.as_str().to_string())),
-        Status::Waiting(_) | Status::Yielded => return Err("the run waits".to_string()),
+    }
+}
+
+fn observe(exit: Exit, steps: u64, host: &FakeHost) -> Result<Observed, String> {
+    let code = match exit {
+        Exit::Code(_) => None,
+        Exit::Failed(d) => Some(d.code.as_str().to_string()),
     };
     Ok(Observed {
-        exit,
+        exit: exit.process_code(),
         code,
-        steps: Some(vm.steps()),
+        steps: Some(steps),
         stdout: String::from_utf8(host.stdout().to_vec()).map_err(|e| e.to_string())?,
         stderr: String::from_utf8(host.stderr().to_vec()).map_err(|e| e.to_string())?,
     })
@@ -166,6 +185,12 @@ fn every_committed_golden_passes_in_process() {
             );
         }
     }
+    check_parallel(&all, |e, g| {
+        check(&e.name, &e.bytes, &e.args, e.stdin.as_deref(), g)
+    });
+}
+
+fn check_parallel(all: &[Entry], check: impl Fn(&Entry, &Golden) -> Result<(), String> + Sync) {
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .min(all.len());
@@ -178,10 +203,11 @@ fn every_committed_golden_passes_in_process() {
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(e) = all.get(i) else { break };
-                        let res =
-                            e.golden.as_ref().map_err(Clone::clone).and_then(|g| {
-                                check(&e.name, &e.bytes, &e.args, e.stdin.as_deref(), g)
-                            });
+                        let res = e
+                            .golden
+                            .as_ref()
+                            .map_err(Clone::clone)
+                            .and_then(|g| check(e, g));
                         if let Err(err) = res {
                             failed.push(err);
                         }
@@ -201,4 +227,85 @@ fn every_committed_golden_passes_in_process() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn every_committed_golden_passes_the_heap_sweep() {
+    let all = goldens(&folder());
+    assert!(!all.is_empty(), "the heap sweep needs committed goldens");
+    let slow = golden::slow_sweep();
+    check_parallel(&all, |entry, golden| {
+        check_heap_sweep(entry, golden, slow).map_err(|e| format!("{}: {e}", entry.name))
+    });
+}
+
+fn check_heap_sweep(entry: &Entry, golden: &Golden, slow: bool) -> Result<(), String> {
+    let peak = run_with_heap(entry, golden, None, true)?;
+    let first = HEAP_MARGIN + 1;
+    let last = first + peak;
+    let intervals = if slow { 32 } else { 2 };
+    let mut previous = None;
+    for i in 0..=intervals {
+        let limit = first + peak * i / intervals;
+        if previous == Some(limit) {
+            continue;
+        }
+        run_with_heap(entry, golden, Some(limit), limit == last)
+            .map_err(|e| format!("{limit} bytes: {e}"))?;
+        previous = Some(limit);
+    }
+    Ok(())
+}
+
+fn run_with_heap(
+    entry: &Entry,
+    golden: &Golden,
+    limit: Option<usize>,
+    must_match: bool,
+) -> Result<usize, String> {
+    let baseline = Counting::live();
+    let mut vm = load(&entry.bytes, &entry.args)?;
+    let mut host = host(entry.stdin.as_deref());
+    let (peak, (exit, steps, teardown_allocated)) = Counting::peak_of(|| {
+        Counting::with_limit(limit.unwrap_or(usize::MAX), || {
+            let exit = finish(&mut vm, &mut host);
+            let steps = vm.steps();
+            Counting::set_limit(0);
+            let attempts = Counting::attempts();
+            drop(vm);
+            (exit, steps, Counting::attempts() != attempts)
+        })
+    });
+    let outcome = check_heap_outcome(golden, exit?, steps, &host, must_match);
+    drop(host);
+    outcome?;
+    if Counting::live() != baseline {
+        return Err(format!(
+            "live bytes after teardown: {}, expected {baseline}",
+            Counting::live()
+        ));
+    }
+    if teardown_allocated {
+        return Err("teardown attempted to allocate".into());
+    }
+    Ok(peak)
+}
+
+fn check_heap_outcome(
+    golden: &Golden,
+    exit: Exit,
+    steps: u64,
+    host: &FakeHost,
+    must_match: bool,
+) -> Result<(), String> {
+    if !must_match && matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeHeapLimit) {
+        if exit.process_code() == 70 && golden.stdout.as_bytes().starts_with(host.stdout()) {
+            return Ok(());
+        }
+        return Err(format!(
+            "invalid heap failure: {:?}",
+            observe(exit, steps, host)?
+        ));
+    }
+    golden::check(golden, &observe(exit, steps, host)?)
 }

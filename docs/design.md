@@ -360,6 +360,14 @@ times (a flat vector gives about 4), the same for `Map.put`; a million channels
 created and dropped are reclaimed and a stale id is refused; a million-deep
 list drops, compares and prints on a small-stack thread.
 
+The in-process heap sweep runs every committed golden with its arguments and
+stdin. It measures the extra live-byte peak after loading, then samples budgets
+from one byte above the step margin to that budget plus the measured peak.
+The fast tier samples three limits and `MICRO_SLOW=1` samples up to 33. At each
+limit the outcome must match the golden, or give the heap-limit code and exit
+70 with a prefix of golden stdout. The largest budget must match the golden.
+The VM drops with a zero limit and live bytes must return to the baseline.
+
 ## 6. Decisions
 
 - Rust, `no_std` + alloc, no `unsafe` in the core. If the spike shows speed or

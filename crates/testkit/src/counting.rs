@@ -21,11 +21,11 @@ thread_local! {
 /// must allocate and free on one thread.
 pub struct Counting;
 
-struct ResetLimit;
+struct ResetLimit(usize);
 
 impl Drop for ResetLimit {
     fn drop(&mut self) {
-        Counting::reset_limit();
+        Counting::set_limit(self.0);
     }
 }
 
@@ -70,10 +70,17 @@ impl Counting {
     }
 
     /// Runs `f` with `room` bytes of heap above the current thread's live
-    /// bytes, resetting the limit afterward.
+    /// bytes, restoring the previous limit afterward.
     pub fn with_limit<T>(room: usize, f: impl FnOnce() -> T) -> T {
-        Self::set_limit(Self::live().saturating_add(room));
-        let _reset = ResetLimit;
+        Self::with_absolute_limit(Self::live().saturating_add(room), f)
+    }
+
+    pub(crate) fn without_limit<T>(f: impl FnOnce() -> T) -> T {
+        Self::with_absolute_limit(usize::MAX, f)
+    }
+
+    fn with_absolute_limit<T>(limit: usize, f: impl FnOnce() -> T) -> T {
+        let _reset = ResetLimit(LIMIT.with(|current| current.replace(limit)));
         f()
     }
 }
