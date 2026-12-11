@@ -738,3 +738,19 @@ fn blocks_run_as_the_c_vm_runs_them() {
         );
     }
 }
+
+/// A case that no arm matches names the value: the line of the C VM
+/// (0.43.0-beta.1 `agentica run --json`) for `fixtures/cli/no-match.hex`.
+#[test]
+fn a_case_with_no_arm_names_the_value_in_its_message() {
+    let path = fixture("no-match");
+    let out = run(
+        &["run", "--json", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "{\"code\":\"RUNTIME-CASE-NO-MATCH\",\"file\":\"m\",\"message\":\"no case arm matches Shape.Circle(1)\",\"range\":{\"end\":{\"column\":1,\"line\":1},\"start\":{\"column\":1,\"line\":1}}}\n"
+    );
+}

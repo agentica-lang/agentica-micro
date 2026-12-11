@@ -13,7 +13,6 @@ bdd-tags	pending: phase 5	opcode Closure
 callback-error	pending: phase 5	opcode Closure
 callback-unwrap	pending: phase 5	opcode Closure
 case-guards	pending: phase 5	opcode IsOk
-case-guards-error	pending: phase 4	opcode Enum
 case-jump-table	pending: phase 5	opcode Closure
 case-value	pending: phase 5	opcode Closure
 channel-close	pending: phase 7	builtin Channel.new/1
@@ -28,11 +27,9 @@ channel-returned-order	pending: phase 7	builtin Task.sleep/1
 channel-task-cancelled	pending: phase 7	builtin Task.sleep/1
 closures	pending: phase 5	opcode CallValue
 constants	pending: phase 5	opcode Closure
-constants-alias	pending: phase 5	opcode Closure
 constants-unreachable	pending: phase 5	builtin Result.ok?/1
 default-constants	pending: phase 4	opcode Enum
 default-params	pending: phase 7	builtin Task.spawn/2
-default-params-modules	pending: phase 5	opcode CallValue
 digit-separators	pending: phase 3	builtin String.to_int/1
 doc-comments	pending: phase 5	builtin Result.unwrap!/1
 empty-literals	pending: phase 7	builtin Task.spawn/2
@@ -67,7 +64,6 @@ json-parse-errors	pending: phase 8	builtin JSON.parse/1
 json-round-trip	pending: phase 8	builtin JSON.parse/1
 json-unwrap-error	pending: phase 8	builtin JSON.parse/1
 lambdas	pending: phase 5	opcode CallValue
-linked	pending: phase 5	opcode Closure
 list-callbacks	pending: phase 5	opcode Closure
 list-library	pending: phase 4	opcode List
 list-vector	pending: phase 5	opcode Closure
@@ -95,12 +91,10 @@ stack-trace-big	pending: phase 7	builtin Task.spawn/2
 stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 std-queue	pending: phase 5	builtin Result.unwrap!/1
-struct-defaults	pending: phase 4	opcode Enum
 struct-members	pending: phase 5	opcode Closure
 struct-private-fields	pending: phase 8	builtin JSON.encode/1
 struct-update	pending: phase 5	opcode Closure
 struct-update-vectors	pending: phase 5	opcode IsOk
-structs	pending: phase 4	opcode Field
 tail-calls	pending: phase 4	opcode Enum
 task-await-cycle	pending: phase 7	builtin Channel.recv/2
 task-basic	pending: phase 7	builtin Task.sleep/1

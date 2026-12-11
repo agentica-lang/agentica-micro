@@ -1,3 +1,4 @@
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
@@ -6,7 +7,7 @@ use micro_builtins::{Builtin, Stdin};
 use micro_diag::{Code, Diagnostic, Span};
 use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
 use micro_ports::Host;
-use micro_value::{List, Value};
+use micro_value::{List, StructType, Value};
 
 use crate::run::{Exit, Run, Status, Wait};
 
@@ -15,6 +16,7 @@ mod function;
 mod list;
 mod map;
 mod native;
+mod object;
 mod range;
 mod report;
 mod scalar;
@@ -96,6 +98,10 @@ pub struct Vm<'a> {
     constants: Vec<Option<Value>>,
     /// One entry per pair of the Builtins section; `None` is a refusal.
     links: Vec<Option<Builtin>>,
+    structs: Vec<Rc<StructType>>,
+    variants: Vec<object::Variant>,
+    /// The words of a failure that carries the value in its message.
+    note: Option<String>,
     program_name: String,
     args: Value,
     stdin: Stdin,
@@ -140,6 +146,7 @@ impl<'a> Vm<'a> {
                 .iter()
                 .map(|b| micro_builtins::link(b.key, b.arity)),
         );
+        let (structs, variants) = object::tables(&program)?;
         let slots = usize::try_from(program.globals).map_err(|_| LoadError::TooMuchMemory)?;
         let mut globals = Vec::new();
         reserve(&mut globals, slots)?;
@@ -170,6 +177,9 @@ impl<'a> Vm<'a> {
             program,
             constants,
             links,
+            structs,
+            variants,
+            note: None,
             program_name: String::new(),
             args: Value::list(List::new()),
             stdin: Stdin::default(),
@@ -327,6 +337,14 @@ impl<'a> Vm<'a> {
             Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
             Op::Map | Op::MapGet => self.map(i, base)?,
             Op::Range | Op::RangeBounds => self.range(i, base)?,
+            Op::Struct
+            | Op::StructWith
+            | Op::Field
+            | Op::Enum
+            | Op::IsVariant
+            | Op::Payload
+            | Op::JumpVariant
+            | Op::NoMatch => self.object(i, base)?,
             _ => return self.scalar(i, base),
         }
         Ok(Flow::Next)
