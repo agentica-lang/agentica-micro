@@ -120,7 +120,7 @@ fn sqrt_positive(x: f64) -> f64 {
         }
         bit >>= 2;
     }
-    // sqrt = root * 2^((exponent - 72) / 2), root has 63 or 64 bits.
+    // sqrt = root * 2^((exponent - 72) / 2), root has 63 bits (drop = 10).
     let sticky = rest != 0;
     let width = 128 - root.leading_zeros();
     let drop = width - 53;

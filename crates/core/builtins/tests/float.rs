@@ -179,6 +179,7 @@ fn a_wrong_kind_is_an_internal_error() {
             vec![Value::float(1.0), Value::float(0.0), Value::int(2)],
         ),
         ("String.from_int", vec![Value::float(1.0)]),
+        ("String.from_float", vec![Value::int(1)]),
     ];
     for (key, args) in rows {
         let entry = link(key, u32::try_from(args.len()).unwrap()).unwrap();

@@ -61,6 +61,7 @@ sample = [rng.getrandbits(63) for _ in range(40)]
 sample = [b for b in sample if not math.isnan(from_bits(b)) and not math.isinf(from_bits(b))]
 sample += [bits(2.0), bits(1.0), bits(5e-324), bits(2.2250738585072014e-308), bits(1.7976931348623157e308)]
 # the root of the double below 4 rounds up to 2 (the mantissa carries)
+# the root of the double below 4 is just under the halfway point below 2, so it rounds down (no carry)
 sample += [bits(math.nextafter(4.0, 0.0))]
 # the exact root is just above a halfway point of the doubles, with an even and an odd lower neighbour
 sample += [0x3ad610687fde5dae, 0x16879676a3059e02, 0x210ba672dc1bbb58, 0x4d7731da23784584]

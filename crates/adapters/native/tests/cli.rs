@@ -317,8 +317,9 @@ fn without_message(line: &str) -> String {
 }
 
 /// The lines of the C VM (0.43.0-beta.1 `agentica run --json`) for the `Int.*`,
-/// `Float.*` and `Math.sqrt` goldens: the code, the file and the range, which for an argument error is
-/// the range of the argument (two spans after the call).
+/// `Float.*` and `Math.sqrt` goldens: the code, the file and the range, which
+/// for an argument error is the range of the argument (two spans after the
+/// call).
 #[test]
 fn a_number_error_is_reported_at_the_call_or_at_its_argument() {
     let rows = [
