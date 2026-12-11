@@ -283,7 +283,7 @@ fn exit_ends_the_run_with_its_raw_code() {
 
 #[test]
 fn a_pair_that_the_table_lacks_is_refused_at_the_call() {
-    for pair in [("puts", 2), ("Task.sleep", 1), ("Bytes.new", 1)] {
+    for pair in [("puts", 2), ("Task.cancel", 1), ("Bytes.new", 1)] {
         let arity = pair.1;
         let code = vec![
             op(STEP, 1, 0, 0),

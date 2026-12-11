@@ -20,6 +20,7 @@ fn static_message(code: Code) -> &'static str {
         Code::RuntimeIndexOutOfRange => "index is out of range",
         Code::RuntimeInvalidCharacter => "invalid character",
         Code::RuntimeInvalidCount => "count is out of range",
+        Code::RuntimeInvalidDuration => "sleep duration must be nonnegative",
         Code::RuntimeInvalidRange => "min must not be above max",
         Code::RuntimeCaseNoMatch => "no case arm matches the value",
         Code::RuntimeKeyNotFound => "key is not in the map",

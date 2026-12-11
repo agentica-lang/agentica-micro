@@ -132,7 +132,8 @@ pub(crate) fn call<H: Host>(
         | Builtin::Json(_)
         | Builtin::JsonNode
         | Builtin::ValueEqual
-        | Builtin::Task(_) => WRONG,
+        | Builtin::Task(_)
+        | Builtin::Time(_) => WRONG,
     }
 }
 
@@ -181,6 +182,7 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console, units: &mut usize
         | Builtin::Json(_)
         | Builtin::JsonNode
         | Builtin::Result(_)
-        | Builtin::Task(_) => WRONG,
+        | Builtin::Task(_)
+        | Builtin::Time(_) => WRONG,
     }
 }

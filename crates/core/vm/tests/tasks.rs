@@ -8,8 +8,9 @@
 mod common;
 
 use common::*;
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::{Counting, FakeHost, StdinEvent};
-use micro_vm::{Exit, Stuck, TURN_STEPS, Vm, run_to_end};
+use micro_vm::{Code, Exit, Run, Span, Status, Stuck, TURN_STEPS, Vm, Wait, run_to_end};
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -260,4 +261,354 @@ fn turn_costs_match_the_pinned_scheduler() {
         assert_eq!(actual, expected);
         assert_eq!(vm.steps(), STEPS);
     }
+}
+
+#[test]
+fn timer_rows() {
+    let builtin = [
+        ("Task.spawn", 2),
+        ("Task.await", 1),
+        ("Task.sleep", 1),
+        ("IO.inspect", 1),
+    ];
+
+    // Two sleepers with the same deadline wake in sleep-call order.
+    let main = F {
+        params: 0,
+        registers: 4,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CLOSURE, 0, 1),
+            opx(CONST, 1, 0),
+            opx(CALL_BUILTIN, 0, 0),
+            opx(CLOSURE, 2, 1),
+            opx(CONST, 3, 1),
+            opx(CALL_BUILTIN, 2, 0),
+            opx(CALL_BUILTIN, 0, 1),
+            opx(CALL_BUILTIN, 2, 1),
+            op(RETURN, 0, 0, 0),
+        ],
+    };
+    let sleeper = F {
+        params: 1,
+        registers: 2,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CONST, 1, 2),
+            opx(CALL_BUILTIN, 1, 2),
+            op(MOVE, 1, 0, 0),
+            opx(CALL_BUILTIN, 1, 3),
+            op(RETURN, 0, 0, 0),
+        ],
+    };
+    let ties = file_with(
+        &builtin,
+        &[K::Int(1), K::Int(2), K::Int(10)],
+        0,
+        &[main, sleeper],
+        0,
+    );
+    let mut vm = Vm::load(&ties).unwrap();
+    let mut host = FakeHost::new();
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+            .wait_for(wait.until_ns)),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(host.stdout(), b"1\n2\n");
+    assert_eq!(host.now_ns(), 10_000_000);
+
+    // Different deadlines: Waiting reports the earliest deadline; tasks wake in deadline order.
+    let main = F {
+        params: 0,
+        registers: 6,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CLOSURE, 0, 1),
+            opx(CONST, 1, 0), // 30 ms
+            opx(CALL_BUILTIN, 0, 0),
+            opx(CLOSURE, 2, 1),
+            opx(CONST, 3, 1), // 10 ms
+            opx(CALL_BUILTIN, 2, 0),
+            opx(CALL_BUILTIN, 0, 1),
+            opx(CALL_BUILTIN, 2, 1),
+            op(RETURN, 0, 0, 0),
+        ],
+    };
+    let sleeper_echo_fn = || F {
+        params: 1,
+        registers: 2,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            op(MOVE, 1, 0, 0),
+            opx(CALL_BUILTIN, 1, 2),
+            op(MOVE, 1, 0, 0),
+            opx(CALL_BUILTIN, 1, 3),
+            op(RETURN, 0, 0, 0),
+        ],
+    };
+    let earliest = file_with(
+        &builtin,
+        &[K::Int(30), K::Int(10)],
+        0,
+        &[main, sleeper_echo_fn()],
+        0,
+    );
+    let mut vm = Vm::load(&earliest).unwrap();
+    let mut host = FakeHost::new();
+    let mut waits = Vec::new();
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            waits.push(wait);
+            host.wait_for(wait.until_ns);
+        }),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(host.stdout(), b"10\n30\n");
+    assert_eq!(
+        waits,
+        vec![
+            Wait {
+                until_ns: Some(10_000_000),
+                stdin: false
+            },
+            Wait {
+                until_ns: Some(30_000_000),
+                stdin: false
+            },
+        ]
+    );
+
+    // A sleeper whose deadline passes during a busy task's turn wakes to the back of ready,
+    // behind the yielded busy task.
+    struct AdvancingHost {
+        inner: FakeHost,
+        now_ns: u64,
+        step_ns: u64,
+    }
+    impl Clock for AdvancingHost {
+        fn now_ns(&self) -> u64 {
+            self.now_ns
+        }
+    }
+    impl Memory for AdvancingHost {
+        fn available(&self) -> usize {
+            self.inner.available()
+        }
+    }
+    impl Console for AdvancingHost {
+        fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+            self.now_ns = self.now_ns.saturating_add(self.step_ns);
+            self.inner.write_stdout(bytes)
+        }
+        fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+            self.inner.write_stderr(bytes)
+        }
+        fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
+            self.inner.read_stdin(buf)
+        }
+    }
+    let main = F {
+        params: 0,
+        registers: 4,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CLOSURE, 0, 1),
+            opx(CONST, 1, 0),
+            opx(CALL_BUILTIN, 0, 0),
+            opx(CLOSURE, 2, 2),
+            opx(CONST, 3, 1),
+            opx(CALL_BUILTIN, 2, 0),
+            opx(CALL_BUILTIN, 0, 1),
+            opx(CALL_BUILTIN, 2, 1),
+            op(RETURN, 0, 0, 0),
+        ],
+    };
+    let busy = F {
+        params: 1,
+        registers: 2,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            op(MOVE, 1, 0, 0),
+            opx(CALL_BUILTIN, 1, 3),
+            op(STEP, 2001, 0, 0),
+            opx(CONST, 1, 2),
+            opx(CALL_BUILTIN, 1, 3),
+            op(RETURN, 0, 0, 0),
+        ],
+    };
+    let interleave = file_with(
+        &builtin,
+        &[K::Int(1), K::Int(100), K::Int(200), K::Int(10)],
+        0,
+        &[main, sleeper_echo_fn(), busy],
+        0,
+    );
+    let mut vm = Vm::load(&interleave).unwrap();
+    let mut host = AdvancingHost {
+        inner: FakeHost::new(),
+        now_ns: 0,
+        step_ns: 2_000_000,
+    };
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            if let Some(ns) = wait.until_ns {
+                host.now_ns = host.now_ns.max(ns);
+            }
+        }),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(host.inner.stdout(), b"100\n200\n1\n");
+
+    // Negative sleep fails with RUNTIME-INVALID-DURATION at span + 1.
+    let neg = file_with(
+        &[("Task.sleep", 1)],
+        &[K::Int(-1)],
+        0,
+        &[F {
+            params: 0,
+            registers: 1,
+            code: vec![
+                op(STEP, 1, 0, 0),
+                opx(CONST, 0, 0),
+                opx(CALL_BUILTIN, 0, 0),
+                op(RETURN, 0, 0, 0),
+            ],
+        }],
+        0,
+    );
+    let mut vm = Vm::load(&neg).unwrap();
+    let mut host = FakeHost::new().with_max_waits(0);
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+            .wait_for(wait.until_ns)),
+        Ok(Exit::Failed(
+            micro_vm::Diagnostic::new(Code::RuntimeInvalidDuration).at(Span(3))
+        ))
+    );
+
+    // Huge sleep saturates without overflow or panic.
+    let huge = file_with(
+        &[("Task.sleep", 1)],
+        &[K::Int(i64::MAX)],
+        0,
+        &[F {
+            params: 0,
+            registers: 1,
+            code: vec![
+                op(STEP, 1, 0, 0),
+                opx(CONST, 0, 0),
+                opx(CALL_BUILTIN, 0, 0),
+                op(RETURN, 0, 0, 0),
+            ],
+        }],
+        0,
+    );
+    let mut vm = Vm::load(&huge).unwrap();
+    let mut host = FakeHost::new();
+    assert_eq!(
+        vm.run(&mut host, TURN_STEPS),
+        Status::Waiting(Wait {
+            until_ns: Some(u64::MAX),
+            stdin: false
+        })
+    );
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+            .wait_for(wait.until_ns)),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(host.now_ns(), u64::MAX);
+}
+
+#[test]
+fn time_builtins_and_timer_heap_limit() {
+    let time_bytes = file_with(
+        &[
+            ("Time.now_ms", 0),
+            ("Time.monotonic_ms", 0),
+            ("Time.monotonic_ns", 0),
+            ("Task.sleep", 1),
+            ("IO.inspect", 1),
+        ],
+        &[K::Int(25)],
+        0,
+        &[F {
+            params: 0,
+            registers: 2,
+            code: vec![
+                op(STEP, 1, 0, 0),
+                opx(CALL_BUILTIN, 0, 0),
+                opx(CALL_BUILTIN, 0, 4),
+                opx(CONST, 0, 0),
+                opx(CALL_BUILTIN, 0, 3),
+                opx(CALL_BUILTIN, 0, 1),
+                opx(CALL_BUILTIN, 0, 4),
+                opx(CALL_BUILTIN, 0, 2),
+                opx(CALL_BUILTIN, 0, 4),
+                op(RETURN, 0, 0, 0),
+            ],
+        }],
+        0,
+    );
+    let mut vm = Vm::load(&time_bytes).unwrap();
+    let mut host = FakeHost::new().with_wall_ms(Some(1_700_000_000_123));
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+            .wait_for(wait.until_ns)),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(host.stdout(), b"1700000000123\n25\n25000000\n");
+
+    // Unavailable wall clock returns RUNTIME-INTERNAL.
+    let mut vm = Vm::load(&time_bytes).unwrap();
+    let mut host = FakeHost::new().with_wall_ms(None);
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+            .wait_for(wait.until_ns)),
+        Ok(Exit::Failed(
+            micro_vm::Diagnostic::new(Code::RuntimeInternal).at(Span(1))
+        ))
+    );
+
+    // Timer storage growth is fallible and bounded by --max-heap.
+    let main = F {
+        params: 0,
+        registers: 3,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CLOSURE, 0, 1),
+            opx(CONST, 1, 0),
+            opx(CALL_BUILTIN, 0, 0),
+            opx(JUMP, 0, 0),
+        ],
+    };
+    let sleeper = F {
+        params: 1,
+        registers: 1,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            op(MOVE, 0, 0, 0),
+            opx(CALL_BUILTIN, 0, 1),
+            op(RETURN, 0, 0, 0),
+        ],
+    };
+    let flood = file_with(
+        &[("Task.spawn", 2), ("Task.sleep", 1)],
+        &[K::Int(1000)],
+        0,
+        &[main, sleeper],
+        0,
+    );
+    let mut vm = Vm::load(&flood).unwrap();
+    let exit = Counting::with_limit(8 * 1024, || {
+        run_to_end(
+            &mut vm,
+            &mut FakeHost::new().with_max_waits(0),
+            TURN_STEPS,
+            |host, wait| host.wait_for(wait.until_ns),
+        )
+        .unwrap()
+    });
+    assert!(matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeHeapLimit));
 }

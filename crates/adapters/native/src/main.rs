@@ -291,6 +291,13 @@ impl Clock for Native {
     fn now_ns(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
+
+    fn wall_ms(&self) -> Option<i64> {
+        let elapsed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        i64::try_from(elapsed.as_millis()).ok()
+    }
 }
 
 impl Memory for Native {

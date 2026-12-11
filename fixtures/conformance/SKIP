@@ -17,17 +17,12 @@ stack-trace-big	pending: phase 7	known gap: task crash records
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 struct-private-fields	pending: phase 7	builtin Channel.new/1
 task-await-cycle	pending: phase 7	builtin Channel.recv/2
-task-basic	pending: phase 7	builtin Task.sleep/1
+task-basic	pending: phase 7	builtin Task.await_result/1
 task-cancel	pending: phase 7	builtin Task.sleep/1
 task-cancel-await	pending: phase 7	builtin Channel.send/3
 task-cancel-call	pending: phase 7	builtin Channel.send/3
 task-cancel-handle	pending: phase 7	builtin Task.sleep/1
-task-concurrent	pending: phase 7	builtin Task.sleep/1
 task-crash-descendants	pending: phase 7	builtin Task.sleep/1
-task-exit	pending: phase 7	builtin Task.sleep/1
-task-fail	pending: phase 7	builtin Task.sleep/1
+task-fail	pending: phase 7	known gap: task crash records
 task-fail-unawaited	pending: phase 7	known gap: task crash records
-task-pending-count	pending: phase 7	builtin Task.sleep/1
-task-sleep-negative	pending: phase 7	builtin Task.sleep/1
-time	pending: phase 7	builtin Time.now_ms/0
-time-monotonic-ns	pending: phase 7	builtin Time.monotonic_ns/0
+task-sleep-negative	pending: phase 7	known gap: task crash records

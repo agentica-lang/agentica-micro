@@ -92,12 +92,14 @@ const INTERNAL: Code = Code::RuntimeInternal;
 enum Flow {
     Next,
     Yield,
+    YieldTurn,
     Done,
     /// `System.exit`: the whole run ends with this code.
     Exit(i64),
     /// A call has no input yet: the task waits, and the call runs again.
     Wait,
     Park,
+    Sleep,
 }
 
 struct Turn {
