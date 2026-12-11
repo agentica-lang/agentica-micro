@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
 use micro_diag::Code;
-use micro_format::{Instr, LoadError, Op, Program};
-use micro_value::{ObjectError, StructType, Value, VariantType};
+use micro_format::{IndexKind, Instr, LoadError, Op, Program};
+use micro_value::{DebugError, ObjectError, StructType, Value, VariantType};
 
 use super::{At, Fault, INTERNAL, Vm, WRONG_TAG};
 
@@ -60,7 +60,10 @@ pub(super) fn tables(
     for (index, v) in program.variants.iter().enumerate() {
         let index = u32::try_from(index).map_err(|_| LoadError::TooMuchMemory)?;
         let owner = usize::try_from(v.owner).map_err(|_| LoadError::TooMuchMemory)?;
-        let name = owners.get(owner).ok_or(LoadError::TooMuchMemory)?.clone();
+        let name = owners.get(owner).ok_or(LoadError::IndexOutOfRange {
+            what: IndexKind::Enum,
+        })?;
+        let name = name.clone();
         let arity = usize::try_from(v.arity).map_err(|_| LoadError::TooMuchMemory)?;
         let optional = program.optional == Some(owner);
         let ty = VariantType::new(index, name, v.name, arity, optional);
@@ -201,8 +204,8 @@ impl Vm<'_> {
         };
         sink.write_str("no case arm matches ")
             .map_err(|_| INTERNAL)?;
-        if value.write_debug(&mut sink).is_err() {
-            return Err(if sink.full {
+        if let Err(e) = value.try_debug(&mut sink) {
+            return Err(if sink.full || e == DebugError::Heap {
                 Code::RuntimeHeapLimit.into()
             } else {
                 WRONG_TAG

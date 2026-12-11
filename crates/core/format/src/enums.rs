@@ -128,10 +128,10 @@ impl BuiltinEnum {
     }
 }
 
-/// The number of the builtin enum in the file, if it declares it. A second one is an error, and
-/// is checked before its shape (as in C). A `JSON.Field` or `JSON.Node` of
-/// the wrong shape is an error; an `Optional` of another shape is an ordinary
-/// enum.
+/// The number of the builtin enum in the file, if it declares it. A second
+/// one is an error, and is checked before its shape (as in C). A `JSON.Field`
+/// or `JSON.Node` of the wrong shape is an error; an `Optional` of another
+/// shape is an ordinary enum.
 pub(crate) fn find_builtin(
     which: BuiltinEnum,
     enums: &[Enum<'_>],

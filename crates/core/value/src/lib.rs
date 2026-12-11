@@ -21,3 +21,4 @@ pub use list::{Iter, List};
 pub use map::{BadKey, BuildError, Entry, Map, Walk};
 pub use object::{ObjectError, StructType, VariantType};
 pub use value::Value;
+pub use walk::DebugError;

@@ -201,4 +201,42 @@ fn a_case_with_no_arm_fails_with_the_value_in_its_message() {
         json.contains("\"message\":\"no case arm matches Shape.Circle(1)\""),
         "{json}"
     );
+    let plain = vm.diagnostic_text(&d);
+    assert!(
+        plain.contains("no case arm matches Shape.Circle(1)"),
+        "{plain}"
+    );
+}
+
+fn failure(constants: &[K], code: &[[u16; 4]]) -> (String, String) {
+    let mut all = vec![op(STEP, 1, 0, 0)];
+    all.extend_from_slice(code);
+    all.push(op(RETURN, 1, 0, 0));
+    let main = F {
+        params: 0,
+        registers: 16,
+        code: all,
+    };
+    let bytes = file_shapes(&SHAPES, constants, &[main]);
+    let mut vm = Vm::load(&bytes).unwrap();
+    let mut host = FakeHost::new();
+    let Status::Finished(Exit::Failed(d)) = vm.run(&mut host, 2000) else {
+        panic!("the case should fail");
+    };
+    (format!("{} {:?}", d.code, d.span), vm.diagnostic_json(&d))
+}
+
+#[test]
+fn a_void_has_no_text_and_a_string_is_escaped_in_the_message() {
+    let (line, _) = failure(&[K::Void], &[opx(CONST, 3, 0), op(NO_MATCH, 3, 0, 0)]);
+    assert_eq!(line, "RUNTIME-INTERNAL Some(Span(0))");
+    let (line, json) = failure(
+        &[K::Str("a\"b")],
+        &[opx(CONST, 3, 0), op(ENUM, 5, 3, 0), op(NO_MATCH, 5, 0, 0)],
+    );
+    assert_eq!(line, "RUNTIME-CASE-NO-MATCH Some(Span(3))");
+    assert!(
+        json.contains("\"message\":\"no case arm matches Shape.Circle(\\\"a\\\\\\\"b\\\")\""),
+        "{json}"
+    );
 }
