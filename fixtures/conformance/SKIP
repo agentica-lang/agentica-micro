@@ -31,7 +31,6 @@ channel-task-cancelled	pending: phase 7	builtin Task.sleep/1
 closures	pending: phase 5	opcode CallValue
 constants	pending: phase 5	opcode Closure
 constants-alias	pending: phase 5	opcode Closure
-constants-error	pending: phase 4	opcode List
 constants-unreachable	pending: phase 5	builtin Result.ok?/1
 constants-unread	pending: phase 4	opcode List
 default-constants	pending: phase 4	opcode Enum
@@ -55,7 +54,6 @@ implicit-return	pending: phase 5	opcode IsOk
 imports	pending: phase 4	opcode Enum
 imports-named	pending: phase 5	opcode CallValue
 imports-reexport	pending: phase 5	opcode CallValue
-int-bits	pending: phase 4	opcode List
 int-key-not-found	pending: phase 4	opcode Map
 io-gets	pending: phase 5	opcode IsOk
 io-inspect	pending: phase 5	builtin ok/1
@@ -113,12 +111,10 @@ ruby-forms	pending: phase 4	opcode Enum
 safe-navigation	pending: phase 5	opcode CallValue
 same-basename	pending: phase 5	opcode Closure
 set-vectors	pending: phase 5	opcode Closure
-short-circuit-jumps	pending: phase 4	opcode List
 sort-by-error	pending: phase 5	opcode Closure
 stack-trace-big	pending: phase 7	builtin Task.spawn/2
 stack-trace-block	pending: phase 5	opcode Closure
 stack-trace-import	pending: phase 5	opcode Closure
-stack-trace-nested	pending: phase 4	opcode List
 stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 std-queue	pending: phase 5	builtin Result.unwrap!/1
@@ -134,7 +130,6 @@ struct-private-fields	pending: phase 8	builtin JSON.encode/1
 struct-update	pending: phase 5	opcode Closure
 struct-update-vectors	pending: phase 5	opcode IsOk
 structs	pending: phase 4	opcode Field
-system-args	pending: phase 4	opcode ListGet
 tail-calls	pending: phase 4	opcode Enum
 task-await-cycle	pending: phase 7	builtin Channel.recv/2
 task-basic	pending: phase 7	builtin Task.sleep/1

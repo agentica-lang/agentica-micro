@@ -382,6 +382,9 @@ fn every_core_golden_is_committed_or_waits_for_a_phase() {
         )
         .contains("z.agc has no")
     );
+    // A sidecar of a golden that is not committed (here, one that is skipped).
+    let orphan = owned(&["a.agc", "a.expected", "a.agcb", "b.args"]);
+    assert!(bad(&rows, &ok_skip, &a, &orphan).contains("b.args has no .agcb"));
     let not_core = BTreeMap::from([("c".to_string(), row("pending: phase 3", "runs now; x"))]);
     assert!(bad(&rows, &not_core, &a, &files).contains("not a core row"));
 }

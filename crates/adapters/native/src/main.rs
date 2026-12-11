@@ -4,8 +4,7 @@
 //! for a normal end, 1 for a failure (stdout flushed, then the diagnostic on
 //! stderr), 1 to 255 for `System.exit`, 141 for a reader that left, and 2 as
 //! `agentica run` does for a file that is refused or a bad command line.
-//! `--max-steps` limits the run; the program arguments are for `System.args`
-//! (phase 3).
+//! `--max-steps` limits the run; the program arguments are for `System.args`.
 
 use std::ffi::OsString;
 use std::fs;
@@ -34,6 +33,7 @@ fn parse_max_steps(value: &str) -> Result<u64, &'static str> {
 
 struct Options {
     file: PathBuf,
+    args: Vec<String>,
     json: bool,
     max_steps: Option<u64>,
 }
@@ -71,11 +71,39 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         }
     }
     let file = file.map(PathBuf::from).ok_or_else(|| USAGE.to_string())?;
+    let args = args.map(|a| decode(a)).collect();
     Ok(Options {
         file,
+        args,
         json,
         max_steps,
     })
+}
+
+/// An argument as a String. Bytes that are not UTF-8 become `?`, one for each
+/// bad sequence, as `agc_launch_args` of the C VM does.
+#[cfg(unix)]
+fn decode(arg: &std::ffi::OsStr) -> String {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut text = String::new();
+    for chunk in arg.as_bytes().utf8_chunks() {
+        text.push_str(chunk.valid());
+        if !chunk.invalid().is_empty() {
+            text.push('?');
+        }
+    }
+    text
+}
+
+/// Only Unix is tested: elsewhere a valid argument is kept as it is, and bad
+/// text becomes `?` (a real U+FFFD in it is lost too).
+#[cfg(not(unix))]
+fn decode(arg: &std::ffi::OsStr) -> String {
+    arg.to_str().map_or_else(
+        || arg.to_string_lossy().replace('\u{fffd}', "?"),
+        str::to_string,
+    )
 }
 
 fn classify(error: &io::Error) -> WriteError {
@@ -145,6 +173,7 @@ fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
 fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
     vm.set_program_name(&options.file.to_string_lossy());
+    let args_set = vm.set_args(&options.args);
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
@@ -153,12 +182,15 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
         stdout: BufWriter::new(io::stdout()),
         tty: io::stdout().is_terminal(),
     };
-    let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
-        if let Some(until) = wait.until_ns {
-            std::thread::sleep(Duration::from_nanos(until.saturating_sub(host.now_ns())));
-        }
-    })
-    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+    let exit = match args_set {
+        Err(d) => Exit::Failed(d),
+        Ok(()) => run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            if let Some(until) = wait.until_ns {
+                std::thread::sleep(Duration::from_nanos(until.saturating_sub(host.now_ns())));
+            }
+        })
+        .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)))),
+    };
     let (code, diagnostic) = settle(exit, host.stdout.flush());
     if let Some(d) = diagnostic {
         let line = if options.json {

@@ -19,8 +19,10 @@ fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/conformance")
 }
 
-fn run(bytes: &[u8], limit: Option<u64>) -> Result<Observed, String> {
+fn run(bytes: &[u8], args: &[String], limit: Option<u64>) -> Result<Observed, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("refused: {e}"))?;
+    vm.set_args(args)
+        .map_err(|d| format!("arguments: {}", d.code))?;
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }
@@ -45,20 +47,28 @@ fn run(bytes: &[u8], limit: Option<u64>) -> Result<Observed, String> {
     })
 }
 
-fn check(name: &str, bytes: &[u8], golden: &Golden) -> Result<(), String> {
-    let found = run(bytes, None).and_then(|seen| golden::check(golden, &seen));
+fn check(name: &str, bytes: &[u8], args: &[String], golden: &Golden) -> Result<(), String> {
+    let found = run(bytes, args, None).and_then(|seen| golden::check(golden, &seen));
     found.map_err(|e| format!("{name}: {e}"))?;
     let runs = golden::sweep_limits(golden.steps)
         .into_iter()
-        .map(|limit| run(bytes, Some(limit)).map(|seen| (limit, seen)))
+        .map(|limit| run(bytes, args, Some(limit)).map(|seen| (limit, seen)))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{name}: {e}"))?;
     golden::check_sweep(golden, &runs).map_err(|e| format!("{name} {e}"))
 }
 
-/// The `.agcb` of a folder with their goldens; a golden that cannot be read is
-/// the error, which the picking mode reports and the table test refuses.
-fn goldens(dir: &Path) -> Vec<(String, Vec<u8>, Result<Golden, String>)> {
+struct Entry {
+    name: String,
+    bytes: Vec<u8>,
+    args: Vec<String>,
+    golden: Result<Golden, String>,
+}
+
+/// The `.agcb` of a folder with their goldens and `.args`; a golden that
+/// cannot be read is the error, which the picking mode reports and the table
+/// test refuses.
+fn goldens(dir: &Path) -> Vec<Entry> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -68,12 +78,20 @@ fn goldens(dir: &Path) -> Vec<(String, Vec<u8>, Result<Golden, String>)> {
     names.sort();
     names
         .into_iter()
-        .map(|n| {
-            let bytes = fs::read(dir.join(format!("{n}.agcb"))).unwrap();
-            let golden = fs::read_to_string(dir.join(format!("{n}.expected")))
-                .map_err(|e| format!("{n}.expected: {e}"))
+        .map(|name| {
+            let bytes = fs::read(dir.join(format!("{name}.agcb"))).unwrap();
+            let golden = fs::read_to_string(dir.join(format!("{name}.expected")))
+                .map_err(|e| format!("{name}.expected: {e}"))
                 .and_then(|text| golden::parse(&text));
-            (n, bytes, golden)
+            let args = fs::read_to_string(dir.join(format!("{name}.args")))
+                .map_or_else(|_| Ok(vec![]), |text| golden::parse_args(&text))
+                .unwrap();
+            Entry {
+                name,
+                bytes,
+                args,
+                golden,
+            }
         })
         .collect()
 }
@@ -87,10 +105,11 @@ fn pick(dir: &Path) {
         dir.is_absolute(),
         "MICRO_GOLDEN_DIR must be an absolute path"
     );
-    for (name, bytes, golden) in goldens(dir) {
-        match golden.and_then(|g| check(&name, &bytes, &g)) {
-            Ok(()) => println!("pass {name}"),
-            Err(why) => println!("FAIL {name} {}", why.lines().next().unwrap_or_default()),
+    for e in goldens(dir) {
+        let found = e.golden.and_then(|g| check(&e.name, &e.bytes, &e.args, &g));
+        match found {
+            Ok(()) => println!("pass {}", e.name),
+            Err(why) => println!("FAIL {} {}", e.name, why.lines().next().unwrap_or_default()),
         }
     }
 }
@@ -103,7 +122,8 @@ fn every_committed_golden_passes_in_process() {
     let manifest = fs::read_to_string(folder().join("MANIFEST")).unwrap();
     let all = goldens(&folder());
     assert!(!all.is_empty(), "a phase commits the goldens it makes pass");
-    for (name, bytes, golden) in all {
+    for e in all {
+        let name = &e.name;
         let row = manifest
             .lines()
             .find(|l| l.starts_with(&format!("{name}\t")))
@@ -112,12 +132,12 @@ fn every_committed_golden_passes_in_process() {
             row.split('\t').nth(1) == Some("core"),
             "{name} is not a core golden"
         );
-        for sidecar in ["args", "stdin", "env", "channel"] {
+        for sidecar in ["stdin", "env", "channel"] {
             assert!(
                 !folder().join(format!("{name}.{sidecar}")).exists(),
                 "{name}: {sidecar}"
             );
         }
-        check(&name, &bytes, &golden.unwrap()).unwrap();
+        check(name, &e.bytes, &e.args, &e.golden.unwrap()).unwrap();
     }
 }
