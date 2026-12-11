@@ -22,6 +22,7 @@ enum Event {
     Bytes(Vec<u8>),
     Pending,
     Eof,
+    Failed,
 }
 
 /// What the host gives, in order, then the end of input again and again.
@@ -69,6 +70,7 @@ impl Console for Host {
             None => StdinRead::Eof,
             Some(Event::Pending) => StdinRead::Pending,
             Some(Event::Eof) => StdinRead::Eof,
+            Some(Event::Failed) => StdinRead::Failed,
             Some(Event::Bytes(mut bytes)) => {
                 let n = bytes.len().min(buf.len());
                 buf[..n].copy_from_slice(&bytes[..n]);
@@ -95,6 +97,7 @@ fn call(key: &str, stdin: &mut Stdin, host: &mut Host) -> Result<Value, String> 
         ) {
             Outcome::Wait => {}
             Outcome::Done(value) => return Ok(value),
+            Outcome::Fail(code) => return Err(code.as_str().to_string()),
             Outcome::FailAt(code, offset) => return Err(format!("{}@{offset}", code.as_str())),
             other => panic!("{key}: {other:?}"),
         }
@@ -201,7 +204,7 @@ fn the_rows_agree_with_the_python_peer_however_the_bytes_arrive() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 33);
+    assert_eq!(rows, 36);
 }
 
 /// A line longer than a read and than the buffer's first size, a lone `\r` at
@@ -303,4 +306,49 @@ fn an_end_of_input_that_was_seen_is_seen_again() {
         call("IO.gets!", &mut stdin, &mut host).unwrap().as_str(),
         Some("a")
     );
+}
+
+/// An end of input that no line ended at is not remembered: what comes after
+/// it is read as new input.
+#[test]
+fn an_end_without_a_pending_line_is_not_seen_again() {
+    let script = |events: [Event; 3]| Host {
+        script: VecDeque::from(events),
+        reads: 0,
+    };
+    let mut host = script([
+        Event::Bytes(b"a".to_vec()),
+        Event::Eof,
+        Event::Bytes(b"b\n".to_vec()),
+    ]);
+    let mut stdin = Stdin::default();
+    for want in ["a", "b"] {
+        let line = call("IO.gets!", &mut stdin, &mut host).unwrap();
+        assert_eq!(line.as_str(), Some(want));
+    }
+
+    let mut host = script([Event::Eof, Event::Bytes(b"b\n".to_vec()), Event::Eof]);
+    let mut stdin = Stdin::default();
+    assert_eq!(
+        call("IO.gets!", &mut stdin, &mut host).unwrap_err(),
+        "RUNTIME-END-OF-INPUT@0"
+    );
+    let line = call("IO.gets!", &mut stdin, &mut host).unwrap();
+    assert_eq!(line.as_str(), Some("b"));
+}
+
+#[test]
+fn a_failed_read_is_an_internal_error_at_span_zero() {
+    for key in ["IO.gets!", "IO.read", "IO.eof?"] {
+        let mut host = Host {
+            script: VecDeque::from([Event::Failed]),
+            reads: 0,
+        };
+        let mut stdin = Stdin::default();
+        assert_eq!(
+            call(key, &mut stdin, &mut host).unwrap_err(),
+            "RUNTIME-INTERNAL",
+            "{key}"
+        );
+    }
 }

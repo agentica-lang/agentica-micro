@@ -506,7 +506,6 @@ fn standard_input_is_read_in_pieces_as_the_c_vm_reads_it() {
         for piece in pieces {
             stdin.write_all(piece).unwrap();
             stdin.flush().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(40));
         }
         drop(stdin);
         let out = child.wait_with_output().unwrap();
@@ -518,4 +517,24 @@ fn standard_input_is_read_in_pieces_as_the_c_vm_reads_it() {
             "{\"code\":\"RUNTIME-END-OF-INPUT\",\"file\":\"stdin-lines.agc\",\"range\":{\"end\":{\"column\":18,\"line\":6},\"start\":{\"column\":8,\"line\":6}}}\n"
         );
     }
+}
+
+/// A read that fails is not an end of input: `RUNTIME-INTERNAL` at span 0, as
+/// the C VM gives (reading a directory is the failure).
+#[test]
+fn a_standard_input_that_cannot_be_read_is_an_internal_error() {
+    let program =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/stdin-lines.agcb");
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--json", "--"])
+        .arg(&program)
+        .stdin(std::process::Stdio::from(std::fs::File::open(".").unwrap()))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        without_message(&String::from_utf8(out.stderr).unwrap()),
+        "{\"code\":\"RUNTIME-INTERNAL\",\"file\":\"stdin-lines.agc\",\"range\":{\"end\":{\"column\":1,\"line\":8},\"start\":{\"column\":1,\"line\":1}}}\n"
+    );
 }

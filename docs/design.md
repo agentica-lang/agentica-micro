@@ -71,7 +71,7 @@ lines, and that every crate under `crates/` is a member or excluded. CI builds
 ```text
 Clock    now_ns() -> u64                monotonic
 Console  write_stdout / write_stderr -> Result<(), WriteError>
-         read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof     never blocks
+         read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof | Failed
 Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
 ```
@@ -109,9 +109,13 @@ the C VM exits 1.
 
 `Console` has no flush: `IO.flush` is a no-op and the adapter flushes at the
 end. The native adapter reads stdin with a thread that starts at the first read
-and hands over chunks through a channel of one, so `read_stdin` never blocks
+and reads one chunk each time the VM asks, so `read_stdin` never blocks
 (`Pending` when nothing came) and a pipe is not drained for a program that does
-not read it; `wait` blocks on the channel when the VM waits for input.
+not read it; `wait` blocks on the channel when the VM waits for input. An end
+of input is one answer, not the end of the thread: asked again, it reads again
+(a terminal after ^D). A read error is `Failed`, which is `RUNTIME-INTERNAL`
+at span 0, as in the C VM. A closed descriptor 0 (`prog <&-`) differs: Rust's
+`stdin` reads it as an empty input, where the C VM fails.
 
 Standard input is one buffer in the VM (`Stdin` in `builtins`, held by the
 interpreter and passed in `Env`), as in `vm/input.c`: `IO.gets!`, `IO.read` and

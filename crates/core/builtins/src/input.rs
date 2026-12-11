@@ -31,6 +31,7 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Input> {
 
 const END_OF_INPUT: Outcome = Outcome::FailAt(Code::RuntimeEndOfInput, 0);
 const CHUNK: usize = 4096;
+const SHRINK: usize = 1 << 20;
 
 /// What one read of the host gave.
 enum Fill {
@@ -56,14 +57,6 @@ impl Stdin {
             self.pending_eof = false;
             return Ok(Fill::Eof);
         }
-        if self.start == self.buf.len() {
-            self.buf.clear();
-            self.start = 0;
-            self.scanned = 0;
-        } else if self.start >= CHUNK && self.start >= self.buf.len() / 2 {
-            self.buf.drain(..self.start);
-            self.start = 0;
-        }
         let mut chunk = [0; CHUNK];
         match host.read_stdin(&mut chunk) {
             StdinRead::Bytes(n) => {
@@ -74,6 +67,24 @@ impl Stdin {
             }
             StdinRead::Eof => Ok(Fill::Eof),
             StdinRead::Pending => Err(Outcome::Wait),
+            StdinRead::Failed => Err(Outcome::Fail(Code::RuntimeInternal)),
+        }
+    }
+
+    /// Drops the consumed bytes. Called once per operation, before any index
+    /// into `buf` is taken, never between a scan and its use.
+    fn compact(&mut self) {
+        if self.start == self.buf.len() {
+            if self.buf.capacity() > SHRINK {
+                self.buf = Vec::new();
+            } else {
+                self.buf.clear();
+            }
+            self.start = 0;
+            self.scanned = 0;
+        } else if self.start >= CHUNK && self.start >= self.buf.len() / 2 {
+            self.buf.drain(..self.start);
+            self.start = 0;
         }
     }
 
@@ -88,6 +99,7 @@ impl Stdin {
 
     /// The next line, or `None` at the end of input.
     fn line(&mut self, host: &mut impl Console) -> Result<Option<String>, Outcome> {
+        self.compact();
         loop {
             let from = self.start.saturating_add(self.scanned);
             let end = self.buf.len();
@@ -127,6 +139,7 @@ impl Stdin {
     }
 
     fn read_all(&mut self, host: &mut impl Console) -> Result<String, Outcome> {
+        self.compact();
         while let Fill::Data = self.fill(host)? {}
         let text = decode(self.pending())?;
         self.consume(self.buf.len());
@@ -134,6 +147,7 @@ impl Stdin {
     }
 
     fn at_end(&mut self, host: &mut impl Console) -> Result<bool, Outcome> {
+        self.compact();
         if self.start < self.buf.len() {
             return Ok(false);
         }

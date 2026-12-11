@@ -13,7 +13,8 @@ INPUTS = [b"", b"a", b"a\n", b"a\nb", b"a\nb\n", b"\n", b"\n\n", b"\r", b"\r\n",
           b"a\rb", b"a\r\n\r\nb", b"a\r", b"a\r\r", b"a\r\n", b"  a  \n b", b"a\x00b\n", b"\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\n",
           b"\xff", b"a\xffb\n", b"\xc3", b"\xc3\x28", b"\xe2\x82", b"\xe2\x82\n\xe2\x82", b"\xf0\x9f\x98",
           b"\xf0\x9f\x98\x80\xf0\x9f", b"\xed\xa0\x80", b"\xc0\x80", b"\xf4\x90\x80\x80", b"\x80\x80\n\x80",
-          b"\xe2\x82\r\xac"]
+          b"\xe2\x82\r\xac", b"x" * 4100 + b"\nabc", b"x" * 4100 + b"\nabc\r",
+          b"x" * 4100 + b"\n" + b"y" * 4200 + b"\r\n" + b"z" * 4100]
 
 def hx(b): return b.hex() or "-"
 def text(b): return hx(b.decode("utf-8", errors="replace").encode())

@@ -12,7 +12,7 @@ use std::io::{self, BufWriter, ErrorKind, IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -128,38 +128,56 @@ struct Native {
     input: Option<Input>,
 }
 
-/// Standard input, read by a thread that starts with the first read, so the
-/// VM never blocks on it and nothing is taken from a pipe that the program
-/// does not ask for. The channel holds one chunk: a program that stops
-/// reading stops the thread.
+/// Standard input, read by a thread that reads one chunk each time the VM
+/// asks, so the VM never blocks on it and nothing is taken from a pipe that
+/// the program does not ask for. An end of input is a chunk like any other:
+/// asked again, the thread reads again, as the C VM does on a terminal.
 struct Input {
-    chunks: Receiver<Vec<u8>>,
+    want: Option<Sender<()>>,
+    chunks: Receiver<Chunk>,
+    asked: bool,
+    ready: Option<Chunk>,
     held: Vec<u8>,
     used: usize,
 }
 
+enum Chunk {
+    Data(Vec<u8>),
+    Eof,
+    Failed,
+}
+
+fn read_chunks(want: &Receiver<()>, send: &Sender<Chunk>) {
+    let mut stdin = io::stdin().lock();
+    while want.recv().is_ok() {
+        let mut chunk = vec![0; 64 * 1024];
+        let reply = loop {
+            match stdin.read(&mut chunk) {
+                Ok(0) => break Chunk::Eof,
+                Ok(n) => {
+                    chunk.truncate(n);
+                    break Chunk::Data(chunk);
+                }
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(_) => break Chunk::Failed,
+            }
+        };
+        if send.send(reply).is_err() {
+            break;
+        }
+    }
+}
+
 impl Input {
     fn start() -> Self {
-        let (send, chunks) = mpsc::sync_channel(1);
-        thread::spawn(move || {
-            let mut stdin = io::stdin().lock();
-            loop {
-                let mut chunk = vec![0; 64 * 1024];
-                match stdin.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        chunk.truncate(n);
-                        if send.send(chunk).is_err() {
-                            break;
-                        }
-                    }
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(_) => break,
-                }
-            }
-        });
+        let (want, wanted) = mpsc::channel();
+        let (send, chunks) = mpsc::channel();
+        let spawned = thread::Builder::new().spawn(move || read_chunks(&wanted, &send));
         Self {
+            want: spawned.is_ok().then_some(want),
             chunks,
+            asked: false,
+            ready: spawned.is_err().then_some(Chunk::Failed),
             held: Vec::new(),
             used: 0,
         }
@@ -169,17 +187,31 @@ impl Input {
         self.used < self.held.len()
     }
 
-    fn take(&mut self, chunk: Vec<u8>) {
-        self.held = chunk;
-        self.used = 0;
+    fn ask(&mut self) {
+        if !self.asked && self.ready.is_none() {
+            self.asked = self.want.as_ref().is_some_and(|w| w.send(()).is_ok());
+        }
     }
 
     fn read(&mut self, buf: &mut [u8]) -> StdinRead {
         if !self.has_held() {
-            match self.chunks.try_recv() {
-                Ok(chunk) => self.take(chunk),
-                Err(TryRecvError::Empty) => return StdinRead::Pending,
-                Err(TryRecvError::Disconnected) => return StdinRead::Eof,
+            self.ask();
+            let chunk = match self.ready.take() {
+                Some(chunk) => chunk,
+                None => match self.chunks.try_recv() {
+                    Ok(chunk) => chunk,
+                    Err(TryRecvError::Empty) => return StdinRead::Pending,
+                    Err(TryRecvError::Disconnected) => Chunk::Failed,
+                },
+            };
+            self.asked = false;
+            match chunk {
+                Chunk::Data(data) => {
+                    self.held = data;
+                    self.used = 0;
+                }
+                Chunk::Eof => return StdinRead::Eof,
+                Chunk::Failed => return StdinRead::Failed,
             }
         }
         let rest = self.held.get(self.used..).unwrap_or_default();
@@ -189,18 +221,16 @@ impl Input {
         NonZeroUsize::new(n).map_or(StdinRead::Pending, StdinRead::Bytes)
     }
 
-    /// Blocks until a chunk or the end of input has come, or `limit` is up.
+    /// Blocks until the answer to the last ask has come, or `limit` is up.
     fn wait(&mut self, limit: Option<Duration>) {
-        if self.has_held() {
+        if self.has_held() || self.ready.is_some() {
             return;
         }
-        let chunk = match limit {
+        self.ask();
+        self.ready = match limit {
             None => self.chunks.recv().ok(),
             Some(limit) => self.chunks.recv_timeout(limit).ok(),
         };
-        if let Some(chunk) = chunk {
-            self.take(chunk);
-        }
     }
 }
 
