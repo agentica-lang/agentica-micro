@@ -312,8 +312,10 @@ budget (section 4).
   hosted target: the system allocator in a counting wrapper with a limit. Both
   live in the adapter, where `unsafe` is allowed. Drops free by `dealloc`;
   nothing is credited by hand. On native, the binary's allocator counts live
-  bytes across threads. After loading, `--max-heap` caps allocations on the VM
-  thread and the Memory port reports the bytes left. Host I/O bypasses the
+  bytes across threads. `--max-heap` is the exact post-load budget, added to
+  the live bytes after the VM and its arguments are ready. Tiny budgets can
+  fail where the C VM's GC heap floor lets the run finish. The Memory port
+  reports the bytes left for allocations on the VM thread. Host I/O bypasses the
   cap because Rust's I/O and channel allocations can abort on refusal. These
   allocations still count toward the VM's budget.
 - **Ask before a big allocation.** Big buffers grow with `try_reserve`, which

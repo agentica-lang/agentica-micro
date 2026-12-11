@@ -40,7 +40,7 @@ fn parse_max_steps(value: &str) -> Result<u64, &'static str> {
 const BAD_HEAP: &str =
     "--max-heap needs a size in bytes, such as 268435456 or 256M (K, M or G), up to 1024G";
 
-fn parse_max_heap(value: &str) -> Option<usize> {
+fn parse_max_heap(value: &str) -> Option<NonZeroUsize> {
     let (digits, scale) = match value.as_bytes().last()? {
         b'k' | b'K' => (&value[..value.len() - 1], 1 << 10),
         b'm' | b'M' => (&value[..value.len() - 1], 1 << 20),
@@ -54,7 +54,7 @@ fn parse_max_heap(value: &str) -> Option<usize> {
     if !(1..=1 << 40).contains(&bytes) {
         return None;
     }
-    usize::try_from(bytes).ok()
+    NonZeroUsize::new(usize::try_from(bytes).ok()?)
 }
 
 enum ParseError {
@@ -73,7 +73,7 @@ struct Options {
     args: Vec<String>,
     json: bool,
     max_steps: Option<u64>,
-    max_heap: Option<usize>,
+    max_heap: Option<NonZeroUsize>,
 }
 
 fn parse(args: &[OsString]) -> Result<Options, ParseError> {
@@ -201,15 +201,12 @@ enum Chunk {
 
 fn read_chunks(want: &Receiver<()>, send: &Sender<Chunk>) {
     let mut stdin = io::stdin().lock();
+    let mut chunk = [0; 64 * 1024];
     while want.recv().is_ok() {
-        let mut chunk = vec![0; 64 * 1024];
         let reply = loop {
             match stdin.read(&mut chunk) {
                 Ok(0) => break Chunk::Eof,
-                Ok(n) => {
-                    chunk.truncate(n);
-                    break Chunk::Data(chunk);
-                }
+                Ok(n) => break Chunk::Data(chunk[..n].to_vec()),
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 Err(_) => break Chunk::Failed,
             }
@@ -270,6 +267,10 @@ impl Input {
         let n = rest.len().min(buf.len());
         buf[..n].copy_from_slice(&rest[..n]);
         self.used += n;
+        if !self.has_held() {
+            self.held = Vec::new();
+            self.used = 0;
+        }
         NonZeroUsize::new(n).map_or(StdinRead::Pending, StdinRead::Bytes)
     }
 
@@ -340,7 +341,7 @@ fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
     }
 }
 
-fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
+fn run(options: Options, bytes: &[u8]) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
     let mut host = Native {
         start: Instant::now(),
@@ -349,12 +350,10 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
         input: None,
     };
     let program_name = options.file.to_string_lossy();
-    let heap_limit = heap::RunLimit::new(options.max_heap);
     if let Err(d) = vm
         .set_program_name(&program_name)
         .and_then(|()| vm.set_args(&options.args))
     {
-        drop(heap_limit);
         return Ok(report_exit(
             &vm,
             Exit::Failed(d),
@@ -363,6 +362,10 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
             io::stderr(),
         ));
     }
+    drop(program_name);
+    drop(options.file);
+    drop(options.args);
+    let heap_limit = heap::RunLimit::new(options.max_heap);
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
@@ -410,8 +413,11 @@ fn report_exit(
 }
 
 fn main() -> ExitCode {
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let result = parse(&args)
+    let options = {
+        let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+        parse(&args)
+    };
+    let result = options
         .map_err(|error| match error {
             ParseError::Native(message) => format!("agentica-micro run: {message}"),
             ParseError::Heap(message) => format!("agentica run: {message}"),
@@ -423,7 +429,7 @@ fn main() -> ExitCode {
                     options.file.display()
                 )
             })?;
-            run(&options, &bytes).map_err(|e| format!("agentica-micro run: {e}"))
+            run(options, &bytes).map_err(|e| format!("agentica-micro run: {e}"))
         });
     match result {
         Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),

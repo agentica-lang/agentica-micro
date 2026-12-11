@@ -641,17 +641,18 @@ fn standard_input_is_read_in_pieces_as_the_c_vm_reads_it() {
 
     let program =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/stdin-lines.agcb");
-    let rows: [(&[&[u8]], &str); 3] = [
+    let rows: [(&[&[u8]], &str); 4] = [
         (
             &[b"ab\r", b"\ncd\n", b"\r\xff\xc3", b"(e"],
             "\"ab\"\n\"cd\"\n\"\"\n\"\u{fffd}\u{fffd}(e\"\n\"\"\n",
         ),
+        (&[b"hello\nworld\n"], "\"hello\"\n\"world\"\n\"\"\n"),
         (&[], "\"\"\n"),
         (&[b"x\r"], "\"x\"\n\"\"\n"),
     ];
     for (pieces, stdout) in rows {
         let mut child = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
-            .args(["run", "--json", "--"])
+            .args(["run", "--max-heap", "64k", "--json", "--"])
             .arg(&program)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -885,6 +886,9 @@ fn a_case_with_no_arm_names_the_value_in_its_message() {
     );
 }
 
+const HEAP_LIMIT_REPORT: &str =
+    "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n";
+
 #[test]
 fn heap_limit_exits_70_with_plain_and_json_diagnostics() {
     let path = program("heap-growth.agcb");
@@ -892,7 +896,7 @@ fn heap_limit_exits_70_with_plain_and_json_diagnostics() {
     let rows = [
         (
             vec!["run", "--max-heap", "1M", "--", path],
-            "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n",
+            HEAP_LIMIT_REPORT,
         ),
         (
             vec!["run", "--max-heap", "1M", "--json", "--", path],
@@ -911,7 +915,7 @@ fn heap_limit_exits_70_with_plain_and_json_diagnostics() {
 fn heap_sizes_allow_a_program_under_the_limit_to_run_unchanged() {
     let path = program("lists-text.agcb");
     let expected = fs::read(program("lists-text.expected")).unwrap();
-    let mut sizes = vec!["065536", "64k", "1M"];
+    let mut sizes = vec!["065536", "64k", "64K", "1M", "1m", "1g"];
     if usize::BITS >= 64 {
         sizes.extend(["1024G", "1099511627776"]);
     }
@@ -924,6 +928,53 @@ fn heap_sizes_allow_a_program_under_the_limit_to_run_unchanged() {
         assert_eq!(out.stdout, expected, "{size}");
         assert!(out.stderr.is_empty(), "{size}");
     }
+}
+
+#[test]
+fn the_heap_budget_starts_after_loading_bytecode() {
+    for (name, cap) in [("map-large", "1M"), ("list-chunks", "100k")] {
+        let path = golden(name);
+        let path = path.to_str().unwrap();
+        let capped = run(
+            &["run", "--max-heap", cap, "--", path],
+            std::process::Stdio::piped(),
+        );
+        let uncapped = run(&["run", "--", path], std::process::Stdio::piped());
+        assert_eq!(uncapped.status.code(), Some(0), "{name}");
+        assert_eq!(capped.status.code(), Some(0), "{name}");
+        assert_eq!(capped.stdout, uncapped.stdout, "{name}");
+        assert!(capped.stderr.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_heap_below_the_step_margin_exits_70() {
+    let path = program("lists-text.agcb");
+    let out = run(
+        &["run", "--max-heap", "1K", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(70));
+    assert!(out.stdout.is_empty());
+    assert_eq!(out.stderr, HEAP_LIMIT_REPORT.as_bytes());
+}
+
+#[cfg(unix)]
+#[test]
+fn formatting_large_arguments_uses_the_runtime_heap_budget() {
+    let arg = "a".repeat(1000);
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--max-heap", "64k", "--"])
+        .arg(golden("system-args"))
+        .args(std::iter::repeat_n(&arg, 100))
+        .output()
+        .unwrap();
+    let expected: String = (0..100)
+        .map(|index| format!("{index} \"{arg}\"\n"))
+        .collect();
+    assert_eq!(out.status.code(), Some(70));
+    assert!(out.stdout == expected.as_bytes());
+    assert_eq!(out.stderr, HEAP_LIMIT_REPORT.as_bytes());
 }
 
 #[test]
@@ -943,6 +994,7 @@ fn invalid_heap_sizes_match_the_pinned_cli() {
         "",
         "abc",
         "+5",
+        "-1",
         " 5",
         "1KiB",
         "1.5M",
