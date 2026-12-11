@@ -43,9 +43,19 @@ fn wait_results_match_c_vm() {
 
 #[test]
 fn await_cycle_reports_the_call_span() {
-    for bytes in [
-        include_bytes!("../../../../fixtures/tasks/await_self.agcb").as_slice(),
-        include_bytes!("../../../../fixtures/tasks/await_cycle.agcb").as_slice(),
+    for (bytes, line) in [
+        (
+            include_bytes!("../../../../fixtures/tasks/await_self.agcb").as_slice(),
+            2,
+        ),
+        (
+            include_bytes!("../../../../fixtures/tasks/await_cycle.agcb").as_slice(),
+            2,
+        ),
+        (
+            include_bytes!("../../../../fixtures/tasks/await_cycle_three.agcb").as_slice(),
+            6,
+        ),
     ] {
         let mut vm = Vm::load(bytes).unwrap();
         let mut host = FakeHost::new().with_max_waits(0);
@@ -56,12 +66,35 @@ fn await_cycle_reports_the_call_span() {
             panic!("expected an await cycle, got {exit:?}");
         };
         assert_eq!(diag.code.as_str(), "RUNTIME-TASK-AWAIT-CYCLE");
-        assert!(
-            vm.diagnostic_json(&diag).contains(
-                r#""range":{"end":{"column":38,"line":2},"start":{"column":3,"line":2}}"#
-            )
+        let range = format!(
+            r#""range":{{"end":{{"column":38,"line":{line}}},"start":{{"column":3,"line":{line}}}}}"#
         );
+        assert!(vm.diagnostic_json(&diag).contains(&range));
     }
+}
+
+#[test]
+fn long_channel_deadlines_keep_their_order() {
+    let bytes = include_bytes!("../../../../fixtures/tasks/long_deadlines.agcb");
+    let mut vm = Vm::load(bytes).unwrap();
+    let mut host = FakeHost::new().with_max_waits(2);
+    let mut deadlines = [None; 2];
+    let mut next_deadline = deadlines.iter_mut();
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            *next_deadline.next().unwrap() = wait.until_ns;
+            host.wait_for(wait.until_ns);
+        }),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(
+        deadlines,
+        [
+            Some(10_000_000_000_001_000_000),
+            Some(11_000_000_000_001_000_000)
+        ]
+    );
+    assert_eq!(host.stdout(), b"10000000000000\n11000000000000\n");
 }
 
 #[test]

@@ -164,7 +164,7 @@ impl Timers {
     }
 
     fn next_due_ns(&self) -> Option<u64> {
-        self.next_due_ms().map(|ms| ms.saturating_mul(NS_PER_MS))
+        self.next_due_ms().and_then(|ms| ms.checked_mul(NS_PER_MS))
     }
 
     #[allow(
@@ -356,11 +356,7 @@ impl Scheduler {
     }
 
     fn arm_timer(&mut self, key: TaskKey, deadline_ms: u64) -> Result<(), Code> {
-        self.timers.arm(
-            &mut self.slots,
-            key,
-            deadline_ms.min(i64::MAX.unsigned_abs() / NS_PER_MS),
-        )
+        self.timers.arm(&mut self.slots, key, deadline_ms)
     }
 
     fn start_pending_channel_timer(&mut self, host: &impl Host) -> Result<Option<u64>, Code> {

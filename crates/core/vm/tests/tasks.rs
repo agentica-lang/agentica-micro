@@ -494,14 +494,9 @@ fn timer_rows() {
         ))
     );
 
-    // Huge sleep caps the deadline so Time.monotonic_ns and later sleeps still work.
     let huge = file_with(
-        &[
-            ("Task.sleep", 1),
-            ("Time.monotonic_ns", 0),
-            ("IO.inspect", 1),
-        ],
-        &[K::Int(i64::MAX), K::Int(10)],
+        &[("Task.sleep", 1)],
+        &[K::Int(i64::MAX)],
         0,
         &[F {
             params: 0,
@@ -510,10 +505,6 @@ fn timer_rows() {
                 op(STEP, 1, 0, 0),
                 opx(CONST, 0, 0),
                 opx(CALL_BUILTIN, 0, 0),
-                opx(CONST, 0, 1),
-                opx(CALL_BUILTIN, 0, 0),
-                opx(CALL_BUILTIN, 0, 1),
-                opx(CALL_BUILTIN, 0, 2),
                 op(RETURN, 0, 0, 0),
             ],
         }],
@@ -521,20 +512,13 @@ fn timer_rows() {
     );
     let mut vm = Vm::load(&huge).unwrap();
     let mut host = FakeHost::new();
-    assert_eq!(
-        vm.run(&mut host, TURN_STEPS),
-        Status::Waiting(Wait {
-            until_ns: Some(9_223_372_036_854_000_000),
-            stdin: false
-        })
-    );
-    assert_eq!(
-        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
-            .wait_for(wait.until_ns)),
-        Ok(Exit::Code(0))
-    );
-    assert_eq!(host.now_ns(), 9_223_372_036_854_000_000);
-    assert_eq!(host.stdout(), b"9223372036854000000\n");
+    let waiting = Status::Waiting(Wait {
+        until_ns: None,
+        stdin: false,
+    });
+    assert_eq!(vm.run(&mut host, TURN_STEPS), waiting);
+    host.wait_for(Some(u64::MAX));
+    assert_eq!(vm.run(&mut host, TURN_STEPS), waiting);
 }
 
 #[test]
