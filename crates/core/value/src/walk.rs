@@ -106,6 +106,7 @@ fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Optio
             Some(true)
         }
         (Repr::Void, Repr::Void) => Some(true),
+        (Repr::Fn(_), Repr::Fn(_)) => None,
         (Repr::List(_) | Repr::Void, _) | (_, Repr::List(_) | Repr::Void) => Some(false),
         _ => Some(a.equal(b).unwrap_or(false)),
     }

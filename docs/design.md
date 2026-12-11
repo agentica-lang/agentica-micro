@@ -245,6 +245,12 @@ budget (section 4).
   n: the table stays a plain trie with no list to compact), so a walk of the
   keys reserves one pointer per entry first. Keys are Ints and Strings, hashed on `u64` with a
   fixed key (the C VM draws one per run), so a run is the same on every board.
+- **A function value is a function number and a snapshot of its captures**
+  in one vector reserved exactly (`CLOSURE`, 18.4.5). It prints `<Fn>`, has no
+  equality, and drops with the iterative drop of lists, so a chain of closures
+  that capture closures is no recursion. `CALL_VALUE` copies the captures after
+  the parameters; a value that is not a function is `RUNTIME-INTERNAL` at span
+  0, a call that does not match its function the same code at the call.
 - **Mutable runtime resources are not values.** Channels, tasks and ATS tables
   live in a resource table in `vm`. An id is an index plus a generation, so a
   stale id never reaches a reused slot (the lookup fails with a diagnostic). A

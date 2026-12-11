@@ -7,10 +7,11 @@ use alloc::vec::Vec;
 use core::mem;
 
 use crate::list::{List, Node};
-use crate::value::{Repr, Value};
+use crate::value::{Closure, Repr, Value};
 
 enum Pending {
     List(Rc<List>),
+    Fn(Rc<Closure>),
     Node(Node),
 }
 
@@ -18,6 +19,15 @@ enum Pending {
 pub(crate) fn drop_list(list: Rc<List>) {
     let mut work: Vec<Pending> = Vec::new();
     let mut next = Some(Pending::List(list));
+    while let Some(item) = next.take().or_else(|| work.pop()) {
+        release(item, &mut work);
+    }
+}
+
+/// A function value held alone, with the values it captured.
+pub(crate) fn drop_fn(f: Rc<Closure>) {
+    let mut work: Vec<Pending> = Vec::new();
+    let mut next = Some(Pending::Fn(f));
     while let Some(item) = next.take().or_else(|| work.pop()) {
         release(item, &mut work);
     }
@@ -34,6 +44,11 @@ fn release(item: Pending, work: &mut Vec<Pending>) {
                 if let Some(root) = list.root() {
                     defer(Pending::Node(root.clone()), work);
                 }
+            }
+        }
+        Pending::Fn(mut f) => {
+            if Rc::get_mut(&mut f).is_some() {
+                defer_values(&f.captures, work);
             }
         }
         Pending::Node(Node::Leaf(mut items)) => {
@@ -55,6 +70,7 @@ fn defer_values(values: &[Value], work: &mut Vec<Pending>) {
     for value in values {
         match &value.0 {
             Repr::List(list) => defer(Pending::List(list.clone()), work),
+            Repr::Fn(f) => defer(Pending::Fn(f.clone()), work),
             Repr::Int(_)
             | Repr::Float(_)
             | Repr::Bool(_)
@@ -86,6 +102,22 @@ mod tests {
         let probe: Rc<str> = Rc::from("probe");
         let innermost = Value(Repr::String(probe.clone()));
         let chain = (0..100_000).fold(innermost, |inner, _| Value::list(List::from(vec![inner])));
+        assert_eq!(Rc::strong_count(&probe), 2);
+        drop(chain);
+        assert_eq!(Rc::strong_count(&probe), 1);
+    }
+
+    #[test]
+    fn a_deep_chain_of_closures_and_lists_drops_flat() {
+        let probe: Rc<str> = Rc::from("probe");
+        let innermost = Value(Repr::String(probe.clone()));
+        let chain = (0..100_000).fold(innermost, |inner, k| {
+            if k % 2 == 0 {
+                Value::try_function(0, [inner].into_iter()).unwrap()
+            } else {
+                Value::list(List::from(vec![inner]))
+            }
+        });
         assert_eq!(Rc::strong_count(&probe), 2);
         drop(chain);
         assert_eq!(Rc::strong_count(&probe), 1);
