@@ -20,6 +20,10 @@ pub struct Variant<'a> {
     pub arity: u32,
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Enum<'a>>, Vec<Variant<'a>>), LoadError> {
     let count = r.count(8, Table::Enum)?;
     let mut enums = r.table(count, cost::ENUM)?;

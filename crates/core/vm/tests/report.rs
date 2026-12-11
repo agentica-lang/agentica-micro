@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! The `--json` line of a failed run, as the C VM prints it (`vm/diag.c`):
 //! the keys in the order code, file, message, range, and the message of the
@@ -18,7 +19,7 @@ fn line_of(bytes: &[u8], limit: Option<u64>) -> String {
     loop {
         match vm.run(&mut host, 2000) {
             Status::Yielded => {}
-            Status::Finished(Exit::Failed(d)) => return vm.diagnostic_json(&d),
+            Status::Finished(Exit::Failed(d)) => return vm.diagnostic_json(&d).into_owned(),
             other => panic!("{other:?}"),
         }
     }

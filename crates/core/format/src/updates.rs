@@ -11,6 +11,10 @@ pub struct Update {
     pub fields: Vec<u32>,
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read(r: &mut Reader<'_>, structs: &[Struct<'_>]) -> Result<Vec<Update>, LoadError> {
     let count = r.count(8, Table::StructUpdate)?;
     let mut updates = r.table(count, cost::UPDATE)?;

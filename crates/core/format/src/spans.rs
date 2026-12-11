@@ -15,6 +15,10 @@ pub struct SpanRecord {
     pub end_column: u32,
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read(r: &mut Reader<'_>, lines: &LineChars) -> Result<Vec<SpanRecord>, LoadError> {
     let count = r.count(20, Table::Span)?;
     if count == 0 {

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -37,7 +38,10 @@ fn built(ty: &Rc<VariantType>, payload: Vec<Value>) -> Value {
 
 #[test]
 fn structs_and_enums_print_as_the_c_vm_does() {
-    let p = make(&point(0), vec![Value::int(1), Value::string("a")]);
+    let p = make(
+        &point(0),
+        vec![Value::int(1), Value::try_string("a").unwrap()],
+    );
     assert_eq!(debug(&p), "Point(x: 1, y: \"a\")");
     let unit = make(&StructType::new(1, "Unit", [].into_iter()), vec![]);
     assert_eq!(debug(&unit), "Unit()");
@@ -54,11 +58,14 @@ fn structs_and_enums_print_as_the_c_vm_does() {
     let some = variant(3, "Some", 1, true);
     assert_eq!(debug(&built(&none, vec![])), "none");
     assert_eq!(debug(&built(&some, vec![Value::int(3)])), "some(3)");
-    let nested = Value::list(List::from(vec![
+    let nested_items = [
         p.clone(),
         built(&some, vec![built(&circle, vec![p])]),
         built(&none, vec![]),
-    ]));
+    ];
+    let nested =
+        Value::try_list(List::try_build(nested_items.len(), nested_items.into_iter()).unwrap())
+            .unwrap();
     assert_eq!(
         debug(&nested),
         "[Point(x: 1, y: \"a\"), some(Shape.Circle(Point(x: 1, y: \"a\"))), none]"
@@ -149,10 +156,13 @@ fn a_chain_two_hundred_thousand_deep_drops_compares_and_prints_flat() {
         .stack_size(256 * 1024)
         .spawn(|| {
             const DEPTH: usize = 200_000;
-            let probe: Rc<str> = Rc::from("probe");
+            let probe = StructType::new(0, "Probe", core::iter::empty());
             let (a, b) = (
                 chain(DEPTH, Value::int(0)),
-                chain(DEPTH, Value::string(probe.clone())),
+                chain(
+                    DEPTH,
+                    Value::try_struct(&probe, core::iter::empty()).unwrap(),
+                ),
             );
             let other = chain(DEPTH, Value::int(1));
             assert_eq!(a.deep_equal(&other), Some(false));

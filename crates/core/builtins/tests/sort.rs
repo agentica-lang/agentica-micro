@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `List.sort_by` against the grid of `fixtures/builtins/sort.tsv`, written by
 //! `sort_peer.py` from Python's stable `sorted`: for each row the keys come
@@ -5,7 +6,7 @@
 //! the order of the row.
 
 use micro_builtins::{Env, Next, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_value::{List, Value};
 
 struct NoHost;
@@ -13,6 +14,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -41,20 +48,20 @@ fn key(kind: &str, text: &str) -> Value {
                 .chunks(2)
                 .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
                 .collect();
-            Value::string(String::from_utf8(bytes).unwrap())
+            Value::try_string(&String::from_utf8(bytes).unwrap()).unwrap()
         }
     }
 }
 
 fn sorted(keys: &[Value]) -> Vec<i64> {
-    let items: List = (0..keys.len() as i64).map(Value::int).collect();
+    let items = List::try_build(keys.len(), (0..keys.len() as i64).map(Value::int)).unwrap();
     let function = Value::try_function(7, std::iter::empty()).unwrap();
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
     };
     let Outcome::Start(mut machine) = link("List.sort_by", 2).unwrap().call(
-        &[Value::list(items), function],
+        &[Value::try_list(items).unwrap(), function],
         &mut NoHost,
         &mut env,
     ) else {
@@ -82,16 +89,16 @@ fn sorted(keys: &[Value]) -> Vec<i64> {
 }
 
 fn sort_direct(keys: &[Value]) -> Vec<Value> {
-    let items: List = keys.iter().cloned().collect();
+    let items = List::try_build(keys.len(), keys.iter().cloned()).unwrap();
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
     };
-    let Outcome::Done(list) =
-        link("List.sort", 1)
-            .unwrap()
-            .call(&[Value::list(items)], &mut NoHost, &mut env)
-    else {
+    let Outcome::Done(list) = link("List.sort", 1).unwrap().call(
+        &[Value::try_list(items).unwrap()],
+        &mut NoHost,
+        &mut env,
+    ) else {
         panic!("not done");
     };
     list.as_list().unwrap().iter().cloned().collect()
@@ -148,7 +155,9 @@ fn list_sort_edges_and_errors() {
             .unwrap()
             .call(&[arg], &mut NoHost, &mut env)
     };
-    let list = |items: Vec<Value>| Value::list(items.into_iter().collect());
+    let list = |items: Vec<Value>| {
+        Value::try_list(List::try_build(items.len(), items.into_iter()).unwrap()).unwrap()
+    };
 
     for single in [vec![], vec![Value::nil()], vec![Value::bool(true)]] {
         let input = list(single);
@@ -161,8 +170,8 @@ fn list_sort_edges_and_errors() {
     for bad in [
         Value::int(1),
         list(vec![Value::int(1), Value::float(1.0)]),
-        list(vec![Value::string("a"), Value::int(1)]),
-        list(vec![Value::float(1.0), Value::string("a")]),
+        list(vec![Value::try_string("a").unwrap(), Value::int(1)]),
+        list(vec![Value::float(1.0), Value::try_string("a").unwrap()]),
         list(vec![Value::bool(true), Value::bool(false)]),
         list(vec![Value::nil(), Value::nil()]),
         list(vec![list(vec![Value::int(1)]), list(vec![Value::int(2)])]),

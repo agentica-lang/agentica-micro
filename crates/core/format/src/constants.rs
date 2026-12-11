@@ -16,6 +16,10 @@ pub enum Constant<'a> {
     Bytes(&'a [u8]),
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<Vec<Constant<'a>>, LoadError> {
     let count = r.count(1, Table::Constant)?;
     let mut constants = r.table(count, cost::CONSTANT)?;

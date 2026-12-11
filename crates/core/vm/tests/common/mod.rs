@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 //! A builder of whole `.agcb` files for the interpreter rows. Every file has
 //! one source and at least 16 spans (as many as the longest function has
 //! instructions); the span of an instruction is its index in its function, so
@@ -105,7 +106,7 @@ pub struct Ran {
 
 pub fn run_on(bytes: &[u8], limit: Option<u64>, name: &str, mut host: FakeHost) -> Ran {
     let mut vm = Vm::load(bytes).unwrap();
-    vm.set_program_name(name);
+    vm.set_program_name(name).unwrap();
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }

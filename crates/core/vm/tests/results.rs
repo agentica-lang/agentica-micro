@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `ok`, `error` and `Result.*`, and `TRY`, `IS_OK` and `RESULT_VALUE`, on
 //! whole files built by `common` that have no `Error` record, so an error holds

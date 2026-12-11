@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `String.length`, `bytesize`, `at`, `slice`, `reverse`, `compare`, `code`,
 //! `from_code`, `contains?`, `starts_with?` and `ends_with?` on values. The
@@ -7,7 +8,7 @@
 //! the C VM.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_value::Value;
 
 struct NoHost;
@@ -15,6 +16,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -79,9 +86,12 @@ fn parse_list(s: &str) -> Value {
     let items = if inner.is_empty() {
         vec![]
     } else {
-        inner.split(',').map(|h| Value::string(text(h))).collect()
+        inner
+            .split(',')
+            .map(|h| Value::try_string(&text(h)).unwrap())
+            .collect()
     };
-    Value::list(micro_value::List::try_build(items.len(), items.into_iter()).unwrap())
+    Value::try_list(micro_value::List::try_build(items.len(), items.into_iter()).unwrap()).unwrap()
 }
 
 /// The result as the peer writes it.
@@ -138,7 +148,10 @@ fn the_grid_agrees_with_the_python_peer() {
         let f: Vec<&str> = line.split('\t').collect();
         let (op, first, second, results) = (f[0], f[1], f[2], &f[3..]);
         if op == "splitx" {
-            let args = [Value::string(text(first)), Value::string(text(second))];
+            let args = [
+                Value::try_string(&text(first)).unwrap(),
+                Value::try_string(&text(second)).unwrap(),
+            ];
             assert_eq!(seen("String.split", &args), results[0], "{line}");
             rows += 1;
             continue;
@@ -147,13 +160,13 @@ fn the_grid_agrees_with_the_python_peer() {
         let a = if op == "join" {
             parse_list(first)
         } else {
-            Value::string(text(first))
+            Value::try_string(&text(first)).unwrap()
         };
         let ints = |values: &[i64]| values.iter().map(|n| Value::int(*n)).collect::<Vec<_>>();
         let cases: Vec<Vec<Value>> = match op {
             "length" | "bytesize" | "reverse" | "code" => texts
                 .iter()
-                .map(|t| vec![Value::string(t.as_str())])
+                .map(|t| vec![Value::try_string(t.as_str()).unwrap()])
                 .collect(),
             "from_code" => ints(&codes).into_iter().map(|n| vec![n]).collect(),
             "at" => ints(&indexes)
@@ -162,7 +175,7 @@ fn the_grid_agrees_with_the_python_peer() {
                 .collect(),
             "join" => texts
                 .iter()
-                .map(|t| vec![a.clone(), Value::string(t.as_str())])
+                .map(|t| vec![a.clone(), Value::try_string(t.as_str()).unwrap()])
                 .collect(),
             "slice" => {
                 let start = Value::int(second.parse().unwrap());
@@ -173,7 +186,7 @@ fn the_grid_agrees_with_the_python_peer() {
             }
             _ => texts
                 .iter()
-                .map(|t| vec![a.clone(), Value::string(t.as_str())])
+                .map(|t| vec![a.clone(), Value::try_string(t.as_str()).unwrap()])
                 .collect(),
         };
         assert_eq!(cases.len(), results.len(), "{line}");
@@ -191,31 +204,48 @@ fn a_wrong_kind_is_an_internal_error() {
         ("String.length", vec![Value::int(1)]),
         (
             "String.index_of.optional",
-            vec![Value::int(1), Value::string("a")],
+            vec![Value::int(1), Value::try_string("a").unwrap()],
         ),
         (
             "String.index_of.optional",
-            vec![Value::string("a"), Value::int(1)],
+            vec![Value::try_string("a").unwrap(), Value::int(1)],
         ),
         (
             "String.slice",
-            vec![Value::string("a"), Value::string("b"), Value::int(0)],
+            vec![
+                Value::try_string("a").unwrap(),
+                Value::try_string("b").unwrap(),
+                Value::int(0),
+            ],
         ),
         ("String.at", vec![Value::int(0), Value::int(0)]),
-        ("String.compare", vec![Value::string("a"), Value::int(0)]),
-        ("String.from_code", vec![Value::string("a")]),
-        ("String.split", vec![Value::string("a"), Value::int(0)]),
+        (
+            "String.compare",
+            vec![Value::try_string("a").unwrap(), Value::int(0)],
+        ),
+        ("String.from_code", vec![Value::try_string("a").unwrap()]),
+        (
+            "String.split",
+            vec![Value::try_string("a").unwrap(), Value::int(0)],
+        ),
         ("String.join", vec![parse_list("[61,62]"), Value::int(0)]),
         (
             "String.join",
             vec![
-                Value::list(micro_value::List::try_build(1, [Value::int(1)].into_iter()).unwrap()),
-                Value::string(""),
+                Value::try_list(
+                    micro_value::List::try_build(1, [Value::int(1)].into_iter()).unwrap(),
+                )
+                .unwrap(),
+                Value::try_string("").unwrap(),
             ],
         ),
         (
             "Format.int",
-            vec![Value::string("a"), Value::int(0), Value::int(0)],
+            vec![
+                Value::try_string("a").unwrap(),
+                Value::int(0),
+                Value::int(0),
+            ],
         ),
         (
             "Format.text",
@@ -242,7 +272,10 @@ fn index_of_gives_the_character_index_of_the_first_match() {
         ("", "", Some(0)),
     ];
     for (s, part, want) in rows {
-        let args = [Value::string(s), Value::string(part)];
+        let args = [
+            Value::try_string(s).unwrap(),
+            Value::try_string(part).unwrap(),
+        ];
         let Outcome::Optional(found) = run("String.index_of.optional", &args) else {
             panic!("{s:?} {part:?}");
         };

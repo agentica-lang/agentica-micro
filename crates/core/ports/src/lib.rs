@@ -42,6 +42,11 @@ pub trait Console {
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead;
 }
 
-pub trait Host: Clock + Console {}
+/// Bytes left in the host's heap, or `usize::MAX` when unknown or unlimited.
+pub trait Memory {
+    fn available(&self) -> usize;
+}
 
-impl<T: Clock + Console> Host for T {}
+pub trait Host: Clock + Console + Memory {}
+
+impl<T: Clock + Console + Memory> Host for T {}

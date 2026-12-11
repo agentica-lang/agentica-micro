@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
 //! `STRUCT`, `FIELD`, `STRUCT_WITH`, `ENUM`, `IS_VARIANT`, `PAYLOAD`,
 //! `JUMP_VARIANT` and `NO_MATCH` on whole files built by `common`: the values
@@ -224,7 +225,10 @@ fn failure(constants: &[K], code: &[[u16; 4]]) -> (String, String) {
     let Status::Finished(Exit::Failed(d)) = vm.run(&mut host, 2000) else {
         panic!("the case should fail");
     };
-    (format!("{} {:?}", d.code, d.span), vm.diagnostic_json(&d))
+    (
+        format!("{} {:?}", d.code, d.span),
+        vm.diagnostic_json(&d).into_owned(),
+    )
 }
 
 #[test]

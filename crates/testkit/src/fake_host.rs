@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
+
+use crate::counting::Counting;
 
 /// What the next `read_stdin` finds. Once the script is used up, stdin is at EOF.
 pub enum StdinEvent {
@@ -94,6 +96,12 @@ impl FakeHost {
 impl Clock for FakeHost {
     fn now_ns(&self) -> u64 {
         self.now_ns
+    }
+}
+
+impl Memory for FakeHost {
+    fn available(&self) -> usize {
+        Counting::available()
     }
 }
 

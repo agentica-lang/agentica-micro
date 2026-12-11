@@ -33,6 +33,9 @@ pub const MAX_REGISTERS: usize = 1 << 24;
 /// The steps of a turn (`AGC_TURN_STEPS`).
 pub const TURN_STEPS: u32 = 2000;
 
+/// Minimum free heap bytes required at each `STEP` as slack for the probes' own bookkeeping and frame growth.
+pub const HEAP_MARGIN: usize = 4096;
+
 #[derive(Debug, Clone, Copy)]
 struct Frame {
     function: usize,
@@ -135,6 +138,10 @@ fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
 
 impl<'a> Vm<'a> {
     /// The one way in for an adapter: bytes of an `.agcb`, never `format`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "load tables and the entry frame reserve their slots before filling"
+    )]
     pub fn load(bytes: &'a [u8]) -> Result<Self, LoadError> {
         let program = Program::parse(bytes)?;
         let mut constants = Vec::new();
@@ -146,7 +153,9 @@ impl<'a> Vm<'a> {
                 Constant::Bool(b) => Value::bool(*b),
                 Constant::Int(n) => Value::int(*n),
                 Constant::Float(x) => Value::float(*x),
-                Constant::String(s) => Value::string(*s),
+                Constant::String(s) => {
+                    Value::try_string(s).map_err(|_| LoadError::TooMuchMemory)?
+                }
                 Constant::Bytes(b) => Value::try_bytes(b).map_err(|_| LoadError::TooMuchMemory)?,
             });
         }
@@ -159,7 +168,7 @@ impl<'a> Vm<'a> {
                 .map(|b| micro_builtins::link(b.key, b.arity)),
         );
         let (structs, variants) = object::tables(&program)?;
-        let error_kit = object::error_kit(&program, &structs, &variants);
+        let error_kit = object::error_kit(&program, &structs, &variants)?;
         let optional = program
             .optional
             .and_then(|n| program.enums.get(n))
@@ -201,7 +210,10 @@ impl<'a> Vm<'a> {
             optional,
             note: None,
             program_name: String::new(),
-            args: Value::list(List::new()),
+            args: Value::try_list(
+                List::try_build(0, core::iter::empty()).map_err(|_| LoadError::TooMuchMemory)?,
+            )
+            .map_err(|_| LoadError::TooMuchMemory)?,
             stdin: Stdin::default(),
             globals,
             registers: file,
@@ -221,17 +233,29 @@ impl<'a> Vm<'a> {
     }
 
     /// What `System.program_name` gives.
-    pub fn set_program_name(&mut self, name: &str) {
-        self.program_name = String::from(name);
+    pub fn set_program_name(&mut self, name: &str) -> Result<(), Diagnostic> {
+        self.program_name
+            .try_reserve_exact(name.len().saturating_sub(self.program_name.len()))
+            .map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
+        self.program_name.clear();
+        self.program_name.push_str(name);
+        Ok(())
     }
 
-    /// What `System.args` gives: the program's arguments, in order. The
-    /// list is asked of the heap first (`RUNTIME-HEAP-LIMIT`); the strings are
-    /// not, as in `CONCAT`.
+    /// What `System.args` gives: the program's arguments, in order.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "one slot is reserved per argument"
+    )]
     pub fn set_args<S: AsRef<str>>(&mut self, args: &[S]) -> Result<(), Diagnostic> {
-        let items = List::try_build(args.len(), args.iter().map(|a| Value::string(a.as_ref())))
-            .map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
-        self.args = Value::list(items);
+        let heap = || Diagnostic::new(Code::RuntimeHeapLimit);
+        let mut values = Vec::new();
+        values.try_reserve_exact(args.len()).map_err(|_| heap())?;
+        for arg in args {
+            values.push(Value::try_string(arg.as_ref()).map_err(|_| heap())?);
+        }
+        let items = List::try_build(values.len(), values.into_iter()).map_err(|_| heap())?;
+        self.args = Value::try_list(items).map_err(|_| heap())?;
         Ok(())
     }
 
@@ -324,12 +348,12 @@ impl<'a> Vm<'a> {
                 let value = self.constants.get(bx).cloned().ok_or(INTERNAL)?;
                 *self.register_mut(base, a)? = value;
             }
-            Op::Step => return self.step(u32::from(i.a), turn),
+            Op::Step => return self.step(u32::from(i.a), turn, host),
             Op::Call => self.call(base, a, bx)?,
             Op::CallValue => self.call_value(base, a, b)?,
             Op::Closure => self.closure(base, a, bx)?,
             Op::TailCall => self.tail_call(base, a, bx)?,
-            Op::Return => return self.ret(base, a, turn),
+            Op::Return => return self.ret(base, a, turn, host),
             Op::Global => {
                 let value = self.globals.get(bx).ok_or(INTERNAL)?;
                 if value.is_void() {
@@ -358,7 +382,7 @@ impl<'a> Vm<'a> {
             Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
             Op::Map | Op::MapGet => self.map(i, base)?,
             Op::Range | Op::RangeBounds => self.range(i, base)?,
-            Op::Try | Op::IsOk | Op::ResultValue => return self.result_op(i, base, turn),
+            Op::Try | Op::IsOk | Op::ResultValue => return self.result_op(i, base, turn, host),
             Op::Struct
             | Op::StructWith
             | Op::Field
@@ -379,7 +403,8 @@ impl<'a> Vm<'a> {
 
     /// Charges `n` steps. Past the limit the run fails at span `s + k`, `k`
     /// being the steps that were left, and those `k` count as run (18.4.4).
-    fn step(&mut self, n: u32, turn: &mut Turn) -> Result<Flow, Fault> {
+    /// Also checks the heap margin for slack in allocation probes and frame growth.
+    fn step<H: Host>(&mut self, n: u32, turn: &mut Turn, host: &mut H) -> Result<Flow, Fault> {
         let left = self
             .max_steps
             .map_or(u64::MAX, |max| max.saturating_sub(self.steps));
@@ -392,6 +417,9 @@ impl<'a> Vm<'a> {
         }
         self.steps = self.steps.saturating_add(u64::from(n));
         turn.used = turn.used.saturating_add(n);
+        if host.available() < HEAP_MARGIN {
+            return Err(Code::RuntimeHeapLimit.into());
+        }
         Ok(if turn.used >= turn.budget {
             Flow::Yield
         } else {
@@ -399,6 +427,10 @@ impl<'a> Vm<'a> {
         })
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a frame slot is reserved before pushing"
+    )]
     fn call(&mut self, base: usize, a: usize, function: usize) -> Result<(), Fault> {
         let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
         if self.depth() >= MAX_FRAMES {
@@ -446,7 +478,13 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
-    fn ret(&mut self, base: usize, a: usize, turn: &mut Turn) -> Result<Flow, Fault> {
+    fn ret<H: Host>(
+        &mut self,
+        base: usize,
+        a: usize,
+        turn: &mut Turn,
+        host: &mut H,
+    ) -> Result<Flow, Fault> {
         // Moved out, so R[a] is nil afterwards: unlike the C VM, which copies.
         // Not visible in compiler output.
         let value = mem::replace(self.register_mut(base, a)?, Value::nil());
@@ -458,7 +496,7 @@ impl<'a> Vm<'a> {
         *self.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
         self.registers.truncate(done.floor);
         if self.frames.last().is_some_and(|f| f.native) {
-            return self.resume_native(turn, true);
+            return self.resume_native(turn, true, host);
         }
         Ok(Flow::Next)
     }

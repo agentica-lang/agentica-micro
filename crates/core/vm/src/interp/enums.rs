@@ -54,7 +54,7 @@ impl Vm<'_> {
         match (entry, args) {
             (Builtin::EnumName, [value]) => {
                 let (ty, _) = value.as_variant().ok_or((WRONG_TAG, None))?;
-                Ok(Value::string(ty.name()))
+                Value::try_string(ty.name()).map_err(|_| (Code::RuntimeHeapLimit.into(), None))
             }
             (Builtin::EnumParse, [first, shown, text]) => {
                 let wrong = || (WRONG_TAG, None);

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,
@@ -10,7 +11,7 @@
 //! allocates nothing.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_value::{List, Value};
 
 struct NoHost;
@@ -18,6 +19,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -51,7 +58,8 @@ fn call(key: &str, args: &[Value]) -> Outcome {
 }
 
 fn items(n: i64) -> Value {
-    Value::list((0..n).map(Value::int).collect())
+    Value::try_list(List::try_build(usize::try_from(n).unwrap(), (0..n).map(Value::int)).unwrap())
+        .unwrap()
 }
 
 fn debug(v: &Value) -> String {
@@ -261,9 +269,12 @@ fn items_are_any_value() {
     let inner = items(2);
     let outer = done_list(call("List.repeat", &[inner.clone(), Value::int(3)]));
     assert_eq!(debug(&outer), "[[0, 1], [0, 1], [0, 1]]");
-    let mut chain = Value::list(List::new());
+    let mut chain = Value::try_list(List::new()).unwrap();
     for _ in 0..100_000 {
-        chain = done_list(call("List.append", &[Value::list(List::new()), chain]));
+        chain = done_list(call(
+            "List.append",
+            &[Value::try_list(List::new()).unwrap(), chain],
+        ));
     }
     drop(chain);
 }
@@ -301,7 +312,7 @@ fn a_huge_range_costs_nothing() {
 fn a_wrong_kind_is_an_internal_error() {
     let rows: Vec<(&str, Vec<Value>)> = vec![
         ("List.size", vec![Value::int(1)]),
-        ("List.at", vec![items(2), Value::string("0")]),
+        ("List.at", vec![items(2), Value::try_string("0").unwrap()]),
         ("List.at", vec![Value::nil(), Value::int(0)]),
         ("List.take", vec![items(2), Value::float(1.0)]),
         ("List.repeat", vec![Value::int(1), Value::bool(true)]),

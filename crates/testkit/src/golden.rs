@@ -171,7 +171,7 @@ pub fn split_diagnostic(exit: i32, stderr: &str) -> (String, Option<String>) {
     let code = line
         .strip_prefix("{\"code\":\"")
         .and_then(|rest| rest.split_once('"'))
-        .filter(|_| exit == 1 && !line.contains("\"task\":true"));
+        .filter(|_| matches!(exit, 1 | 70) && !line.contains("\"task\":true"));
     match code {
         Some((code, _)) => (stderr[..start].to_string(), Some(code.to_string())),
         None => (stderr.to_string(), None),

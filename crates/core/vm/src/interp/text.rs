@@ -65,6 +65,7 @@ fn make_text(value: &Value, debug: bool) -> Result<Value, Fault> {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 mod tests {
     use super::*;
     use micro_testkit::Counting;
@@ -78,8 +79,10 @@ mod tests {
     fn compound_text_failure_preserves_its_source() {
         let bytes = include_bytes!("../../../../../fixtures/conformance/system-exit-zero.agcb");
         for op in [Op::ToText, Op::Inspect] {
-            let item = Value::string("abcdefghijklmnopqrstuvwxyz0123456789");
-            let source = Value::list(List::try_build(10, core::iter::repeat_n(item, 10)).unwrap());
+            let item = Value::try_string("abcdefghijklmnopqrstuvwxyz0123456789").unwrap();
+            let source =
+                Value::try_list(List::try_build(10, core::iter::repeat_n(item, 10)).unwrap())
+                    .unwrap();
             let mut vm = Vm::load(bytes).unwrap();
             vm.registers = alloc::vec![Value::nil(), source.clone()];
             let instruction = Instr {

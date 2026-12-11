@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
 //! `LIST`, `LIST_LEN`, `LIST_GET`, the text of lists and `Value.equal`, on
 //! whole files built by `common`. The expected texts and answers are what the

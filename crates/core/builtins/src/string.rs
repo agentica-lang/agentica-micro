@@ -156,6 +156,10 @@ fn at(s: &str, index: i64) -> Outcome {
 
 /// The text of `s` with `map` applied to each character, in one exact
 /// reservation: a failed one is `RUNTIME-HEAP-LIMIT`, not an abort.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity covers the UTF-8 bytes of the mapping"
+)]
 fn mapped<I: Iterator<Item = char>>(s: &str, map: fn(char) -> I) -> Outcome {
     let size: usize = s.chars().flat_map(map).map(char::len_utf8).sum();
     let mut out = String::new();
@@ -174,6 +178,10 @@ fn upcase(s: &str) -> Outcome {
 /// result has the exact same byte length as the char-wise lowercase mapping
 /// (sigma and final sigma take two bytes each), so we reserve `size` once and
 /// write into it directly.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity covers the lowercase mapping including final sigma"
+)]
 fn downcase(s: &str) -> Outcome {
     if !s.contains('\u{3a3}') {
         return mapped(s, char::to_lowercase);
@@ -197,6 +205,10 @@ fn downcase(s: &str) -> Outcome {
     convert::text(out)
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reversal preserves the byte length reserved above"
+)]
 fn reverse(s: &str) -> Outcome {
     let mut out = String::new();
     if out.try_reserve_exact(s.len()).is_err() {
@@ -235,6 +247,10 @@ fn list_of(size: usize, items: impl Iterator<Item = Value>) -> Outcome {
         .map_or(HEAP, Outcome::Done)
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity reserves one entry per piece"
+)]
 fn split_into(
     count: usize,
     pieces: impl Iterator<Item = Result<Value, alloc::collections::TryReserveError>>,
@@ -291,19 +307,44 @@ fn join(parts: &List, sep: &str) -> Outcome {
     convert::text(out)
 }
 
+fn write_number_text(value: &Value) -> Outcome {
+    struct StackBuf {
+        buf: [u8; 64],
+        len: usize,
+    }
+    impl core::fmt::Write for StackBuf {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let end = self.len.checked_add(s.len()).ok_or(core::fmt::Error)?;
+            let dst = self.buf.get_mut(self.len..end).ok_or(core::fmt::Error)?;
+            dst.copy_from_slice(s.as_bytes());
+            self.len = end;
+            Ok(())
+        }
+    }
+    let mut out = StackBuf {
+        buf: [0; 64],
+        len: 0,
+    };
+    if value.write_text(&mut out).is_err() {
+        return HEAP;
+    }
+    let text = out
+        .buf
+        .get(..out.len)
+        .and_then(|b| core::str::from_utf8(b).ok())
+        .unwrap_or("");
+    Value::try_string(text).map_or(HEAP, Outcome::Done)
+}
+
 fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
     Some(match (entry, args) {
         (Str::FromInt, [n]) => {
             n.as_int()?;
-            let mut out = String::new();
-            n.write_text(&mut out).ok()?;
-            convert::text(out)
+            write_number_text(n)
         }
         (Str::FromFloat, [x]) => {
             x.as_float()?;
-            let mut out = String::new();
-            x.write_text(&mut out).ok()?;
-            convert::text(out)
+            write_number_text(x)
         }
         (Str::Length, [s]) => Outcome::Done(count(s.as_str()?.chars().count())),
         (Str::Bytesize, [s]) => Outcome::Done(count(s.as_str()?.len())),

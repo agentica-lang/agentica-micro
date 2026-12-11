@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::arithmetic_side_effects,
@@ -27,7 +28,7 @@ fn the_entries_are_asked_for_and_an_update_copies_a_path() {
     a_map_builder_releases_its_partial_trie_on_failure();
     let mut map = Map::new();
     for n in 0..N as i64 {
-        map = map.put(Value::int(n), Value::int(n)).unwrap();
+        map = map.try_put(Value::int(n), Value::int(n)).unwrap();
     }
     let asked = N * std::mem::size_of::<usize>();
 
@@ -39,9 +40,9 @@ fn the_entries_are_asked_for_and_an_update_copies_a_path() {
     assert!(Counting::with_limit(asked / 2, || map.entries()).is_err());
 
     let key = Value::int(N as i64 / 2);
-    let (put, replaced) = peak_of(|| map.put(key.clone(), Value::nil()).unwrap());
-    let (new, added) = peak_of(|| map.put(Value::int(-1), Value::nil()).unwrap());
-    let (del, deleted) = peak_of(|| map.delete(&key).unwrap());
+    let (put, replaced) = peak_of(|| map.try_put(key.clone(), Value::nil()).unwrap());
+    let (new, added) = peak_of(|| map.try_put(Value::int(-1), Value::nil()).unwrap());
+    let (del, deleted) = peak_of(|| map.try_delete(&key).unwrap());
     for (what, extra) in [("put", put), ("add", new), ("delete", del)] {
         assert!(extra < 8 * 1024, "{what}: {extra} bytes");
     }
@@ -69,7 +70,9 @@ fn put_bytes(n: usize) -> usize {
     let before = Counting::live();
     let mut map = Map::new();
     for i in 0..n {
-        map = map.put(Value::int(i as i64), Value::int(i as i64)).unwrap();
+        map = map
+            .try_put(Value::int(i as i64), Value::int(i as i64))
+            .unwrap();
         kept.push(map.clone());
     }
     let used = Counting::live() - before;

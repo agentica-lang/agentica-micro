@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
 //! `MAP` and `MAP_GET` on whole files built by `common`: the order and the
 //! text of the map, a repeated key, a key that is not in, a key of another

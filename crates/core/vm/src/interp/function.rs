@@ -33,6 +33,10 @@ impl Vm<'_> {
     /// Pushes a frame for the function value `value` with its parameters at
     /// `new_base`: the `args` are written there first, or already are when
     /// `args` is empty. The captures follow the parameters.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "frame and continuation slots are reserved before pushing"
+    )]
     pub(super) fn enter(
         &mut self,
         value: &Value,

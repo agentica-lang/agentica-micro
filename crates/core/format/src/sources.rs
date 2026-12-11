@@ -28,6 +28,10 @@ impl LineChars {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Source<'a>>, LineChars), LoadError> {
     let count = r.count(8, Table::Source)?;
     let mut sources = r.table(count, cost::SOURCE)?;
@@ -47,6 +51,10 @@ pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<(Vec<Source<'a>>, LineChars
     Ok((sources, LineChars(lines)))
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 fn line_chars(r: &mut Reader<'_>, text: &str) -> Result<Vec<u32>, LoadError> {
     let line_count = text
         .bytes()

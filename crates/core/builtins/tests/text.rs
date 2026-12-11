@@ -1,10 +1,11 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `String.upcase`, `downcase` and `trim`, against `fixtures/builtins/text.tsv`
 //! (written by `text_peer.py` from Python's `str`): the rows that name a text,
 //! and a digest of the result for every assigned code point of each plane.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_value::Value;
 
 struct NoHost;
@@ -12,6 +13,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -32,7 +39,7 @@ impl Console for NoHost {
 fn run(op: &str, s: &str) -> String {
     let entry = link(&format!("String.{op}"), 1).unwrap();
     match entry.call(
-        &[Value::string(s)],
+        &[Value::try_string(s).unwrap()],
         &mut NoHost,
         &mut Env {
             program_name: "",
@@ -123,7 +130,7 @@ fn the_results_agree_with_the_python_peer() {
 
 fn quoted(s: &str) -> String {
     let mut out = String::new();
-    Value::string(s).write_debug(&mut out).unwrap();
+    Value::try_string(s).unwrap().write_debug(&mut out).unwrap();
     out
 }
 

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `CONCAT`, `TO_TEXT`, `INSPECT` and the builtin calls, on whole files built by
 //! `common`. Text rows print through `puts` and compare the bytes of stdout.
@@ -217,6 +218,10 @@ fn inspect_prints_the_debug_form_and_returns_its_argument() {
 
 #[test]
 fn flush_and_program_name() {
+    use micro_testkit::Counting;
+    use micro_value::Value;
+    use micro_vm::{Code, Exit, Run, Status, TURN_STEPS, Vm};
+
     let builtins = [("IO.flush", 0), ("System.program_name", 0)];
     // flush leaves a Void in R1; the name goes to R2 through a second window
     let code = vec![
@@ -241,6 +246,16 @@ fn flush_and_program_name() {
         "ok \"prog\" steps=1"
     );
     assert_eq!(run(&bytes, None), "ok \"\" steps=1");
+
+    let mut vm = Vm::load(&bytes).unwrap();
+    vm.set_program_name("prog").unwrap();
+    let failure = Counting::with_limit(0, || vm.set_program_name("a longer name")).unwrap_err();
+    assert_eq!(failure.code, Code::RuntimeHeapLimit);
+    assert_eq!(
+        vm.run(&mut FakeHost::new(), TURN_STEPS),
+        Status::Finished(Exit::Code(0))
+    );
+    assert_eq!(vm.result().and_then(Value::as_str), Some("prog"));
 }
 
 #[test]
@@ -485,8 +500,31 @@ fn text_opcodes_fail_at_the_reservation_boundary() {
             }],
             0,
         );
+        struct UnlimitedMemory(FakeHost);
+        impl micro_ports::Clock for UnlimitedMemory {
+            fn now_ns(&self) -> u64 {
+                self.0.now_ns()
+            }
+        }
+        impl micro_ports::Console for UnlimitedMemory {
+            fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), micro_ports::WriteError> {
+                self.0.write_stdout(bytes)
+            }
+            fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), micro_ports::WriteError> {
+                self.0.write_stderr(bytes)
+            }
+            fn read_stdin(&mut self, buf: &mut [u8]) -> micro_ports::StdinRead {
+                self.0.read_stdin(buf)
+            }
+        }
+        impl micro_ports::Memory for UnlimitedMemory {
+            fn available(&self) -> usize {
+                usize::MAX
+            }
+        }
+
         let baseline = Counting::live();
-        let mut host = FakeHost::new();
+        let mut host = UnlimitedMemory(FakeHost::new());
         let mut vm = Vm::load(&bytes).unwrap();
         let (room, status) = Counting::peak_of(|| vm.run(&mut host, 100));
         assert_eq!(status, Status::Finished(Exit::Code(0)));
@@ -500,7 +538,12 @@ fn text_opcodes_fail_at_the_reservation_boundary() {
         let mut vm = Vm::load(&bytes).unwrap();
         let status = Counting::with_limit(room - 1, || vm.run(&mut host, 100));
         assert!(
-            matches!(status, Status::Finished(Exit::Failed(d)) if d.code == Code::RuntimeHeapLimit)
+            matches!(
+                status,
+                Status::Finished(Exit::Failed(d))
+                    if d.code == Code::RuntimeHeapLimit && d.span == Some(micro_vm::Span(3))
+            ),
+            "expected RUNTIME-HEAP-LIMIT at span 3, got {status:?}"
         );
         assert!(vm.result().is_none());
         drop(vm);

@@ -15,7 +15,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::iter;
 
-use crate::value::Value;
+use crate::value::{Value, probe_rc_slice};
 
 const BITS: u32 = 5;
 const WIDTH: usize = 1 << BITS;
@@ -23,6 +23,7 @@ const MASK: usize = WIDTH - 1;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Node {
+    Empty,
     Branch(Rc<[Node]>),
     Leaf(Rc<[Value]>),
 }
@@ -33,6 +34,26 @@ pub struct List {
     shift: u32,
     root: Option<Node>,
     tail: Rc<[Value]>,
+}
+
+impl Node {
+    fn drain_values(self, visit: &mut impl FnMut(&mut Value)) {
+        match self {
+            Self::Empty => {}
+            Self::Branch(mut nodes) => {
+                if let Some(nodes) = Rc::get_mut(&mut nodes) {
+                    for node in nodes {
+                        core::mem::replace(node, Self::Empty).drain_values(visit);
+                    }
+                }
+            }
+            Self::Leaf(mut values) => {
+                if let Some(values) = Rc::get_mut(&mut values) {
+                    values.iter_mut().for_each(visit);
+                }
+            }
+        }
+    }
 }
 
 fn slot(i: usize, level: u32) -> usize {
@@ -58,27 +79,8 @@ fn shift_for(leaves: usize) -> u32 {
     shift
 }
 
-#[repr(C, align(8))]
-struct AlignedWord([u8; 8]);
-
-fn slice_probe_layout<T>(items: &[T]) -> (usize, bool) {
-    let wide = align_of::<T>() > align_of::<usize>();
-    let align = if wide {
-        align_of::<AlignedWord>()
-    } else {
-        align_of::<usize>()
-    };
-    let header = size_of::<[usize; 2]>().next_multiple_of(align);
-    (header.saturating_add(core::mem::size_of_val(items)), wide)
-}
-
 fn try_slice<T: Clone>(items: &[T]) -> Result<Rc<[T]>, TryReserveError> {
-    let (bytes, wide) = slice_probe_layout(items);
-    if wide {
-        Vec::<AlignedWord>::new().try_reserve_exact(bytes.div_ceil(size_of::<AlignedWord>()))?;
-    } else {
-        Vec::<usize>::new().try_reserve_exact(bytes.div_ceil(size_of::<usize>()))?;
-    }
+    probe_rc_slice(items)?;
     Ok(Rc::from(items))
 }
 
@@ -128,6 +130,7 @@ fn try_set_in(
     value: Value,
 ) -> Result<Option<Node>, TryReserveError> {
     match node {
+        Node::Empty => Ok(None),
         Node::Leaf(items) => Ok(try_with_item(items, index & MASK, value)?.map(Node::Leaf)),
         Node::Branch(children) => {
             let at = slot(index, level);
@@ -162,6 +165,10 @@ fn try_with_item(
 }
 
 /// The node with only its first `keep` leaves (`keep` at least 1).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "room for the retained children is reserved"
+)]
 fn try_trim(node: &Node, level: u32, keep: usize) -> Result<Node, TryReserveError> {
     let Node::Branch(children) = node else {
         return Ok(node.clone());
@@ -194,11 +201,9 @@ impl Default for List {
 
 impl List {
     pub fn new() -> Self {
-        Self {
-            len: 0,
-            shift: 0,
-            root: None,
-            tail: Rc::from([]),
+        match Self::try_build(0, core::iter::empty()) {
+            Ok(list) => list,
+            Err(_) => alloc::alloc::handle_alloc_error(core::alloc::Layout::new::<[usize; 2]>()),
         }
     }
 
@@ -223,6 +228,7 @@ impl List {
         let mut level = self.shift;
         loop {
             match node {
+                Node::Empty => return None,
                 Node::Leaf(items) => return Some(items),
                 Node::Branch(children) => {
                     node = children.get(slot(i, level))?;
@@ -239,6 +245,7 @@ impl List {
         self.chunk(i)?.get(i & MASK)
     }
 
+    #[cfg(any(test, feature = "testkit"))]
     pub fn push(&self, value: Value) -> List {
         infallible(self.try_push(value))
     }
@@ -308,6 +315,7 @@ impl List {
     }
 
     /// The list with item `i` replaced, or `None` when `i` is out of range.
+    #[cfg(any(test, feature = "testkit"))]
     pub fn set(&self, i: usize, value: Value) -> Option<List> {
         infallible(self.try_set(i, value))
     }
@@ -342,6 +350,7 @@ impl List {
     }
 
     /// The first `n` items (all of them when `n` is past the end).
+    #[cfg(any(test, feature = "testkit"))]
     pub fn take(&self, n: usize) -> List {
         infallible(self.try_take(n))
     }
@@ -402,15 +411,19 @@ impl List {
         }
     }
 
-    pub(crate) fn root(&self) -> Option<&Node> {
-        self.root.as_ref()
-    }
-
-    pub(crate) fn tail(&self) -> &[Value] {
-        &self.tail
+    pub(crate) fn drain_values(self, visit: &mut impl FnMut(&mut Value)) {
+        let Self { mut tail, root, .. } = self;
+        if let Some(tail) = Rc::get_mut(&mut tail) {
+            tail.iter_mut().for_each(&mut *visit);
+        }
+        drop(tail);
+        if let Some(root) = root {
+            root.drain_values(visit);
+        }
     }
 }
 
+#[cfg(any(test, feature = "testkit"))]
 fn infallible<T>(result: Result<T, TryReserveError>) -> T {
     match result {
         Ok(value) => value,
@@ -443,6 +456,10 @@ fn reserved<T>(n: usize) -> Result<Vec<T>, TryReserveError> {
 }
 
 impl List {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "each trie level is reserved before filling it"
+    )]
     pub fn try_build(
         n: usize,
         items: impl Iterator<Item = Value>,
@@ -480,6 +497,7 @@ impl List {
     }
 }
 
+#[cfg(any(test, feature = "testkit"))]
 impl From<Vec<Value>> for List {
     /// For tests and for lists that the program text bounds; an amount of data
     /// that a program chooses is `try_build`. A heap that cannot hold it
@@ -493,6 +511,8 @@ impl From<Vec<Value>> for List {
     }
 }
 
+#[cfg(any(test, feature = "testkit"))]
+#[allow(clippy::disallowed_methods)]
 impl FromIterator<Value> for List {
     fn from_iter<I: IntoIterator<Item = Value>>(items: I) -> Self {
         Self::from(items.into_iter().collect::<Vec<_>>())
@@ -540,7 +560,12 @@ impl<'a> IntoIterator for &'a List {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::disallowed_methods,
+    clippy::disallowed_macros
+)]
 mod tests {
     use super::*;
     use alloc::vec;
@@ -548,6 +573,7 @@ mod tests {
     /// Child counts of every branch, top down; leaves count their items.
     fn shape(node: &Node, out: &mut Vec<usize>) {
         match node {
+            Node::Empty => {}
             Node::Leaf(items) => out.push(items.len()),
             Node::Branch(children) => {
                 out.push(children.len());
@@ -560,29 +586,6 @@ mod tests {
         let mut nodes = vec![];
         list.root.iter().for_each(|root| shape(root, &mut nodes));
         (list.len, list.shift, list.tail.len(), nodes)
-    }
-
-    #[test]
-    fn slice_probe_matches_the_rc_header_and_payload_layout() {
-        use core::alloc::Layout;
-
-        for len in [0, 1, WIDTH] {
-            let values: [Value; WIDTH] = core::array::from_fn(|_| Value::nil());
-            let slice = values.get(..len).unwrap();
-            let (bytes, wide) = slice_probe_layout(slice);
-            let actual = if wide {
-                Layout::array::<AlignedWord>(bytes.div_ceil(size_of::<AlignedWord>())).unwrap()
-            } else {
-                Layout::array::<usize>(bytes.div_ceil(size_of::<usize>())).unwrap()
-            };
-            let (expected, _) = Layout::new::<[usize; 2]>()
-                .extend(Layout::for_value(slice))
-                .unwrap();
-            assert_eq!(actual, expected.pad_to_align());
-            let (rc_bytes, held) = micro_testkit::Counting::peak_of(|| Rc::<[Value]>::from(slice));
-            assert_eq!(actual.size(), rc_bytes);
-            drop(held);
-        }
     }
 
     #[test]

@@ -157,6 +157,10 @@ impl Machine {
 
     /// `last` is the result of the function's previous call, `None` the first
     /// time. A result of the wrong kind is `RUNTIME-INTERNAL` at span 0.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the kept buffer reserves one result per input item"
+    )]
     pub fn resume(&mut self, last: Option<Value>) -> Result<Next, Outcome> {
         let Run::List { list, at } = &mut self.run else {
             return self.count();

@@ -884,3 +884,47 @@ fn a_case_with_no_arm_names_the_value_in_its_message() {
         "{\"code\":\"RUNTIME-CASE-NO-MATCH\",\"file\":\"m\",\"message\":\"no case arm matches Shape.Circle(1)\",\"range\":{\"end\":{\"column\":1,\"line\":1},\"start\":{\"column\":1,\"line\":1}}}\n"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn heap_limit_exits_70_with_plain_and_json_diagnostics() {
+    let path = fixture("heap-limit");
+    let bin = env!("CARGO_BIN_EXE_agentica-micro");
+
+    let plain = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -v 65536 2>/dev/null || exit 125; exec \"$1\" run -- \"$2\"",
+            "sh",
+            bin,
+            path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    if plain.status.code() == Some(125) {
+        eprintln!("skipping ulimit -v test: ulimit -v unavailable");
+        return;
+    }
+    let stderr = String::from_utf8_lossy(&plain.stderr);
+    assert_eq!(plain.status.code(), Some(70), "{stderr}");
+    assert_eq!(
+        stderr,
+        "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n"
+    );
+
+    let json = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -v 65536 2>/dev/null || exit 125; exec \"$1\" run --json -- \"$2\"",
+            "sh",
+            bin,
+            path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(json.status.code(), Some(70));
+    assert_eq!(
+        String::from_utf8_lossy(&json.stderr),
+        "{\"code\":\"RUNTIME-HEAP-LIMIT\",\"message\":\"the program needs more memory than --max-heap allows\"}\n"
+    );
+}

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,
@@ -14,7 +15,7 @@
 //! entry for their order, then the list.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::Counting;
 use micro_value::{List, Map, Value};
 
@@ -26,6 +27,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -70,7 +77,7 @@ fn is_heap_limit(out: &Outcome) -> bool {
 fn a_big_list_is_built_once_and_a_limit_is_an_error() {
     a_huge_range_allocates_nothing();
     the_keys_of_a_big_map_are_asked_for();
-    let big = Value::list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap());
+    let big = Value::try_list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap()).unwrap();
     let one = Value::int(7);
     let rows: [(&str, Vec<Value>, usize); 5] = [
         ("List.repeat", vec![one, Value::int(N as i64)], N),
@@ -123,10 +130,10 @@ fn the_keys_of_a_big_map_are_asked_for() {
     let mut map = Map::new();
     let mut set = Map::new();
     for n in 0..ENTRIES as i64 {
-        map = map.put(Value::int(n), Value::int(n)).unwrap();
-        set = set.put(Value::int(n), Value::nil()).unwrap();
+        map = map.try_put(Value::int(n), Value::int(n)).unwrap();
+        set = set.try_put(Value::int(n), Value::nil()).unwrap();
     }
-    let (map, set) = (Value::map(map), Value::set(set));
+    let (map, set) = (Value::try_map(map).unwrap(), Value::try_set(set).unwrap());
     let order = ENTRIES * std::mem::size_of::<usize>();
     let items = ENTRIES * std::mem::size_of::<Value>();
     for (key, arg) in [("Map.keys", &map), ("Map.values", &map), ("Set.to_a", &set)] {
@@ -152,12 +159,12 @@ fn the_keys_of_a_big_map_are_asked_for() {
     let half = ENTRIES as i64 / 2;
     let mut shifted = Map::new();
     for n in half..half + ENTRIES as i64 {
-        shifted = shifted.put(Value::int(n), Value::nil()).unwrap();
+        shifted = shifted.try_put(Value::int(n), Value::nil()).unwrap();
     }
-    let pair = [set.clone(), Value::set(shifted)];
+    let pair = [set.clone(), Value::try_set(shifted).unwrap()];
     let one = [
         set.clone(),
-        Value::set(Map::new().put(Value::int(-1), Value::nil()).unwrap()),
+        Value::try_set(Map::new().try_put(Value::int(-1), Value::nil()).unwrap()).unwrap(),
     ];
     let (extra, out) = peak_of("Set.union", &one);
     assert!(extra < 64 * 1024, "a one-element union allocates {extra}");
@@ -166,9 +173,11 @@ fn the_keys_of_a_big_map_are_asked_for() {
     };
     assert_eq!(joined.as_set().map(Map::len), Some(ENTRIES + 1));
     drop(joined);
-    let items = [Value::list(List::from_iter(
-        (0..ENTRIES as i64).map(Value::int),
-    ))];
+    let items =
+        [
+            Value::try_list(List::try_build(ENTRIES, (0..ENTRIES as i64).map(Value::int)).unwrap())
+                .unwrap(),
+        ];
     let rows: [(&str, &[Value]); 5] = [
         ("Set.union", &pair),
         ("Set.intersection", &pair),
@@ -186,7 +195,8 @@ fn the_keys_of_a_big_map_are_asked_for() {
 
 #[test]
 fn bulk_list_growth_stops_at_the_actual_reservation_boundary() {
-    let source = Value::list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap());
+    let source =
+        Value::try_list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap()).unwrap();
     for (key, args) in [
         ("List.repeat", vec![Value::nil(), Value::int(N as i64)]),
         ("List.concat", vec![source.clone(), source.clone()]),
@@ -207,7 +217,7 @@ fn bulk_list_growth_stops_at_the_actual_reservation_boundary() {
 
 #[test]
 fn map_growth_stops_at_the_actual_reservation_boundary() {
-    let source = Value::list(List::try_build(256, (0..256).map(Value::int)).unwrap());
+    let source = Value::try_list(List::try_build(256, (0..256).map(Value::int)).unwrap()).unwrap();
     let first = call("Set.new", std::slice::from_ref(&source));
     let Outcome::Done(first) = first else {
         panic!("{first:?}")
@@ -225,13 +235,14 @@ fn map_growth_stops_at_the_actual_reservation_boundary() {
             other & 31 == hash & 31 && other & 1023 != hash & 1023
         })
         .unwrap();
-    let map = Value::map(
+    let map = Value::try_map(
         Map::new()
-            .put(one.clone(), Value::int(10))
+            .try_put(one.clone(), Value::int(10))
             .unwrap()
-            .put(two, Value::int(20))
+            .try_put(two, Value::int(20))
             .unwrap(),
-    );
+    )
+    .unwrap();
     for (key, args) in [
         ("Set.new", vec![source]),
         ("Set.union", vec![first.clone(), second]),
@@ -241,7 +252,11 @@ fn map_growth_stops_at_the_actual_reservation_boundary() {
         ("Map.put", vec![map, one, Value::int(30)]),
         (
             "Map.put",
-            vec![Value::map(Map::new()), Value::int(1), Value::int(2)],
+            vec![
+                Value::try_map(Map::new()).unwrap(),
+                Value::int(1),
+                Value::int(2),
+            ],
         ),
     ] {
         let mut original = String::new();
@@ -268,7 +283,8 @@ fn map_growth_stops_at_the_actual_reservation_boundary() {
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn list_append_releases_partial_promotion() {
-    let source = Value::list(List::try_build(1056, (0..1056).map(Value::int)).unwrap());
+    let source =
+        Value::try_list(List::try_build(1056, (0..1056).map(Value::int)).unwrap()).unwrap();
     let args = [source.clone(), Value::int(1056)];
     let baseline = Counting::live();
     let result = Counting::with_limit(119, || call("List.append", &args));
@@ -288,7 +304,8 @@ fn list_append_releases_partial_promotion() {
 #[test]
 fn list_set_and_take_stop_at_the_reservation_boundary() {
     let source =
-        Value::list(List::try_build(1057, std::iter::repeat_n(Value::int(0), 1057)).unwrap());
+        Value::try_list(List::try_build(1057, std::iter::repeat_n(Value::int(0), 1057)).unwrap())
+            .unwrap();
     for (key, args) in [
         (
             "List.set",

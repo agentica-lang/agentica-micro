@@ -89,6 +89,10 @@ impl Write for Digits {
 
 /// `text` padded to `width` characters: spaces on the right with `LEFT`, zeros
 /// after the first `sign` bytes with `ZERO`, else spaces on the left.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity covers text and ASCII padding"
+)]
 fn padded(text: &str, chars: usize, width: i64, flags: i64, sign: usize) -> Outcome {
     let pad = usize::try_from(width).unwrap_or(0).saturating_sub(chars);
     let mut out = String::new();

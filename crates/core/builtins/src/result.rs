@@ -3,6 +3,7 @@
 //! String makes the program's `Error` record when it has one (the `ErrorKit`
 //! of the run) and else keeps the String as the error.
 
+use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
 use alloc::string::String;
 use micro_diag::Code;
@@ -24,14 +25,14 @@ pub struct ErrorKit {
 impl ErrorKit {
     /// `ty` is the program's `Error` (`StructType::new_error`) and `none` the
     /// value `none` of its `Optional`.
-    pub fn new(ty: Rc<StructType>, none: Value) -> Self {
-        Self {
+    pub fn try_new(ty: Rc<StructType>, none: Value) -> Result<Self, TryReserveError> {
+        Ok(Self {
             ty,
             none,
-            kind: Value::string("error"),
-            argument: Value::string("argument"),
-            details: Value::map(Map::new()),
-        }
+            kind: Value::try_string("error")?,
+            argument: Value::try_string("argument")?,
+            details: Value::try_map(Map::new())?,
+        })
     }
 
     /// An `Error` of kind `argument` (a bad argument of a builtin), made at
@@ -41,7 +42,8 @@ impl ErrorKit {
     }
 
     pub fn builtin_failure(&self, kind: &str, message: Value, place: &str) -> Result<Value, Code> {
-        self.build(&Value::string(kind), message, place)
+        let kind = Value::try_string(kind).map_err(|_| Code::RuntimeHeapLimit)?;
+        self.build(&kind, message, place)
             .and_then(|error| Value::try_result(false, error).map_err(|_| HEAP))
             .map_err(|_| Code::RuntimeHeapLimit)
     }
@@ -149,7 +151,7 @@ fn run(
             (false, _) => Ok(default.clone()),
         },
         (Res::Message, [result]) => match result.as_result().ok_or(WRONG)? {
-            (true, _) => Ok(Value::string(String::new())),
+            (true, _) => Value::try_string("").map_err(|_| HEAP),
             (false, payload) => payload
                 .error_message()
                 .or_else(|| payload.as_str().map(|_| payload))

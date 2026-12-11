@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `Float.*`, `Math.sqrt` and `String.from_int` / `from_float` on values. The
 //! grid is `fixtures/builtins/float.tsv`, written by `float_peer.py` from
@@ -5,7 +6,7 @@
 //! the rows below it are the cases the grid does not name.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_value::Value;
 
 struct NoHost;
@@ -13,6 +14,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 

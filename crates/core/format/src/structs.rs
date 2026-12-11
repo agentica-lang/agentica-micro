@@ -11,6 +11,10 @@ pub struct Struct<'a> {
     pub fields: Vec<&'a str>,
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<Vec<Struct<'a>>, LoadError> {
     let count = r.count(8, Table::Struct)?;
     let mut structs = r.table(count, cost::STRUCT)?;

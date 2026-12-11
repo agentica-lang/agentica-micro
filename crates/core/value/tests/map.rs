@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -20,7 +21,7 @@ fn key(text: &str) -> Value {
                 .step_by(2)
                 .map(|i| u8::from_str_radix(&rest[i..i + 2], 16).unwrap())
                 .collect();
-            Value::string(String::from_utf8(bytes).unwrap())
+            Value::try_string(&String::from_utf8(bytes).unwrap()).unwrap()
         }
     }
 }
@@ -82,9 +83,9 @@ fn the_scripts_agree_with_the_python_dict() {
             map = match op.split_at(1) {
                 ("p", rest) => {
                     let (k, v) = rest.split_once('=').unwrap();
-                    map.put(key(k), Value::int(v.parse().unwrap())).unwrap()
+                    map.try_put(key(k), Value::int(v.parse().unwrap())).unwrap()
                 }
-                (_, rest) => map.delete(&key(rest)).unwrap(),
+                (_, rest) => map.try_delete(&key(rest)).unwrap(),
             };
         }
         let expected: Vec<(String, i64)> = row[1]
@@ -131,7 +132,7 @@ fn every_version_stays_as_it_was() {
             if i % 2 == 0 {
                 format!("i{}", i * 31 - 150)
             } else {
-                text(&Value::string(format!("k{i}")))
+                text(&Value::try_string(&format!("k{i}")).unwrap())
             }
         })
         .collect();
@@ -142,10 +143,10 @@ fn every_version_stays_as_it_was() {
         let k = &names[usize::try_from(rng.below(300)).unwrap()];
         if rng.below(10) < 3 {
             model.retain(|(name, _)| name != k);
-            map = map.delete(&key(k)).unwrap();
+            map = map.try_delete(&key(k)).unwrap();
         } else {
             put(&mut model, k, step);
-            map = map.put(key(k), Value::int(step)).unwrap();
+            map = map.try_put(key(k), Value::int(step)).unwrap();
         }
         if step % 97 == 0 {
             versions.push((map.clone(), model.clone()));
@@ -158,7 +159,7 @@ fn every_version_stays_as_it_was() {
     }
     let mut drained = map.clone();
     for (k, _) in &model {
-        drained = drained.delete(&key(k)).unwrap();
+        drained = drained.try_delete(&key(k)).unwrap();
     }
     assert!(drained.is_empty());
     assert!(drained.entries().unwrap().is_empty());
@@ -167,12 +168,12 @@ fn every_version_stays_as_it_was() {
 
 #[test]
 fn a_key_of_another_kind_is_refused() {
-    let map = Map::new().put(Value::int(1), Value::nil()).unwrap();
+    let map = Map::new().try_put(Value::int(1), Value::nil()).unwrap();
     for bad in [Value::float(1.0), Value::nil(), Value::bool(true)] {
         assert!(map.get(&bad).is_err());
-        assert!(map.put(bad.clone(), Value::nil()).is_err());
-        assert!(map.delete(&bad).is_err());
+        assert!(map.try_put(bad.clone(), Value::nil()).is_err());
+        assert!(map.try_delete(&bad).is_err());
     }
-    assert!(map.get(&Value::string("1")).unwrap().is_none());
-    assert!(map.delete(&Value::int(2)).unwrap().len() == 1);
+    assert!(map.get(&Value::try_string("1").unwrap()).unwrap().is_none());
+    assert!(map.try_delete(&Value::int(2)).unwrap().len() == 1);
 }

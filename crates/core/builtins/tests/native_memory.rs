@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
 //! The memory of `List.map` and `List.filter` over 10,000 items: the vector
 //! of the results is reserved for the whole list at the start, before the
@@ -6,7 +7,7 @@
 //! peak is about twice the result.)
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::Counting;
 use micro_value::{List, Value};
 
@@ -18,6 +19,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -47,8 +54,8 @@ fn start(key: &str, args: &[Value]) -> Outcome {
 
 #[test]
 fn the_output_is_reserved_once_and_a_full_heap_is_an_error() {
-    let items: List = (0..N as i64).map(Value::int).collect();
-    let list = Value::list(items);
+    let items = List::try_build(N, (0..N as i64).map(Value::int)).unwrap();
+    let list = Value::try_list(items).unwrap();
     let function = Value::try_function(0, std::iter::empty()).unwrap();
     let asked = N * std::mem::size_of::<Value>();
     for key in ["List.map", "List.filter"] {

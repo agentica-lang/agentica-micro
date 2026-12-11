@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,
@@ -54,7 +55,7 @@ static COUNTING: Counting = Counting;
 fn kit() -> ErrorKit {
     let none_type = VariantType::new(0, "Optional".into(), "none", 0, true);
     let none = Value::try_variant(&none_type, std::iter::empty()).unwrap();
-    ErrorKit::new(StructType::new_error(0), none)
+    ErrorKit::try_new(StructType::new_error(0), none).unwrap()
 }
 
 fn same_text(a: &Value, b: &Value) -> bool {
@@ -68,7 +69,7 @@ fn is_heap_limit(out: &Outcome) -> bool {
 #[test]
 fn an_error_shares_its_message_and_a_full_heap_is_an_error() {
     let kit = kit();
-    let message = Value::string("m".repeat(8 << 20));
+    let message = Value::try_string(&"m".repeat(8 << 20)).unwrap();
     let args = [message.clone()];
 
     let before = LIVE.load(Ordering::SeqCst);

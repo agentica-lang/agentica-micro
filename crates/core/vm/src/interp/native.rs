@@ -54,11 +54,16 @@ impl Vm<'_> {
 
     /// Pushes the native frame of `machine`, whose window starts at the
     /// absolute register `window`, and runs it to its first call.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "frame and continuation slots are reserved before pushing"
+    )]
     pub(super) fn start_native(
         &mut self,
         machine: Machine,
         window: usize,
         turn: &mut Turn,
+        host: &mut impl micro_ports::Host,
     ) -> Result<Flow, Fault> {
         self.natives
             .try_reserve(1)
@@ -79,14 +84,19 @@ impl Vm<'_> {
             native: true,
             tail: false,
         });
-        self.resume_native(turn, false)
+        self.resume_native(turn, false, host)
     }
 
     /// Asks the machine on top for its next call, with the result of the last
     /// one (in the window's first register) when `taking`. A call is pushed
     /// as a frame above the native frame, which returns into its first
     /// register; the end of the run writes the result there.
-    pub(super) fn resume_native(&mut self, turn: &mut Turn, taking: bool) -> Result<Flow, Fault> {
+    pub(super) fn resume_native(
+        &mut self,
+        turn: &mut Turn,
+        taking: bool,
+        host: &mut impl micro_ports::Host,
+    ) -> Result<Flow, Fault> {
         let frame = *self.frames.last().ok_or(INTERNAL)?;
         let last = if taking {
             let slot = self.registers.get_mut(frame.base).ok_or(INTERNAL)?;
@@ -115,7 +125,9 @@ impl Vm<'_> {
                 step,
             } => {
                 let flow = if step {
-                    self.step(1, turn).map_err(|f| at(span, f))?
+                    self.step(1, turn, host).map_err(|f| at(span, f))?
+                } else if host.available() < super::HEAP_MARGIN {
+                    return Err(at(span, Code::RuntimeHeapLimit.into()));
                 } else {
                     Flow::Next
                 };
@@ -139,6 +151,7 @@ impl Vm<'_> {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 mod tests {
     use super::*;
 

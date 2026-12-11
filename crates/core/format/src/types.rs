@@ -37,6 +37,10 @@ pub enum Type {
     IntMap(u32),
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read(r: &mut Reader<'_>, struct_count: usize) -> Result<Vec<Type>, LoadError> {
     let count = r.count(1, Table::Type)?;
     if count > MAX_TYPES {

@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use micro_ports::{Clock, Console, READER_GONE, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, READER_GONE, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
 const USAGE: &str = "usage: agentica-micro run [--max-steps N] [--json] -- FILE.agcb [ARGS]";
@@ -240,6 +240,12 @@ impl Clock for Native {
     }
 }
 
+impl Memory for Native {
+    fn available(&self) -> usize {
+        usize::MAX
+    }
+}
+
 impl Console for Native {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
         self.stdout.write_all(bytes).map_err(|e| classify(&e))?;
@@ -270,6 +276,7 @@ fn status(raw: i64) -> i32 {
 fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
     let internal = || Diagnostic::new(Code::RuntimeInternal).at(Span(0));
     match (exit, flushed) {
+        (Exit::Failed(d), _) if d.code == Code::RuntimeHeapLimit => (70, Some(d)),
         (Exit::Failed(d), _) => (1, Some(d)),
         (Exit::Code(raw), Ok(())) => (status(raw), None),
         (Exit::Code(raw), Err(e)) if e.kind() == ErrorKind::BrokenPipe => {
@@ -281,8 +288,18 @@ fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
 
 fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
-    vm.set_program_name(&options.file.to_string_lossy());
-    let args_set = vm.set_args(&options.args);
+    if let Err(d) = vm
+        .set_program_name(&options.file.to_string_lossy())
+        .and_then(|()| vm.set_args(&options.args))
+    {
+        return Ok(report_exit(
+            &vm,
+            Exit::Failed(d),
+            Ok(()),
+            options.json,
+            io::stderr(),
+        ));
+    }
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
@@ -292,33 +309,46 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
         tty: io::stdout().is_terminal(),
         input: None,
     };
-    let exit = match args_set {
-        Err(d) => Exit::Failed(d),
-        Ok(()) => run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
-            let limit = wait
-                .until_ns
-                .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
-            match (&mut host.input, wait.stdin) {
-                (Some(input), true) => input.wait(limit),
-                _ => {
-                    if let Some(limit) = limit {
-                        thread::sleep(limit);
-                    }
+    let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+        let limit = wait
+            .until_ns
+            .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
+        match (&mut host.input, wait.stdin) {
+            (Some(input), true) => input.wait(limit),
+            _ => {
+                if let Some(limit) = limit {
+                    thread::sleep(limit);
                 }
             }
-        })
-        .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)))),
-    };
-    let (code, diagnostic) = settle(exit, host.stdout.flush());
+        }
+    })
+    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+    Ok(report_exit(
+        &vm,
+        exit,
+        host.stdout.flush(),
+        options.json,
+        io::stderr(),
+    ))
+}
+
+fn report_exit(
+    vm: &Vm<'_>,
+    exit: Exit,
+    flushed: io::Result<()>,
+    json: bool,
+    mut stderr: impl Write,
+) -> i32 {
+    let (code, diagnostic) = settle(exit, flushed);
     if let Some(d) = diagnostic {
-        let line = if options.json {
+        let line = if json {
             vm.diagnostic_json(&d)
         } else {
             vm.diagnostic_text(&d)
         };
-        let _ = io::stderr().write_all(line.as_bytes());
+        let _ = stderr.write_all(line.as_bytes());
     }
-    Ok(code)
+    code
 }
 
 fn main() -> ExitCode {
@@ -339,6 +369,43 @@ fn main() -> ExitCode {
         Err(message) => {
             eprintln!("{message}");
             ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use micro_testkit::Counting;
+
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    #[test]
+    fn heap_limit_reports_with_no_allocator_headroom() {
+        let bytes = include_bytes!("../../../../fixtures/conformance/system-exit.agcb");
+        let vm = Vm::load(bytes).unwrap();
+        let d = Diagnostic::new(Code::RuntimeHeapLimit).at(Span(0));
+        for (json, expected) in [
+            (
+                false,
+                "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n",
+            ),
+            (
+                true,
+                "{\"code\":\"RUNTIME-HEAP-LIMIT\",\"message\":\"the program needs more memory than --max-heap allows\"}\n",
+            ),
+        ] {
+            let mut buffer = [0; 128];
+            let attempts = Counting::attempts();
+            let code = Counting::with_limit(0, || {
+                report_exit(&vm, Exit::Failed(d), Ok(()), json, &mut buffer[..])
+            });
+            assert_eq!(Counting::attempts(), attempts);
+            assert_eq!(code, 70);
+            assert_eq!(&buffer[..expected.len()], expected.as_bytes());
+            assert_eq!(buffer[expected.len()], 0);
         }
     }
 }

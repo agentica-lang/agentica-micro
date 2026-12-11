@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `Int.*` on values, one row per behavior: the result, or the code and the
 //! offset of the span it fails at (`numbers.c`: an argument error is reported
@@ -5,7 +6,7 @@
 //! counts of 64 and more, a count that does not fit 32 bits.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_value::Value;
 
 struct NoHost;
@@ -13,6 +14,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -123,7 +130,10 @@ fn the_edges_between_the_grid_points() {
 fn a_wrong_kind_is_an_internal_error() {
     let rows = [
         ("Int.abs", vec![Value::float(1.0)]),
-        ("Int.pow", vec![Value::int(1), Value::string("x")]),
+        (
+            "Int.pow",
+            vec![Value::int(1), Value::try_string("x").unwrap()],
+        ),
         (
             "Int.clamp",
             vec![Value::int(1), Value::int(2), Value::nil()],

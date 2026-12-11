@@ -1,4 +1,9 @@
 #![allow(
+    clippy::disallowed_types,
+    reason = "the test host queues scripted input events"
+)]
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
+#![allow(
     clippy::unwrap_used,
     clippy::panic,
     clippy::indexing_slicing,
@@ -14,7 +19,7 @@ use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_value::Value;
 
 #[derive(Clone)]
@@ -52,6 +57,12 @@ impl Host {
 impl Clock for Host {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for Host {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 

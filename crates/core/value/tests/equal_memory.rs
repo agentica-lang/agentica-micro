@@ -1,10 +1,11 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
 //! `Value::deep_equal` of wide lists whose items are held elsewhere too must
 //! not allocate in proportion to the list: its work stack grows with the
 //! depth only.
 
 use micro_testkit::Counting;
-use micro_value::Value;
+use micro_value::{List, Value};
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -12,10 +13,10 @@ static COUNTING: Counting = Counting;
 /// `n` one-item lists, each also kept in `keep`, in one list.
 fn wide(n: i64, keep: &mut Vec<Value>) -> Value {
     let items: Vec<Value> = (0..n)
-        .map(|i| Value::list([Value::int(i)].into_iter().collect()))
+        .map(|i| Value::try_list(List::try_build(1, [Value::int(i)].into_iter()).unwrap()).unwrap())
         .collect();
     keep.extend(items.iter().cloned());
-    Value::list(items.into_iter().collect())
+    Value::try_list(List::try_build(items.len(), items.into_iter()).unwrap()).unwrap()
 }
 
 #[test]

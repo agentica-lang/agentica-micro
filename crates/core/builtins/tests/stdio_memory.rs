@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,
@@ -12,7 +13,7 @@
 //! value unchanged, and writes the exact expected bytes without a limit.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::Counting;
 use micro_value::{List, Map, Value};
 
@@ -37,6 +38,12 @@ impl CaptureHost {
 impl Clock for CaptureHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for CaptureHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -94,13 +101,14 @@ fn expected_bytes(value: &Value, debug: bool, newline: bool) -> Vec<u8> {
 #[test]
 fn stdio_builtins_stop_at_the_reservation_boundary() {
     let big_list =
-        Value::list(List::try_build(5000, std::iter::repeat_n(Value::int(1), 5000)).unwrap());
+        Value::try_list(List::try_build(5000, std::iter::repeat_n(Value::int(1), 5000)).unwrap())
+            .unwrap();
     let mut map = Map::new();
     for i in 0..200_i64 {
-        map = map.put(Value::int(i), Value::int(i)).unwrap();
+        map = map.try_put(Value::int(i), Value::int(i)).unwrap();
     }
-    let big_map = Value::map(map);
-    let big_str = Value::string("a".repeat(8192));
+    let big_map = Value::try_map(map).unwrap();
+    let big_str = Value::try_string(&"a".repeat(8192)).unwrap();
 
     let rows: [(&str, Value, bool, bool, usize); 6] = [
         ("IO.inspect", big_list.clone(), true, true, 2000),

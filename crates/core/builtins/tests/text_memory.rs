@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,
@@ -10,7 +11,7 @@
 //! peak and fails one byte below it.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::Counting;
 use micro_value::Value;
 
@@ -22,6 +23,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -57,11 +64,12 @@ fn is_heap_limit(out: &Outcome) -> bool {
 
 #[test]
 fn string_builtins_stop_at_the_reservation_boundary() {
-    let trim_arg = Value::string(format!(" {}", "a".repeat(8192)));
-    let slice_arg = Value::string("a".repeat(8192));
-    let split_arg = Value::string(format!("{},{}", "a".repeat(4096), "b".repeat(4096)));
-    let sigma_arg = Value::string(format!("Σ{}", "İ".repeat(1000)));
-    let char_split_arg = Value::string("a".repeat(256));
+    let trim_arg = Value::try_string(&format!(" {}", "a".repeat(8192))).unwrap();
+    let slice_arg = Value::try_string(&"a".repeat(8192)).unwrap();
+    let split_arg =
+        Value::try_string(&format!("{},{}", "a".repeat(4096), "b".repeat(4096))).unwrap();
+    let sigma_arg = Value::try_string(&format!("Σ{}", "İ".repeat(1000))).unwrap();
+    let char_split_arg = Value::try_string(&"a".repeat(256)).unwrap();
 
     for (key, args) in [
         ("String.trim", vec![trim_arg]),
@@ -69,8 +77,14 @@ fn string_builtins_stop_at_the_reservation_boundary() {
             "String.slice",
             vec![slice_arg, Value::int(1), Value::int(8191)],
         ),
-        ("String.split", vec![split_arg, Value::string(",")]),
-        ("String.split", vec![char_split_arg, Value::string("")]),
+        (
+            "String.split",
+            vec![split_arg, Value::try_string(",").unwrap()],
+        ),
+        (
+            "String.split",
+            vec![char_split_arg, Value::try_string("").unwrap()],
+        ),
         ("String.downcase", vec![sigma_arg]),
     ] {
         let original = args[0].as_str().unwrap().to_string();

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::panic,
@@ -9,7 +10,7 @@
 //! a key that is neither an Int nor a String, a map left as it was.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_value::Value;
 
 struct NoHost;
@@ -17,6 +18,12 @@ struct NoHost;
 impl Clock for NoHost {
     fn now_ns(&self) -> u64 {
         0
+    }
+}
+
+impl Memory for NoHost {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -62,7 +69,7 @@ fn key(text: &str) -> Value {
         .step_by(2)
         .map(|i| u8::from_str_radix(&rest[i..i + 2], 16).unwrap())
         .collect();
-    Value::string(String::from_utf8(bytes).unwrap())
+    Value::try_string(&String::from_utf8(bytes).unwrap()).unwrap()
 }
 
 fn keys(text: &str) -> Vec<Value> {
@@ -76,7 +83,8 @@ fn debug(v: &Value) -> String {
 }
 
 fn list_of(items: &[Value]) -> Value {
-    Value::list(items.iter().cloned().collect())
+    Value::try_list(micro_value::List::try_build(items.len(), items.iter().cloned()).unwrap())
+        .unwrap()
 }
 
 fn rows(file: &str) -> Vec<Vec<String>> {
@@ -94,7 +102,7 @@ fn rows(file: &str) -> Vec<Vec<String>> {
 #[test]
 fn maps_agree_with_the_python_dict() {
     for row in rows("map.tsv") {
-        let mut map = Value::map(micro_value::Map::new());
+        let mut map = Value::try_map(micro_value::Map::new()).unwrap();
         for op in row[0].split(' ') {
             map = match op.split_at(1) {
                 ("p", rest) => {
@@ -130,7 +138,7 @@ fn maps_agree_with_the_python_dict() {
             .collect::<Vec<_>>()
             .join(", ");
         assert_eq!(debug(&map), format!("{{{text}}}"));
-        let (missing, fallback) = (Value::string("absent"), Value::int(-7));
+        let (missing, fallback) = (Value::try_string("absent").unwrap(), Value::int(-7));
         let args = [map.clone(), missing.clone(), fallback.clone()];
         assert_eq!(done("Map.get", &args).as_int(), Some(-7));
         assert_eq!(
@@ -193,9 +201,9 @@ fn a_map_in_use_is_not_changed() {
     let map = done(
         "Map.put",
         &[
-            Value::map(micro_value::Map::new()),
+            Value::try_map(micro_value::Map::new()).unwrap(),
             Value::int(1),
-            Value::string("a"),
+            Value::try_string("a").unwrap(),
         ],
     );
     let before = debug(&map);
@@ -208,8 +216,8 @@ fn a_map_in_use_is_not_changed() {
 
 #[test]
 fn a_wrong_kind_is_an_internal_error() {
-    let map = Value::map(micro_value::Map::new());
-    let set = Value::set(micro_value::Map::new());
+    let map = Value::try_map(micro_value::Map::new()).unwrap();
+    let set = Value::try_set(micro_value::Map::new()).unwrap();
     let rows: Vec<(&str, Vec<Value>)> = vec![
         ("Map.put", vec![set.clone(), Value::int(1), Value::nil()]),
         (
@@ -252,13 +260,14 @@ fn a_wrong_kind_is_an_internal_error() {
 
 #[test]
 fn get_optional_gives_some_of_the_value_or_none() {
-    let map = Value::map(
+    let map = Value::try_map(
         micro_value::Map::new()
-            .put(Value::int(1), Value::string("a"))
+            .try_put(Value::int(1), Value::try_string("a").unwrap())
             .unwrap()
-            .put(Value::string("k"), Value::nil())
+            .try_put(Value::try_string("k").unwrap(), Value::nil())
             .unwrap(),
-    );
+    )
+    .unwrap();
     let get = |k: Value| match call("Map.get.optional", &[map.clone(), k]) {
         Outcome::Optional(found) => Some(found.map(|v| debug(&v))),
         Outcome::Fail(code) => {
@@ -268,7 +277,10 @@ fn get_optional_gives_some_of_the_value_or_none() {
         other => panic!("{other:?}"),
     };
     assert_eq!(get(Value::int(1)), Some(Some("\"a\"".to_string())));
-    assert_eq!(get(Value::string("k")), Some(Some("nil".to_string())));
+    assert_eq!(
+        get(Value::try_string("k").unwrap()),
+        Some(Some("nil".to_string()))
+    );
     assert_eq!(get(Value::int(2)), Some(None));
     assert_eq!(get(Value::float(1.0)), None);
 }

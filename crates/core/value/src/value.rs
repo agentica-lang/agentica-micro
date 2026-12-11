@@ -3,9 +3,8 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
-use core::mem;
 
-use crate::drop::drop_pending;
+use crate::drop::{DropNode, drop_pending};
 use crate::float_text::write_float;
 use crate::list::List;
 use crate::map::Map;
@@ -19,7 +18,33 @@ pub(crate) fn try_rc<T>(value: T) -> Result<Rc<T>, TryReserveError> {
     struct RcProbe<T>(usize, usize, T);
 
     Vec::<RcProbe<T>>::new().try_reserve_exact(1)?;
+    // Probed above via Vec::<RcProbe<T>>::try_reserve_exact(1).
+    #[allow(clippy::disallowed_methods)]
     Ok(Rc::new(value))
+}
+
+#[repr(C, align(8))]
+struct AlignedWord([u8; 8]);
+
+fn slice_probe_layout<T>(items: &[T]) -> (usize, bool) {
+    let wide = align_of::<T>() > align_of::<usize>();
+    let align = if wide {
+        align_of::<AlignedWord>()
+    } else {
+        align_of::<usize>()
+    };
+    let header = size_of::<[usize; 2]>().next_multiple_of(align);
+    (header.saturating_add(core::mem::size_of_val(items)), wide)
+}
+
+pub(crate) fn probe_rc_slice<T>(items: &[T]) -> Result<(), TryReserveError> {
+    let (bytes, wide) = slice_probe_layout(items);
+    if wide {
+        Vec::<AlignedWord>::new().try_reserve_exact(bytes.div_ceil(size_of::<AlignedWord>()))?;
+    } else {
+        Vec::<usize>::new().try_reserve_exact(bytes.div_ceil(size_of::<usize>()))?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -29,21 +54,22 @@ pub(crate) enum Repr {
     Bool(bool),
     Nil,
     Void,
+    #[cfg_attr(not(any(test, feature = "testkit")), allow(dead_code))]
     String(Rc<str>),
     OwnedString(Rc<String>),
     Bytes(Rc<Vec<u8>>),
-    List(Rc<List>),
-    Map(Rc<Map>),
-    Set(Rc<Map>),
+    List(Rc<DropNode<List>>),
+    Map(Rc<DropNode<Map>>),
+    Set(Rc<DropNode<Map>>),
     Range {
         start: i64,
         end: i64,
         exclusive: bool,
     },
-    Fn(Rc<Closure>),
-    Struct(Rc<StructVal>),
-    Enum(Rc<EnumVal>),
-    Result(Rc<ResultVal>),
+    Fn(Rc<DropNode<Closure>>),
+    Struct(Rc<DropNode<StructVal>>),
+    Enum(Rc<DropNode<EnumVal>>),
+    Result(Rc<DropNode<ResultVal>>),
 }
 
 /// A function value: a function of the file and the values it captured, a
@@ -80,6 +106,7 @@ impl Value {
         Self(Repr::Void)
     }
 
+    #[cfg(any(test, feature = "testkit"))]
     pub fn string(s: impl Into<Rc<str>>) -> Self {
         Self(Repr::String(s.into()))
     }
@@ -102,29 +129,35 @@ impl Value {
         Ok(Self(Repr::Bytes(try_rc(data)?)))
     }
 
+    #[cfg(any(test, feature = "testkit"))]
+    #[allow(clippy::disallowed_methods)]
     pub fn list(list: List) -> Self {
-        Self(Repr::List(Rc::new(list)))
+        Self(Repr::List(Rc::new(DropNode::new(list))))
     }
 
     pub fn try_list(list: List) -> Result<Self, TryReserveError> {
-        Ok(Self(Repr::List(try_rc(list)?)))
+        Ok(Self(Repr::List(try_rc(DropNode::new(list))?)))
     }
 
+    #[cfg(any(test, feature = "testkit"))]
+    #[allow(clippy::disallowed_methods)]
     pub fn map(map: Map) -> Self {
-        Self(Repr::Map(Rc::new(map)))
+        Self(Repr::Map(Rc::new(DropNode::new(map))))
     }
 
     /// A Set is a `Map` whose values are all nil, under its own kind.
     pub fn try_map(map: Map) -> Result<Self, TryReserveError> {
-        Ok(Self(Repr::Map(try_rc(map)?)))
+        Ok(Self(Repr::Map(try_rc(DropNode::new(map))?)))
     }
 
     pub fn try_set(set: Map) -> Result<Self, TryReserveError> {
-        Ok(Self(Repr::Set(try_rc(set)?)))
+        Ok(Self(Repr::Set(try_rc(DropNode::new(set))?)))
     }
 
+    #[cfg(any(test, feature = "testkit"))]
+    #[allow(clippy::disallowed_methods)]
     pub fn set(set: Map) -> Self {
-        Self(Repr::Set(Rc::new(set)))
+        Self(Repr::Set(Rc::new(DropNode::new(set))))
     }
 
     pub fn as_map(&self) -> Option<&Map> {
@@ -150,6 +183,10 @@ impl Value {
     }
 
     /// A function value holding `captures`, which are asked of the heap first.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "room for the captures is reserved before extending"
+    )]
     pub fn try_function(
         function: u32,
         captures: impl ExactSizeIterator<Item = Value>,
@@ -157,10 +194,10 @@ impl Value {
         let mut held = Vec::new();
         held.try_reserve_exact(captures.len())?;
         held.extend(captures);
-        Ok(Self(Repr::Fn(try_rc(Closure {
+        Ok(Self(Repr::Fn(try_rc(DropNode::new(Closure {
             function,
             captures: held,
-        })?)))
+        }))?)))
     }
 
     /// The function of a function value and the values it holds.
@@ -379,25 +416,34 @@ impl Value {
 
 impl Drop for Value {
     fn drop(&mut self) {
-        let alone = match &self.0 {
-            Repr::List(list) => Rc::strong_count(list) == 1,
-            Repr::Map(map) | Repr::Set(map) => Rc::strong_count(map) == 1,
-            Repr::Fn(f) => Rc::strong_count(f) == 1 && !f.captures.is_empty(),
-            Repr::Struct(s) => Rc::strong_count(s) == 1 && !s.fields.is_empty(),
-            Repr::Enum(e) => Rc::strong_count(e) == 1 && !e.payload.is_empty(),
-            Repr::Result(r) => Rc::strong_count(r) == 1,
-            Repr::Int(_)
-            | Repr::Float(_)
-            | Repr::Bool(_)
-            | Repr::Nil
-            | Repr::Void
-            | Repr::String(_)
-            | Repr::OwnedString(_)
-            | Repr::Bytes(_)
-            | Repr::Range { .. } => false,
-        };
-        if alone {
-            drop_pending(mem::replace(&mut self.0, Repr::Nil));
+        drop_pending(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slice_probe_matches_the_rc_header_and_payload_layout() {
+        use core::alloc::Layout;
+
+        for len in [0, 1, 32] {
+            let values: [Value; 32] = core::array::from_fn(|_| Value::nil());
+            let slice = values.get(..len).unwrap();
+            let (bytes, wide) = slice_probe_layout(slice);
+            let actual = if wide {
+                Layout::array::<AlignedWord>(bytes.div_ceil(size_of::<AlignedWord>())).unwrap()
+            } else {
+                Layout::array::<usize>(bytes.div_ceil(size_of::<usize>())).unwrap()
+            };
+            let (expected, _) = Layout::new::<[usize; 2]>()
+                .extend(Layout::for_value(slice))
+                .unwrap();
+            assert_eq!(actual, expected.pad_to_align());
+            let (rc_bytes, held) = micro_testkit::Counting::peak_of(|| Rc::<[Value]>::from(slice));
+            assert_eq!(actual.size(), rc_bytes);
+            drop(held);
         }
     }
 }

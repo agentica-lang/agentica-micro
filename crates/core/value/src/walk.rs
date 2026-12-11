@@ -2,8 +2,8 @@
 //! deep equality. A million-deep value uses heap, never the call stack. The
 //! stack grows with `try_reserve`; when it cannot, the walk fails.
 
-use alloc::boxed::Box;
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::{self, Vec};
 use core::fmt::{self, Write};
 use core::slice;
@@ -36,7 +36,7 @@ enum Items<'a> {
     /// A set in insertion order.
     Keys(vec::IntoIter<&'a Entry>),
     /// The fields of a struct, each with its name.
-    Fields(core::iter::Zip<slice::Iter<'a, Box<str>>, slice::Iter<'a, Value>>),
+    Fields(core::iter::Zip<slice::Iter<'a, String>, slice::Iter<'a, Value>>),
     Payload(slice::Iter<'a, Value>),
     /// The fields of an Error that print.
     Shown(Shown<'a>),
@@ -182,6 +182,10 @@ pub(crate) fn write_compound(root: &Value, out: &mut impl Write) -> Result<(), D
     Ok(())
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a slot is reserved before pushing"
+)]
 fn push<T>(stack: &mut Vec<T>, item: T) -> Option<()> {
     stack.try_reserve(1).ok()?;
     stack.push(item);
