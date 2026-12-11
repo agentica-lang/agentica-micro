@@ -63,8 +63,10 @@ Under `fixtures/`, found from the workspace root.
   `just verify`): the peer
   uses Python's big integers, not the arithmetic of the VM. An error row names
   the code and the offset of its span from the call.
-  `list.tsv` (`list_peer.py`) checks `List.*` against Python lists (lists of 0
-  to 65 items, counts and indexes from `i64::MIN` to `i64::MAX`).
+  `list.tsv` and `range.tsv` (`list_peer.py`) check `List.*` against Python
+  lists (lists of 0 to 65 items, counts and indexes from `i64::MIN` to
+  `i64::MAX`) and `Range.*` against Python integers (ends around 2^20 and the
+  ends of Int).
   `text.tsv` (`text_peer.py`) checks case mapping, `trim` and the quoted form
   of a String against Python's `str` and `unicodedata` (Unicode 15.1): named
   rows, and a digest per plane of the results for every code point that Python
@@ -85,9 +87,9 @@ Under `fixtures/`, found from the workspace root.
   `agentica run --json` printed, with that run named in the row; this holds for
   a failure in one frame only until the `stack` member (phase 5). The plain form
   is pinned by its first line only. `fixtures/cli/flood.agc`,
-  `lists-text.agc` and `lists-lib.agc` are the programs of the rows that are not
-  goldens (compiled by the same recipe; the `.expected` files are what the
-  pinned `agentica run` prints).
+  `lists-text.agc`, `lists-lib.agc` and `ranges-lib.agc` are the programs of
+  the rows that are not goldens (compiled by the same recipe; the `.expected`
+  files are what the pinned `agentica run` prints).
 
 ## Conformance tier
 

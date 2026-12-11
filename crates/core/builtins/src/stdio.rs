@@ -75,6 +75,7 @@ pub(crate) fn call<H: Host>(
         | Builtin::Float(_)
         | Builtin::Str(_)
         | Builtin::List(_)
+        | Builtin::Range(_)
         | Builtin::ValueEqual => WRONG,
     }
 }
@@ -110,6 +111,7 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
         | Builtin::Int(_)
         | Builtin::Float(_)
         | Builtin::Str(_)
-        | Builtin::List(_) => WRONG,
+        | Builtin::List(_)
+        | Builtin::Range(_) => WRONG,
     }
 }

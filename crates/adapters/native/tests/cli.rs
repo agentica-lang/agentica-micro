@@ -430,6 +430,22 @@ fn list_entries_print_as_the_c_vm_does() {
     assert!(stderr.starts_with("lists-lib.agc:28:14 error[RUNTIME-INDEX-OUT-OF-RANGE]"));
 }
 
+/// `ranges-lib.expected` is what the C VM of the pin prints: ranges as
+/// values, their text and equality, `for` over a range held in a variable,
+/// the ends of Int, and `to_a` at its limit.
+#[test]
+fn ranges_print_and_iterate_as_the_c_vm_does() {
+    let path = program("ranges-lib.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+    let expected = fs::read_to_string(program("ranges-lib.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
 /// The arguments after the file are the program's, whatever they look like;
 /// `system-args` with its `.args` is the golden of the same rule.
 #[test]
