@@ -48,6 +48,8 @@ name = "micro-tests"
 version = "0.0.0"
 dependencies = [
  "micro-format",
+ "micro-testkit",
+ "micro-vm",
 ]
 
 [[package]]

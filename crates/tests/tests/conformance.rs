@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use micro_format::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};
-use micro_format::{Program, Type};
+use micro_format::{Op, Program, Type};
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/conformance")
@@ -253,4 +253,143 @@ fn every_golden_has_the_status_of_its_row() {
     } else {
         assert_eq!(found, rows, "the manifest is the classification of the pin");
     }
+}
+
+/// `fixtures/conformance/SKIP`: `name<TAB>pending: phase N<TAB>reason` for the
+/// `core` goldens that are not committed yet.
+fn skip() -> BTreeMap<String, Row> {
+    let text = fs::read_to_string(folder().join("SKIP")).unwrap();
+    text.lines()
+        .map(|line| {
+            let f: Vec<&str> = line.split('\t').collect();
+            assert_eq!(f.len(), 3, "name, phase and reason: {line:?}");
+            (f[0].to_string(), (f[1].to_string(), f[2].to_string()))
+        })
+        .collect()
+}
+
+/// A SKIP reason is `builtin <pair of PROFILE>`, `opcode <name of the table>`,
+/// `runs now; ...` (it passes, its golden comes with the phase) or `known gap:
+/// ...`.
+fn reason_is_checkable(reason: &str) -> bool {
+    if let Some(pair) = reason.strip_prefix("builtin ") {
+        return profile().contains(pair);
+    }
+    if let Some(name) = reason.strip_prefix("opcode ") {
+        return (0..=u16::MAX)
+            .map_while(|word| Some(Op::from_u16(word)))
+            .flatten()
+            .any(|op| format!("{op:?}") == name);
+    }
+    ["runs now; ", "known gap: "]
+        .iter()
+        .any(|p| reason.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
+}
+
+/// The first thing wrong with the table of goldens, given the manifest, the
+/// skip list, the committed names and the file names of the folder.
+fn table_problem(
+    rows: &BTreeMap<String, Row>,
+    skip: &BTreeMap<String, Row>,
+    committed: &BTreeSet<String>,
+    files: &BTreeSet<String>,
+) -> Result<(), String> {
+    for (name, (phase, reason)) in skip {
+        if !matches!(rows.get(name), Some((status, _)) if status == "core") {
+            return Err(format!("{name} is skipped but is not a core row"));
+        }
+        if committed.contains(name) {
+            return Err(format!("{name} is skipped and committed"));
+        }
+        let number = phase.strip_prefix("pending: phase ").unwrap_or_default();
+        if !matches!(number, "3" | "4" | "5" | "6" | "7" | "8") {
+            return Err(format!("{name}: {phase}"));
+        }
+        if !reason_is_checkable(reason) {
+            return Err(format!("{name}: {reason}"));
+        }
+    }
+    for (name, (status, _)) in rows {
+        if status == "core" && committed.contains(name) == skip.contains_key(name) {
+            return Err(format!("{name} is a core golden: commit it, or skip it"));
+        }
+    }
+    for name in committed {
+        for extension in ["agc", "expected"] {
+            if !files.contains(&format!("{name}.{extension}")) {
+                return Err(format!("{name}.{extension} is missing"));
+            }
+        }
+    }
+    for file in files {
+        let stem = file.rsplit_once('.').map_or("", |(stem, _)| stem);
+        if !committed.contains(stem) {
+            return Err(format!("{file} has no .agcb"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_core_golden_is_committed_or_waits_for_a_phase() {
+    let (rows, skip) = (manifest(), skip());
+    let committed: BTreeSet<String> = compiled(&folder()).into_keys().collect();
+    let files: BTreeSet<String> = fs::read_dir(folder())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|f| f.contains('.'))
+        .collect();
+    table_problem(&rows, &skip, &committed, &files).unwrap();
+    let text = fs::read_to_string(folder().join("SKIP")).unwrap();
+    let names: Vec<&str> = text.lines().filter_map(|l| l.split('\t').next()).collect();
+    assert!(names.windows(2).all(|w| w[0] < w[1]), "names are sorted");
+
+    let owned =
+        |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+    let row = |status: &str, reason: &str| (status.to_string(), reason.to_string());
+    let rows = BTreeMap::from([
+        ("a".to_string(), row("core", "-")),
+        ("b".to_string(), row("core", "-")),
+        ("c".to_string(), row("outside", "builtin X/1")),
+    ]);
+    let waits = |phase: &str, reason: &str| BTreeMap::from([("b".to_string(), row(phase, reason))]);
+    let ok_skip = waits("pending: phase 3", "runs now; later");
+    let (a, files) = (owned(&["a"]), owned(&["a.agc", "a.expected", "a.agcb"]));
+    assert_eq!(table_problem(&rows, &ok_skip, &a, &files), Ok(()));
+    fn bad(
+        rows: &BTreeMap<String, Row>,
+        skip: &BTreeMap<String, Row>,
+        committed: &BTreeSet<String>,
+        files: &BTreeSet<String>,
+    ) -> String {
+        table_problem(rows, skip, committed, files).unwrap_err()
+    }
+    assert!(bad(&rows, &BTreeMap::new(), &a, &files).contains("b is a core golden"));
+    assert!(bad(&rows, &ok_skip, &owned(&["a", "b"]), &files).contains("skipped and committed"));
+    assert!(bad(&rows, &waits("pending: phase 2", "runs now; x"), &a, &files).contains("phase 2"));
+    assert!(
+        bad(&rows, &waits("pending: phase 3", "opcode Nope"), &a, &files).contains("opcode Nope")
+    );
+    assert!(
+        bad(&rows, &ok_skip, &a, &owned(&["a.agc", "a.agcb"])).contains("a.expected is missing")
+    );
+    assert!(
+        bad(
+            &rows,
+            &ok_skip,
+            &a,
+            &owned(&["a.agc", "a.expected", "z.agc"])
+        )
+        .contains("z.agc has no")
+    );
+    let not_core = BTreeMap::from([("c".to_string(), row("pending: phase 3", "runs now; x"))]);
+    assert!(bad(&rows, &not_core, &a, &files).contains("not a core row"));
+}
+
+#[test]
+fn the_upstream_turn_is_this_vms_turn() {
+    assert_eq!(
+        micro_testkit::golden::UPSTREAM_TURN_STEPS,
+        u64::from(micro_vm::TURN_STEPS)
+    );
 }

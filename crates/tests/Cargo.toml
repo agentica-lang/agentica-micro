@@ -7,3 +7,5 @@ publish.workspace = true
 
 [dependencies]
 micro-format.workspace = true
+micro-testkit.workspace = true
+micro-vm.workspace = true

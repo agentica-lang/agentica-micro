@@ -23,9 +23,11 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    MICRO_CONF_AGCB=$SCRATCH MICRO_BLESS=1 cargo test -p micro-tests --test conformance
    ```
 
-   Read the diff of the MANIFEST. Then recompile the `.agcb` that are
-   committed, and refresh their `.agc` and `.expected` from the tag. Each
-   `.expected` change must be explained by the changelog; never edit one by
-   hand.
+   Read the diff of the MANIFEST; the table test then says which rows of
+   `SKIP` to add or remove for a golden that became or stopped being `core`
+   (a new or changed golden gets a row with its reason and phase). Then
+   recompile the `.agcb` that are committed, and refresh their `.agc` and
+   `.expected` from the tag. Each `.expected` change must be explained by the
+   changelog; never edit one by hand.
 5. `cargo test --workspace`. The PR body names both tags, what changed upstream,
    and the goldens whose status changed.
