@@ -378,3 +378,20 @@ fn failed_builder_and_accessor_allocations_free_everything() {
         assert!(succeeded, "{name}");
     }
 }
+
+#[test]
+fn a_long_plain_missing_key_reserves_only_the_quoted_message() {
+    let key = "a".repeat(64 * 1024);
+    let args = [parsed("{}"), Value::try_string(&key).unwrap()];
+    let baseline = Counting::live();
+    let outcome = Counting::with_limit(key.len().saturating_add(1024), || call("JSON.get", &args));
+    let Outcome::ErrorResult("json.decode", message) = outcome else {
+        panic!("expected a missing-key error, got {outcome:?}");
+    };
+    assert_eq!(
+        message.as_str().unwrap(),
+        format!("missing JSON key \"{key}\"")
+    );
+    drop(message);
+    assert_eq!(Counting::live(), baseline);
+}

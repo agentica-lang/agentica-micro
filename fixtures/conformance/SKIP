@@ -3,12 +3,6 @@ await-timeout-cancelled	pending: phase 7	builtin Task.sleep/1
 await-timeout-cycle	pending: phase 7	builtin Channel.recv/2
 await-timeout-invalid	pending: phase 7	builtin Task.await/2
 await-timeout-void	pending: phase 7	builtin Channel.recv/2
-bdd-gherkin-arguments	pending: phase 8	builtin JSON.null/0
-bdd-gherkin-outline	pending: phase 8	builtin JSON.null/0
-bdd-gherkin-sections	pending: phase 8	builtin JSON.null/0
-bdd-match-captures	pending: phase 8	builtin JSON.null/0
-bdd-match-errors	pending: phase 8	builtin JSON.null/0
-bdd-match-resolve	pending: phase 8	builtin JSON.null/0
 channel-close	pending: phase 7	builtin Channel.new/1
 channel-deadlock	pending: phase 7	builtin Channel.recv/2
 channel-fan-in	pending: phase 7	builtin Channel.send/3
@@ -40,7 +34,5 @@ task-preempt-exit	pending: phase 7	builtin Task.spawn/2
 task-sleep-negative	pending: phase 7	builtin Task.sleep/1
 task-stdin	pending: phase 7	builtin Task.spawn/2
 task-steps	pending: phase 7	builtin Task.spawn/2
-test-report-exit	pending: phase 8	builtin JSON.null/0
-test-report-run	pending: phase 8	builtin JSON.null/0
 time	pending: phase 7	builtin Time.now_ms/0
 time-monotonic-ns	pending: phase 7	builtin Time.monotonic_ns/0

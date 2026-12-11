@@ -1,4 +1,5 @@
 use alloc::string::String;
+use core::fmt::{self, Write};
 
 use micro_diag::Code;
 use micro_value::{EncodeJsonError, JsonNode, ParseJsonError, Value, write_quoted};
@@ -170,12 +171,21 @@ fn get(node: &JsonNode, key: &Value) -> Outcome {
 
 fn missing_key(key: &str) -> Outcome {
     const PREFIX: &str = "missing JSON key ";
+    struct Size(usize);
+
+    impl Write for Size {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0 = self.0.checked_add(text.len()).ok_or(fmt::Error)?;
+            Ok(())
+        }
+    }
+
+    let mut room = Size(PREFIX.len());
+    if write_quoted(&mut room, key).is_err() {
+        return HEAP;
+    }
     let mut message = String::new();
-    let room = PREFIX
-        .len()
-        .saturating_add(2)
-        .saturating_add(key.len().saturating_mul(6));
-    if message.try_reserve_exact(room).is_err() {
+    if message.try_reserve_exact(room.0).is_err() {
         return HEAP;
     }
     message.push_str(PREFIX);
