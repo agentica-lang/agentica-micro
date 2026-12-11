@@ -17,6 +17,7 @@ pub enum StdinEvent {
 /// An in-memory host. Time moves only when a test moves it, so no test sleeps.
 pub struct FakeHost {
     now_ns: u64,
+    wall_ms: Option<i64>,
     stdin: VecDeque<StdinEvent>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
@@ -30,6 +31,7 @@ impl Default for FakeHost {
     fn default() -> Self {
         Self {
             now_ns: 0,
+            wall_ms: Some(1_750_000_000_000),
             stdin: VecDeque::new(),
             stdout: Vec::new(),
             stderr: Vec::new(),
@@ -44,6 +46,11 @@ impl Default for FakeHost {
 impl FakeHost {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_wall_ms(mut self, wall_ms: Option<i64>) -> Self {
+        self.wall_ms = wall_ms;
+        self
     }
 
     pub fn with_stdin_script(mut self, script: Vec<StdinEvent>) -> Self {
@@ -97,6 +104,10 @@ impl FakeHost {
 impl Clock for FakeHost {
     fn now_ns(&self) -> u64 {
         self.now_ns
+    }
+
+    fn wall_ms(&self) -> Option<i64> {
+        self.wall_ms
     }
 }
 

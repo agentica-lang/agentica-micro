@@ -13,7 +13,7 @@ use micro_format::LoadError;
 use micro_ports::Host;
 use micro_value::{TaskKey, TaskRef, TaskReleases, Value};
 
-use super::{Fault, Flow, Frame, INTERNAL, TURN_STEPS, Vm, WRONG_TAG, native};
+use super::{At, Fault, Flow, Frame, INTERNAL, TURN_STEPS, Vm, WRONG_TAG, native};
 use crate::run::{Exit, Status, Wait};
 
 const MAIN: TaskKey = TaskKey {
@@ -43,11 +43,109 @@ struct Slot {
     task: Option<TaskSlot>,
 }
 
+#[derive(Clone, Copy)]
+struct Timer {
+    deadline_ns: u64,
+    seq: u64,
+    task: TaskKey,
+}
+
+impl Timer {
+    fn before(self, other: Self) -> bool {
+        (self.deadline_ns, self.seq) < (other.deadline_ns, other.seq)
+    }
+}
+
+#[derive(Default)]
+struct Timers {
+    heap: Vec<Timer>,
+    seq: u64,
+}
+
+impl Timers {
+    fn next_due(&self) -> Option<u64> {
+        self.heap.first().map(|timer| timer.deadline_ns)
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "timer slot is reserved before push"
+    )]
+    fn arm(&mut self, task: TaskKey, deadline_ns: u64) -> Result<(), Code> {
+        self.seq = self.seq.checked_add(1).ok_or(INTERNAL)?;
+        self.heap
+            .try_reserve(1)
+            .map_err(|_| Code::RuntimeHeapLimit)?;
+        self.heap.push(Timer {
+            deadline_ns,
+            seq: self.seq,
+            task,
+        });
+        self.sift_up(self.heap.len().saturating_sub(1));
+        Ok(())
+    }
+
+    fn pop_due(&mut self, now_ns: u64) -> Option<TaskKey> {
+        let first = self.heap.first()?;
+        if first.deadline_ns > now_ns {
+            return None;
+        }
+        let task = self.heap.swap_remove(0).task;
+        if !self.heap.is_empty() {
+            self.sift_down(0);
+        }
+        Some(task)
+    }
+
+    fn sift_up(&mut self, mut index: usize) {
+        while index > 0 {
+            let parent = index.saturating_sub(1) / 2;
+            let Some(&child) = self.heap.get(index) else {
+                break;
+            };
+            let Some(&up) = self.heap.get(parent) else {
+                break;
+            };
+            if !child.before(up) {
+                break;
+            }
+            self.heap.swap(index, parent);
+            index = parent;
+        }
+    }
+
+    fn sift_down(&mut self, mut index: usize) {
+        loop {
+            let left = index.saturating_mul(2).saturating_add(1);
+            let Some(&(mut best_timer)) = self.heap.get(left) else {
+                break;
+            };
+            let mut best = left;
+            let right = left.saturating_add(1);
+            if let Some(&r) = self.heap.get(right)
+                && r.before(best_timer)
+            {
+                best = right;
+                best_timer = r;
+            }
+            let Some(&cur) = self.heap.get(index) else {
+                break;
+            };
+            if !best_timer.before(cur) {
+                break;
+            }
+            self.heap.swap(index, best);
+            index = best;
+        }
+    }
+}
+
 pub(super) struct Scheduler {
     slots: Vec<Slot>,
     free: Vec<usize>,
     ready: VecDeque<TaskKey>,
     stdin: VecDeque<TaskKey>,
+    timers: Timers,
     releases: TaskReleases,
     active: Option<TaskKey>,
     remaining: u32,
@@ -80,6 +178,7 @@ impl Scheduler {
             free: Vec::new(),
             ready,
             stdin,
+            timers: Timers::default(),
             releases,
             active: Some(MAIN),
             remaining: TURN_STEPS,
@@ -178,6 +277,21 @@ impl Scheduler {
         Ok(())
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the ready queue reserves one position per task slot"
+    )]
+    fn fire_due_timers<H: Host>(&mut self, host: &H) {
+        if let Some(due) = self.timers.next_due() {
+            let now_ns = host.now_ns();
+            if due <= now_ns {
+                while let Some(task) = self.timers.pop_due(now_ns) {
+                    self.ready.push_back(task);
+                }
+            }
+        }
+    }
+
     fn stop(&mut self) {
         for slot in &self.slots {
             if let Some(task) = &slot.task {
@@ -190,8 +304,9 @@ impl Scheduler {
 }
 
 impl Vm<'_> {
-    pub(super) fn task_builtin(
+    pub(super) fn task_builtin<H: Host>(
         &mut self,
+        host: &H,
         task: Task,
         start: usize,
         arity: usize,
@@ -239,6 +354,28 @@ impl Vm<'_> {
                     None => self.register(0, start)?.clone(),
                 }
             }
+            Task::Sleep => {
+                let ms = self.register(0, start)?.as_int().ok_or(WRONG_TAG)?;
+                if ms < 0 {
+                    return Err(Fault {
+                        code: Code::RuntimeInvalidDuration,
+                        at: At::Offset(1),
+                    });
+                }
+                *self.register_mut(0, start)? = Value::void();
+                let Ok(ms) = u64::try_from(ms) else {
+                    return Err(INTERNAL.into());
+                };
+                if ms == 0 {
+                    return Ok(Flow::YieldTurn);
+                }
+                let deadline_ns = host
+                    .now_ns()
+                    .saturating_add(ms.saturating_mul(1_000_000))
+                    .min(i64::MAX.unsigned_abs());
+                self.scheduler.timers.arm(active, deadline_ns)?;
+                return Ok(Flow::Sleep);
+            }
         };
         *self.register_mut(0, start)? = value;
         Ok(Flow::Next)
@@ -253,9 +390,10 @@ impl Vm<'_> {
             if !self.scheduler.stdin.is_empty() && self.stdin.poll(host).map_err(Diagnostic::new)? {
                 self.scheduler.ready.append(&mut self.scheduler.stdin);
             }
+            self.scheduler.fire_due_timers(host);
             let Some(key) = self.scheduler.ready.pop_front() else {
                 return Ok(Status::Waiting(Wait {
-                    until_ns: None,
+                    until_ns: self.scheduler.timers.next_due(),
                     stdin: !self.scheduler.stdin.is_empty(),
                 }));
             };
@@ -282,10 +420,10 @@ impl Vm<'_> {
                     .complete(key, result)
                     .map_err(Diagnostic::new)?;
             }
-            Flow::Yield | Flow::Park | Flow::Wait => {
+            Flow::Yield | Flow::YieldTurn | Flow::Park | Flow::Wait | Flow::Sleep => {
                 self.scheduler.task(key).map_err(Diagnostic::new)?.state =
                     mem::take(&mut self.state);
-                if matches!(flow, Flow::Yield) {
+                if matches!(flow, Flow::Yield | Flow::YieldTurn) {
                     self.scheduler.ready.push_back(key);
                 } else if matches!(flow, Flow::Wait) {
                     self.scheduler.stdin.push_back(key);
@@ -295,10 +433,12 @@ impl Vm<'_> {
         }
         self.scheduler.active = None;
         self.scheduler.reclaim().map_err(Diagnostic::new)?;
-        if self.scheduler.ready.is_empty() && matches!(flow, Flow::Wait) {
+        self.scheduler.fire_due_timers(host);
+        if self.scheduler.ready.is_empty() && matches!(flow, Flow::Wait | Flow::Park | Flow::Sleep)
+        {
             return Ok(Status::Waiting(Wait {
-                until_ns: None,
-                stdin: true,
+                until_ns: self.scheduler.timers.next_due(),
+                stdin: !self.scheduler.stdin.is_empty(),
             }));
         }
         Ok(Status::Yielded)

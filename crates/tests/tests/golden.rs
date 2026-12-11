@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use micro_testkit::golden::{self, Golden, Observed};
 use micro_testkit::{Counting, FakeHost, StdinEvent};
-use micro_vm::{Code, Exit, HEAP_MARGIN, Run, Status, TURN_STEPS, Vm};
+use micro_vm::{Code, Exit, HEAP_MARGIN, TURN_STEPS, Vm, run_to_end};
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -56,13 +56,10 @@ fn host(stdin: Option<&[u8]>) -> FakeHost {
 }
 
 fn finish(vm: &mut Vm<'_>, host: &mut FakeHost) -> Result<Exit, &'static str> {
-    loop {
-        match vm.run(host, TURN_STEPS) {
-            Status::Yielded => {}
-            Status::Finished(exit) => return Ok(exit),
-            Status::Waiting(_) => return Err("the run waits"),
-        }
-    }
+    run_to_end(vm, host, TURN_STEPS, |host, wait| {
+        host.wait_for(wait.until_ns);
+    })
+    .map_err(|_| "the run is stuck")
 }
 
 fn observe(exit: Exit, steps: u64, host: &FakeHost) -> Result<Observed, String> {

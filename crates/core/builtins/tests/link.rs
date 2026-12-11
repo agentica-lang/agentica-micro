@@ -1,5 +1,5 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
-use micro_builtins::{Builtin, Int, Lst, Nat, link};
+use micro_builtins::{Builtin, Int, Lst, Nat, Task, Time, link};
 
 #[test]
 fn a_pair_links_by_key_and_arity() {
@@ -39,6 +39,20 @@ fn a_pair_links_by_key_and_arity() {
         ("IO.puts", 1, None),
         ("System.args", 1, None),
         ("Value.equal", 1, None),
+        ("Task.sleep", 1, Some(Builtin::Task(Task::Sleep))),
+        ("Task.sleep", 0, None),
+        ("Time.now_ms", 0, Some(Builtin::Time(Time::NowMs))),
+        (
+            "Time.monotonic_ms",
+            0,
+            Some(Builtin::Time(Time::MonotonicMs)),
+        ),
+        (
+            "Time.monotonic_ns",
+            0,
+            Some(Builtin::Time(Time::MonotonicNs)),
+        ),
+        ("Time.now_ms", 1, None),
     ];
     for (key, arity, expected) in rows {
         assert_eq!(link(key, arity), expected, "{key}/{arity}");

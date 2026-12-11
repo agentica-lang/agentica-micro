@@ -1081,3 +1081,17 @@ fn json_encode_native_values_matches_the_pinned_vm() {
         include_bytes!("../../../../fixtures/cli/json-encode-native.stdout")
     );
 }
+
+#[test]
+fn sleep_waits_for_real_time_on_native() {
+    let start = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--"])
+        .arg(golden("time-monotonic-ns"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"true\ntrue\ntrue\ntrue\n");
+    assert!(out.stderr.is_empty());
+    assert!(start.elapsed() >= std::time::Duration::from_millis(15));
+}

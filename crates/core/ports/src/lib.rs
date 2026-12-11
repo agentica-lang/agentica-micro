@@ -4,9 +4,16 @@
 
 use core::num::NonZeroUsize;
 
-/// A monotonic clock, in nanoseconds from an origin the host picks.
+/// A monotonic clock, in nanoseconds from an origin the host picks, and an
+/// optional UTC wall clock in milliseconds since the Unix epoch.
 pub trait Clock {
     fn now_ns(&self) -> u64;
+
+    /// Wall clock in UTC milliseconds since the Unix epoch, or `None` when
+    /// unavailable.
+    fn wall_ms(&self) -> Option<i64> {
+        None
+    }
 }
 
 /// The exit code of a run whose reader is gone (`AGC_EXIT_READER_GONE`).
