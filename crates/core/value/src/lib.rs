@@ -9,6 +9,7 @@ mod drop;
 mod float_text;
 mod hash;
 mod json;
+mod json_encode;
 mod list;
 mod map;
 mod object;
@@ -20,6 +21,7 @@ mod walk;
 
 pub use hash::key_hash;
 pub use json::{JsonNode, ParseJsonError};
+pub use json_encode::EncodeJsonError;
 pub use list::{Iter, List};
 pub use map::{BadKey, BuildError, Entry, Map, Walk};
 pub use object::{ObjectError, StructType, VariantType};

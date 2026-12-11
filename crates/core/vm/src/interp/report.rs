@@ -24,6 +24,7 @@ fn static_message(code: Code) -> &'static str {
         Code::RuntimeCaseNoMatch => "no case arm matches the value",
         Code::RuntimeKeyNotFound => "key is not in the map",
         Code::RuntimeEndOfInput => "IO.gets reached the end of input",
+        Code::RuntimeJsonEncode => "cannot encode a non-finite Float",
         Code::RuntimeUnsupportedBuiltin => "builtin is not supported by this VM",
         Code::RuntimeUnwrapError => "unwrap of an error Result",
         Code::RuntimeUnwrapNone => "unwrap! on none",

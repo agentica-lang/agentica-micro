@@ -113,6 +113,7 @@ pub struct VariantType {
     name: String,
     arity: usize,
     optional: bool,
+    nullary_enum: bool,
 }
 
 impl VariantType {
@@ -132,12 +133,24 @@ impl VariantType {
         arity: usize,
         optional: bool,
     ) -> Result<Rc<Self>, TryReserveError> {
+        Self::try_new_in_enum(index, owner, name, arity, optional, false)
+    }
+
+    pub fn try_new_in_enum(
+        index: u32,
+        owner: Rc<str>,
+        name: &str,
+        arity: usize,
+        optional: bool,
+        nullary_enum: bool,
+    ) -> Result<Rc<Self>, TryReserveError> {
         try_rc(Self {
             index,
             owner,
             name: try_name(name)?,
             arity,
             optional,
+            nullary_enum,
         })
     }
 
@@ -151,6 +164,10 @@ impl VariantType {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub(crate) fn is_nullary_enum(&self) -> bool {
+        self.nullary_enum
     }
 
     pub(crate) fn is_optional(&self) -> bool {

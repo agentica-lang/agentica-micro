@@ -1,8 +1,9 @@
-"""Generate JSON parser rows with Python's JSON decoder."""
+"""Generate JSON parser and encoder rows with Python's JSON decoder."""
 
 import json
 import random
 import struct
+from decimal import Decimal
 from pathlib import Path
 
 
@@ -58,6 +59,46 @@ def projection(value: object) -> str:
             raise TypeError(type(value))
 
 
+def float_text(value: float) -> str:
+    """Apply the VM's display layout to Python's shortest decimal digits."""
+    if value == 0:
+        return repr(value)
+    sign, digits, exponent = Decimal(repr(value)).as_tuple()
+    text = "".join(map(str, digits))
+    e = len(text) + exponent - 1
+    text = text.rstrip("0")
+    prefix = "-" if sign else ""
+    n = len(text)
+    positional = n + 1 if n > e + 1 else e + 3
+    scientific = n + (n > 1) + 2 + len(str(abs(e)))
+    if e < -4 or (e >= 0 and positional > 16 and positional > scientific):
+        mantissa = text[0] + ("." + text[1:] if n > 1 else "")
+        return f"{prefix}{mantissa}e{e:+d}"
+    whole = e + 1
+    if whole <= 0:
+        return prefix + "0." + "0" * -whole + text
+    if n > whole:
+        return prefix + text[:whole] + "." + text[whole:]
+    return prefix + text.ljust(whole, "0") + ".0"
+
+
+def encoded(value: object) -> str:
+    """Encode the Python decoded tree with the C VM's canonical rules."""
+    match value:
+        case float():
+            return float_text(value)
+        case str():
+            return json.dumps(value, ensure_ascii=False).replace("\x7f", r"\u007f")
+        case list():
+            return "[" + ",".join(map(encoded, value)) + "]"
+        case dict():
+            return "{" + ",".join(
+                f"{encoded(key)}:{encoded(item)}" for key, item in value.items()
+            ) + "}"
+        case _:
+            return json.dumps(value)
+
+
 def main() -> None:
     """Write the differential table beside the generator."""
     rng = random.Random(1744)
@@ -77,7 +118,10 @@ def main() -> None:
     for _ in range(75):
         value = document(rng, 4)
         documents.append(json.dumps(value, ensure_ascii=rng.choice([True, False])))
-    rows = (f"{text}\t{projection(json.loads(text))}\n" for text in documents)
+    rows = (
+        f"{text}\t{projection(value)}\t{encoded(value)}\n"
+        for text, value in ((text, json.loads(text)) for text in documents)
+    )
     Path(__file__).with_name("json.tsv").write_text("".join(rows), encoding="utf-8")
 
 
