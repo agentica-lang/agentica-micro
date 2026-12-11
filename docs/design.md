@@ -112,8 +112,8 @@ becomes a waiting item with the tasks (phase 7).
 A failed run ends with its diagnostic. A diagnostic has a span, which is the
 place in the source. The JSON form has the C VM's `code`, `file`, `message` and
 `range` fields. The plain form shows the message, the source line and a caret
-(^). Neither form shows the call stack. The prelude is the set of built-in
-library functions, written in Agentica. A failure in a prelude function is
+(^). Failed worker tasks include a stack and spawn site. The prelude is the
+set of built-in library functions, written in Agentica. A failure in a prelude function is
 reported at the user's call. For a direct `CALL` with argument spans, it is
 reported at the user's argument, if the prelude names one. The message for an
 unsupported builtin names its key and arity (§18.5.1). A heap failure emits a
@@ -248,6 +248,30 @@ It returns deadlines in nanoseconds. Equal deadlines fire in insertion order.
 The scheduler checks timers after a turn and when it runs out of ready tasks.
 A channel timeout starts at the end of the next turn, at the next channel wait,
 or when the scheduler goes idle.
+
+`Task.cancel` ends descendants before their parent. It removes parked tasks
+from their wait queues and disarms their timers. A channel gives a cancelled
+task's reservation back in send order. A cancelled stdin reader leaves the
+VM queue. The hosted reader can still have a read in flight, whose input is
+available to the next reader.
+
+A worker failure emits one record on stderr. In JSON, it adds `task`,
+`spawned_at`, and the worker's `stack` to the diagnostic. Stack entries include
+the function and location, a repeat count or tail-call marker when applicable,
+and `stack_omitted` when the trace is cut to the first 15 and last 5 entries.
+Native and prelude frames are skipped so the trace points to user code. The
+plain form prints the same worker stack below the caret. Worker reports use
+the live frames before the VM frees them. Main keeps the adapter's code and
+span diagnostic contract.
+
+An await of a failed task with a non-Result return type raises
+`RUNTIME-TASK-CRASHED` or `RUNTIME-TASK-CANCELLED`. An await of a failed task
+returning a Result returns an error with kind `task.crashed` or
+`task.cancelled`. A timed await wraps a settled result in `Await.Done`. A
+crash becomes observed when an await reads it. If main returns with crashes
+still unobserved, the VM prints the count and the first crash, then exits 1.
+For dropped tasks, the VM keeps the count and the earliest unobserved crash
+text.
 
 ## 4. Data flow
 

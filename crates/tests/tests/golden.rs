@@ -41,6 +41,7 @@ fn run(
 
 fn load<'a>(bytes: &'a [u8], args: &[String]) -> Result<Vm<'a>, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("refused: {e}"))?;
+    vm.set_json_diagnostics(true);
     vm.set_args(args)
         .map_err(|d| format!("arguments: {}", d.code))?;
     Ok(vm)

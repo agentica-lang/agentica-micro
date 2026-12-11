@@ -1,0 +1,23 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 137,
+  "stdout": [
+    "capacity 0: task crashed: RUNTIME-INVALID-COUNT at channel-invalid-arguments.agc:2:35: channel capacity must be between 1 and 1048576",
+    "capacity 1: ok 1",
+    "capacity 1048576: ok 1048576",
+    "capacity 1048577: task crashed: RUNTIME-INVALID-COUNT at channel-invalid-arguments.agc:2:35: channel capacity must be between 1 and 1048576",
+    "capacity -5: task crashed: RUNTIME-INVALID-COUNT at channel-invalid-arguments.agc:2:35: channel capacity must be between 1 and 1048576",
+    "send -1: task crashed: RUNTIME-INVALID-DURATION at channel-invalid-arguments.agc:8:18: channel timeout must be nonnegative",
+    "recv -1: task crashed: RUNTIME-INVALID-DURATION at channel-invalid-arguments.agc:14:15: channel timeout must be nonnegative",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"channel-invalid-arguments.agc\",\"message\":\"channel capacity must be between 1 and 1048576\",\"range\":{\"end\":{\"column\":43,\"line\":2},\"start\":{\"column\":35,\"line\":2}},\"spawned_at\":{\"column\":35,\"file\":\"channel-invalid-arguments.agc\",\"line\":26},\"stack\":[{\"column\":35,\"file\":\"channel-invalid-arguments.agc\",\"function\":\"make\",\"line\":2}],\"task\":true}",
+    "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"channel-invalid-arguments.agc\",\"message\":\"channel capacity must be between 1 and 1048576\",\"range\":{\"end\":{\"column\":43,\"line\":2},\"start\":{\"column\":35,\"line\":2}},\"spawned_at\":{\"column\":41,\"file\":\"channel-invalid-arguments.agc\",\"line\":29},\"stack\":[{\"column\":35,\"file\":\"channel-invalid-arguments.agc\",\"function\":\"make\",\"line\":2}],\"task\":true}",
+    "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"channel-invalid-arguments.agc\",\"message\":\"channel capacity must be between 1 and 1048576\",\"range\":{\"end\":{\"column\":43,\"line\":2},\"start\":{\"column\":35,\"line\":2}},\"spawned_at\":{\"column\":36,\"file\":\"channel-invalid-arguments.agc\",\"line\":30},\"stack\":[{\"column\":35,\"file\":\"channel-invalid-arguments.agc\",\"function\":\"make\",\"line\":2}],\"task\":true}",
+    "{\"code\":\"RUNTIME-INVALID-DURATION\",\"file\":\"channel-invalid-arguments.agc\",\"message\":\"channel timeout must be nonnegative\",\"range\":{\"end\":{\"column\":20,\"line\":8},\"start\":{\"column\":18,\"line\":8}},\"spawned_at\":{\"column\":32,\"file\":\"channel-invalid-arguments.agc\",\"line\":31},\"stack\":[{\"column\":18,\"file\":\"channel-invalid-arguments.agc\",\"function\":\"send_in\",\"line\":8}],\"task\":true}",
+    "{\"code\":\"RUNTIME-INVALID-DURATION\",\"file\":\"channel-invalid-arguments.agc\",\"message\":\"channel timeout must be nonnegative\",\"range\":{\"end\":{\"column\":17,\"line\":14},\"start\":{\"column\":15,\"line\":14}},\"spawned_at\":{\"column\":32,\"file\":\"channel-invalid-arguments.agc\",\"line\":32},\"stack\":[{\"column\":15,\"file\":\"channel-invalid-arguments.agc\",\"function\":\"recv_in\",\"line\":14}],\"task\":true}",
+    ""
+  ]
+}

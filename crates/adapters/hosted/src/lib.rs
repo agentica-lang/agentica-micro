@@ -188,6 +188,7 @@ pub fn run_with<H: Host>(
     flush: impl FnOnce(&mut H) -> io::Result<()>,
 ) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
+    vm.set_json_diagnostics(options.json);
     let program_name = options.file.to_string_lossy();
     if let Err(d) = vm
         .set_program_name(&program_name)

@@ -1,0 +1,13 @@
+{
+  "exit": 1,
+  "code": "RUNTIME-TASK-CRASHED",
+  "steps": 15,
+  "stdout": [
+    "start",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"task-fail.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":14,\"line\":3},\"start\":{\"column\":13,\"line\":3}},\"spawned_at\":{\"column\":22,\"file\":\"task-fail.agc\",\"line\":8},\"stack\":[{\"column\":13,\"file\":\"task-fail.agc\",\"function\":\"boom\",\"line\":3}],\"task\":true}",
+    ""
+  ]
+}

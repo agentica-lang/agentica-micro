@@ -4,6 +4,7 @@
 )]
 
 use alloc::collections::VecDeque;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
@@ -29,6 +30,7 @@ pub(super) struct State {
     pub(super) frames: Vec<Frame>,
     pub(super) natives: Vec<native::Active>,
     pub(super) span: u32,
+    pub(super) spawn_span: Option<u32>,
     pub(super) stdin_seen: u64,
     pub(super) result: Option<Value>,
 }
@@ -122,9 +124,31 @@ impl WaitQueue {
     }
 }
 
+struct Crash {
+    order: u64,
+    text: Value,
+    observed: bool,
+}
+
+enum Completion {
+    Returned(Option<Value>),
+    Cancelled,
+    Crashed(Crash),
+}
+
+#[derive(Default)]
+struct Family {
+    parent: Option<TaskKey>,
+    children: Option<TaskKey>,
+    siblings: Option<WaitLinks>,
+}
+
 pub(super) struct TaskSlot {
     identity: TaskRef,
     owner: Option<Value>,
+    family: Family,
+    completion: Option<Completion>,
+    cancelled: bool,
     state: State,
     waiters: WaitQueue,
     wait_links: Option<WaitLinks>,
@@ -283,6 +307,9 @@ pub(super) struct Scheduler {
     remaining: u32,
     last_id: i64,
     pending: i64,
+    crash_order: u64,
+    unobserved: u64,
+    first_dropped: Option<Crash>,
 }
 
 impl Scheduler {
@@ -297,6 +324,9 @@ impl Scheduler {
             task: Some(TaskSlot {
                 identity,
                 owner: None,
+                family: Family::default(),
+                completion: None,
+                cancelled: false,
                 state: State::default(),
                 waiters: WaitQueue::default(),
                 wait_links: None,
@@ -322,6 +352,9 @@ impl Scheduler {
             remaining: TURN_STEPS,
             last_id: 1,
             pending: 0,
+            crash_order: 0,
+            unobserved: 0,
+            first_dropped: None,
         })
     }
 
@@ -344,7 +377,12 @@ impl Scheduler {
         if task.parked.take().is_none() {
             return;
         }
-        if let Some(index) = task.timer_index {
+        self.disarm(key);
+        self.ready.push_back(key);
+    }
+
+    fn disarm(&mut self, key: TaskKey) {
+        if let Some(index) = slot_task(&mut self.slots, key).and_then(|task| task.timer_index) {
             self.timers.remove(&mut self.slots, index);
         } else if self
             .pending_channel_timer
@@ -352,7 +390,6 @@ impl Scheduler {
         {
             self.pending_channel_timer = None;
         }
-        self.ready.push_back(key);
     }
 
     fn arm_timer(&mut self, key: TaskKey, deadline_ms: u64) -> Result<(), Code> {
@@ -432,6 +469,9 @@ impl Scheduler {
             task: Some(TaskSlot {
                 identity,
                 owner: Some(handle.clone()),
+                family: Family::default(),
+                completion: None,
+                cancelled: false,
                 state,
                 waiters: WaitQueue::default(),
                 wait_links: None,
@@ -462,7 +502,16 @@ impl Scheduler {
             {
                 return Err(INTERNAL);
             }
-            slot.task = None;
+            if let Some(mut task) = slot.task.take()
+                && let Some(Completion::Crashed(crash)) = task.completion.take()
+                && !crash.observed
+                && self
+                    .first_dropped
+                    .as_ref()
+                    .is_none_or(|first| crash.order < first.order)
+            {
+                self.first_dropped = Some(crash);
+            }
             self.free.push(key.index);
         }
         Ok(())
@@ -479,14 +528,92 @@ impl Scheduler {
         result
     }
 
-    fn complete(&mut self, key: TaskKey, result: Value) -> Result<(), Code> {
+    fn adopt(&mut self, parent: TaskKey, child: TaskKey) -> Result<(), Code> {
+        let next = self.task(parent)?.family.children.replace(child);
+        let family = &mut self.task(child)?.family;
+        family.parent = Some(parent);
+        family.siblings = Some(WaitLinks {
+            previous: None,
+            next,
+        });
+        if let Some(next) = next {
+            self.task(next)?
+                .family
+                .siblings
+                .as_mut()
+                .ok_or(INTERNAL)?
+                .previous = Some(child);
+        }
+        Ok(())
+    }
+
+    fn leave_parent(&mut self, key: TaskKey) -> Result<Option<TaskKey>, Code> {
+        let family = &mut self.task(key)?.family;
+        let parent = family.parent.take();
+        if let Some(parent) = parent {
+            let WaitLinks { previous, next } = family.siblings.take().ok_or(INTERNAL)?;
+            if let Some(previous) = previous {
+                self.task(previous)?
+                    .family
+                    .siblings
+                    .as_mut()
+                    .ok_or(INTERNAL)?
+                    .next = next;
+            } else {
+                self.task(parent)?.family.children = next;
+            }
+            if let Some(next) = next {
+                self.task(next)?
+                    .family
+                    .siblings
+                    .as_mut()
+                    .ok_or(INTERNAL)?
+                    .previous = previous;
+            }
+        }
+        Ok(parent)
+    }
+
+    fn complete(&mut self, key: TaskKey, outcome: Completion) -> Result<(), Code> {
+        let parent = self.task(key)?.family.parent;
+        if let Some(parent) = parent {
+            while let Some(child) = self.task(key)?.family.children {
+                self.leave_parent(child)?;
+                self.adopt(parent, child)?;
+            }
+        }
+        self.leave_parent(key)?;
         let task = self.task(key)?;
         task.identity.settle();
-        task.state.result = (result.task_key() != Some(key)).then_some(result);
+        task.state = State::default();
+        task.completion = Some(outcome);
         task.owner = None;
         mem::take(&mut task.waiters).wake_all(self)?;
         self.pending = self.pending.saturating_sub(1);
         Ok(())
+    }
+
+    fn prune_queues(&mut self) {
+        let live = |key: &TaskKey| {
+            self.slots
+                .get(key.index)
+                .and_then(|slot| slot.task.as_ref())
+                .is_some_and(|task| task.identity.alive() && !task.cancelled)
+        };
+        self.ready.retain(live);
+        self.stdin.retain(live);
+    }
+
+    fn first_unobserved(&self) -> Option<&str> {
+        self.slots
+            .iter()
+            .filter_map(|slot| match &slot.task.as_ref()?.completion {
+                Some(Completion::Crashed(crash)) if !crash.observed => Some(crash),
+                _ => None,
+            })
+            .chain(self.first_dropped.as_ref())
+            .min_by_key(|crash| crash.order)
+            .and_then(|crash| crash.text.as_str())
     }
 
     fn stop(&mut self) {
@@ -496,6 +623,7 @@ impl Scheduler {
             }
         }
         self.slots.truncate(1);
+        self.first_dropped = None;
         while self.releases.pop().is_some() {}
     }
 }
@@ -557,6 +685,7 @@ impl Vm<'_> {
         host: &H,
         start: usize,
         arity: usize,
+        returns_result: bool,
         turn: &mut Turn,
     ) -> Result<Flow, Fault> {
         let target = self.register(0, start)?.task_key().ok_or(WRONG_TAG)?;
@@ -580,12 +709,8 @@ impl Vm<'_> {
         };
 
         let timed_out = mem::take(&mut self.scheduler.task(caller)?.await_timed_out);
-        let slot = self.scheduler.task(target)?;
-        let value = if !slot.identity.alive() {
-            let result = match &slot.state.result {
-                Some(result) => result.clone(),
-                None => self.register(0, start)?.clone(),
-            };
+        let value = if !self.scheduler.task(target)?.identity.alive() {
+            let result = self.await_completion(target, start, returns_result)?;
             if timed {
                 self.await_variant(Some(result))?
             } else {
@@ -612,6 +737,118 @@ impl Vm<'_> {
         Ok(Flow::Next)
     }
 
+    fn await_completion(
+        &mut self,
+        target: TaskKey,
+        start: usize,
+        returns_result: bool,
+    ) -> Result<Value, Fault> {
+        let (kind, message) = match self
+            .scheduler
+            .task(target)?
+            .completion
+            .as_mut()
+            .ok_or(INTERNAL)?
+        {
+            Completion::Returned(Some(value)) => return Ok(value.clone()),
+            Completion::Returned(None) => return Ok(self.register(0, start)?.clone()),
+            Completion::Cancelled if !returns_result => {
+                return Err(Code::RuntimeTaskCancelled.into());
+            }
+            Completion::Cancelled => (
+                "task.cancelled",
+                Value::try_string("task: cancelled").map_err(|_| Code::RuntimeHeapLimit)?,
+            ),
+            Completion::Crashed(crash) => {
+                let fresh = !mem::replace(&mut crash.observed, true);
+                let text = crash.text.clone();
+                if fresh {
+                    self.scheduler.unobserved = self.scheduler.unobserved.saturating_sub(1);
+                }
+                if !returns_result {
+                    let text = text.as_str().ok_or(INTERNAL)?;
+                    let mut note = String::new();
+                    note.try_reserve_exact(text.len())
+                        .map_err(|_| Code::RuntimeHeapLimit)?;
+                    note.push_str(text);
+                    self.note = Some(note.into());
+                    return Err(Code::RuntimeTaskCrashed.into());
+                }
+                ("task.crashed", text)
+            }
+        };
+        if let Some(kit) = &self.error_kit {
+            Ok(kit.builtin_failure(kind, message, &self.call_place()?)?)
+        } else {
+            Value::try_result(false, message).map_err(|_| Code::RuntimeHeapLimit.into())
+        }
+    }
+
+    fn cancel_tree(&mut self, root: TaskKey, turn: &mut Turn) -> Result<(), Code> {
+        if root == MAIN || !self.scheduler.task(root)?.identity.alive() {
+            return Ok(());
+        }
+        let mut key = root;
+        loop {
+            let mut child = self.scheduler.task(key)?.family.children;
+            while let Some(candidate) = child {
+                let task = self.scheduler.task(candidate)?;
+                if !task.cancelled {
+                    break;
+                }
+                child = task.family.siblings.and_then(|links| links.next);
+            }
+            if let Some(child) = child {
+                key = child;
+                continue;
+            }
+            let task = self.scheduler.task(key)?;
+            let parent = task.family.parent;
+            if !mem::replace(&mut task.cancelled, true) {
+                turn.charge(1);
+                if self.scheduler.active != Some(key) {
+                    self.unlink_wait(key, turn)?;
+                    self.settle_cancelled(key, false)?;
+                }
+            }
+            if key == root {
+                break;
+            }
+            key = parent.ok_or(INTERNAL)?;
+        }
+        Ok(())
+    }
+
+    fn unlink_wait(&mut self, key: TaskKey, turn: &mut Turn) -> Result<(), Code> {
+        let parked = self.scheduler.task(key)?.parked.take();
+        self.scheduler.disarm(key);
+        if let Some(Parked::Await { target, .. }) = parked {
+            self.scheduler
+                .with_await_waiters(target, |queue, scheduler| queue.remove(scheduler, key))?;
+        }
+        self.channels.cancel_wait(
+            &mut self.scheduler,
+            key,
+            matches!(parked, Some(Parked::Channel)),
+            turn,
+        )
+    }
+
+    fn settle_cancelled(&mut self, mut key: TaskKey, cascade: bool) -> Result<(), Code> {
+        loop {
+            let task = self.scheduler.task(key)?;
+            if !task.cancelled || task.family.children.is_some() {
+                return Ok(());
+            }
+            let parent = task.family.parent;
+            self.scheduler.complete(key, Completion::Cancelled)?;
+            let Some(parent) = parent.filter(|_| cascade) else {
+                return Ok(());
+            };
+            key = parent;
+        }
+    }
+
     pub(super) fn task_builtin<H: Host>(
         &mut self,
         host: &H,
@@ -629,12 +866,17 @@ impl Vm<'_> {
                 } else {
                     None
                 };
+                let span = self.reported(self.state.span, -1);
                 let parent = mem::take(&mut self.state);
                 let result = self.enter(&function, 0, 0, arity.saturating_sub(1), arg.as_slice());
                 let mut child = mem::replace(&mut self.state, parent);
                 child.stdin_seen = self.stdin.terminal_count();
                 result?;
-                self.scheduler.insert(child)?
+                child.spawn_span = Some(span);
+                let handle = self.scheduler.insert(child)?;
+                self.scheduler
+                    .adopt(active, handle.task_key().ok_or(INTERNAL)?)?;
+                handle
             }
             Task::Current => Value::task_ref(self.scheduler.task(active)?.identity.clone()),
             Task::Id | Task::Alive => {
@@ -646,7 +888,20 @@ impl Vm<'_> {
                 }
             }
             Task::PendingCount => Value::int(self.scheduler.pending),
-            Task::Await => return self.await_task(host, start, arity, turn),
+            Task::Await | Task::AwaitResult => {
+                return self.await_task(host, start, arity, task == Task::AwaitResult, turn);
+            }
+            Task::Cancel => {
+                let target = self.register(0, start)?.as_task_ref().ok_or(WRONG_TAG)?;
+                if target.alive() {
+                    self.cancel_tree(target.key(), turn)?;
+                    self.scheduler.prune_queues();
+                }
+                if self.scheduler.task(active)?.cancelled {
+                    return Ok(Flow::YieldTurn);
+                }
+                Value::void()
+            }
             Task::Sleep => {
                 let ms = self.register(0, start)?.as_int().ok_or(WRONG_TAG)?;
                 if ms < 0 {
@@ -703,17 +958,52 @@ impl Vm<'_> {
             budget: limit,
             used: 0,
         };
-        let flow = self.turn(host, &mut turn)?;
+        let outcome = self.turn(host, &mut turn);
+        let cancelled = self.scheduler.task(key).map_err(Diagnostic::new)?.cancelled;
+        let flow = match outcome {
+            Err(d)
+                if key == MAIN
+                    || matches!(
+                        d.code,
+                        Code::RuntimeHeapLimit | Code::RuntimeInternal | Code::RuntimeStepLimit
+                    ) =>
+            {
+                return Err(d);
+            }
+            _ if cancelled => {
+                self.state = State::default();
+                self.settle_cancelled(key, true).map_err(Diagnostic::new)?;
+                Flow::Next
+            }
+            Err(d) => {
+                self.crash_task(host, key, d, &mut turn)
+                    .map_err(Diagnostic::new)?;
+                Flow::Next
+            }
+            Ok(flow) => flow,
+        };
         self.scheduler.remaining = self.scheduler.remaining.saturating_sub(turn.used);
         match flow {
             Flow::Exit(code) => return Ok(Status::Finished(Exit::Code(code))),
-            Flow::Done if key == MAIN => return Ok(Status::Finished(Exit::Code(0))),
+            Flow::Done if key == MAIN => {
+                let code = if let Some(first) = self.scheduler.first_unobserved() {
+                    self.report_unobserved(host, self.scheduler.unobserved, first)
+                        .map_err(Diagnostic::new)?;
+                    1
+                } else {
+                    0
+                };
+                return Ok(Status::Finished(Exit::Code(code)));
+            }
             Flow::Yield if self.scheduler.remaining != 0 => return Ok(Status::Yielded),
             Flow::Done => {
                 let result = self.state.result.take().ok_or(Diagnostic::new(INTERNAL))?;
                 self.state = State::default();
                 self.scheduler
-                    .complete(key, result)
+                    .complete(
+                        key,
+                        Completion::Returned((result.task_key() != Some(key)).then_some(result)),
+                    )
                     .map_err(Diagnostic::new)?;
             }
             Flow::Yield | Flow::YieldTurn | Flow::Park | Flow::Wait | Flow::Sleep => {
@@ -725,7 +1015,7 @@ impl Vm<'_> {
                     self.scheduler.stdin.push_back(key);
                 }
             }
-            Flow::Next => return Err(Diagnostic::new(INTERNAL)),
+            Flow::Next => {}
         }
         self.scheduler.active = None;
         self.scheduler.reclaim().map_err(Diagnostic::new)?;
@@ -756,6 +1046,33 @@ impl Vm<'_> {
         Ok(Status::Yielded)
     }
 
+    fn crash_task(
+        &mut self,
+        host: &mut impl Host,
+        key: TaskKey,
+        diagnostic: Diagnostic,
+        turn: &mut Turn,
+    ) -> Result<(), Code> {
+        let text = self.crash_text(&diagnostic)?;
+        self.report_worker_crash(host, &diagnostic)?;
+        self.note = None;
+        self.state = State::default();
+        while let Some(child) = self.scheduler.task(key)?.family.children {
+            self.cancel_tree(child, turn)?;
+        }
+        self.scheduler.prune_queues();
+        self.scheduler.crash_order = self.scheduler.crash_order.saturating_add(1);
+        self.scheduler.unobserved = self.scheduler.unobserved.saturating_add(1);
+        self.scheduler.complete(
+            key,
+            Completion::Crashed(Crash {
+                order: self.scheduler.crash_order,
+                text,
+                observed: false,
+            }),
+        )
+    }
+
     pub(super) fn stop_tasks(&mut self) {
         self.scheduler.stop();
         self.channels.stop();
@@ -774,7 +1091,9 @@ mod tests {
         let stale = handle.task_key().unwrap();
         scheduler.ready.pop_front();
         drop(handle);
-        scheduler.complete(stale, Value::void()).unwrap();
+        scheduler
+            .complete(stale, Completion::Returned(Some(Value::void())))
+            .unwrap();
         scheduler.reclaim().unwrap();
         let later = scheduler.insert(State::default()).unwrap();
         assert_eq!(later.task_key().unwrap().index, stale.index);

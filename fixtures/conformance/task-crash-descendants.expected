@@ -1,0 +1,16 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 74,
+  "stdout": [
+    "2 0",
+    "1 0",
+    "false",
+    "0",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"task-crash-descendants.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":17,\"line\":15},\"start\":{\"column\":16,\"line\":15}},\"spawned_at\":{\"column\":10,\"file\":\"task-crash-descendants.agc\",\"line\":24},\"stack\":[{\"column\":16,\"file\":\"task-crash-descendants.agc\",\"function\":\"parent\",\"line\":15}],\"task\":true}",
+    ""
+  ]
+}

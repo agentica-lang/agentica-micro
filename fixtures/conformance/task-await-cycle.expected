@@ -1,0 +1,18 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 134,
+  "stdout": [
+    "self: task crashed: RUNTIME-TASK-AWAIT-CYCLE at task-await-cycle.agc:3:10: this await would wait for a task that is waiting for this task",
+    "a: task crashed: RUNTIME-TASK-AWAIT-CYCLE at task-await-cycle.agc:3:10: this await would wait for a task that is waiting for this task",
+    "b: task crashed: RUNTIME-TASK-AWAIT-CYCLE at task-await-cycle.agc:3:10: this await would wait for a task that is waiting for this task",
+    "closure: task crashed: RUNTIME-TASK-AWAIT-CYCLE at task-await-cycle.agc:9:5: this await would wait for a task that is waiting for this task",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-TASK-AWAIT-CYCLE\",\"file\":\"task-await-cycle.agc\",\"message\":\"this await would wait for a task that is waiting for this task\",\"range\":{\"end\":{\"column\":28,\"line\":3},\"start\":{\"column\":10,\"line\":3}},\"spawned_at\":{\"column\":9,\"file\":\"task-await-cycle.agc\",\"line\":23},\"stack\":[{\"column\":10,\"file\":\"task-await-cycle.agc\",\"function\":\"follow\",\"line\":3}],\"task\":true}",
+    "{\"code\":\"RUNTIME-TASK-AWAIT-CYCLE\",\"file\":\"task-await-cycle.agc\",\"message\":\"this await would wait for a task that is waiting for this task\",\"range\":{\"end\":{\"column\":28,\"line\":3},\"start\":{\"column\":10,\"line\":3}},\"spawned_at\":{\"column\":7,\"file\":\"task-await-cycle.agc\",\"line\":30},\"stack\":[{\"column\":10,\"file\":\"task-await-cycle.agc\",\"function\":\"follow\",\"line\":3}],\"task\":true}",
+    "{\"code\":\"RUNTIME-TASK-AWAIT-CYCLE\",\"file\":\"task-await-cycle.agc\",\"message\":\"this await would wait for a task that is waiting for this task\",\"range\":{\"end\":{\"column\":23,\"line\":9},\"start\":{\"column\":5,\"line\":9}},\"spawned_at\":{\"column\":7,\"file\":\"task-await-cycle.agc\",\"line\":37},\"stack\":[{\"column\":5,\"file\":\"task-await-cycle.agc\",\"function\":\"block\",\"line\":9},{\"column\":13,\"file\":\"task-await-cycle.agc\",\"function\":\"hidden\",\"line\":8}],\"task\":true}",
+    ""
+  ]
+}

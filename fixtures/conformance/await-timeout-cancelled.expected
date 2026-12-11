@@ -1,0 +1,19 @@
+{
+  "exit": 1,
+  "code": "RUNTIME-TASK-CANCELLED",
+  "steps": 102,
+  "stdout": [
+    "Await.TimedOut",
+    "Await.TimedOut",
+    "error(\"task crashed: RUNTIME-DIVISION-BY-ZERO at await-timeout-cancelled.agc:22:15: division by zero\", kind: \"task.crashed\")",
+    "error(\"task crashed: RUNTIME-TASK-CANCELLED at await-timeout-cancelled.agc:26:8: task was cancelled\", kind: \"task.crashed\")",
+    "Await.Done(error(\"task: cancelled\", kind: \"task.cancelled\"))",
+    "the caller is unaffected",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"await-timeout-cancelled.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":16,\"line\":22},\"start\":{\"column\":15,\"line\":22}},\"spawned_at\":{\"column\":11,\"file\":\"await-timeout-cancelled.agc\",\"line\":34},\"stack\":[{\"column\":15,\"file\":\"await-timeout-cancelled.agc\",\"function\":\"parent\",\"line\":22}],\"task\":true}",
+    "{\"code\":\"RUNTIME-TASK-CANCELLED\",\"file\":\"await-timeout-cancelled.agc\",\"message\":\"task was cancelled\",\"range\":{\"end\":{\"column\":32,\"line\":26},\"start\":{\"column\":8,\"line\":26}},\"spawned_at\":{\"column\":13,\"file\":\"await-timeout-cancelled.agc\",\"line\":39},\"stack\":[{\"column\":8,\"file\":\"await-timeout-cancelled.agc\",\"function\":\"watch\",\"line\":26}],\"task\":true}",
+    ""
+  ]
+}

@@ -30,6 +30,10 @@ impl TaskRef {
         })?))
     }
 
+    pub fn key(&self) -> TaskKey {
+        self.0.key
+    }
+
     pub fn id(&self) -> i64 {
         self.0.id
     }

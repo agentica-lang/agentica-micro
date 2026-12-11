@@ -1,0 +1,1 @@
+{"code":"RUNTIME-DIVISION-BY-ZERO","file":"crash_timeout.agc","message":"division by zero","range":{"end":{"column":17,"line":3},"start":{"column":16,"line":3}},"spawned_at":{"column":10,"file":"crash_timeout.agc","line":7},"stack":[{"column":16,"file":"crash_timeout.agc","function":"boom","line":3}],"task":true}

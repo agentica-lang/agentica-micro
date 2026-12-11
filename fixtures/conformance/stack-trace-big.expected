@@ -1,0 +1,10 @@
+{
+  "exit": 1,
+  "code": "RUNTIME-TASK-CRASHED",
+  "steps": 1941,
+  "stdout": [],
+  "stderr": [
+    "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"stack-trace-big.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":14,\"line\":2},\"start\":{\"column\":13,\"line\":2}},\"spawned_at\":{\"column\":10,\"file\":\"stack-trace-big.agc\",\"line\":32},\"stack\":[{\"column\":13,\"file\":\"stack-trace-big.agc\",\"function\":\"leaf\",\"line\":2,\"tail\":true},{\"column\":12,\"file\":\"stack-trace-big.agc\",\"function\":\"pong\",\"line\":15},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"ping\",\"line\":10},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"pong\",\"line\":17},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"ping\",\"line\":10},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"pong\",\"line\":17},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"ping\",\"line\":10},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"pong\",\"line\":17},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"ping\",\"line\":10},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"pong\",\"line\":17},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"ping\",\"line\":10},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"pong\",\"line\":17},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"ping\",\"line\":10},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"pong\",\"line\":17},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"ping\",\"line\":10},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"pong\",\"line\":17},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"ping\",\"line\":10},{\"column\":12,\"file\":\"stack-trace-big.agc\",\"function\":\"walk\",\"line\":22},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"walk\",\"line\":24,\"repeat\":50},{\"column\":10,\"file\":\"stack-trace-big.agc\",\"function\":\"worker\",\"line\":28}],\"stack_omitted\":186,\"task\":true}",
+    ""
+  ]
+}

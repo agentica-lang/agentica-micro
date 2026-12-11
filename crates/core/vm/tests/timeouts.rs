@@ -58,6 +58,7 @@ fn await_cycle_reports_the_call_span() {
         ),
     ] {
         let mut vm = Vm::load(bytes).unwrap();
+        vm.set_json_diagnostics(true);
         let mut host = FakeHost::new().with_max_waits(0);
         let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
             host.wait_for(wait.until_ns)
@@ -65,11 +66,14 @@ fn await_cycle_reports_the_call_span() {
         let Ok(Exit::Failed(diag)) = exit else {
             panic!("expected an await cycle, got {exit:?}");
         };
-        assert_eq!(diag.code.as_str(), "RUNTIME-TASK-AWAIT-CYCLE");
+        assert_eq!(diag.code.as_str(), "RUNTIME-TASK-CRASHED");
         let range = format!(
             r#""range":{{"end":{{"column":38,"line":{line}}},"start":{{"column":3,"line":{line}}}}}"#
         );
-        assert!(vm.diagnostic_json(&diag).contains(&range));
+        let stderr = std::str::from_utf8(host.stderr()).unwrap();
+        let first = stderr.lines().next().unwrap();
+        assert!(first.contains(r#""code":"RUNTIME-TASK-AWAIT-CYCLE""#));
+        assert!(first.contains(&range));
     }
 }
 
