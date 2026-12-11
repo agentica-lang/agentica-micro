@@ -2,29 +2,44 @@
 //! deep equality. A million-deep value uses heap, never the call stack. The
 //! stack grows with `try_reserve`; when it cannot, the walk fails.
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec::{self, Vec};
 use core::fmt::{self, Write};
+use core::slice;
 
 use crate::list::Iter;
 use crate::map::{Entry, Map, Walk};
 use crate::value::{Repr, Value};
 
-/// The items of an open list, map or set.
+/// The items of an open list, map, set, struct or enum value.
 enum Items<'a> {
     List(Iter<'a>),
     /// A map in insertion order: key and value.
     Pairs(vec::IntoIter<&'a Entry>),
     /// A set in insertion order.
     Keys(vec::IntoIter<&'a Entry>),
+    /// The fields of a struct, each with its name.
+    Fields(core::iter::Zip<slice::Iter<'a, Box<str>>, slice::Iter<'a, Value>>),
+    Payload(slice::Iter<'a, Value>),
+}
+
+/// What is written before an item: a map key or a field name.
+enum Label<'a> {
+    Key(&'a Value),
+    Name(&'a str),
 }
 
 impl<'a> Items<'a> {
-    fn next(&mut self) -> Option<(Option<&'a Value>, &'a Value)> {
+    fn next(&mut self) -> Option<(Option<Label<'a>>, &'a Value)> {
         match self {
             Items::List(items) => items.next().map(|v| (None, v)),
-            Items::Pairs(entries) => entries.next().map(|e| (Some(e.key()), e.value())),
+            Items::Pairs(entries) => entries
+                .next()
+                .map(|e| (Some(Label::Key(e.key())), e.value())),
             Items::Keys(entries) => entries.next().map(|e| (None, e.key())),
+            Items::Fields(fields) => fields.next().map(|(n, v)| (Some(Label::Name(n)), v)),
+            Items::Payload(items) => items.next().map(|v| (None, v)),
         }
     }
 }
@@ -35,13 +50,35 @@ struct Open<'a> {
     close: char,
 }
 
-/// Writes the opening of a list, a map or a set and queues its items; `Err`
-/// when the heap cannot hold the frame or the order of a map.
+/// Writes the opening of a list, a map, a set, a struct or an enum value and
+/// queues its items; a value with no items is written whole. `Err` when the
+/// heap cannot hold the frame or the order of a map.
 fn open<'a>(v: &'a Value, out: &mut impl Write, stack: &mut Vec<Open<'a>>) -> fmt::Result {
     let (items, text, close) = match &v.0 {
         Repr::List(list) => (Items::List(list.iter()), "[", ']'),
         Repr::Map(map) => (Items::Pairs(ordered(map)?), "{", '}'),
         Repr::Set(set) => (Items::Keys(ordered(set)?), "Set[", ']'),
+        Repr::Struct(s) => {
+            out.write_str(s.ty.name())?;
+            let names = s.ty.fields().iter().zip(s.fields.iter());
+            (Items::Fields(names), "(", ')')
+        }
+        Repr::Enum(e) => {
+            let ty = &e.ty;
+            if ty.is_optional() {
+                out.write_str(if e.payload.is_empty() { "none" } else { "some" })?;
+            } else {
+                write!(out, "{}.{}", ty.owner(), ty.name())?;
+            }
+            if e.payload.is_empty() {
+                return Ok(());
+            }
+            // A lone Void is the payload of a variant written without one.
+            let nothing: &[Value] = &[];
+            let hidden = matches!(&*e.payload, [only] if only.is_void());
+            let shown = if hidden { nothing } else { &e.payload };
+            (Items::Payload(shown.iter()), "(", ')')
+        }
         _ => return Err(fmt::Error),
     };
     out.write_str(text)?;
@@ -61,16 +98,20 @@ fn ordered(map: &Map) -> Result<vec::IntoIter<&Entry>, fmt::Error> {
 }
 
 fn compound(v: &Value) -> bool {
-    matches!(v.0, Repr::List(_) | Repr::Map(_) | Repr::Set(_))
+    matches!(
+        v.0,
+        Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Struct(_) | Repr::Enum(_)
+    )
 }
 
-/// `[a, b, [c], []]`, `{k: v}` and `Set[a, b]`: the items with `, ` between,
-/// a nested list, map or set opened in place, a map in the order of insertion.
+/// `[a, b, [c], []]`, `{k: v}`, `Set[a, b]`, `Point(x: 1, y: 2)` and
+/// `Shape.Circle(3)`: the items with `, ` between, a nested one opened in
+/// place, a map in the order of insertion.
 pub(crate) fn write_compound(root: &Value, out: &mut impl Write) -> fmt::Result {
     let mut stack = Vec::new();
     open(root, out, &mut stack)?;
     while let Some(top) = stack.last_mut() {
-        let Some((key, item)) = top.items.next() else {
+        let Some((label, item)) = top.items.next() else {
             out.write_char(top.close)?;
             stack.pop();
             continue;
@@ -78,9 +119,16 @@ pub(crate) fn write_compound(root: &Value, out: &mut impl Write) -> fmt::Result 
         if core::mem::replace(&mut top.started, true) {
             out.write_str(", ")?;
         }
-        if let Some(key) = key {
-            key.write_scalar(out)?;
-            out.write_str(": ")?;
+        match label {
+            Some(Label::Key(key)) => {
+                key.write_scalar(out)?;
+                out.write_str(": ")?;
+            }
+            Some(Label::Name(name)) => {
+                out.write_str(name)?;
+                out.write_str(": ")?;
+            }
+            None => {}
         }
         if compound(item) {
             open(item, out, &mut stack)?;
@@ -101,6 +149,7 @@ fn push<T>(stack: &mut Vec<T>, item: T) -> Option<()> {
 /// the entry of each key in the other.
 enum Cursor<'a> {
     Lists(Iter<'a>, Iter<'a>),
+    Items(slice::Iter<'a, Value>, slice::Iter<'a, Value>),
     Maps(Walk<'a>, &'a Map),
 }
 
@@ -115,6 +164,10 @@ impl<'a> Cursor<'a> {
     fn next(&mut self) -> Step<'a> {
         match self {
             Cursor::Lists(left, right) => match (left.next(), right.next()) {
+                (Some(x), Some(y)) => Step::Pair(x, y),
+                _ => Step::Done,
+            },
+            Cursor::Items(left, right) => match (left.next(), right.next()) {
                 (Some(x), Some(y)) => Step::Pair(x, y),
                 _ => Step::Done,
             },
@@ -219,10 +272,40 @@ fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Optio
         (Repr::Set(x), Repr::Set(y)) => {
             Some(x.len() == y.len() && x.walk().all(|e| matches!(y.get(e.key()), Ok(Some(_)))))
         }
+        (Repr::Struct(x), Repr::Struct(y)) => {
+            if x.ty.index() != y.ty.index() || x.fields.len() != y.fields.len() {
+                return Some(false);
+            }
+            let cursor = Cursor::Items(x.fields.iter(), y.fields.iter());
+            queue(frames, cursor, shared_pair(x, y))
+        }
+        (Repr::Enum(x), Repr::Enum(y)) => {
+            if x.ty.index() != y.ty.index() || x.payload.len() != y.payload.len() {
+                return Some(false);
+            }
+            let cursor = Cursor::Items(x.payload.iter(), y.payload.iter());
+            queue(frames, cursor, shared_pair(x, y))
+        }
         (Repr::Void, Repr::Void) => Some(true),
         (Repr::Fn(_), Repr::Fn(_)) => None,
-        (Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Void, _)
-        | (_, Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Void) => Some(false),
+        (
+            Repr::List(_)
+            | Repr::Map(_)
+            | Repr::Set(_)
+            | Repr::Struct(_)
+            | Repr::Enum(_)
+            | Repr::Void,
+            _,
+        )
+        | (
+            _,
+            Repr::List(_)
+            | Repr::Map(_)
+            | Repr::Set(_)
+            | Repr::Struct(_)
+            | Repr::Enum(_)
+            | Repr::Void,
+        ) => Some(false),
         _ => Some(a.equal(b).unwrap_or(false)),
     }
 }

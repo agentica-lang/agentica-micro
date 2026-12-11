@@ -8,6 +8,7 @@ use crate::drop::drop_pending;
 use crate::float_text::write_float;
 use crate::list::List;
 use crate::map::Map;
+use crate::object::{EnumVal, StructVal};
 use crate::quote::write_quoted;
 use crate::walk;
 
@@ -28,6 +29,8 @@ pub(crate) enum Repr {
         exclusive: bool,
     },
     Fn(Rc<Closure>),
+    Struct(Rc<StructVal>),
+    Enum(Rc<EnumVal>),
 }
 
 /// A function value: a function of the file and the values it captured, a
@@ -252,7 +255,9 @@ impl Value {
     /// The debug form (2.4). A String is quoted with the escapes of 2.3.
     pub fn write_debug(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
-            Repr::List(_) | Repr::Map(_) | Repr::Set(_) => walk::write_compound(self, out),
+            Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Struct(_) | Repr::Enum(_) => {
+                walk::write_compound(self, out)
+            }
             _ => self.write_scalar(out),
         }
     }
@@ -266,7 +271,9 @@ impl Value {
             Repr::Nil => out.write_str("nil"),
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
-            Repr::List(_) | Repr::Map(_) | Repr::Set(_) => Err(fmt::Error),
+            Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Struct(_) | Repr::Enum(_) => {
+                Err(fmt::Error)
+            }
             Repr::Range {
                 start,
                 end,
@@ -291,6 +298,8 @@ impl Drop for Value {
             Repr::List(list) => Rc::strong_count(list) == 1,
             Repr::Map(map) | Repr::Set(map) => Rc::strong_count(map) == 1,
             Repr::Fn(f) => Rc::strong_count(f) == 1 && !f.captures.is_empty(),
+            Repr::Struct(s) => Rc::strong_count(s) == 1 && !s.fields.is_empty(),
+            Repr::Enum(e) => Rc::strong_count(e) == 1 && !e.payload.is_empty(),
             Repr::Int(_)
             | Repr::Float(_)
             | Repr::Bool(_)
