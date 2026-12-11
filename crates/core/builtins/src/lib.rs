@@ -30,6 +30,7 @@ pub enum Builtin {
     Flush,
     ProgramName,
     Exit,
+    ValueEqual,
     Int(Int),
     Float(Float),
     Str(Str),
@@ -69,6 +70,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("IO.flush", 0) => Builtin::Flush,
         ("System.program_name", 0) => Builtin::ProgramName,
         ("System.exit", 1) => Builtin::Exit,
+        ("Value.equal", 2) => Builtin::ValueEqual,
         _ => {
             return int::link(key, arity)
                 .map(Builtin::Int)
@@ -85,6 +87,12 @@ impl Builtin {
             Builtin::Int(entry) => int::call(entry, args),
             Builtin::Float(entry) => float::call(entry, args),
             Builtin::Str(entry) => string::call(entry, args),
+            Builtin::ValueEqual => match args {
+                [a, b] => a
+                    .deep_equal(b)
+                    .map_or(WRONG, |same| Outcome::Done(Value::bool(same))),
+                _ => WRONG,
+            },
             Builtin::Puts
             | Builtin::Print
             | Builtin::Warn

@@ -11,6 +11,7 @@ mod list;
 mod print_ranges;
 mod quote;
 mod value;
+mod walk;
 
 pub use list::{Iter, List};
 pub use value::Value;

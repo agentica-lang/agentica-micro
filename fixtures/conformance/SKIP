@@ -55,7 +55,6 @@ implicit-return	pending: phase 5	opcode IsOk
 imports	pending: phase 4	opcode Enum
 imports-named	pending: phase 5	opcode CallValue
 imports-reexport	pending: phase 5	opcode CallValue
-index-out-of-range	pending: phase 4	opcode List
 int-bits	pending: phase 4	opcode List
 int-key-not-found	pending: phase 4	opcode Map
 io-gets	pending: phase 5	opcode IsOk
@@ -89,7 +88,6 @@ list-repeat-negative	pending: phase 4	opcode List
 list-set-index	pending: phase 4	opcode List
 list-take-count	pending: phase 4	opcode List
 list-vector	pending: phase 5	opcode Closure
-lists	pending: phase 4	opcode List
 map-delete-order	pending: phase 8	builtin JSON.encode/1
 map-large	pending: phase 4	opcode List
 map-library	pending: phase 4	opcode IsVariant

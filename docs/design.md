@@ -89,7 +89,8 @@ member comes with phase 5. The plain form (`Vm::diagnostic_text`) is the first
 line, `file:line:column error[CODE]`, and the message; the C VM adds a source
 excerpt with a caret, and this VM does not. A code has one message here, where
 the C VM words each site (`RUNTIME-INTERNAL`, `RUNTIME-INVALID-COUNT` for `pow`
-and for a shift), so a row of a builtin error compares the line without its
+and for a shift, `RUNTIME-INDEX-OUT-OF-RANGE` of `LIST_GET` with the index and
+the length), so a row of a builtin error compares the line without its
 `message`. An argument error is at the span of the argument, as in the C VM.
 `RUNTIME-UNSUPPORTED-BUILTIN` does not name the key and arity, and the shape of
 `RUNTIME-HEAP-LIMIT` and its exit code 70 come with the memory phase (#12).
@@ -227,6 +228,12 @@ budget (section 4).
   with `Option::take` or `mem::take` onto a work list, continuing only for
   children held alone (`Rc::try_unwrap`). If the list cannot grow (only at the
   limit) the rest is forgotten: never recursion, never an abort.
+- **Text and equality are not charged.** The C VM charges them to the turn
+  cost, which only ends a turn: `--max-steps` does not stop them there either.
+  Here the turn cost comes with the scheduler (phase 7), and the size of a text
+  is bounded by the heap limit (#12). Equality skips a repeated sibling pair of
+  shared lists, so `x = [x, x]` repeated is linear where the C VM walks every
+  path; it keeps no table, so no general bound is promised.
 - **No raw mutable buffer** reaches a program; that would be a language change.
 - **The boundary differs from the C VM's:** it counts its own bytes, this VM
   counts the allocator's. Conformance checks only gross cases (the code, exit

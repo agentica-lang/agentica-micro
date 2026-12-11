@@ -6,6 +6,7 @@ use crate::drop::drop_list;
 use crate::float_text::write_float;
 use crate::list::List;
 use crate::quote::write_quoted;
+use crate::walk;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Repr {
@@ -98,7 +99,7 @@ impl Value {
     /// `EQ` (18.4.3): Int, Float (NaN differs from itself, `0.0` equals
     /// `-0.0`), Bool, Nil (always equal) and String (same bytes) of one kind.
     /// `None` for any other pair, which the interpreter makes an internal
-    /// error.
+    /// error. A list is one of them: `==` on lists is `Value.equal`.
     pub fn equal(&self, other: &Value) -> Option<bool> {
         match (&self.0, &other.0) {
             (Repr::Int(x), Repr::Int(y)) => Some(x == y),
@@ -138,6 +139,14 @@ impl Value {
     /// The debug form (2.4). A String is quoted with the escapes of 2.3.
     pub fn write_debug(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
+            Repr::List(list) => walk::write_list(list, out),
+            _ => self.write_scalar(out),
+        }
+    }
+
+    /// The debug form of a value that holds no other value.
+    pub(crate) fn write_scalar(&self, out: &mut impl Write) -> fmt::Result {
+        match &self.0 {
             Repr::Int(n) => write!(out, "{n}"),
             Repr::Float(x) => write_float(out, *x),
             Repr::Bool(b) => write!(out, "{b}"),
@@ -146,6 +155,14 @@ impl Value {
             Repr::String(s) => write_quoted(out, s),
             Repr::List(_) => Err(fmt::Error),
         }
+    }
+
+    /// `Value.equal` (`vm/equal.c`): two values of one kind are equal when
+    /// their contents are, a list item by item on a work stack. Values of
+    /// different kinds are not equal, and a Void equals a Void. `None` only
+    /// when the work stack cannot grow.
+    pub fn deep_equal(&self, other: &Value) -> Option<bool> {
+        walk::deep_equal(self, other)
     }
 }
 
