@@ -387,8 +387,12 @@ values). This section covers the run. The loader has its own budget (section 4).
   awaited it. The entry and its result are freed at a turn boundary after the
   task finishes and its last awaitable handle drops. A `TaskRef` keeps the
   task's identity and settled state without keeping the result, so returning
-  `Task.current` cannot retain the entry. A channel whose buffer holds its own
-  handle can keep itself alive. The heap limit bounds that leak.
+  `Task.current` cannot retain the entry. A task that directly returns its own
+  `Task[R]` stores no result token. Await returns the handle used for the call.
+  A result that contains its own handle inside another value, results that
+  hold each other's handles, and channels whose buffers hold their own
+  handles can keep their entries alive. Reference counting cannot collect
+  these cycles. The `--max-heap` limit bounds them, and VM exit frees them.
 - **The allocator is the counter.** Each target reserves one fixed region. Its
   allocator knows the live bytes, which are the bytes in use now. On a board,
   the allocator is a global allocator over a static array. It uses first fit

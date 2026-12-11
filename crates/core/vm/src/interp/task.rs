@@ -27,6 +27,7 @@ pub(super) struct State {
     pub(super) frames: Vec<Frame>,
     pub(super) natives: Vec<native::Active>,
     pub(super) span: u32,
+    pub(super) stdin_seen: u64,
     pub(super) result: Option<Value>,
 }
 
@@ -166,10 +167,10 @@ impl Scheduler {
         clippy::disallowed_methods,
         reason = "the ready queue reserves one position per task slot"
     )]
-    fn complete(&mut self, key: TaskKey, result: Option<Value>) -> Result<(), Code> {
+    fn complete(&mut self, key: TaskKey, result: Value) -> Result<(), Code> {
         let task = self.task(key)?;
         task.identity.settle();
-        task.state.result = result;
+        task.state.result = (result.task_key() != Some(key)).then_some(result);
         task.owner = None;
         let waiters = mem::take(&mut task.waiters);
         self.ready.extend(waiters);
@@ -232,7 +233,10 @@ impl Vm<'_> {
                     target.waiters.push(active);
                     return Ok(Flow::Park);
                 }
-                target.state.result.clone().ok_or(INTERNAL)?
+                match &target.state.result {
+                    Some(result) => result.clone(),
+                    None => self.register(0, start)?.clone(),
+                }
             }
         };
         *self.register_mut(0, start)? = value;
@@ -271,7 +275,7 @@ impl Vm<'_> {
             Flow::Done if key == MAIN => return Ok(Status::Finished(Exit::Code(0))),
             Flow::Yield if self.scheduler.remaining != 0 => return Ok(Status::Yielded),
             Flow::Done => {
-                let result = self.state.result.take();
+                let result = self.state.result.take().ok_or(Diagnostic::new(INTERNAL))?;
                 self.state = State::default();
                 self.scheduler
                     .complete(key, result)
@@ -316,7 +320,7 @@ mod tests {
         let stale = handle.task_key().unwrap();
         scheduler.ready.pop_front();
         drop(handle);
-        scheduler.complete(stale, Some(Value::void())).unwrap();
+        scheduler.complete(stale, Value::void()).unwrap();
         scheduler.reclaim().unwrap();
         let later = scheduler.insert(State::default()).unwrap();
         assert_eq!(later.task_key().unwrap().index, stale.index);

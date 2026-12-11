@@ -125,7 +125,15 @@ impl Vm<'_> {
             program_name: &self.program_name,
             stdin: &mut self.stdin,
         };
-        match entry.call(args, host, &mut env) {
+        let outcome = if matches!(entry, Builtin::Input(_)) {
+            env.stdin.swap_reader(&mut self.state.stdin_seen);
+            let outcome = entry.call(args, host, &mut env);
+            env.stdin.swap_reader(&mut self.state.stdin_seen);
+            outcome
+        } else {
+            entry.call(args, host, &mut env)
+        };
+        match outcome {
             Outcome::Done(value) => {
                 *self.register_mut(base, a)? = value;
                 Ok(Flow::Next)

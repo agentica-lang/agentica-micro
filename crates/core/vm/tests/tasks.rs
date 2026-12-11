@@ -142,3 +142,96 @@ fn scheduler_rows() {
     assert_eq!(Counting::live(), start);
     assert!(peak < 64 * 1024, "live allocations peaked at {peak} bytes");
 }
+
+#[test]
+fn one_eof_wakes_both_parked_readers() {
+    let bytes = include_bytes!("../../../../fixtures/tasks/stdin-eof.agcb");
+    let mut vm = Vm::load(bytes).unwrap();
+    let mut host = FakeHost::new().with_stdin_script(vec![
+        StdinEvent::Pending,
+        StdinEvent::Pending,
+        StdinEvent::Pending,
+        StdinEvent::EofOnce,
+        StdinEvent::Pending,
+        StdinEvent::Chunk(b"unexpected\n".to_vec()),
+    ]);
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+            .wait_for(wait.until_ns)),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(
+        host.stdout(),
+        b"ready first\nready second\neof first\neof second\n"
+    );
+}
+
+#[test]
+fn cyclic_task_results_under_a_heap_limit() {
+    let start = Counting::live();
+    for wrapped in [false, true] {
+        let mut code = vec![op(STEP, 1, 0, 0), opx(CONST, 2, 0)];
+        for _ in 0..256 {
+            code.extend([
+                opx(CLOSURE, 0, 1),
+                opx(CALL_BUILTIN, 0, SPAWN),
+                opx(GLOBAL_SET, 0, 0),
+                opx(CALL_BUILTIN, 0, AWAIT),
+                op(MOVE, 1, 0, 0),
+            ]);
+            if !wrapped {
+                code.extend([opx(CALL_BUILTIN, 1, AWAIT), opx(CALL_BUILTIN, 1, 2)]);
+            }
+            code.extend([op(MOVE, 0, 2, 0), op(MOVE, 1, 2, 0)]);
+        }
+        code.extend([opx(GLOBAL_SET, 2, 0), op(RETURN, 2, 0, 0)]);
+        let main = F {
+            params: 0,
+            registers: 3,
+            code,
+        };
+        let mut code = vec![opx(GLOBAL, 0, 0)];
+        if wrapped {
+            code.push(op(LIST, 0, 0, 1));
+        }
+        code.push(op(RETURN, 0, 0, 0));
+        if wrapped {
+            code.insert(0, op(STEP, 1, 0, 0));
+        }
+        let worker = F {
+            params: 0,
+            registers: 1,
+            code,
+        };
+        let bytes = file_with(
+            &[("Task.spawn", 1), ("Task.await", 1), ("Task.id", 1)],
+            &[K::Nil],
+            1,
+            &[main, worker],
+            0,
+        );
+        let before_vm = Counting::live();
+        {
+            let mut vm = Vm::load(&bytes).unwrap();
+            let exit = Counting::with_limit(16 * 1024, || {
+                run_to_end(
+                    &mut vm,
+                    &mut FakeHost::new().with_max_waits(0),
+                    TURN_STEPS,
+                    |host, wait| host.wait_for(wait.until_ns),
+                )
+                .unwrap()
+            });
+            if wrapped {
+                assert!(
+                    matches!(exit, Exit::Failed(d) if d.code == micro_vm::Code::RuntimeHeapLimit)
+                );
+                assert_eq!(exit.process_code(), 70);
+            } else {
+                assert_eq!(exit, Exit::Code(0));
+            }
+        }
+        assert_eq!(Counting::live(), before_vm);
+    }
+    assert_eq!(Counting::live(), start);
+}
