@@ -13,6 +13,7 @@ mod map;
 mod object;
 mod print_ranges;
 mod quote;
+mod result;
 mod value;
 mod walk;
 
@@ -20,5 +21,7 @@ pub use hash::key_hash;
 pub use list::{Iter, List};
 pub use map::{BadKey, BuildError, Entry, Map, Walk};
 pub use object::{ObjectError, StructType, VariantType};
+pub use quote::write_quoted;
+pub use result::write_halt_text;
 pub use value::Value;
 pub use walk::DebugError;

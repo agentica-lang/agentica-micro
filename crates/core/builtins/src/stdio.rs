@@ -71,6 +71,9 @@ pub(crate) fn call<H: Host>(
             }
         }
         Builtin::Args
+        | Builtin::EnumName
+        | Builtin::EnumParse
+        | Builtin::FailArg
         | Builtin::Int(_)
         | Builtin::Float(_)
         | Builtin::Str(_)
@@ -80,6 +83,7 @@ pub(crate) fn call<H: Host>(
         | Builtin::Coll(_)
         | Builtin::Range(_)
         | Builtin::Native(_)
+        | Builtin::Result(_)
         | Builtin::ValueEqual => WRONG,
     }
 }
@@ -111,6 +115,9 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
         Builtin::Flush
         | Builtin::ProgramName
         | Builtin::Args
+        | Builtin::EnumName
+        | Builtin::EnumParse
+        | Builtin::FailArg
         | Builtin::ValueEqual
         | Builtin::Int(_)
         | Builtin::Float(_)
@@ -120,6 +127,7 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
         | Builtin::List(_)
         | Builtin::Range(_)
         | Builtin::Coll(_)
-        | Builtin::Native(_) => WRONG,
+        | Builtin::Native(_)
+        | Builtin::Result(_) => WRONG,
     }
 }

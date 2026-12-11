@@ -32,6 +32,8 @@ fn static_message(code: Code) -> &'static str {
         Code::RuntimeEndOfInput => "IO.gets reached the end of input",
         Code::RuntimeHeapLimit => "heap limit exceeded",
         Code::RuntimeUnsupportedBuiltin => "builtin is not supported by this VM",
+        Code::RuntimeUnwrapError => "unwrap of an error Result",
+        Code::RuntimeUnwrapNone => "unwrap! on none",
         _ => "internal error",
     }
 }
@@ -61,7 +63,7 @@ impl Vm<'_> {
     /// failed instruction wrote down.
     fn message(&self, code: Code) -> &str {
         match (&self.note, code) {
-            (Some(note), Code::RuntimeCaseNoMatch) => note,
+            (Some(note), _) => note,
             _ => static_message(code),
         }
     }

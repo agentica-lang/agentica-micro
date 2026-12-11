@@ -71,6 +71,7 @@ impl Vm<'_> {
             result,
             floor,
             native: false,
+            tail: false,
         });
         Ok(())
     }

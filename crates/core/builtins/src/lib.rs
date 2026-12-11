@@ -16,6 +16,7 @@ mod list;
 mod map;
 mod native;
 mod range;
+mod result;
 mod sort;
 mod stdio;
 mod string;
@@ -32,6 +33,7 @@ pub use list::Lst;
 pub use map::Coll;
 pub use native::{Machine, Nat, Next};
 pub use range::Rng;
+pub use result::{ErrorKit, Res};
 pub use string::Str;
 
 /// An entry of the table.
@@ -48,6 +50,11 @@ pub enum Builtin {
     /// `System.args`: the program's arguments are the interpreter's state, so
     /// it answers this entry itself.
     Args,
+    /// `Enum.name`, `Enum.parse` and `__fail_arg` read the program's tables
+    /// and the stack, so the interpreter answers them itself.
+    EnumName,
+    EnumParse,
+    FailArg,
     Int(Int),
     Float(Float),
     Str(Str),
@@ -57,6 +64,7 @@ pub enum Builtin {
     Coll(Coll),
     Range(Rng),
     Native(Nat),
+    Result(Res),
 }
 
 /// What an entry gets from the run besides its arguments.
@@ -109,6 +117,9 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("System.exit", 1) => Builtin::Exit,
         ("Value.equal", 2) => Builtin::ValueEqual,
         ("System.args", 0) => Builtin::Args,
+        ("Enum.name", 1) => Builtin::EnumName,
+        ("Enum.parse", 3) => Builtin::EnumParse,
+        ("__fail_arg", 3) => Builtin::FailArg,
         _ => {
             return int::link(key, arity)
                 .map(Builtin::Int)
@@ -119,6 +130,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| list::link(key, arity).map(Builtin::List))
                 .or_else(|| map::link(key, arity).map(Builtin::Coll))
                 .or_else(|| range::link(key, arity).map(Builtin::Range))
+                .or_else(|| result::link(key, arity).map(Builtin::Result))
                 .or_else(|| native::link(key, arity).map(Builtin::Native));
         }
     })
@@ -137,6 +149,7 @@ impl Builtin {
             Builtin::Coll(entry) => map::call(entry, args),
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
+            Builtin::Result(_) => WRONG,
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)
@@ -149,6 +162,9 @@ impl Builtin {
             | Builtin::Inspect
             | Builtin::Flush
             | Builtin::Args
+            | Builtin::EnumName
+            | Builtin::EnumParse
+            | Builtin::FailArg
             | Builtin::ProgramName
             | Builtin::Exit => stdio::call(self, args, host, env),
         }

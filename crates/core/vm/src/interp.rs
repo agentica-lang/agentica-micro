@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
-use micro_builtins::{Builtin, Stdin};
+use micro_builtins::{Builtin, ErrorKit, Stdin};
 use micro_diag::{Code, Diagnostic, Span};
 use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
 use micro_ports::Host;
@@ -12,13 +12,16 @@ use micro_value::{List, StructType, Value};
 use crate::run::{Exit, Run, Status, Wait};
 
 mod builtin;
+mod enums;
 mod function;
 mod list;
 mod map;
 mod native;
 mod object;
+mod place;
 mod range;
 mod report;
+mod result;
 mod scalar;
 mod text;
 
@@ -43,6 +46,8 @@ struct Frame {
     /// instructions, its state is the top of `natives`, and it does not count
     /// toward `MAX_FRAMES`.
     native: bool,
+    /// The frame took the place of another by `TAIL_CALL`.
+    tail: bool,
 }
 
 /// Where a fault is reported: the instruction's own span plus an offset, or
@@ -52,6 +57,9 @@ enum At {
     Zero,
     /// A span of the file: the call that started a native frame.
     Index(u32),
+    /// A span of the file that is already the place to report (`__fail_arg`
+    /// chose the argument).
+    Exact(u32),
 }
 
 struct Fault {
@@ -100,6 +108,8 @@ pub struct Vm<'a> {
     links: Vec<Option<Builtin>>,
     structs: Vec<Rc<StructType>>,
     variants: Vec<object::Variant>,
+    /// What makes an `Error`, when the program has the record.
+    error_kit: Option<ErrorKit>,
     /// The number of the first variant of the file's `Optional`.
     optional: Option<usize>,
     /// The words of a failure that carries the value in its message.
@@ -149,6 +159,7 @@ impl<'a> Vm<'a> {
                 .map(|b| micro_builtins::link(b.key, b.arity)),
         );
         let (structs, variants) = object::tables(&program)?;
+        let error_kit = object::error_kit(&program, &structs, &variants);
         let optional = program
             .optional
             .and_then(|n| program.enums.get(n))
@@ -178,6 +189,7 @@ impl<'a> Vm<'a> {
             result: 0,
             floor: 0,
             native: false,
+            tail: false,
         });
         Ok(Self {
             program,
@@ -185,6 +197,7 @@ impl<'a> Vm<'a> {
             links,
             structs,
             variants,
+            error_kit,
             optional,
             note: None,
             program_name: String::new(),
@@ -277,9 +290,10 @@ impl<'a> Vm<'a> {
                 Ok(flow) => return Ok(flow),
                 Err(f) => {
                     let span = match f.at {
-                        At::Zero => 0,
-                        At::Offset(n) => span.saturating_add(n),
-                        At::Index(n) => n,
+                        At::Zero => self.reported(0, -1),
+                        At::Offset(n) => self.reported(span.saturating_add(n), -1),
+                        At::Index(n) => self.reported(n, -1),
+                        At::Exact(n) => n,
                     };
                     return Err(Diagnostic::new(f.code).at(Span(span)));
                 }
@@ -344,6 +358,7 @@ impl<'a> Vm<'a> {
             Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
             Op::Map | Op::MapGet => self.map(i, base)?,
             Op::Range | Op::RangeBounds => self.range(i, base)?,
+            Op::Try | Op::IsOk | Op::ResultValue => return self.result_op(i, base, turn),
             Op::Struct
             | Op::StructWith
             | Op::Field
@@ -403,6 +418,7 @@ impl<'a> Vm<'a> {
             result: new_base,
             floor,
             native: false,
+            tail: false,
         });
         Ok(())
     }
@@ -426,6 +442,7 @@ impl<'a> Vm<'a> {
         let frame = self.frames.last_mut().ok_or(INTERNAL)?;
         frame.function = function;
         frame.pc = 0;
+        frame.tail = true;
         Ok(())
     }
 

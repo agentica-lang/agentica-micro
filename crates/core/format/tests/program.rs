@@ -299,3 +299,55 @@ fn types_nest_at_most_1024_deep() {
         Some(LoadError::TypeDepth)
     );
 }
+
+/// Every program the front end compiles carries the builtin `Error` record,
+/// found by its name, its six fields and their types; a struct that only has
+/// the name is not it.
+#[test]
+fn the_error_record_is_the_struct_of_that_name_with_its_fields() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures");
+    let bytes = std::fs::read(root.join("conformance/error-named.agcb")).unwrap();
+    let program = Program::parse(&bytes).unwrap();
+    let at = program.error.unwrap();
+    assert_eq!(program.structs[at].name, "Error");
+    assert!(program.optional.is_some());
+
+    let bytes = std::fs::read(root.join("conformance/struct-members.agcb")).unwrap();
+    let program = Program::parse(&bytes).unwrap();
+    let at = program.error.unwrap();
+    assert_eq!(program.structs[at].fields.len(), 6);
+
+    let rows = hex_cases("format/structs", &macros());
+    for case in rows.iter().filter(|c| c.expect.starts_with("ok")) {
+        assert_eq!(Program::parse(&case.bytes).unwrap().error, None);
+    }
+}
+
+/// A struct named `Error` with the six field names but a wrong type for one
+/// field is not the builtin record: `cause` takes the type of `code`, and the
+/// other way round.
+#[test]
+fn a_struct_named_error_with_a_wrong_field_type_is_not_the_record() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures");
+    let bytes = std::fs::read(root.join("conformance/error-named.agcb")).unwrap();
+    let original = Program::parse(&bytes).unwrap();
+    assert!(original.error.is_some());
+    let shape = |p: &Program| format!("{:?}", p.structs);
+    let needle = [&5_u32.to_le_bytes()[..], b"Error"].concat();
+    for (to, from) in [(16, 8), (8, 16)] {
+        let wrong: Vec<Vec<u8>> = (0..bytes.len() - needle.len())
+            .filter(|&i| bytes[i..i + needle.len()] == needle[..])
+            .filter_map(|i| {
+                let types = i + needle.len();
+                let mut patched = bytes.clone();
+                for k in 0..4 {
+                    patched[types + to + k] = bytes[types + from + k];
+                }
+                Program::parse(&patched)
+                    .is_ok_and(|p| p.error.is_none() && shape(&p) == shape(&original))
+                    .then_some(patched)
+            })
+            .collect();
+        assert_eq!(wrong.len(), 1, "{to}");
+    }
+}

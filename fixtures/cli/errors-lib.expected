@@ -1,0 +1,16 @@
+ok(Color.Red)
+error("unknown name \"Blue\" for Color; valid names: Red, Green, Blue2", kind: "argument")
+false
+unknown name "Blue" for Color; valid names: Red, Green, Blue2
+Green
+true
+0
+[error("bad 1", kind: "db.constraint", code: 1), error("bad 2", kind: "db.constraint", code: 2)]
+["bad 1", "bad 2"]
+9
+plain
+errors-lib.agc:32:3
+errors-lib.agc:57:8 true false
+not found at errors-lib.agc:61:12
+unknown name "q\"x" for Big; valid names: A1, A2, A3, A4, A5, A6, A7, B1, B2, B3, B4, B5, B6, B7, C1, C2, C3, C4, C5, C6, ...
+true

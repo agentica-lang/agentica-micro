@@ -38,7 +38,7 @@ fn short_escape(c: char) -> Option<&'static str> {
 /// A character prints raw if it is graphic; a joiner also prints raw right
 /// after a raw character that is not blank; any other is `\uXXXX` or
 /// `\UXXXXXXXX`, in upper case.
-pub(crate) fn write_quoted(out: &mut impl Write, s: &str) -> fmt::Result {
+pub fn write_quoted(out: &mut impl Write, s: &str) -> fmt::Result {
     out.write_char('"')?;
     let mut join = false;
     for c in s.chars() {

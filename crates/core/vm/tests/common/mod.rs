@@ -1,6 +1,7 @@
 //! A builder of whole `.agcb` files for the interpreter rows. Every file has
-//! one source and 16 spans; the span of an instruction is its index in its
-//! function, so a fault names the instruction.
+//! one source and at least 16 spans (as many as the longest function has
+//! instructions); the span of an instruction is its index in its function, so
+//! a fault names the instruction.
 #![allow(dead_code, clippy::unwrap_used)]
 
 use micro_format::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};
@@ -204,15 +205,16 @@ fn assemble(
     captures: &[u32],
     entry: usize,
 ) -> Vec<u8> {
+    let spans = functions.iter().map(|f| f.code.len()).fold(16, usize::max);
     let mut out = [
         MAGIC.to_vec(),
         FORMAT_VERSION.to_le_bytes().to_vec(),
         text(AGENTICA_VERSION),
         [u32s(1), text("m"), text("ab\n")].concat(),
-        u32s(16),
+        u32s(spans),
     ]
     .concat();
-    for _ in 0..16 {
+    for _ in 0..spans {
         out.extend([0, 1, 1, 1, 1].iter().flat_map(|n| u32s(*n)));
     }
     out.extend(u32s(constants.len()));

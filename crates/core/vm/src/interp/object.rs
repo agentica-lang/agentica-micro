@@ -9,6 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
+use micro_builtins::ErrorKit;
 use micro_diag::Code;
 use micro_format::{IndexKind, Instr, LoadError, Op, Program};
 use micro_value::{DebugError, ObjectError, StructType, Value, VariantType};
@@ -20,6 +21,13 @@ use super::{At, Fault, INTERNAL, Vm, WRONG_TAG};
 pub(super) struct Variant {
     ty: Rc<VariantType>,
     shared: Option<Value>,
+}
+
+impl Variant {
+    /// The one value of a variant that holds nothing.
+    pub(super) fn shared(&self) -> Option<&Value> {
+        self.shared.as_ref()
+    }
 }
 
 /// The builtin records and enums that a std module re-exports print under the
@@ -50,7 +58,12 @@ pub(super) fn tables(
     for (index, s) in program.structs.iter().enumerate() {
         let index = u32::try_from(index).map_err(|_| LoadError::TooMuchMemory)?;
         let fields = s.fields.iter().copied();
-        structs.push(StructType::new(index, written(s.name), fields));
+        let is_error = program.error == Some(usize::try_from(index).unwrap_or(usize::MAX));
+        structs.push(if is_error {
+            StructType::new_error(index)
+        } else {
+            StructType::new(index, written(s.name), fields)
+        });
     }
     let mut owners: Vec<Rc<str>> = Vec::new();
     reserve(&mut owners, program.enums.len())?;
@@ -78,6 +91,22 @@ pub(super) fn tables(
     Ok((structs, variants))
 }
 
+/// What makes an `Error`: the record's type and the value `none` of the
+/// builtin `Optional`, when the file has both.
+pub(super) fn error_kit(
+    program: &Program<'_>,
+    structs: &[Rc<StructType>],
+    variants: &[Variant],
+) -> Option<ErrorKit> {
+    let ty = structs.get(program.error?)?;
+    let optional = program.enums.get(program.optional?)?;
+    let none = variants
+        .get(usize::try_from(optional.first_variant).ok()?)?
+        .shared
+        .clone()?;
+    Some(ErrorKit::new(ty.clone(), none))
+}
+
 fn failed(e: ObjectError) -> Fault {
     match e {
         ObjectError::Heap => Code::RuntimeHeapLimit.into(),
@@ -87,9 +116,9 @@ fn failed(e: ObjectError) -> Fault {
 
 /// A text that grows as the heap allows: a failure to grow is an error of the
 /// sink, and `full` says that it was the heap.
-struct Sink {
-    text: String,
-    full: bool,
+pub(super) struct Sink {
+    pub(super) text: String,
+    pub(super) full: bool,
 }
 
 impl Write for Sink {

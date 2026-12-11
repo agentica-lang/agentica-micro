@@ -23,6 +23,11 @@ macro_rules! codes {
                     $(Code::$variant => $text,)*
                 }
             }
+
+            /// The code that has this text.
+            pub fn from_name(text: &str) -> Option<Code> {
+                Self::ALL.iter().copied().find(|c| c.as_str() == text)
+            }
         }
     };
 }
@@ -76,6 +81,8 @@ codes! {
     RuntimeStackOverflow = "RUNTIME-STACK-OVERFLOW",
     RuntimeStepLimit = "RUNTIME-STEP-LIMIT",
     RuntimeUnsupportedBuiltin = "RUNTIME-UNSUPPORTED-BUILTIN",
+    RuntimeUnwrapError = "RUNTIME-UNWRAP-ERROR",
+    RuntimeUnwrapNone = "RUNTIME-UNWRAP-NONE",
 }
 
 impl fmt::Display for Code {
@@ -110,6 +117,16 @@ impl Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The codes that the prelude of the pinned release raises with
+    /// `__fail_arg` (`rg __fail_arg stdlib/prelude` of the tag).
+    #[test]
+    fn the_codes_of_the_pinned_prelude_are_known() {
+        for name in ["RUNTIME-INVALID-COUNT", "RUNTIME-UNWRAP-NONE"] {
+            assert_eq!(Code::from_name(name).map(Code::as_str), Some(name));
+        }
+        assert_eq!(Code::from_name("RUNTIME-NO-SUCH-CODE"), None);
+    }
 
     #[test]
     fn codes_have_a_known_prefix_and_are_unique() {

@@ -86,6 +86,11 @@ impl<'a> Records<'a> {
         })
     }
 
+    /// The type of each field of a decodable struct.
+    pub(crate) fn field_types(&self, index: u32) -> Option<&[u32]> {
+        self.struct_record(index).map(|r| r.field_types.as_slice())
+    }
+
     pub(crate) fn has_struct(&self, index: u32) -> bool {
         self.struct_record(index).is_some()
     }

@@ -1,0 +1,178 @@
+//! `ok`, `error`, `Result.*` and `Error.is_a?` (`vm/builtins.c`). A Result is
+//! made here and read by `TRY`, `IS_OK` and `RESULT_VALUE`. `error` of a
+//! String makes the program's `Error` record when it has one (the `ErrorKit`
+//! of the run) and else keeps the String as the error.
+
+use alloc::rc::Rc;
+use alloc::string::String;
+use micro_diag::Code;
+use micro_value::{Map, StructType, Value};
+
+use crate::{HEAP, Outcome, WRONG};
+
+/// What the run has to make an `Error`: its struct type and the values every
+/// error shares (none, the kind `error` and the empty details).
+#[derive(Debug)]
+pub struct ErrorKit {
+    ty: Rc<StructType>,
+    none: Value,
+    kind: Value,
+    argument: Value,
+    details: Value,
+}
+
+impl ErrorKit {
+    /// `ty` is the program's `Error` (`StructType::new_error`) and `none` the
+    /// value `none` of its `Optional`.
+    pub fn new(ty: Rc<StructType>, none: Value) -> Self {
+        Self {
+            ty,
+            none,
+            kind: Value::string("error"),
+            argument: Value::string("argument"),
+            details: Value::map(Map::new()),
+        }
+    }
+
+    /// An `Error` of kind `argument` (a bad argument of a builtin), made at
+    /// `place`.
+    pub fn argument(&self, message: Value, place: &str) -> Result<Value, Outcome> {
+        self.build(&self.argument, message, place)
+    }
+
+    fn build(&self, kind: &Value, message: Value, place: &str) -> Result<Value, Outcome> {
+        let fields = [
+            kind.clone(),
+            message,
+            self.none.clone(),
+            self.details.clone(),
+            self.none.clone(),
+            located(place)?,
+        ];
+        Value::try_struct(&self.ty, fields.into_iter()).map_err(|_| HEAP)
+    }
+
+    /// The same `Error` placed at `place`.
+    fn placed(&self, error: &Value, place: &str) -> Result<Value, Outcome> {
+        error
+            .try_with(&self.ty, [(5, located(place)?)].into_iter())
+            .map_err(|_| HEAP)
+    }
+}
+
+/// The location field: the place, whose copy is asked of the heap first.
+fn located(place: &str) -> Result<Value, Outcome> {
+    String::new()
+        .try_reserve_exact(place.len())
+        .map_err(|_| HEAP)?;
+    Ok(Value::string(place))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Res {
+    Ok0,
+    Ok1,
+    Error,
+    IsOk,
+    Unwrap,
+    UnwrapOr,
+    Message,
+    IsA,
+}
+
+pub(crate) fn link(key: &str, arity: u32) -> Option<Res> {
+    Some(match (key, arity) {
+        ("ok", 0) => Res::Ok0,
+        ("ok", 1) => Res::Ok1,
+        ("error", 1) => Res::Error,
+        ("Result.ok?", 1) => Res::IsOk,
+        ("Result.unwrap!", 1) => Res::Unwrap,
+        ("Result.unwrap_or", 2) => Res::UnwrapOr,
+        ("Result.message", 1) => Res::Message,
+        ("Error.is_a?", 2) => Res::IsA,
+        _ => return None,
+    })
+}
+
+impl Res {
+    /// Whether the entry makes an `Error`, which records the place of the
+    /// call.
+    pub fn needs_place(self) -> bool {
+        self == Res::Error
+    }
+
+    /// Runs the entry. `error` is what makes an `Error` when the program has
+    /// the record, and `place` where the call is (`path:line:col`).
+    pub fn call(self, args: &[Value], error: Option<&ErrorKit>, place: &str) -> Outcome {
+        match run(self, args, error, place) {
+            Ok(value) => Outcome::Done(value),
+            Err(outcome) => outcome,
+        }
+    }
+}
+
+/// `family` names the kind or a family above it: `db` takes `db` and
+/// `db.constraint` but not `dbx`.
+fn in_family(kind: &str, family: &str) -> bool {
+    kind.strip_prefix(family)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+fn run(
+    entry: Res,
+    args: &[Value],
+    error: Option<&ErrorKit>,
+    place: &str,
+) -> Result<Value, Outcome> {
+    match (entry, args) {
+        (Res::Ok0, []) => Ok(Value::result(true, Value::void())),
+        (Res::Ok1, [value]) => Ok(Value::result(true, value.clone())),
+        (Res::Error, [value]) => made(value, error, place),
+        (Res::IsA, [error, family]) => {
+            let kind = error.error_kind().ok_or(WRONG)?;
+            let family = family.as_str().ok_or(WRONG)?;
+            Ok(Value::bool(in_family(kind, family)))
+        }
+        (Res::IsOk, [result]) => Ok(Value::bool(result.as_result().ok_or(WRONG)?.0)),
+        (Res::Unwrap, [result]) => match result.as_result().ok_or(WRONG)? {
+            (true, value) => Ok(value.clone()),
+            (false, _) => Err(Outcome::FailAt(Code::RuntimeUnwrapError, 0)),
+        },
+        (Res::UnwrapOr, [result, default]) => match result.as_result().ok_or(WRONG)? {
+            (true, value) => Ok(value.clone()),
+            (false, _) => Ok(default.clone()),
+        },
+        (Res::Message, [result]) => match result.as_result().ok_or(WRONG)? {
+            (true, _) => Ok(Value::string(String::new())),
+            (false, payload) => payload
+                .error_message()
+                .or_else(|| payload.as_str().map(|_| payload))
+                .cloned()
+                .ok_or(WRONG),
+        },
+        _ => Err(WRONG),
+    }
+}
+
+/// `error(x)`: an Error is kept (re-raised), given the place of the call when
+/// it has none; a String becomes an Error of kind `error` when the program has
+/// the record, and stays the String when it has not.
+fn made(value: &Value, kit: Option<&ErrorKit>, place: &str) -> Result<Value, Outcome> {
+    let Some(kit) = kit else {
+        return value
+            .as_str()
+            .map(|_| Value::result(false, value.clone()))
+            .ok_or(WRONG);
+    };
+    let error = if value.is_error() {
+        if value.error_location().ok_or(WRONG)?.is_empty() {
+            kit.placed(value, place)?
+        } else {
+            value.clone()
+        }
+    } else {
+        value.as_str().ok_or(WRONG)?;
+        kit.build(&kit.kind, value.clone(), place)?
+    };
+    Ok(Value::result(false, error))
+}

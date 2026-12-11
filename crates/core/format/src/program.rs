@@ -25,6 +25,10 @@ pub struct Program<'a> {
     pub variants: Vec<Variant<'a>>,
     /// The number of the builtin enum `Optional`, when the file has one.
     pub optional: Option<usize>,
+    /// The number of the builtin record `Error`, when the file has one: a
+    /// struct of that name with the six fields and field types of the record
+    /// (`agc_error_struct`).
+    pub error: Option<usize>,
     pub updates: Vec<Update>,
     /// The number of Globals slots; the slots are not in the file.
     pub globals: u32,
@@ -49,6 +53,7 @@ impl<'a> Program<'a> {
         check_struct_types(&types, &records)?;
         let (enums, variants) = enums::read(&mut r)?;
         let optional = check_enum_types(&types, &enums, &variants)?;
+        let error = error_record(&structs, &types, &records, optional.is_some());
         let updates = updates::read(&mut r, &structs)?;
         let globals = read_globals(&mut r)?;
         let builtins = builtins::read(&mut r)?;
@@ -87,6 +92,7 @@ impl<'a> Program<'a> {
             enums,
             variants,
             optional,
+            error,
             updates,
             globals,
             builtins,
@@ -120,6 +126,45 @@ fn check_struct_types(types: &[Type], records: &Records<'_>) -> Result<(), LoadE
         });
     }
     Ok(())
+}
+
+/// The fields of the builtin `Error`, in order, and the type of each: String,
+/// String, `Optional[Int]`, `Map[String, String]`, `Optional[Error]` and String.
+const ERROR_FIELDS: [&str; 6] = ["kind", "message", "code", "details", "cause", "location"];
+
+/// The struct that is the builtin `Error`: the first of that name and fields,
+/// when the file has the enum `Optional` (code and cause are Optionals) and
+/// its field types are the record's. A file from before the name was reserved
+/// may have a struct of its own with them otherwise, which is not the record.
+fn error_record(
+    structs: &[Struct<'_>],
+    types: &[Type],
+    records: &Records<'_>,
+    has_optional: bool,
+) -> Option<usize> {
+    if !has_optional {
+        return None;
+    }
+    let found = structs
+        .iter()
+        .position(|s| s.name == "Error" && s.fields == ERROR_FIELDS)?;
+    let t = records.field_types(u32::try_from(found).ok()?)?;
+    let at = |k: usize| types.get(usize::try_from(*t.get(k)?).ok()?).copied();
+    let inner = |ty: Option<Type>| match ty? {
+        Type::Optional(i) | Type::Map(i) => types.get(usize::try_from(i).ok()?).copied(),
+        _ => None,
+    };
+    let me = u32::try_from(found).ok()?;
+    let typed = at(0) == Some(Type::String)
+        && at(1) == Some(Type::String)
+        && matches!(at(2), Some(Type::Optional(_)))
+        && inner(at(2)) == Some(Type::Int)
+        && matches!(at(3), Some(Type::Map(_)))
+        && inner(at(3)) == Some(Type::String)
+        && matches!(at(4), Some(Type::Optional(_)))
+        && inner(at(4)) == Some(Type::Struct(me))
+        && at(5) == Some(Type::String);
+    typed.then_some(found)
 }
 
 /// An Enum type names an enum of the file; a JSON.Field or Optional type

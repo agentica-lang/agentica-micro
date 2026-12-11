@@ -46,6 +46,12 @@ Under `fixtures/`, found from the workspace root.
   with the span when it matters; the edges (`i64` min and max, empty list or
   string); a wrong tag from a hand-made file (`RUNTIME-INTERNAL`, no panic); the
   step charge.
+- **Results and errors:** `core/vm/tests/results.rs` (the opcodes: `TRY` in a
+  frame, in the entry and in a block; wrong tags), `core/value/tests/results.rs`
+  (the print forms, equality without the location, a chain of 200,000 on a small
+  stack), `core/builtins/tests/error_memory.rs` (the message is shared; a full
+  heap is `RUNTIME-HEAP-LIMIT`), and `fixtures/cli/errors-lib` (the output of
+  the pinned binary: `Enum.parse` errors, locations, unwrap text).
 - **Text form** (`core/value/tests/text.rs`): Float rows are
   `fixtures/value/float-text.tsv` (bits, text of the C VM). Add a case by
   running `python3 fixtures/value/float_text.py` on the `float_text_test.c` of
