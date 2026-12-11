@@ -75,7 +75,6 @@ list-callbacks	pending: phase 5	opcode Closure
 list-library	pending: phase 4	opcode List
 list-vector	pending: phase 5	opcode Closure
 map-delete-order	pending: phase 8	builtin JSON.encode/1
-map-large	pending: phase 4	opcode List
 map-library	pending: phase 4	opcode IsVariant
 maps	pending: phase 5	opcode IsOk
 math-helpers	pending: phase 5	builtin __fail_arg/3

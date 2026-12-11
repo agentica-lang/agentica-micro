@@ -9,7 +9,9 @@
 //! once) and a few per cent for its nodes, which the result keeps, and under a
 //! limit smaller than that they fail with `RUNTIME-HEAP-LIMIT` instead of
 //! aborting. A range of all Int, asked for its size, a member or its items,
-//! allocates nothing. One test in this file, so nothing else allocates while
+//! allocates nothing. The keys and values of a map of 200,000 entries and the
+//! elements of a set of as many are asked for the same way: a pointer per
+//! entry for their order, then the list. One test in this file, so nothing else allocates while
 //! it runs.
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -17,7 +19,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use micro_builtins::{Env, Outcome, Stdin, link};
 use micro_ports::{Clock, Console, StdinRead, WriteError};
-use micro_value::{List, Value};
+use micro_value::{List, Map, Value};
 
 struct Counting;
 
@@ -101,6 +103,7 @@ fn is_heap_limit(out: &Outcome) -> bool {
 #[test]
 fn a_big_list_is_built_once_and_a_limit_is_an_error() {
     a_huge_range_allocates_nothing();
+    the_keys_of_a_big_map_are_asked_for();
     let big = Value::list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap());
     let one = Value::int(7);
     let rows: [(&str, Vec<Value>, usize); 5] = [
@@ -145,5 +148,51 @@ fn a_huge_range_allocates_nothing() {
     ] {
         let (extra, _) = peak_of(key, &args);
         assert_eq!(extra, 0, "{key}");
+    }
+}
+
+const ENTRIES: usize = 200_000;
+
+fn the_keys_of_a_big_map_are_asked_for() {
+    let mut map = Map::new();
+    let mut set = Map::new();
+    for n in 0..ENTRIES as i64 {
+        map = map.put(Value::int(n), Value::int(n)).unwrap();
+        set = set.put(Value::int(n), Value::nil()).unwrap();
+    }
+    let (map, set) = (Value::map(map), Value::set(set));
+    let order = ENTRIES * std::mem::size_of::<usize>();
+    let items = ENTRIES * std::mem::size_of::<Value>();
+    for (key, arg) in [("Map.keys", &map), ("Map.values", &map), ("Set.to_a", &set)] {
+        let args = std::slice::from_ref(arg);
+        let before = LIVE.load(Ordering::SeqCst);
+        let (extra, out) = peak_of(key, args);
+        let kept = LIVE.load(Ordering::SeqCst) - before;
+        assert!(matches!(out, Outcome::Done(_)), "{key}");
+        assert!(
+            kept >= items && kept <= items + items / 10,
+            "{key} keeps {kept}"
+        );
+        let peak = items + order;
+        assert!(extra >= peak && extra <= peak + peak / 10, "{key}: {extra}");
+        drop(out);
+        for room in [order / 2, order + items / 2] {
+            LIMIT.store(LIVE.load(Ordering::SeqCst) + room, Ordering::SeqCst);
+            assert!(
+                is_heap_limit(&call(key, args)),
+                "{key} with room for {room}"
+            );
+        }
+        LIMIT.store(usize::MAX, Ordering::SeqCst);
+    }
+    let pair = [set.clone(), set];
+    let items = [Value::list(List::from_iter(
+        (0..ENTRIES as i64).map(Value::int),
+    ))];
+    for (key, args) in [("Set.union", &pair[..]), ("Set.new", &items[..])] {
+        LIMIT.store(LIVE.load(Ordering::SeqCst) + order / 2, Ordering::SeqCst);
+        let refused = is_heap_limit(&call(key, args));
+        LIMIT.store(usize::MAX, Ordering::SeqCst);
+        assert!(refused, "{key}");
     }
 }

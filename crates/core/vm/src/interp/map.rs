@@ -22,7 +22,7 @@ impl Vm<'_> {
                 .0
                 .iter()
                 .map(|[key, value]| (key.clone(), value.clone()));
-            let map = Map::try_build(pairs).map_err(|e| match e {
+            let map = Map::try_build(count, pairs).map_err(|e| match e {
                 BuildError::Heap => Fault::from(Code::RuntimeHeapLimit),
                 BuildError::BadKey => WRONG_TAG,
             })?;

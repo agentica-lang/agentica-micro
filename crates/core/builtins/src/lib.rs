@@ -13,6 +13,7 @@ mod format;
 mod input;
 mod int;
 mod list;
+mod map;
 mod range;
 mod stdio;
 mod string;
@@ -26,6 +27,7 @@ pub use format::Fmt;
 pub use input::{Input, Stdin};
 pub use int::Int;
 pub use list::Lst;
+pub use map::Coll;
 pub use range::Rng;
 pub use string::Str;
 
@@ -49,6 +51,7 @@ pub enum Builtin {
     Format(Fmt),
     Input(Input),
     List(Lst),
+    Coll(Coll),
     Range(Rng),
 }
 
@@ -104,6 +107,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| format::link(key, arity).map(Builtin::Format))
                 .or_else(|| input::link(key, arity).map(Builtin::Input))
                 .or_else(|| list::link(key, arity).map(Builtin::List))
+                .or_else(|| map::link(key, arity).map(Builtin::Coll))
                 .or_else(|| range::link(key, arity).map(Builtin::Range));
         }
     })
@@ -119,6 +123,7 @@ impl Builtin {
             Builtin::Format(entry) => format::call(entry, args),
             Builtin::Input(entry) => input::call(entry, host, env.stdin),
             Builtin::List(entry) => list::call(entry, args),
+            Builtin::Coll(entry) => map::call(entry, args),
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::ValueEqual => match args {
                 [a, b] => a

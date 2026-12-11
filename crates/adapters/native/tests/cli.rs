@@ -446,6 +446,24 @@ fn ranges_print_and_iterate_as_the_c_vm_does() {
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }
 
+/// `maps-lib.expected` is what the C VM of the pin prints: maps and sets in
+/// the order of insertion, equal whatever their order, the entries on shared
+/// maps (the originals unchanged), then a key that is not in the map at the
+/// span of its index.
+#[test]
+fn maps_and_sets_print_and_compare_as_the_c_vm_does() {
+    let path = program("maps-lib.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let expected = fs::read_to_string(program("maps-lib.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("maps-lib.agc:35:13 error[RUNTIME-KEY-NOT-FOUND]"));
+}
+
 /// The arguments after the file are the program's, whatever they look like;
 /// `system-args` with its `.args` is the golden of the same rule.
 #[test]

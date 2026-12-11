@@ -357,6 +357,14 @@ impl Map {
         Ok(self.put_hashed(hash, key, value))
     }
 
+    /// The map with `key` added, or this map when the key is in already.
+    pub fn add(&self, key: Value, value: Value) -> Result<Map, BadKey> {
+        if self.get(&key)?.is_some() {
+            return Ok(self.clone());
+        }
+        self.put(key, value)
+    }
+
     fn put_hashed(&self, hash: u64, key: Value, value: Value) -> Map {
         let put = Put {
             hash,
@@ -385,13 +393,13 @@ impl Map {
     }
 
     /// The map of `pairs` put in order, so a repeated key keeps its first
-    /// place and takes the last value. The room for the entries and for the
-    /// nodes around them (an eighth more) is asked of the heap first, once.
-    pub fn try_build<I>(pairs: I) -> Result<Map, BuildError>
-    where
-        I: ExactSizeIterator<Item = (Value, Value)>,
-    {
-        let n = pairs.len();
+    /// place and takes the last value. `n` is how many pairs come; the room
+    /// for the entries and for the nodes around them (an eighth more) is
+    /// asked of the heap first, once.
+    pub fn try_build(
+        n: usize,
+        pairs: impl Iterator<Item = (Value, Value)>,
+    ) -> Result<Map, BuildError> {
         Vec::<Entry>::new()
             .try_reserve_exact(n.saturating_add(n / 8))
             .map_err(|_| BuildError::Heap)?;
