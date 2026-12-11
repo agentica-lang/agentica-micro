@@ -10,7 +10,7 @@ mod common;
 use common::*;
 use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::{Counting, FakeHost, StdinEvent};
-use micro_vm::{Code, Exit, Run, Span, Status, Stuck, TURN_STEPS, Vm, Wait, run_to_end};
+use micro_vm::{Code, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -81,10 +81,17 @@ fn scheduler_rows() {
             op(RETURN, 0, 0, 0),
         ],
     };
-    let stuck = file_with(&builtin, &[K::Nil], 1, &[main, worker], 0);
+    let cycle = file_with(&builtin, &[K::Nil], 1, &[main, worker], 0);
     for (bytes, result, stdout, steps) in [
         (busy, Ok(Exit::Code(0)), "1\n2\n1\n1\n2\n2\n1\n2\n", 8005),
-        (stuck, Err(Stuck), "", 2),
+        (
+            cycle,
+            Ok(Exit::Failed(
+                micro_vm::Diagnostic::new(Code::RuntimeTaskAwaitCycle).at(Span(2)),
+            )),
+            "",
+            2,
+        ),
     ] {
         for budget in [TURN_STEPS, 31] {
             let mut vm = Vm::load(&bytes).unwrap();

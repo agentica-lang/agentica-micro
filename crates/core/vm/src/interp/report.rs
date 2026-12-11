@@ -14,6 +14,9 @@ fn static_message(code: Code) -> &'static str {
     match code {
         Code::RuntimeIntegerOverflow => "Int result is outside the 64-bit range",
         Code::RuntimeDivisionByZero => "division by zero",
+        Code::RuntimeTaskAwaitCycle => {
+            "this await would wait for a task that is waiting for this task"
+        }
         Code::RuntimeStepLimit => "execution step budget exhausted",
         Code::RuntimeStackOverflow => "call depth limit exceeded",
         Code::RuntimeInvalidNumber => "not a valid number",

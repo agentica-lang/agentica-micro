@@ -58,8 +58,8 @@ impl Vm<'_> {
             arity,
         };
         let value = match entry {
-            Builtin::Task(task) => return self.task_builtin(host, task, start, arity),
-            Builtin::Channel(channel) => return self.channel_builtin(channel, start, turn),
+            Builtin::Task(task) => return self.task_builtin(host, task, start, arity, turn),
+            Builtin::Channel(channel) => return self.channel_builtin(host, channel, start, turn),
             Builtin::EnumName | Builtin::EnumParse | Builtin::FailArg => {
                 self.vm_builtin(entry, start, arity, turn)?
             }

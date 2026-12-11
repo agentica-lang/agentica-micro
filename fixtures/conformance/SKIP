@@ -1,23 +1,17 @@
-await-timeout	pending: phase 7	builtin Channel.recv/2
-await-timeout-cancelled	pending: phase 7	builtin Task.sleep/1
-await-timeout-cycle	pending: phase 7	builtin Channel.recv/2
-await-timeout-invalid	pending: phase 7	builtin Task.await/2
-await-timeout-void	pending: phase 7	builtin Channel.recv/2
-channel-deadlock	pending: phase 7	builtin Channel.recv/2
-channel-full-empty	pending: phase 7	known gap: channel timeouts
+await-timeout-cancelled	pending: phase 7	builtin Task.cancel/1
+await-timeout-invalid	pending: phase 7	known gap: task crash records
 channel-invalid-arguments	pending: phase 7	known gap: task crash records
-channel-reader-closed	pending: phase 7	builtin Task.await_result/1
-channel-returned-order	pending: phase 7	builtin Task.sleep/1
-channel-task-cancelled	pending: phase 7	builtin Task.sleep/1
+channel-returned-order	pending: phase 7	known gap: task crash records
+channel-task-cancelled	pending: phase 7	builtin Task.cancel/1
 stack-trace-big	pending: phase 7	known gap: task crash records
-stack-trace-task	pending: phase 7	builtin Task.sleep/1
-task-await-cycle	pending: phase 7	builtin Channel.recv/2
-task-basic	pending: phase 7	builtin Task.await_result/1
-task-cancel	pending: phase 7	builtin Task.sleep/1
-task-cancel-await	pending: phase 7	builtin Channel.send/3
-task-cancel-call	pending: phase 7	builtin Channel.send/3
-task-cancel-handle	pending: phase 7	builtin Task.sleep/1
-task-crash-descendants	pending: phase 7	builtin Task.sleep/1
+stack-trace-task	pending: phase 7	known gap: task crash records
+task-await-cycle	pending: phase 7	known gap: task crash records
+task-basic	pending: phase 7	known gap: TRY returning from a task entry frame
+task-cancel	pending: phase 7	builtin Task.cancel/1
+task-cancel-await	pending: phase 7	builtin Task.cancel/1
+task-cancel-call	pending: phase 7	builtin Task.cancel/1
+task-cancel-handle	pending: phase 7	builtin Task.cancel/1
+task-crash-descendants	pending: phase 7	known gap: task crash records
 task-fail	pending: phase 7	known gap: task crash records
 task-fail-unawaited	pending: phase 7	known gap: task crash records
 task-sleep-negative	pending: phase 7	known gap: task crash records

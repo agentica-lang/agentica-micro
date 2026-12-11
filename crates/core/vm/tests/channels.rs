@@ -9,7 +9,7 @@ mod common;
 
 use common::*;
 use micro_testkit::{Counting, FakeHost};
-use micro_vm::{Code, Exit, Run, Status, Stuck, TURN_STEPS, Vm, run_to_end};
+use micro_vm::{Code, Exit, Run, Status, TURN_STEPS, Vm, run_to_end};
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -239,78 +239,6 @@ fn channel_error_and_wrong_tag_rows() {
     ] {
         assert_eq!(run_on(&bytes, None, "p", FakeHost::new()).line, expected);
     }
-}
-
-#[test]
-fn all_tasks_parked_on_channels_is_stuck() {
-    let single_recv = file_with(
-        &[("Channel.new", 1), ("Channel.recv", 2)],
-        &[K::Int(1), K::Int(5000)],
-        0,
-        &[F {
-            params: 0,
-            registers: 2,
-            code: vec![
-                op(STEP, 1, 0, 0),
-                opx(CONST, 0, 0),
-                opx(CALL_BUILTIN, 0, 0),
-                opx(CONST, 1, 1),
-                opx(CALL_BUILTIN, 0, 1),
-                op(RETURN, 0, 0, 0),
-            ],
-        }],
-        0,
-    );
-    let mut vm = Vm::load(&single_recv).unwrap();
-    let mut host = FakeHost::new().with_max_waits(0);
-    assert_eq!(
-        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
-            .wait_for(wait.until_ns)),
-        Err(Stuck)
-    );
-
-    let two_parked = file_with(
-        &[("Channel.new", 1), ("Channel.recv", 2), ("Task.spawn", 2)],
-        &[K::Int(1), K::Int(5000)],
-        0,
-        &[
-            F {
-                params: 0,
-                registers: 4,
-                code: vec![
-                    op(STEP, 1, 0, 0),
-                    opx(CONST, 0, 0),
-                    opx(CALL_BUILTIN, 0, 0), // ch1
-                    opx(CONST, 1, 0),
-                    opx(CALL_BUILTIN, 1, 0), // ch2
-                    opx(CLOSURE, 2, 1),
-                    op(MOVE, 3, 1, 0),
-                    opx(CALL_BUILTIN, 2, 2), // spawn(worker, ch2)
-                    opx(CONST, 1, 1),
-                    opx(CALL_BUILTIN, 0, 1), // ch1.recv(5000) -> parks
-                    op(RETURN, 0, 0, 0),
-                ],
-            },
-            F {
-                params: 1,
-                registers: 2,
-                code: vec![
-                    op(STEP, 1, 0, 0),
-                    opx(CONST, 1, 1),
-                    opx(CALL_BUILTIN, 0, 1), // ch2.recv(5000) -> parks
-                    op(RETURN, 0, 0, 0),
-                ],
-            },
-        ],
-        0,
-    );
-    let mut vm = Vm::load(&two_parked).unwrap();
-    let mut host = FakeHost::new().with_max_waits(0);
-    assert_eq!(
-        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
-            .wait_for(wait.until_ns)),
-        Err(Stuck)
-    );
 }
 
 #[test]
