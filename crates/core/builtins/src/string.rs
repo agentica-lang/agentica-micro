@@ -11,7 +11,7 @@ use alloc::string::String;
 use core::cmp::Ordering;
 
 use micro_diag::Code;
-use micro_value::Value;
+use micro_value::{List, Value};
 
 use crate::{HEAP, Outcome, WRONG, convert};
 
@@ -37,6 +37,8 @@ pub enum Str {
     ToFloat,
     Multiply,
     Replace,
+    Split,
+    Join,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
@@ -61,6 +63,8 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
         ("String.to_float!", 1) => Str::ToFloat,
         ("String.multiply", 2) => Str::Multiply,
         ("String.replace", 3) => Str::Replace,
+        ("String.split", 2) => Str::Split,
+        ("String.join", 2) => Str::Join,
         _ => return None,
     })
 }
@@ -189,6 +193,49 @@ fn from_code(n: i64) -> Outcome {
         .map_or(BAD_CHARACTER, char_text)
 }
 
+fn list_of(size: usize, items: impl Iterator<Item = Value>) -> Outcome {
+    List::try_build(size, items).map_or(HEAP, |list| Outcome::Done(Value::list(list)))
+}
+
+/// The pieces between the matches of `sep`, or each character for an empty
+/// `sep`; a text with no match is the list of itself. The list is sized
+/// first, so a heap that cannot hold it is `RUNTIME-HEAP-LIMIT`.
+fn split(whole: &Value, s: &str, sep: &str) -> Outcome {
+    if sep.is_empty() {
+        let chars = s
+            .chars()
+            .map(|c| Value::string(&*c.encode_utf8(&mut [0; 4])));
+        return list_of(s.chars().count(), chars);
+    }
+    match s.matches(sep).count() {
+        0 => list_of(1, core::iter::once(whole.clone())),
+        found => list_of(found.saturating_add(1), s.split(sep).map(Value::string)),
+    }
+}
+
+/// The parts one after the other with `sep` between; the size is summed first
+/// (a sum that overflows cannot be held either).
+fn join(parts: &List, sep: &str) -> Outcome {
+    let mut size = parts.len().saturating_sub(1).checked_mul(sep.len());
+    for part in parts.iter() {
+        let Some(part) = part.as_str() else {
+            return WRONG;
+        };
+        size = size.and_then(|so_far| so_far.checked_add(part.len()));
+    }
+    let mut out = String::new();
+    if size.is_none_or(|size| out.try_reserve_exact(size).is_err()) {
+        return HEAP;
+    }
+    for (k, part) in parts.iter().enumerate() {
+        if k > 0 {
+            out.push_str(sep);
+        }
+        out.push_str(part.as_str().unwrap_or_default());
+    }
+    text(out)
+}
+
 fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
     Some(match (entry, args) {
         (Str::FromInt, [n]) => {
@@ -215,6 +262,8 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
         (Str::Replace, [s, from, to]) => {
             convert::replace(s, s.as_str()?, from.as_str()?, to.as_str()?)
         }
+        (Str::Split, [s, sep]) => split(s, s.as_str()?, sep.as_str()?),
+        (Str::Join, [parts, sep]) => join(parts.as_list()?, sep.as_str()?),
         (Str::Code, [s]) => code(s.as_str()?),
         (Str::FromCode, [n]) => from_code(n.as_int()?),
         (Str::At, [s, i]) => at(s.as_str()?, i.as_int()?),

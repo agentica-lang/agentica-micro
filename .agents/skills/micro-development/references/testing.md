@@ -85,6 +85,13 @@ Under `fixtures/`, found from the workspace root.
   inputs with every line ending and invalid UTF-8 (`splitlines`, `decode`);
   the test feeds each input in pieces of 1, 2, 3 and 4096 bytes, with and
   without `Pending` between them, and the result must not change.
+  `format.tsv` (`format_peer.py`) is one row per input with the FNV-1a of the
+  results for every width, precision and flag of its lists (Python's `str` and
+  `%` for the digits, the padding rules written again), and single calls for
+  the errors; the `string.tsv` rows also hold `split` and `join`. A
+  `format(...)` conversion that the checker refuses is tested by changing a
+  constant of the bytecode (`cli.rs`, `format-limits`), and compared with the
+  pinned binary the same way.
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2

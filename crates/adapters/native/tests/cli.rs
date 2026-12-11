@@ -594,3 +594,58 @@ fn a_program_that_reads_one_line_takes_one_chunk_of_the_input() {
     assert_eq!(out.stdout.len(), 99);
     assert_eq!(file.stream_position().unwrap(), 65536);
 }
+
+/// A width out of range in a `format` conversion (the checker keeps it from a
+/// source, so a constant of the bytecode is changed) is `RUNTIME-INVALID-COUNT`
+/// at the width, as the C VM reports it; the lines before it were printed.
+/// `format-limits.agc` has the widths 777, 44 and 12, each once in the file.
+#[test]
+fn a_format_width_out_of_range_is_reported_at_the_width() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/format-limits.agcb");
+    let bytes = std::fs::read(path).unwrap();
+    let rows: [(i64, usize, &str); 3] = [
+        (
+            777,
+            0,
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"range\":{\"end\":{\"column\":33,\"line\":2},\"start\":{\"column\":28,\"line\":2}}}\n",
+        ),
+        (
+            44,
+            1,
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"range\":{\"end\":{\"column\":33,\"line\":3},\"start\":{\"column\":30,\"line\":3}}}\n",
+        ),
+        (
+            12,
+            2,
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"range\":{\"end\":{\"column\":29,\"line\":4},\"start\":{\"column\":26,\"line\":4}}}\n",
+        ),
+    ];
+    for (width, printed, json) in rows {
+        let old = width.to_le_bytes();
+        let at: Vec<usize> = (0..bytes.len() - 7)
+            .filter(|&i| bytes[i..i + 8] == old)
+            .collect();
+        assert_eq!(at.len(), 1, "{width}");
+        let mut patched = bytes.clone();
+        patched[at[0]..at[0] + 8].copy_from_slice(&1001_i64.to_le_bytes());
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("format-limits-patched.agcb");
+        fs::write(&file, &patched).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json", "--"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{width}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().lines().count(),
+            printed,
+            "{width}"
+        );
+        assert_eq!(
+            without_message(&String::from_utf8(out.stderr).unwrap()),
+            json,
+            "{width}"
+        );
+    }
+}

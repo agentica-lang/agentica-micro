@@ -1,8 +1,9 @@
 """Writes string.tsv beside this file: `String.length`, `bytesize`, `at`,
 `slice`, `reverse`, `compare`, `code`, `from_code`, `contains?`,
-`starts_with?` and `ends_with?` over texts of 1, 2, 3 and 4 UTF-8 bytes per
+`starts_with?`, `ends_with?`, `split` and `join` over texts of 1, 2, 3 and 4 UTF-8 bytes per
 character, computed with Python's `str`, which counts and orders code points.
-A text is the hex of its UTF-8 bytes (`-` when empty); an Int is decimal; a
+A text is the hex of its UTF-8 bytes (`-` when empty); a List of texts is
+their hex joined by `,` in brackets; an Int is decimal; a
 Bool is `true` or `false`; `E:range` is RUNTIME-INDEX-OUT-OF-RANGE and
 `E:char` RUNTIME-INVALID-CHARACTER. `python3 string_peer.py` rewrites the
 file."""
@@ -32,6 +33,12 @@ def from_code(n):
 
 def compare(a, b): return str((a > b) - (a < b))
 
+def lst(items): return "[" + ",".join(hx(i) for i in items) + "]"
+
+def split(s, sep): return lst(list(s) if sep == "" else s.split(sep))
+
+LISTS = [[], [""], ["a"], ["a", "b"], ["\u00e9", "", "\u20ac", "\U0001F600"], ["", ""]]
+
 def row(*fields): return "\t".join(fields)
 
 b = lambda v: "true" if v else "false"
@@ -48,6 +55,13 @@ for name, f in [("compare", compare), ("contains?", lambda a, b_: b(b_ in a)),
                 ("starts_with?", lambda a, b_: b(a.startswith(b_))), ("ends_with?", lambda a, b_: b(a.endswith(b_)))]:
     for first in TEXTS:
         lines.append(row(name, hx(first), "-", *(f(first, second) for second in TEXTS)))
+for first in TEXTS:
+    lines.append(row("split", hx(first), "-", *(split(first, sep) for sep in TEXTS)))
+REPEATS = [("a,,b", ","), (",a,", ","), ("aaa", "aa"), ("\u00e9\u00e9\u00e9", "\u00e9"), ("x\U0001F600\U0001F600y", "\U0001F600")]
+for text, sep in REPEATS:
+    lines.append(row("splitx", hx(text), hx(sep), split(text, sep)))
+for items in LISTS:
+    lines.append(row("join", lst(items), "-", *(hx(sep.join(items)) for sep in TEXTS)))
 for first in TEXTS:
     lines.append(row("at", hx(first), "-", *(at(first, i) for i in INDEXES)))
     for start in INDEXES:

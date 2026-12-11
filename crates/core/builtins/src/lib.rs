@@ -9,6 +9,7 @@ extern crate alloc;
 
 mod convert;
 mod float;
+mod format;
 mod input;
 mod int;
 mod list;
@@ -21,6 +22,7 @@ use micro_ports::Host;
 use micro_value::Value;
 
 pub use float::Float;
+pub use format::Fmt;
 pub use input::{Input, Stdin};
 pub use int::Int;
 pub use list::Lst;
@@ -44,6 +46,7 @@ pub enum Builtin {
     Int(Int),
     Float(Float),
     Str(Str),
+    Format(Fmt),
     Input(Input),
     List(Lst),
     Range(Rng),
@@ -98,6 +101,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .map(Builtin::Int)
                 .or_else(|| float::link(key, arity).map(Builtin::Float))
                 .or_else(|| string::link(key, arity).map(Builtin::Str))
+                .or_else(|| format::link(key, arity).map(Builtin::Format))
                 .or_else(|| input::link(key, arity).map(Builtin::Input))
                 .or_else(|| list::link(key, arity).map(Builtin::List))
                 .or_else(|| range::link(key, arity).map(Builtin::Range));
@@ -112,6 +116,7 @@ impl Builtin {
             Builtin::Int(entry) => int::call(entry, args),
             Builtin::Float(entry) => float::call(entry, args),
             Builtin::Str(entry) => string::call(entry, args),
+            Builtin::Format(entry) => format::call(entry, args),
             Builtin::Input(entry) => input::call(entry, host, env.stdin),
             Builtin::List(entry) => list::call(entry, args),
             Builtin::Range(entry) => range::call(entry, args),

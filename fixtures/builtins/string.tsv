@@ -51,6 +51,28 @@ ends_with?	efbd9e	-	true	false	false	false	false	false	false	true	false	false	fa
 ends_with?	6162	-	true	false	false	false	false	false	false	false	true	false	false
 ends_with?	616263	-	true	false	false	false	false	false	false	false	false	true	false
 ends_with?	65cc81	-	true	false	false	false	false	false	false	false	false	false	true
+split	-	-	[]	[-]	[-]	[-]	[-]	[-]	[-]	[-]	[-]	[-]	[-]
+split	61	-	[61]	[-,-]	[61]	[61]	[61]	[61]	[61]	[61]	[61]	[61]	[61]
+split	c3a9	-	[c3a9]	[c3a9]	[-,-]	[c3a9]	[c3a9]	[c3a9]	[c3a9]	[c3a9]	[c3a9]	[c3a9]	[c3a9]
+split	e282ac	-	[e282ac]	[e282ac]	[e282ac]	[-,-]	[e282ac]	[e282ac]	[e282ac]	[e282ac]	[e282ac]	[e282ac]	[e282ac]
+split	f09f9880	-	[f09f9880]	[f09f9880]	[f09f9880]	[f09f9880]	[-,-]	[f09f9880]	[f09f9880]	[f09f9880]	[f09f9880]	[f09f9880]	[f09f9880]
+split	61c3a9e282acf09f9880	-	[61,c3a9,e282ac,f09f9880]	[-,c3a9e282acf09f9880]	[61,e282acf09f9880]	[61c3a9,f09f9880]	[61c3a9e282ac,-]	[-,-]	[61c3a9e282acf09f9880]	[61c3a9e282acf09f9880]	[61c3a9e282acf09f9880]	[61c3a9e282acf09f9880]	[61c3a9e282acf09f9880]
+split	f09f9880e282acc3a961	-	[f09f9880,e282ac,c3a9,61]	[f09f9880e282acc3a9,-]	[f09f9880e282ac,61]	[f09f9880,c3a961]	[-,e282acc3a961]	[f09f9880e282acc3a961]	[-,-]	[f09f9880e282acc3a961]	[f09f9880e282acc3a961]	[f09f9880e282acc3a961]	[f09f9880e282acc3a961]
+split	efbd9e	-	[efbd9e]	[efbd9e]	[efbd9e]	[efbd9e]	[efbd9e]	[efbd9e]	[efbd9e]	[-,-]	[efbd9e]	[efbd9e]	[efbd9e]
+split	6162	-	[61,62]	[-,62]	[6162]	[6162]	[6162]	[6162]	[6162]	[6162]	[-,-]	[6162]	[6162]
+split	616263	-	[61,62,63]	[-,6263]	[616263]	[616263]	[616263]	[616263]	[616263]	[616263]	[-,63]	[-,-]	[616263]
+split	65cc81	-	[65,cc81]	[65cc81]	[65cc81]	[65cc81]	[65cc81]	[65cc81]	[65cc81]	[65cc81]	[65cc81]	[65cc81]	[-,-]
+splitx	612c2c62	2c	[61,-,62]
+splitx	2c612c	2c	[-,61,-]
+splitx	616161	6161	[-,61]
+splitx	c3a9c3a9c3a9	c3a9	[-,-,-,-]
+splitx	78f09f9880f09f988079	f09f9880	[78,-,79]
+join	[]	-	-	-	-	-	-	-	-	-	-	-	-
+join	[-]	-	-	-	-	-	-	-	-	-	-	-	-
+join	[61]	-	61	61	61	61	61	61	61	61	61	61	61
+join	[61,62]	-	6162	616162	61c3a962	61e282ac62	61f09f988062	6161c3a9e282acf09f988062	61f09f9880e282acc3a96162	61efbd9e62	61616262	6161626362	6165cc8162
+join	[c3a9,-,e282ac,f09f9880]	-	c3a9e282acf09f9880	c3a96161e282ac61f09f9880	c3a9c3a9c3a9e282acc3a9f09f9880	c3a9e282ace282ace282ace282acf09f9880	c3a9f09f9880f09f9880e282acf09f9880f09f9880	c3a961c3a9e282acf09f988061c3a9e282acf09f9880e282ac61c3a9e282acf09f9880f09f9880	c3a9f09f9880e282acc3a961f09f9880e282acc3a961e282acf09f9880e282acc3a961f09f9880	c3a9efbd9eefbd9ee282acefbd9ef09f9880	c3a961626162e282ac6162f09f9880	c3a9616263616263e282ac616263f09f9880	c3a965cc8165cc81e282ac65cc81f09f9880
+join	[-,-]	-	-	61	c3a9	e282ac	f09f9880	61c3a9e282acf09f9880	f09f9880e282acc3a961	efbd9e	6162	616263	65cc81
 at	-	-	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
 slice	-	-9223372036854775808	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
 slice	-	-1	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
