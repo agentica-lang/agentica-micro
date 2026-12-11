@@ -1,5 +1,5 @@
-//! Native frames (18.4.5): `List.map`, `filter`, `each` and `Int.times` call a
-//! function value for each item. The builtin gives a `Machine`; its frame sits
+//! Native frames (18.4.5): the native builtins (`Nat`) call a function value
+//! for each item or number. The builtin gives a `Machine`; its frame sits
 //! on the frame stack and the machine on `natives`, the callback is an
 //! ordinary frame above it, and the return of the callback resumes the
 //! machine. Nothing recurses: a callback that maps again stacks one more
@@ -98,6 +98,7 @@ impl Vm<'_> {
             }
             Next::Call {
                 function,
+                acc,
                 arg,
                 step,
             } => {
@@ -107,8 +108,18 @@ impl Vm<'_> {
                     Flow::Next
                 };
                 let window = frame.base.saturating_add(1);
-                self.enter(&function, window, frame.base, 1, &[arg])
-                    .map_err(|f| at(span, f))?;
+                let (args, argc) = match acc {
+                    Some(acc) => ([acc, arg], 2),
+                    None => ([arg, micro_value::Value::nil()], 1),
+                };
+                self.enter(
+                    &function,
+                    window,
+                    frame.base,
+                    argc,
+                    args.get(..argc).unwrap_or_default(),
+                )
+                .map_err(|f| at(span, f))?;
                 Ok(flow)
             }
         }

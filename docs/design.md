@@ -226,18 +226,26 @@ runs out fails with `LOAD-TOO-MUCH-MEMORY`; `RUNTIME-HEAP-LIMIT` is for the
 run. After a load, a wrong tag or bound is `RUNTIME-INTERNAL`, not a panic.
 
 A builtin that calls a function value for each item (`List.map`, `filter`,
-`each`, `Int.times`) returns `Outcome::Start(machine)`. The interpreter pushes
+`each`, `any?`, `all?`, `reduce`, `sort_by`, `Range.each`, `Int.times`, `upto`
+and `downto`) returns `Outcome::Start(machine)`. The interpreter pushes
 a native frame (no instructions, not counted toward the 10,000 frames) and the
 machine on its own stack; the machine says which call to make, the callback is
 an ordinary frame above the native one, and its `RETURN` resumes the machine
 with the result. A failure of the machine is reported at the span of the
-`CALL_BUILTIN`, whatever instruction runs when it happens. `Int.times` charges
-a step for each call and the list builtins none, as the C VM does (it charges
-a turn cost for each callback, which comes with the scheduler, phase 7). The
-counts are 64 bits, so `Int.times` of a number past the range of a 32-bit
-`usize` runs on a board as on the host. `map` and `filter` keep their results
-in a vector reserved for the whole list and build the list from it, so their
-peak is about twice the result. Nothing
+`CALL_BUILTIN`, whatever instruction runs when it happens. The counting
+loops (`Int.times`, `upto`, `downto`, `Range.each`) charge a step for each
+call and the list builtins none, as the C VM does (it charges a turn cost for
+each callback, which comes with the scheduler, phase 7). The counts are
+program values, 64 bits, so a loop up to `Int.MAX` runs on a board as on the
+host. `map` and `filter` keep their results in a vector reserved for the whole
+list and build the list from it, so their peak is about twice the result.
+`sort_by` asks for the keys of all the items in order, then sorts the item
+numbers by key with the stable merge sort of the C VM (an iterative one, in
+rounds; keys of one kind, from the first: Int, Float with `-0` equal to `0` and
+every `NaN` last, or String by bytes), on vectors reserved before the sort;
+a list already in order, or each key below the one before, skips the sort. The
+C VM also charges the turn cost `n * rounds` for the sort, which comes with
+the scheduler (phase 7). Nothing
 recurses, so a block that maps again uses the frame stack and a task can wait
 inside a block (phase 7).
 
