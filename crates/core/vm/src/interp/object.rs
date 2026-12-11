@@ -52,7 +52,7 @@ fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
 /// The struct types and the variants of the file, in the order of its tables.
 #[allow(
     clippy::disallowed_methods,
-    reason = "struct and variant slots are reserved before filling"
+    reason = "struct, owner name, and variant slots are reserved before filling"
 )]
 pub(super) fn tables(
     program: &Program<'_>,
@@ -72,17 +72,25 @@ pub(super) fn tables(
             .map_err(|_| LoadError::TooMuchMemory)?,
         );
     }
+    let mut owners = Vec::new();
+    reserve(&mut owners, program.enums.len())?;
+    for owner in &program.enums {
+        owners.push(
+            VariantType::try_owner_name(written(owner.name))
+                .map_err(|_| LoadError::TooMuchMemory)?,
+        );
+    }
     let mut variants = Vec::new();
     reserve(&mut variants, program.variants.len())?;
     for (index, v) in program.variants.iter().enumerate() {
         let index = u32::try_from(index).map_err(|_| LoadError::TooMuchMemory)?;
         let owner = usize::try_from(v.owner).map_err(|_| LoadError::TooMuchMemory)?;
-        let owner_type = program.enums.get(owner).ok_or(LoadError::IndexOutOfRange {
+        let name = owners.get(owner).ok_or(LoadError::IndexOutOfRange {
             what: IndexKind::Enum,
         })?;
         let arity = usize::try_from(v.arity).map_err(|_| LoadError::TooMuchMemory)?;
         let optional = program.optional == Some(owner);
-        let ty = VariantType::try_new(index, written(owner_type.name), v.name, arity, optional)
+        let ty = VariantType::try_new(index, name.clone(), v.name, arity, optional)
             .map_err(|_| LoadError::TooMuchMemory)?;
         let shared = if arity == 0 {
             let none = Value::try_variant(&ty, core::iter::empty());

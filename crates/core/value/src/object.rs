@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::drop::DropNode;
-use crate::value::{Repr, Value, try_rc};
+use crate::value::{Repr, Value, probe_rc_slice, try_rc};
 
 fn try_name(name: &str) -> Result<String, TryReserveError> {
     let mut owned = String::new();
@@ -109,7 +109,7 @@ impl StructType {
 #[derive(Debug)]
 pub struct VariantType {
     index: u32,
-    owner: String,
+    owner: Rc<str>,
     name: String,
     arity: usize,
     optional: bool,
@@ -117,19 +117,24 @@ pub struct VariantType {
 
 impl VariantType {
     pub fn new(index: u32, owner: Rc<str>, name: &str, arity: usize, optional: bool) -> Rc<Self> {
-        or_alloc_error(Self::try_new(index, &owner, name, arity, optional))
+        or_alloc_error(Self::try_new(index, owner, name, arity, optional))
+    }
+
+    pub fn try_owner_name(name: &str) -> Result<Rc<str>, TryReserveError> {
+        probe_rc_slice(name.as_bytes())?;
+        Ok(Rc::from(name))
     }
 
     pub fn try_new(
         index: u32,
-        owner: &str,
+        owner: Rc<str>,
         name: &str,
         arity: usize,
         optional: bool,
     ) -> Result<Rc<Self>, TryReserveError> {
         try_rc(Self {
             index,
-            owner: try_name(owner)?,
+            owner,
             name: try_name(name)?,
             arity,
             optional,

@@ -1,12 +1,13 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects, clippy::panic)]
-//! Heap margin at `STEP`, probe and frame slack, and whole-run
-//! live-byte cleanup after `RUNTIME-HEAP-LIMIT`.
+//! The `STEP` cutoff for 4096 bytes of slack, and allocation-free
+//! whole-run teardown after `RUNTIME-HEAP-LIMIT`.
 
 mod common;
 
 use common::{
-    ADD_I, CALL_BUILTIN, CLOSURE, CONST, F, JUMP, K, LIST, RETURN, STEP, file, file_with, op, opx,
+    ADD_I, CALL_BUILTIN, CLOSURE, CONST, F, JUMP, K, LIST, RETURN, STEP, Shapes, file, file_shapes,
+    file_with, op, opx,
 };
 use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::{Counting, FakeHost};
@@ -170,6 +171,42 @@ fn whole_run_live_bytes_return_to_baseline_after_heap_limit() {
         "expected RUNTIME-HEAP-LIMIT, got {exit:?}"
     );
     assert!(vm.result().is_none());
-    drop(vm);
+    let requests = Counting::attempts();
+    Counting::with_limit(0, || drop(vm));
+    assert_eq!(Counting::attempts(), requests);
     assert_eq!(Counting::live(), baseline);
+}
+
+#[test]
+fn loading_many_variants_stores_the_enum_name_once() {
+    let labels: Vec<_> = (0..256).map(|i| format!("Variant{i}")).collect();
+    let variants: Vec<_> = labels.iter().map(|label| (label.as_str(), 1)).collect();
+    let load_bytes = |name| {
+        let bytes = file_shapes(
+            &Shapes {
+                structs: &[],
+                enums: &[(name, &variants)],
+                updates: &[],
+                builtins: &[],
+            },
+            &[],
+            &[F {
+                params: 0,
+                registers: 1,
+                code: vec![op(RETURN, 0, 0, 0)],
+            }],
+        );
+        let baseline = Counting::live();
+        let vm = Vm::load(&bytes).unwrap();
+        let held = Counting::live() - baseline;
+        drop(vm);
+        assert_eq!(Counting::live(), baseline);
+        held
+    };
+    let short = "EnumName";
+    let long = short.repeat(8192);
+    assert_eq!(
+        load_bytes(&long) - load_bytes(short),
+        long.len() - short.len()
+    );
 }
