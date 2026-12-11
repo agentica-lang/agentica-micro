@@ -241,3 +241,23 @@ fn cyclic_task_results_under_a_heap_limit() {
     }
     assert_eq!(Counting::live(), start);
 }
+
+#[test]
+fn turn_costs_match_the_pinned_scheduler() {
+    const STEPS: u64 = 1552;
+    let bytes = include_bytes!("../../../../fixtures/tasks/turn_costs.agcb");
+    let expected = include_str!("../../../../fixtures/tasks/turn_costs.expected");
+    for budget in [TURN_STEPS, 31] {
+        let mut vm = Vm::load(bytes).unwrap();
+        vm.set_max_steps(STEPS);
+        let mut host = FakeHost::new().with_max_waits(0);
+        assert_eq!(
+            run_to_end(&mut vm, &mut host, budget, |host, wait| host
+                .wait_for(wait.until_ns)),
+            Ok(Exit::Code(0))
+        );
+        let actual = str::from_utf8(host.stdout()).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(vm.steps(), STEPS);
+    }
+}

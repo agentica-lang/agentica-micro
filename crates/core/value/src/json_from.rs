@@ -110,7 +110,7 @@ fn item(input: Option<&Value>) -> Result<Item<'_>, EncodeJsonError> {
         }
         Repr::Map(map) => {
             return Ok(Item::Frame(Frame::new(
-                Children::Map(map.entries()?.into_iter()),
+                Children::Map(map.entries()?.into_iter(), true),
                 Output::Object(Map::new()),
             )));
         }
@@ -133,18 +133,26 @@ fn item(input: Option<&Value>) -> Result<Item<'_>, EncodeJsonError> {
 }
 
 impl Value {
+    pub fn json_from(&self) -> Result<Self, EncodeJsonError> {
+        self.json_from_metered(&mut 0)
+    }
+
     #[allow(
         clippy::disallowed_methods,
         reason = "reserve before growing the work stack"
     )]
-    pub fn json_from(&self) -> Result<Self, EncodeJsonError> {
+    pub fn json_from_metered(&self, cost: &mut usize) -> Result<Self, EncodeJsonError> {
         let mut stack: Vec<Frame<'_>> = Vec::new();
         let mut input = Some(self);
         loop {
+            *cost = cost.saturating_add(1);
             let mut value = match item(input)? {
                 Item::Value(value) => value,
                 Item::Frame(mut frame) => {
-                    if let Some(child) = frame.children.next()? {
+                    if matches!(frame.output, Output::Tagged(..)) {
+                        *cost = cost.saturating_add(2);
+                    }
+                    if let Some(child) = frame.children.next(cost)? {
                         input = child.value;
                         frame.key = child.key;
                         stack.try_reserve(1)?;
@@ -159,7 +167,7 @@ impl Value {
                     return Ok(value);
                 };
                 frame.add(value)?;
-                if let Some(child) = frame.children.next()? {
+                if let Some(child) = frame.children.next(cost)? {
                     input = child.value;
                     frame.key = child.key;
                     break;

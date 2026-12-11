@@ -10,7 +10,7 @@ use micro_diag::Code;
 use micro_value::Value;
 
 use super::object::Sink;
-use super::{At, Fault, INTERNAL, Vm, WRONG_TAG};
+use super::{At, Fault, INTERNAL, Turn, Vm, WRONG_TAG};
 
 /// How many names the error of `Enum.parse` lists; a wider enum ends the list
 /// with `...`.
@@ -33,11 +33,13 @@ impl Vm<'_> {
         entry: Builtin,
         start: usize,
         arity: usize,
+        turn: &mut Turn,
     ) -> Result<Value, Fault> {
-        self.answer(entry, start, arity).map_err(|(fault, note)| {
-            self.note = note.map(Into::into);
-            fault
-        })
+        self.answer(entry, start, arity, turn)
+            .map_err(|(fault, note)| {
+                self.note = note.map(Into::into);
+                fault
+            })
     }
 
     /// The value of the entry, or the failure and the words it carries.
@@ -46,6 +48,7 @@ impl Vm<'_> {
         entry: Builtin,
         start: usize,
         arity: usize,
+        turn: &mut Turn,
     ) -> Result<Value, (Fault, Option<String>)> {
         let args = self
             .state
@@ -64,7 +67,8 @@ impl Vm<'_> {
                     shown.as_str().ok_or_else(wrong)?,
                     text.as_str().ok_or_else(wrong)?,
                 );
-                self.enum_parse(first, shown, text).map_err(|f| (f, None))
+                self.enum_parse(first, shown, text, turn)
+                    .map_err(|f| (f, None))
             }
             (Builtin::FailArg, [code, index, message]) => {
                 let wrong = || (WRONG_TAG, None);
@@ -80,7 +84,13 @@ impl Vm<'_> {
     /// `ok(the variant called text)` of the enum that variant `first` belongs
     /// to, else an error that lists the first names. Only a variant without a
     /// payload is a name.
-    fn enum_parse(&self, first: i64, shown: &str, text: &str) -> Result<Value, Fault> {
+    fn enum_parse(
+        &self,
+        first: i64,
+        shown: &str,
+        text: &str,
+        turn: &mut Turn,
+    ) -> Result<Value, Fault> {
         let variant = usize::try_from(first)
             .ok()
             .and_then(|k| self.program.variants.get(k))
@@ -98,8 +108,14 @@ impl Vm<'_> {
             .variants
             .get(from..from.saturating_add(count))
             .ok_or(INTERNAL)?;
+        turn.charge(shown.len() / 64);
+        turn.charge(text.len() / 64);
         for (v, slot) in defs.iter().zip(slots) {
-            if v.arity == 0 && v.name == text {
+            if v.arity != 0 || v.name.len() != text.len() {
+                continue;
+            }
+            turn.charge(text.len() / 64);
+            if v.name == text {
                 let shared = slot.shared().cloned().ok_or(INTERNAL)?;
                 return Value::try_result(true, shared).map_err(|_| Code::RuntimeHeapLimit.into());
             }

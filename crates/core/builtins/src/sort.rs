@@ -2,8 +2,6 @@
 //! the keys (the items themselves for `List.sort`, or the callback results for
 //! `List.sort_by`), then a stable merge sort of the item numbers by key, in
 //! rounds, with no recursion. Every vector is reserved before it is filled.
-//! The C VM also charges the turn cost `n * rounds`, which comes with the
-//! scheduler (phase 7).
 
 use alloc::vec::Vec;
 
@@ -180,7 +178,10 @@ fn finish_sort(items: &Value, list: &List, n: usize, keyed: Keys<'_>) -> Result<
     }
     let item = |i: usize| list.get(i).cloned().unwrap_or_else(Value::nil);
     if direction < 0 {
-        return build(n, (0..n).rev().map(item));
+        return list
+            .try_reverse()
+            .and_then(Value::try_list)
+            .map_err(|_| HEAP);
     }
     let mut order: Vec<usize> = reserved(n)?;
     order.extend(0..n);

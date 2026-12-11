@@ -9,6 +9,7 @@ extern crate alloc;
 
 mod case_ignorable;
 mod convert;
+mod cost;
 mod float;
 mod format;
 mod input;
@@ -170,6 +171,38 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
 impl Builtin {
     /// Runs the entry on its arguments, `args.len()` being its arity.
     pub fn call<H: Host>(self, args: &[Value], host: &mut H, env: &mut Env<'_>) -> Outcome {
+        self.call_metered(args, host, env, &mut 0)
+    }
+
+    pub fn call_metered<H: Host>(
+        self,
+        args: &[Value],
+        host: &mut H,
+        env: &mut Env<'_>,
+        units: &mut usize,
+    ) -> Outcome {
+        let outcome = self.dispatch(args, host, env, units);
+        let work = cost::list_work(self, args);
+        *units = units.saturating_add(work);
+        if cost::sized(self) {
+            for arg in args {
+                *units = units.saturating_add(cost::units(arg));
+            }
+            *units = units.saturating_add(cost::outcome_units(&outcome));
+        }
+        if let (Builtin::JsonEncode, Outcome::Done(value)) = (self, &outcome) {
+            *units = units.saturating_add(value.byte_units());
+        }
+        outcome
+    }
+
+    fn dispatch<H: Host>(
+        self,
+        args: &[Value],
+        host: &mut H,
+        env: &mut Env<'_>,
+        units: &mut usize,
+    ) -> Outcome {
         match self {
             Builtin::Int(entry) => int::call(entry, args),
             Builtin::Float(entry) => float::call(entry, args),
@@ -177,17 +210,17 @@ impl Builtin {
             Builtin::Format(entry) => format::call(entry, args),
             Builtin::Input(entry) => input::call(entry, host, env.stdin),
             Builtin::List(entry) => list::call(entry, args),
-            Builtin::Coll(entry) => map::call(entry, args),
+            Builtin::Coll(entry) => map::call(entry, args, units),
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
             Builtin::Result(_) | Builtin::Task(_) => WRONG,
             Builtin::JsonParse => json::parse(args),
-            Builtin::JsonEncode => json::encode(args),
-            Builtin::Json(entry) => json::call(entry, args),
+            Builtin::JsonEncode => json::encode(args, units),
+            Builtin::Json(entry) => json::call_metered(entry, args, units),
             Builtin::JsonNode => WRONG,
             Builtin::ValueEqual => match args {
                 [a, b] => a
-                    .deep_equal(b)
+                    .deep_equal_metered(b, units)
                     .map_or(WRONG, |same| Outcome::Done(Value::bool(same))),
                 _ => WRONG,
             },
@@ -201,7 +234,7 @@ impl Builtin {
             | Builtin::EnumParse
             | Builtin::FailArg
             | Builtin::ProgramName
-            | Builtin::Exit => stdio::call(self, args, host, env),
+            | Builtin::Exit => stdio::call(self, args, host, env, units),
         }
     }
 }

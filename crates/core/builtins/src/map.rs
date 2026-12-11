@@ -82,43 +82,69 @@ fn has(map: &Map, key: &Value) -> Outcome {
 }
 
 /// The keys or the values of `map` as a list, in order.
-fn listed(map: &Map, values: bool) -> Outcome {
+fn listed(map: &Map, values: bool, units: &mut usize) -> Outcome {
     let Ok(entries) = map.entries() else {
         return HEAP;
     };
-    let items = entries
-        .iter()
-        .map(|e| if values { e.value() } else { e.key() }.clone());
+    let items = entries.iter().map(|e| {
+        if values {
+            *units = units.saturating_add(e.key().byte_units());
+            e.value().clone()
+        } else {
+            e.key().clone()
+        }
+    });
     List::try_build(entries.len(), items)
         .and_then(Value::try_list)
         .map_or(HEAP, done)
 }
 
-fn built(keys: impl Iterator<Item = Value>) -> Outcome {
-    match Map::try_build(keys.map(|key| (key, Value::nil()))) {
-        Ok(map) => Value::try_set(map).map_or(HEAP, done),
-        Err(BuildError::Heap) => HEAP,
-        Err(BuildError::BadKey) => WRONG,
+fn built(keys: impl Iterator<Item = Value>, units: &mut usize) -> Outcome {
+    checked(extend(Map::new(), keys, units), Value::try_set)
+}
+
+fn extend(
+    mut map: Map,
+    keys: impl Iterator<Item = Value>,
+    units: &mut usize,
+) -> Result<Map, BuildError> {
+    for key in keys {
+        *units = units.saturating_add(map.key_units(&key));
+        map = map.try_add(key, Value::nil())?;
     }
+    Ok(map)
 }
 
 /// The elements of `a` that are (`keep_present`) or are not in `b`, in the
 /// order of `a`; `a` itself when they are all.
-fn filtered(first: &Value, a: &Map, b: &Map, keep_present: bool) -> Outcome {
+fn filtered(first: &Value, a: &Map, b: &Map, keep_present: bool, units: &mut usize) -> Outcome {
     let Ok(entries) = a.entries() else {
         return HEAP;
     };
     let kept = |e: &&&micro_value::Entry| {
         b.get(e.key()).is_ok_and(|found| found.is_some()) == keep_present
     };
+    let pass = entries
+        .iter()
+        .fold(0usize, |cost, e| cost.saturating_add(b.key_units(e.key())));
+    *units = units.saturating_add(pass);
     let count = entries.iter().filter(kept).count();
     if count == entries.len() {
         return done(first.clone());
     }
-    built(entries.iter().filter(kept).map(|e| e.key().clone()))
+    *units = units.saturating_add(pass);
+    checked(
+        Map::try_build(
+            entries
+                .iter()
+                .filter(kept)
+                .map(|e| (e.key().clone(), Value::nil())),
+        ),
+        Value::try_set,
+    )
 }
 
-fn union(first: &Value, second: &Value, a: &Map, b: &Map) -> Outcome {
+fn union(first: &Value, second: &Value, a: &Map, b: &Map, units: &mut usize) -> Outcome {
     if b.is_empty() {
         return done(first.clone());
     }
@@ -128,29 +154,46 @@ fn union(first: &Value, second: &Value, a: &Map, b: &Map) -> Outcome {
     let Ok(keys) = b.entries() else {
         return HEAP;
     };
-    let pairs = keys.iter().map(|e| (e.key().clone(), Value::nil()));
-    match a.try_extend(pairs) {
+    match extend(a.clone(), keys.iter().map(|e| e.key().clone()), units) {
         Ok(map) if map.len() == a.len() => done(first.clone()),
-        Ok(map) => Value::try_set(map).map_or(HEAP, done),
-        Err(BuildError::Heap) => HEAP,
-        Err(BuildError::BadKey) => WRONG,
+        result => checked(result, Value::try_set),
     }
 }
 
-pub(crate) fn call(entry: Coll, args: &[Value]) -> Outcome {
+fn delete(
+    map: &Map,
+    key: &Value,
+    units: &mut usize,
+    wrap: fn(Map) -> Result<Value, TryReserveError>,
+) -> Outcome {
+    let result = map.try_delete(key);
+    if let Ok(updated) = &result {
+        *units = units.saturating_add(map.delete_units(updated));
+    }
+    checked(result, wrap)
+}
+
+pub(crate) fn call(entry: Coll, args: &[Value], units: &mut usize) -> Outcome {
     let first = args.first();
     let (second, third) = (args.get(1), args.get(2));
     let map = first.and_then(Value::as_map);
     let set = first.and_then(Value::as_set);
     let other_set = second.and_then(Value::as_set);
+    if let Some((map, key)) = match entry {
+        Coll::Put | Coll::HasKey | Coll::Get | Coll::GetOptional | Coll::Delete => map.zip(second),
+        Coll::SetAdd | Coll::SetDelete | Coll::SetInclude => set.zip(second),
+        _ => None,
+    } {
+        *units = units.saturating_add(map.key_units(key));
+    }
     match (entry, first, second, third) {
         (Coll::Put, Some(_), Some(k), Some(v)) => map.map_or(WRONG, |m| {
             checked(m.try_put(k.clone(), v.clone()), Value::try_map)
         }),
         (Coll::HasKey, _, Some(k), _) => map.map_or(WRONG, |m| has(m, k)),
         (Coll::Size, ..) => map.map_or(WRONG, size),
-        (Coll::Keys, ..) => map.map_or(WRONG, |m| listed(m, false)),
-        (Coll::Values, ..) => map.map_or(WRONG, |m| listed(m, true)),
+        (Coll::Keys, ..) => map.map_or(WRONG, |m| listed(m, false, units)),
+        (Coll::Values, ..) => map.map_or(WRONG, |m| listed(m, true, units)),
         (Coll::Get, _, Some(k), Some(default)) => map.map_or(WRONG, |m| {
             m.get(k)
                 .map_or(WRONG, |found| done(found.unwrap_or(default).clone()))
@@ -159,34 +202,30 @@ pub(crate) fn call(entry: Coll, args: &[Value]) -> Outcome {
             m.get(k)
                 .map_or(WRONG, |found| Outcome::Optional(found.cloned()))
         }),
-        (Coll::Delete, _, Some(k), _) => {
-            map.map_or(WRONG, |m| checked(m.try_delete(k), Value::try_map))
-        }
+        (Coll::Delete, _, Some(k), _) => map.map_or(WRONG, |m| delete(m, k, units, Value::try_map)),
         (Coll::SetNew, ..) => first
             .and_then(Value::as_list)
-            .map_or(WRONG, |items| built(items.iter().cloned())),
+            .map_or(WRONG, |items| built(items.iter().cloned(), units)),
         (Coll::SetAdd, _, Some(k), _) => set.map_or(WRONG, |s| {
             checked(s.try_add(k.clone(), Value::nil()), Value::try_set)
         }),
         (Coll::SetDelete, _, Some(k), _) => {
-            set.map_or(WRONG, |s| checked(s.try_delete(k), Value::try_set))
+            set.map_or(WRONG, |s| delete(s, k, units, Value::try_set))
         }
         (Coll::SetInclude, _, Some(k), _) => set.map_or(WRONG, |s| has(s, k)),
         (Coll::SetSize, ..) => set.map_or(WRONG, size),
         (Coll::SetEmpty, ..) => set.map_or(WRONG, |s| done(Value::bool(s.is_empty()))),
-        (Coll::SetToA, ..) => set.map_or(WRONG, |s| listed(s, false)),
+        (Coll::SetToA, ..) => set.map_or(WRONG, |s| listed(s, false, units)),
         (Coll::Union, Some(f), Some(s), _) => match (set, other_set) {
-            (Some(a), Some(b)) => union(f, s, a, b),
+            (Some(a), Some(b)) => union(f, s, a, b, units),
             _ => WRONG,
         },
         (Coll::Intersection | Coll::Difference, Some(f), ..) => match (set, other_set) {
-            (Some(a), Some(b)) => filtered(f, a, b, entry == Coll::Intersection),
+            (Some(a), Some(b)) => filtered(f, a, b, entry == Coll::Intersection, units),
             _ => WRONG,
         },
         (Coll::Subset, ..) => match (set, other_set) {
-            (Some(a), Some(b)) => done(Value::bool(
-                a.len() <= b.len() && a.walk().all(|e| b.get(e.key()).is_ok_and(|v| v.is_some())),
-            )),
+            (Some(a), Some(b)) => done(Value::bool(a.subset_metered(b, units))),
             _ => WRONG,
         },
         _ => WRONG,

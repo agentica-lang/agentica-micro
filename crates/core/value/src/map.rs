@@ -90,6 +90,7 @@ pub struct BadKey;
 pub struct Map {
     len: usize,
     next_seq: u64,
+    dead: usize,
     root: Option<Rc<Branch>>,
 }
 
@@ -381,6 +382,7 @@ impl Map {
         Self {
             len: 0,
             next_seq: 0,
+            dead: 0,
             root: None,
         }
     }
@@ -396,6 +398,49 @@ impl Map {
     /// The value of `key`; `Err` for a key other than Int, String or Bytes.
     pub fn get(&self, key: &Value) -> Result<Option<&Value>, BadKey> {
         Ok(self.get_hashed(key_hash(key).ok_or(BadKey)?, key))
+    }
+
+    pub fn key_match_units(&self, key: &Value) -> usize {
+        if key.byte_units() == 0 {
+            return 0;
+        }
+        let entry = self
+            .root
+            .as_deref()
+            .zip(key_hash(key))
+            .and_then(|(root, hash)| find(root, hash, key));
+        entry.map_or(0, |entry| key.equality_units(entry.key()))
+    }
+
+    pub fn key_units(&self, key: &Value) -> usize {
+        key.byte_units().saturating_add(self.key_match_units(key))
+    }
+
+    pub fn subset_metered(&self, other: &Self, units: &mut usize) -> bool {
+        if self.len > other.len {
+            return false;
+        }
+        let mut missing_at = None;
+        for entry in self.walk() {
+            if !other.get(entry.key()).is_ok_and(|found| found.is_some()) {
+                missing_at = Some(missing_at.map_or(entry.seq, |seq: u64| seq.max(entry.seq)));
+            }
+        }
+        for entry in self
+            .walk()
+            .filter(|entry| missing_at.is_none_or(|seq| entry.seq > seq))
+        {
+            *units = units.saturating_add(other.key_match_units(entry.key()));
+        }
+        missing_at.is_none()
+    }
+
+    pub fn delete_units(&self, updated: &Self) -> usize {
+        if !updated.is_empty() && updated.len != self.len && updated.dead == 0 {
+            self.len.saturating_add(self.dead)
+        } else {
+            0
+        }
     }
 
     fn get_hashed(&self, hash: u64, key: &Value) -> Option<&Value> {
@@ -458,6 +503,7 @@ impl Map {
         Ok(Map {
             len: self.len.saturating_add(usize::from(added)),
             next_seq: self.next_seq.saturating_add(u64::from(added)),
+            dead: self.dead,
             root: Some(shared(root)?),
         })
     }
@@ -506,11 +552,17 @@ impl Map {
             Taken::Now(None) => Map {
                 len: 0,
                 next_seq: self.next_seq,
+                dead: 0,
                 root: None,
             },
             Taken::Now(Some(rest)) => Map {
                 len: self.len.saturating_sub(1),
                 next_seq: self.next_seq,
+                dead: if self.dead.saturating_add(1) < self.len {
+                    self.dead.saturating_add(1)
+                } else {
+                    0
+                },
                 root: Some(shared(rest)?),
             },
         })

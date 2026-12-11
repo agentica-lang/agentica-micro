@@ -48,15 +48,20 @@ impl Write for Sink {
     }
 }
 
-fn format_value(value: &Value, debug: bool, newline: bool) -> Result<String, Outcome> {
+fn format_value(
+    value: &Value,
+    debug: bool,
+    newline: bool,
+    units: &mut usize,
+) -> Result<String, Outcome> {
     let mut sink = Sink {
         text: String::new(),
         full: false,
     };
     let written = if debug {
-        value.try_debug(&mut sink)
+        value.try_debug_metered(&mut sink, units)
     } else {
-        value.try_text(&mut sink)
+        value.try_text_metered(&mut sink, units)
     };
     written.map_err(|err| match err {
         DebugError::Heap => HEAP,
@@ -76,6 +81,7 @@ fn write(
     stream: Stream,
     value: &Value,
     newline: bool,
+    units: &mut usize,
 ) -> Result<(), Outcome> {
     if let Some(text) = value.as_str() {
         emit(host, stream, text.as_bytes())?;
@@ -85,7 +91,9 @@ fn write(
             Ok(())
         };
     }
-    let line = format_value(value, false, newline)?;
+    let line = format_value(value, false, newline, units)?;
+    *units = units
+        .saturating_add(value.text_units(false, line.len().saturating_sub(usize::from(newline))));
     emit(host, stream, line.as_bytes())
 }
 
@@ -94,13 +102,14 @@ pub(crate) fn call<H: Host>(
     args: &[Value],
     host: &mut H,
     env: &Env<'_>,
+    units: &mut usize,
 ) -> Outcome {
     match entry {
         Builtin::Flush => Outcome::Done(Value::void()),
         Builtin::ProgramName => Value::try_string(env.program_name).map_or(HEAP, Outcome::Done),
         Builtin::Puts | Builtin::Print | Builtin::Warn | Builtin::Inspect | Builtin::Exit => {
             match args.first() {
-                Some(arg) => unary(entry, arg, host),
+                Some(arg) => unary(entry, arg, host, units),
                 None => WRONG,
             }
         }
@@ -127,20 +136,21 @@ pub(crate) fn call<H: Host>(
     }
 }
 
-fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
+fn unary(entry: Builtin, arg: &Value, host: &mut impl Console, units: &mut usize) -> Outcome {
     let printed = |result: Result<(), Outcome>| match result {
         Ok(()) => Outcome::Done(Value::void()),
         Err(outcome) => outcome,
     };
     match entry {
-        Builtin::Puts => printed(write(host, Stream::Out, arg, true)),
-        Builtin::Print => printed(write(host, Stream::Out, arg, false)),
-        Builtin::Warn => printed(write(host, Stream::Err, arg, true)),
+        Builtin::Puts => printed(write(host, Stream::Out, arg, true, units)),
+        Builtin::Print => printed(write(host, Stream::Out, arg, false, units)),
+        Builtin::Warn => printed(write(host, Stream::Err, arg, true, units)),
         Builtin::Inspect => {
-            let line = match format_value(arg, true, true) {
+            let line = match format_value(arg, true, true, units) {
                 Ok(line) => line,
                 Err(outcome) => return outcome,
             };
+            *units = units.saturating_add(arg.text_units(true, line.len().saturating_sub(1)));
             match emit(host, Stream::Out, line.as_bytes()) {
                 Ok(()) => Outcome::Done(arg.clone()),
                 Err(outcome) => outcome,

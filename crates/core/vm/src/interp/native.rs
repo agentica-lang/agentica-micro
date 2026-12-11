@@ -115,6 +115,7 @@ impl Vm<'_> {
             .map_err(|outcome| from_outcome(span, outcome))?;
         match next {
             Next::Done(value) => {
+                turn.charge(active.machine.completion_units());
                 self.state.natives.pop();
                 self.state.frames.pop();
                 *self.state.registers.get_mut(frame.base).ok_or(INTERNAL)? = value;
@@ -132,6 +133,7 @@ impl Vm<'_> {
                 } else if host.available() < super::HEAP_MARGIN {
                     return Err(at(span, Code::RuntimeHeapLimit.into()));
                 } else {
+                    turn.charge(1);
                     Flow::Next
                 };
                 let window = frame.base.saturating_add(1);

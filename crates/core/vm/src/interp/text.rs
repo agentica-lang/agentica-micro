@@ -16,8 +16,8 @@ impl Vm<'_> {
             .ok_or(WRONG_TAG)
     }
 
-    pub(super) fn text(&mut self, i: Instr, base: usize) -> Result<(), Fault> {
-        let value = match i.op {
+    pub(super) fn text(&mut self, i: Instr, base: usize) -> Result<usize, Fault> {
+        let (value, units) = match i.op {
             Op::Concat => {
                 let (x, y) = (self.string(base, i.b)?, self.string(base, i.c)?);
                 let mut joined = String::new();
@@ -26,12 +26,14 @@ impl Vm<'_> {
                     .map_err(|_| Code::RuntimeHeapLimit)?;
                 joined.push_str(x);
                 joined.push_str(y);
-                Value::try_owned_string(joined).map_err(|_| Code::RuntimeHeapLimit)?
+                let value = Value::try_owned_string(joined).map_err(|_| Code::RuntimeHeapLimit)?;
+                let units = value.byte_units();
+                (value, units)
             }
             Op::ToText => {
                 let v = self.register(base, usize::from(i.b))?;
                 if v.as_str().is_some() {
-                    v.clone()
+                    (v.clone(), 0)
                 } else {
                     make_text(v, false)?
                 }
@@ -42,26 +44,29 @@ impl Vm<'_> {
             }
         };
         *self.register_mut(base, usize::from(i.a))? = value;
-        Ok(())
+        Ok(units)
     }
 }
 
-fn make_text(value: &Value, debug: bool) -> Result<Value, Fault> {
+fn make_text(value: &Value, debug: bool) -> Result<(Value, usize), Fault> {
     let mut sink = Sink {
         text: String::new(),
         full: false,
     };
+    let mut units = 0usize;
     let written = if debug {
-        value.try_debug(&mut sink)
+        value.try_debug_metered(&mut sink, &mut units)
     } else {
-        value.try_text(&mut sink)
+        value.try_text_metered(&mut sink, &mut units)
     };
     written.map_err(|err| match err {
         micro_value::DebugError::Heap => Fault::from(Code::RuntimeHeapLimit),
         micro_value::DebugError::Sink if sink.full => Code::RuntimeHeapLimit.into(),
         micro_value::DebugError::Sink => WRONG_TAG,
     })?;
-    Value::try_owned_string(sink.text).map_err(|_| Code::RuntimeHeapLimit.into())
+    let units = units.saturating_add(value.text_units(debug, sink.text.len()));
+    let text = Value::try_owned_string(sink.text).map_err(|_| Code::RuntimeHeapLimit)?;
+    Ok((text, units))
 }
 
 #[cfg(test)]

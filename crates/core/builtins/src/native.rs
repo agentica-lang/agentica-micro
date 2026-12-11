@@ -50,8 +50,7 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Nat> {
 pub enum Next {
     /// Call `function` with `acc` (when there is one: `reduce`) and `arg`;
     /// `step` charges a step first (the counting loops do, as the C VM's do;
-    /// the list ones charge no step: the C VM charges a turn cost for each
-    /// callback, which comes with the scheduler, phase 7).
+    /// the list ones charge a turn unit per callback).
     Call {
         function: Value,
         acc: Option<Value>,
@@ -224,6 +223,13 @@ impl Machine {
             arg,
             step: true,
         })
+    }
+
+    pub fn completion_units(&self) -> usize {
+        match (&self.kind, &self.run) {
+            (Nat::SortBy, Run::List { list, .. }) => crate::cost::sort(crate::cost::units(list)),
+            _ => 0,
+        }
     }
 
     fn finish(&mut self) -> Result<Next, Outcome> {

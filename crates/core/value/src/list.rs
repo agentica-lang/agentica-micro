@@ -31,6 +31,7 @@ pub(crate) enum Node {
 #[derive(Debug, Clone)]
 pub struct List {
     len: usize,
+    packed_ints: bool,
     shift: u32,
     root: Option<Node>,
     tail: Rc<[Value]>,
@@ -211,6 +212,14 @@ impl List {
         self.len
     }
 
+    pub(crate) fn packed_ints(&self) -> bool {
+        self.packed_ints
+    }
+
+    pub(crate) fn int_chunk_end(index: usize, len: usize) -> usize {
+        (index & !MASK).saturating_add(WIDTH).min(len)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -252,6 +261,7 @@ impl List {
 
     pub fn try_push(&self, value: Value) -> Result<List, TryReserveError> {
         let len = self.len.saturating_add(1);
+        let packed_ints = (self.is_empty() || self.packed_ints) && value.as_int().is_some();
         if self.tail.len() < WIDTH {
             let tail = chunk_from(
                 self.tail.iter().cloned().chain(iter::once(value)),
@@ -259,15 +269,16 @@ impl List {
             )?;
             return Ok(List {
                 len,
+                packed_ints,
                 tail,
                 root: self.root.clone(),
                 shift: self.shift,
             });
         }
-        self.promote(try_slice(&[value])?)
+        self.promote(try_slice(&[value])?, packed_ints)
     }
 
-    fn promote(&self, tail: Rc<[Value]>) -> Result<List, TryReserveError> {
+    fn promote(&self, tail: Rc<[Value]>, packed_ints: bool) -> Result<List, TryReserveError> {
         let len = self.len.saturating_add(tail.len());
         let leaf = Node::Leaf(self.tail.clone());
         let (root, shift) = match &self.root {
@@ -286,6 +297,7 @@ impl List {
         };
         Ok(List {
             len,
+            packed_ints,
             shift,
             root: Some(root),
             tail,
@@ -300,7 +312,9 @@ impl List {
             return Ok(other.clone());
         }
         let mut items = other.iter().cloned();
+        let packed_ints = self.packed_ints && other.packed_ints;
         let mut out = self.clone();
+        out.packed_ints = packed_ints;
         while out.tail.len() < WIDTH {
             let Some(item) = items.next() else {
                 return Ok(out);
@@ -309,7 +323,7 @@ impl List {
         }
         while items.len() > 0 {
             let len = items.len().min(WIDTH);
-            out = out.promote(chunk_from(&mut items, len)?)?;
+            out = out.promote(chunk_from(&mut items, len)?, packed_ints)?;
         }
         Ok(out)
     }
@@ -325,6 +339,7 @@ impl List {
         if i >= self.len {
             return Ok(None);
         }
+        let packed_ints = self.packed_ints && value.as_int().is_some();
         let off = self.tail_off();
         if i >= off {
             let Some(tail) = try_with_item(&self.tail, i.saturating_sub(off), value)? else {
@@ -332,6 +347,7 @@ impl List {
             };
             return Ok(Some(List {
                 tail,
+                packed_ints,
                 root: self.root.clone(),
                 ..*self
             }));
@@ -344,6 +360,7 @@ impl List {
         };
         Ok(Some(List {
             root: Some(root),
+            packed_ints,
             tail: self.tail.clone(),
             ..*self
         }))
@@ -360,12 +377,14 @@ impl List {
         if n >= self.len {
             return Ok(self.clone());
         }
+        let packed_ints = n > 0 && self.packed_ints;
         let kept_tail = tail_len(n);
         let off = n.saturating_sub(kept_tail);
         if off == self.tail_off() {
             let tail = try_slice(self.tail.get(..kept_tail).unwrap_or(&self.tail))?;
             return Ok(List {
                 len: n,
+                packed_ints,
                 tail,
                 root: self.root.clone(),
                 shift: self.shift,
@@ -379,6 +398,7 @@ impl List {
         let Some(root) = self.root.as_ref().filter(|_| keep > 0) else {
             return Ok(List {
                 len: n,
+                packed_ints,
                 shift: 0,
                 root: None,
                 tail,
@@ -397,10 +417,25 @@ impl List {
         }
         Ok(List {
             len: n,
+            packed_ints,
             shift,
             root: Some(root),
             tail,
         })
+    }
+
+    pub fn try_drop(&self, n: usize) -> Result<List, TryReserveError> {
+        let len = self.len.saturating_sub(n);
+        let mut list = List::try_build(len, self.iter().skip(n).cloned())?;
+        list.packed_ints = self.packed_ints && len > 0;
+        Ok(list)
+    }
+
+    pub fn try_reverse(&self) -> Result<List, TryReserveError> {
+        let items = (0..self.len).rev().filter_map(|index| self.get(index));
+        let mut list = List::try_build(self.len, items.cloned())?;
+        list.packed_ints = self.packed_ints;
+        Ok(list)
     }
 
     pub fn iter(&self) -> Iter<'_> {
@@ -465,7 +500,10 @@ impl List {
         items: impl Iterator<Item = Value>,
     ) -> Result<List, TryReserveError> {
         let off = n.saturating_sub(tail_len(n));
-        let mut items = items.take(n);
+        let mut packed_ints = n > 0;
+        let mut items = items
+            .take(n)
+            .inspect(|item| packed_ints &= item.as_int().is_some());
         let mut level: Vec<Node> = reserved(off >> BITS)?;
         for _ in 0..off >> BITS {
             level.push(Node::Leaf(chunk_from(&mut items, WIDTH)?));
@@ -474,6 +512,7 @@ impl List {
         if level.is_empty() {
             return Ok(Self {
                 len: n,
+                packed_ints,
                 shift: 0,
                 root: None,
                 tail,
@@ -490,6 +529,7 @@ impl List {
         }
         Ok(Self {
             len: n,
+            packed_ints,
             shift,
             root: level.pop(),
             tail,
@@ -520,6 +560,7 @@ impl FromIterator<Value> for List {
 }
 
 /// The items in order, one descent per leaf.
+#[derive(Clone)]
 pub struct Iter<'a> {
     list: &'a List,
     yielded: usize,
