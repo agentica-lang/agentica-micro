@@ -1,0 +1,18 @@
+[package]
+name = "micro-wasi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "agentica-micro-wasi"
+path = "src/main.rs"
+
+[dependencies]
+micro-ports.workspace = true
+micro-vm.workspace = true
+
+[dev-dependencies]
+micro-testkit.workspace = true

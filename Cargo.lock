@@ -78,3 +78,12 @@ dependencies = [
  "micro-testkit",
  "micro-value",
 ]
+
+[[package]]
+name = "micro-wasi"
+version = "0.0.0"
+dependencies = [
+ "micro-ports",
+ "micro-testkit",
+ "micro-vm",
+]

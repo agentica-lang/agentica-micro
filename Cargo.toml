@@ -8,6 +8,7 @@ members = [
     "crates/core/value",
     "crates/core/vm",
     "crates/adapters/native",
+    "crates/adapters/wasi",
     "crates/testkit",
     "crates/tests",
 ]
