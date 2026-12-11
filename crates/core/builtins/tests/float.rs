@@ -30,15 +30,19 @@ impl Console for NoHost {
     }
 }
 
-/// The result as the peer writes it: float bits in hex (`nan` for any NaN), an
-/// Int in decimal, `E:number`, `E:overflow` or `E:range`.
-fn call(key: &str, args: &[Value]) -> String {
+fn outcome(key: &str, args: &[Value]) -> Outcome {
     let entry = link(key, u32::try_from(args.len()).unwrap()).unwrap();
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
     };
-    match entry.call(args, &mut NoHost, &mut env) {
+    entry.call(args, &mut NoHost, &mut env)
+}
+
+/// The result as the peer writes it: float bits in hex (`nan` for any NaN), an
+/// Int in decimal, `E:number`, `E:overflow` or `E:range`.
+fn call(key: &str, args: &[Value]) -> String {
+    match outcome(key, args) {
         Outcome::Done(value) => match (value.as_float(), value.as_int()) {
             (Some(x), _) if x.is_nan() => "nan".to_string(),
             (Some(x), _) => format!("{:016x}", x.to_bits()),
@@ -197,5 +201,39 @@ fn a_wrong_kind_is_an_internal_error() {
             Outcome::Fail(code) => assert_eq!(code.as_str(), "RUNTIME-INTERNAL", "{key}"),
             other => panic!("{key}: {other:?}"),
         }
+    }
+}
+
+#[test]
+fn math_exact_cases_agree_with_the_c_vm() {
+    let rows = include_str!("../../../../fixtures/builtins/math-exact.tsv");
+    for line in rows.lines() {
+        let [op, bits, expected] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let key = format!("Math.{op}");
+        let args = [float(bits)];
+        if expected == "E:number@1" {
+            match outcome(&key, &args) {
+                Outcome::FailAtWithMessage(code, offset, _) => {
+                    assert_eq!(code.as_str(), "RUNTIME-INVALID-NUMBER", "{line}");
+                    assert_eq!(offset, 1, "{line}");
+                }
+                other => panic!("{line}: {other:?}"),
+            }
+        } else {
+            assert_eq!(call(&key, &args), expected, "{line}");
+        }
+    }
+}
+
+#[test]
+fn math_peer_cases_are_within_one_ulp() {
+    let rows = include_str!("../../../../fixtures/builtins/math-peer.tsv");
+    for line in rows.lines() {
+        let [op, bits, expected] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
+        let key = format!("Math.{op}");
+        let actual = call(&key, &[float(bits)]);
+        let actual = u64::from_str_radix(&actual, 16).unwrap();
+        let expected = u64::from_str_radix(expected, 16).unwrap();
+        assert!(actual.abs_diff(expected) <= 1, "{line}: got {actual:016x}");
     }
 }

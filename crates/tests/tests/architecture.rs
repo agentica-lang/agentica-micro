@@ -26,7 +26,7 @@ const RULES: &[(&str, &str, &[&str])] = &[
 ];
 
 /// Outside crates, as (crate that uses it, name). The policy is in AGENTS.md.
-const EXTERNAL: &[(&str, &str)] = &[];
+const EXTERNAL: &[(&str, &str)] = &[("micro-builtins", "libm")];
 
 /// Every crate of a workspace with its folder and its direct dependencies.
 type Graph = BTreeMap<String, (String, Vec<String>)>;

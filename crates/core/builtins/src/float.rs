@@ -1,7 +1,6 @@
-//! `Float.*` and `Math.sqrt` of the profile (§18.5.1), with the errors of
-//! `vm/numbers.c`. The core has no libm, so `trunc` and `sqrt` are written out
-//! on the bits; both are exact. `Float.to_int` gives a `Result` and waits for
-//! phase 5; `Math.exp`, `log`, `log10`, `sin` and `cos` wait for a libm.
+//! `Float.*` and `Math.*` of the profile (§18.5.1), with the errors of
+//! `vm/numbers.c`. `trunc` and `sqrt` are exact. `exp`, `log`, `log10`, `sin`
+//! and `cos` use `libm`. `Float.to_int` gives a `Result` and waits for phase 5.
 
 use micro_diag::Code;
 use micro_value::Value;
@@ -18,6 +17,11 @@ pub enum Float {
     Round,
     Clamp,
     Sqrt,
+    Exp,
+    Log,
+    Log10,
+    Sin,
+    Cos,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Float> {
@@ -30,6 +34,11 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Float> {
         ("Float.round", 1) => Float::Round,
         ("Float.clamp", 3) => Float::Clamp,
         ("Math.sqrt", 1) => Float::Sqrt,
+        ("Math.exp", 1) => Float::Exp,
+        ("Math.log", 1) => Float::Log,
+        ("Math.log10", 1) => Float::Log10,
+        ("Math.sin", 1) => Float::Sin,
+        ("Math.cos", 1) => Float::Cos,
         _ => return None,
     })
 }
@@ -149,6 +158,13 @@ fn sqrt(x: f64) -> Outcome {
     float(sqrt_positive(x))
 }
 
+fn log(x: f64, compute: fn(f64) -> f64, message: &'static str) -> Outcome {
+    if x < 0.0 {
+        return Outcome::FailAtWithMessage(Code::RuntimeInvalidNumber, 1, message);
+    }
+    float(compute(x))
+}
+
 /// An Int from an integral `x`, or the error that C `float_value_to_int`
 /// gives: NaN and the infinities are `RUNTIME-INVALID-NUMBER`, a value outside
 /// Int is `RUNTIME-INTEGER-OVERFLOW`.
@@ -188,6 +204,11 @@ pub(crate) fn call(entry: Float, args: &[Value]) -> Outcome {
         (Float::Ceil, _, Some(x)) => to_int(ceil(x)),
         (Float::Round, _, Some(x)) => to_int(round(x)),
         (Float::Sqrt, _, Some(x)) => sqrt(x),
+        (Float::Exp, _, Some(x)) => float(libm::exp(x)),
+        (Float::Log, _, Some(x)) => log(x, libm::log, "Math.log of a negative number"),
+        (Float::Log10, _, Some(x)) => log(x, libm::log10, "Math.log10 of a negative number"),
+        (Float::Sin, _, Some(x)) => float(libm::sin(x)),
+        (Float::Cos, _, Some(x)) => float(libm::cos(x)),
         (Float::Clamp, _, Some(x)) => match (float_at(1), float_at(2)) {
             (Some(low), Some(high)) => clamp(x, low, high),
             _ => WRONG,

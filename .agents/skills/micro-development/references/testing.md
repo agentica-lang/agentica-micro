@@ -69,6 +69,10 @@ Under `fixtures/`, found from the workspace root.
   `just verify`): the peer
   uses Python's big integers, not the arithmetic of the VM. An error row names
   the code and the offset of its span from the call.
+  `math-exact.tsv` records exact results and error offsets for the five
+  `libm` builtins from the pinned C VM. `float_peer.py` generates
+  `math-peer.tsv` with Python's `math`. The finite results in that grid
+  allow a difference of one ULP.
   `list.tsv` and `range.tsv` (`list_peer.py`) check `List.*` against Python
   lists (lists of 0 to 65 items, counts and indexes from `i64::MIN` to
   `i64::MAX`) and `Range.*` against Python integers (ends around 2^20 and the

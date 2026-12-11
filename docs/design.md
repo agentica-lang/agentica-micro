@@ -60,7 +60,9 @@ The cuts, one line each:
 - `testkit` and `tests` sit outside the core: they use `std`, and `tests` needs
   `vm` and `testkit`, which a dev-dependency of `vm` could not give.
 
-The dependency rule is in `AGENTS.md`. The architecture test reads
+The dependency rule is in `AGENTS.md`. Only `micro-builtins` uses `libm`,
+which provides the exponential, logarithms and trigonometric functions in
+pure Rust on targets without a system math library. The architecture test reads
 `cargo tree --target all --all-features` (a dependency behind a target or a
 feature counts), checks `#![no_std]` and `#![forbid(unsafe_code)]` as whole
 lines, and that every crate under `crates/` is a member or excluded. CI builds
@@ -87,11 +89,9 @@ one `--json` line of the C VM (`code`, `file`, `message`, `range`). The line is
 byte for byte the C VM's only for a failure in a single frame: the `stack`
 member comes with phase 5. The plain form (`Vm::diagnostic_text`) is the first
 line, `file:line:column error[CODE]`, and the message; the C VM adds a source
-excerpt with a caret, and this VM does not. A code has one message here, where
-the C VM words each site (`RUNTIME-INTERNAL`, `RUNTIME-INVALID-COUNT` for `pow`
-and for a shift, `RUNTIME-INDEX-OUT-OF-RANGE` of `LIST_GET` with the index and
-the length), so a row of a builtin error compares the line without its
-`message`. An argument error is at the span of the argument, as in the C VM.
+excerpt with a caret. Most runtime errors use a shared message per code.
+The logarithms supply their own messages for negative arguments. An argument
+error reports the span of the argument, as in the C VM.
 `RUNTIME-UNSUPPORTED-BUILTIN` does not name the key and arity, and the shape of
 `RUNTIME-HEAP-LIMIT` and its exit code 70 come with the memory phase (#12).
 
@@ -129,11 +129,12 @@ instruction, answers `Status::Waiting` with `stdin` set, and runs the same call
 again, which finds the bytes that came in the buffer. `IO.gets` (a `Result`)
 waits for phase 5.
 
-The core has no libm (`core::f64` has `abs` only). `Float.floor`, `ceil`,
-`round` and `Math.sqrt` are written on the bits and are exact; `Math.exp`,
-`log`, `log10`, `sin` and `cos` are not linked yet, because glibc, which the C
-VM calls, is not reproduced to the last bit by another libm, and the `libm`
-crate is a dependency to approve (AGENTS.md: ask first).
+`Float.floor`, `ceil`, `round` and `Math.sqrt` work on the bits and are
+exact. `Math.exp`, `log`, `log10`, `sin` and `cos` use `libm`. Their
+finite results can differ in the last bit from the C VM's system math
+library. Negative arguments to the logarithms fail at the argument span.
+Either signed zero gives negative infinity, and `exp` overflow gives
+positive infinity.
 
 A String is valid UTF-8 (the loader refuses the rest) and is indexed by
 character: `length`, `at`, `slice`, `code` and `reverse` walk the text, and

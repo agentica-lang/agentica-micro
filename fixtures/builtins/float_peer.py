@@ -69,3 +69,17 @@ for b in sample:
     lines.append("sqrt_of\t%016x\t-\t%s" % (b, hexf(math.sqrt(from_bits(b)))))
 here = os.path.dirname(os.path.abspath(__file__))
 open(os.path.join(here, "float.tsv"), "w").write("\n".join(lines) + "\n")
+
+math_rows = []
+positive = [5e-324, 1e-300, 0.1, 0.5, 0.9, 1.0, 1.1, 2.0, 3.0, 10.0, 100.0]
+wide = [1e20, 1e100, 1e300, from_bits(0x7FEFFFFFFFFFFFFF)]
+for name, fn, inputs in [
+    ("exp", math.exp, positive + [-x for x in positive] + [-745.0, -710.0, 709.0]),
+    ("log", math.log, positive + wide),
+    ("log10", math.log10, positive + wide),
+    ("sin", math.sin, positive + wide + [-x for x in positive + wide]),
+    ("cos", math.cos, positive + wide + [-x for x in positive + wide]),
+]:
+    math_rows.extend(f"{name}\t{hexf(x)}\t{hexf(fn(x))}" for x in inputs)
+with open(os.path.join(here, "math-peer.tsv"), "w", encoding="ascii") as output:
+    output.write("\n".join(math_rows) + "\n")

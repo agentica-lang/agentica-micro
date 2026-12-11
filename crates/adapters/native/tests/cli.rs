@@ -392,6 +392,25 @@ fn a_builtin_error_is_reported_at_the_call_or_at_its_argument() {
     }
 }
 
+#[test]
+fn log_reports_the_c_vm_diagnostic() {
+    let path = golden("math-log-negative");
+    let out = run(
+        &["run", "--json", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        concat!(
+            r#"{"code":"RUNTIME-INVALID-NUMBER","file":"math-log-negative.agc","#,
+            r#""message":"Math.log of a negative number","range":{"end":{"column":26,"line":3},"#,
+            r#""start":{"column":17,"line":3}}}"#,
+            "\n",
+        ),
+    );
+}
+
 fn program(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../fixtures/cli")

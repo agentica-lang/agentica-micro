@@ -90,6 +90,7 @@ pub enum Outcome {
     /// A failure at the span of the call plus this many: an argument error is
     /// reported at the argument.
     FailAt(Code, u32),
+    FailAtWithMessage(Code, u32, &'static str),
     /// The host has no input yet: the VM parks the task and runs the same call
     /// again when it has some. The call changed nothing but the input buffer.
     Wait,

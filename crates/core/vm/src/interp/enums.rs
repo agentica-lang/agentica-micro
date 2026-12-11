@@ -35,7 +35,7 @@ impl Vm<'_> {
         arity: usize,
     ) -> Result<Value, Fault> {
         self.answer(entry, start, arity).map_err(|(fault, note)| {
-            self.note = note;
+            self.note = note.map(Into::into);
             fault
         })
     }
@@ -177,7 +177,7 @@ impl Vm<'_> {
                 WRONG_TAG
             });
         }
-        self.note = Some(sink.text);
+        self.note = Some(sink.text.into());
         Ok(Code::RuntimeUnwrapError.into())
     }
 }

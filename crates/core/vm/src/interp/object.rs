@@ -261,7 +261,7 @@ impl Vm<'_> {
                 WRONG_TAG
             });
         }
-        self.note = Some(sink.text);
+        self.note = Some(sink.text.into());
         Err(Fault {
             code: Code::RuntimeCaseNoMatch,
             at: At::Offset(0),

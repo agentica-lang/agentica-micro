@@ -1,3 +1,4 @@
+use alloc::borrow::Cow;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -113,7 +114,7 @@ pub struct Vm<'a> {
     /// The number of the first variant of the file's `Optional`.
     optional: Option<usize>,
     /// The words of a failure that carries the value in its message.
-    note: Option<String>,
+    note: Option<Cow<'static, str>>,
     program_name: String,
     args: Value,
     stdin: Stdin,
