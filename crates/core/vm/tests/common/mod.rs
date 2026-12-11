@@ -106,7 +106,7 @@ pub struct Ran {
 
 pub fn run_on(bytes: &[u8], limit: Option<u64>, name: &str, mut host: FakeHost) -> Ran {
     let mut vm = Vm::load(bytes).unwrap();
-    vm.set_program_name(name);
+    vm.set_program_name(name).unwrap();
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }

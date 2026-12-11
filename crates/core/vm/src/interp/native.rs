@@ -54,6 +54,10 @@ impl Vm<'_> {
 
     /// Pushes the native frame of `machine`, whose window starts at the
     /// absolute register `window`, and runs it to its first call.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "frame and continuation slots are reserved before pushing"
+    )]
     pub(super) fn start_native(
         &mut self,
         machine: Machine,

@@ -3,6 +3,7 @@
 //! String makes the program's `Error` record when it has one (the `ErrorKit`
 //! of the run) and else keeps the String as the error.
 
+use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
 use alloc::string::String;
 use micro_diag::Code;
@@ -24,13 +25,13 @@ pub struct ErrorKit {
 impl ErrorKit {
     /// `ty` is the program's `Error` (`StructType::new_error`) and `none` the
     /// value `none` of its `Optional`.
-    pub fn try_new(ty: Rc<StructType>, none: Value) -> Option<Self> {
-        Some(Self {
+    pub fn try_new(ty: Rc<StructType>, none: Value) -> Result<Self, TryReserveError> {
+        Ok(Self {
             ty,
             none,
-            kind: Value::try_string("error").ok()?,
-            argument: Value::try_string("argument").ok()?,
-            details: Value::try_map(Map::new()).ok()?,
+            kind: Value::try_string("error")?,
+            argument: Value::try_string("argument")?,
+            details: Value::try_map(Map::new())?,
         })
     }
 

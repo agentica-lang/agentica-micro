@@ -2,6 +2,7 @@
 //! shape of the C VM (`print_json` in `vm/diag.c`): `code`, `file`, `message`
 //! and `range`, with the keys in that order. Stack frames are omitted.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use core::fmt::Write;
 
@@ -23,7 +24,6 @@ fn static_message(code: Code) -> &'static str {
         Code::RuntimeCaseNoMatch => "no case arm matches the value",
         Code::RuntimeKeyNotFound => "key is not in the map",
         Code::RuntimeEndOfInput => "IO.gets reached the end of input",
-        Code::RuntimeHeapLimit => "the program needs more memory than --max-heap allows",
         Code::RuntimeUnsupportedBuiltin => "builtin is not supported by this VM",
         Code::RuntimeUnwrapError => "unwrap of an error Result",
         Code::RuntimeUnwrapNone => "unwrap! on none",
@@ -62,12 +62,13 @@ impl Vm<'_> {
     }
 
     /// The plain diagnostic with its source line and caret.
-    pub fn diagnostic_text(&self, d: &Diagnostic) -> String {
-        let mut out = String::new();
+    pub fn diagnostic_text(&self, d: &Diagnostic) -> Cow<'static, str> {
         if d.code == Code::RuntimeHeapLimit {
-            let _ = writeln!(out, "agentica: {}: {}", d.code, self.message(d.code));
-            return out;
+            return Cow::Borrowed(
+                "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n",
+            );
         }
+        let mut out = String::new();
         let (file, start_line, start_column, end_line, end_column, source) = self.place(d);
         let _ = writeln!(
             out,
@@ -99,9 +100,11 @@ impl Vm<'_> {
         } else {
             room
         };
-        out.extend(core::iter::repeat_n('^', width.max(1)));
+        for _ in 0..width.max(1) {
+            out.push('^');
+        }
         out.push('\n');
-        out
+        Cow::Owned(out)
     }
 
     /// The source name and the range of the span of a diagnostic.
@@ -119,16 +122,16 @@ impl Vm<'_> {
     }
 
     /// The diagnostic line of a failure of this run, with its final newline.
-    pub fn diagnostic_json(&self, d: &Diagnostic) -> String {
+    pub fn diagnostic_json(&self, d: &Diagnostic) -> Cow<'static, str> {
+        if d.code == Code::RuntimeHeapLimit {
+            return Cow::Borrowed(concat!(
+                "{\"code\":\"RUNTIME-HEAP-LIMIT\",",
+                "\"message\":\"the program needs more memory than --max-heap allows\"}\n"
+            ));
+        }
         let mut out = String::new();
         out.push_str("{\"code\":");
         put_json(&mut out, d.code.as_str());
-        if d.code == Code::RuntimeHeapLimit {
-            out.push_str(",\"message\":");
-            put_json(&mut out, self.message(d.code));
-            out.push_str("}\n");
-            return out;
-        }
         let (file, sl, sc, el, ec, _) = self.place(d);
         out.push_str(",\"file\":");
         put_json(&mut out, file);
@@ -138,7 +141,7 @@ impl Vm<'_> {
             out,
             ",\"range\":{{\"end\":{{\"column\":{ec},\"line\":{el}}},\"start\":{{\"column\":{sc},\"line\":{sl}}}}}}}"
         );
-        out
+        Cow::Owned(out)
     }
 }
 

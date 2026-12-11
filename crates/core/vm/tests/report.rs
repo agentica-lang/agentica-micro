@@ -19,7 +19,7 @@ fn line_of(bytes: &[u8], limit: Option<u64>) -> String {
     loop {
         match vm.run(&mut host, 2000) {
             Status::Yielded => {}
-            Status::Finished(Exit::Failed(d)) => return vm.diagnostic_json(&d),
+            Status::Finished(Exit::Failed(d)) => return vm.diagnostic_json(&d).into_owned(),
             other => panic!("{other:?}"),
         }
     }

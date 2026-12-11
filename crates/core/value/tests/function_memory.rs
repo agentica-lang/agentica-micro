@@ -19,7 +19,11 @@ fn the_captures_are_reserved_once_and_a_full_heap_is_an_error() {
 
     let (extra, f) =
         Counting::peak_of(|| Value::try_function(3, captures.iter().cloned()).unwrap());
-    assert!(extra >= asked && extra <= asked + 64, "{extra} of {asked}");
+    let node_overhead = 64 + std::mem::size_of::<Value>();
+    assert!(
+        extra >= asked && extra <= asked + node_overhead,
+        "{extra} of {asked}"
+    );
     let (function, held) = f.as_function().unwrap();
     assert_eq!((function, held.len()), (3, N));
     drop(f);

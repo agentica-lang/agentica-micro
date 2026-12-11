@@ -1,6 +1,6 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects, clippy::panic)]
-//! Heap margin at `STEP`, worst-case unasked allocation, and whole-run
+//! Heap margin at `STEP`, probe and frame slack, and whole-run
 //! live-byte cleanup after `RUNTIME-HEAP-LIMIT`.
 
 mod common;

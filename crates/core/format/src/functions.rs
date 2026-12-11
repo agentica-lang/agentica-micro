@@ -55,6 +55,10 @@ impl Function<'_> {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read<'a>(
     r: &mut Reader<'a>,
     span_count: usize,

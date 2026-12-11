@@ -4,6 +4,11 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 
 disallowed-methods = [
+    { path = "slice::to_vec", reason = "reserve a buffer before copying" },
+    { path = "alloc::vec::Vec::push", reason = "reserve space before growing a Vec" },
+    { path = "core::iter::Extend::extend", reason = "reserve space before growing a collection" },
+    { path = "alloc::collections::BTreeMap::insert", reason = "use a fallible collection" },
+    { path = "alloc::collections::BTreeSet::insert", reason = "use a fallible collection" },
     { path = "alloc::rc::Rc::new", reason = "use fallible try_rc or try_reserve_exact" },
     { path = "alloc::rc::Rc::make_mut", reason = "infallible clone-on-write allocates" },
     { path = "alloc::boxed::Box::new", reason = "use fallible allocation" },
@@ -18,4 +23,12 @@ disallowed-methods = [
 disallowed-macros = [
     { path = "alloc::vec", reason = "use Vec::new() + try_reserve_exact" },
     { path = "alloc::format", reason = "use String::new() + try_reserve_exact" },
+]
+
+disallowed-types = [
+    { path = "alloc::collections::BTreeMap", reason = "use a fallible collection" },
+    { path = "alloc::collections::BTreeSet", reason = "use a fallible collection" },
+    { path = "alloc::collections::BinaryHeap", reason = "use a fallible collection" },
+    { path = "alloc::collections::LinkedList", reason = "use a fallible collection" },
+    { path = "alloc::collections::VecDeque", reason = "use a fallible collection" },
 ]

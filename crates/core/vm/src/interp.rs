@@ -138,6 +138,10 @@ fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
 
 impl<'a> Vm<'a> {
     /// The one way in for an adapter: bytes of an `.agcb`, never `format`.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "load tables and the entry frame reserve their slots before filling"
+    )]
     pub fn load(bytes: &'a [u8]) -> Result<Self, LoadError> {
         let program = Program::parse(bytes)?;
         let mut constants = Vec::new();
@@ -164,7 +168,7 @@ impl<'a> Vm<'a> {
                 .map(|b| micro_builtins::link(b.key, b.arity)),
         );
         let (structs, variants) = object::tables(&program)?;
-        let error_kit = object::error_kit(&program, &structs, &variants);
+        let error_kit = object::error_kit(&program, &structs, &variants)?;
         let optional = program
             .optional
             .and_then(|n| program.enums.get(n))
@@ -206,7 +210,10 @@ impl<'a> Vm<'a> {
             optional,
             note: None,
             program_name: String::new(),
-            args: Value::try_list(List::new()).map_err(|_| LoadError::TooMuchMemory)?,
+            args: Value::try_list(
+                List::try_build(0, core::iter::empty()).map_err(|_| LoadError::TooMuchMemory)?,
+            )
+            .map_err(|_| LoadError::TooMuchMemory)?,
             stdin: Stdin::default(),
             globals,
             registers: file,
@@ -226,14 +233,20 @@ impl<'a> Vm<'a> {
     }
 
     /// What `System.program_name` gives.
-    pub fn set_program_name(&mut self, name: &str) {
+    pub fn set_program_name(&mut self, name: &str) -> Result<(), Diagnostic> {
+        self.program_name
+            .try_reserve_exact(name.len().saturating_sub(self.program_name.len()))
+            .map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
         self.program_name.clear();
-        if self.program_name.try_reserve_exact(name.len()).is_ok() {
-            self.program_name.push_str(name);
-        }
+        self.program_name.push_str(name);
+        Ok(())
     }
 
     /// What `System.args` gives: the program's arguments, in order.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "one slot is reserved per argument"
+    )]
     pub fn set_args<S: AsRef<str>>(&mut self, args: &[S]) -> Result<(), Diagnostic> {
         let heap = || Diagnostic::new(Code::RuntimeHeapLimit);
         let mut values = Vec::new();
@@ -390,7 +403,7 @@ impl<'a> Vm<'a> {
 
     /// Charges `n` steps. Past the limit the run fails at span `s + k`, `k`
     /// being the steps that were left, and those `k` count as run (18.4.4).
-    /// Also checks the heap margin so small unasked allocations cannot abort.
+    /// Also checks the heap margin for slack in allocation probes and frame growth.
     fn step<H: Host>(&mut self, n: u32, turn: &mut Turn, host: &mut H) -> Result<Flow, Fault> {
         let left = self
             .max_steps
@@ -414,6 +427,10 @@ impl<'a> Vm<'a> {
         })
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a frame slot is reserved before pushing"
+    )]
     fn call(&mut self, base: usize, a: usize, function: usize) -> Result<(), Fault> {
         let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
         if self.depth() >= MAX_FRAMES {

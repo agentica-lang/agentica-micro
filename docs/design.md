@@ -89,12 +89,13 @@ A failed run ends with its diagnostic. The JSON form has the C VM's `code`,
 source line and caret. Both omit the stack. A prelude failure reports the
 user's call, or the user's argument for a direct `CALL` with argument spans
 when the prelude names one. The unsupported-builtin message names its key
-and arity (§18.5.1). Heap failure exit 70 comes with the memory phase (#12).
+and arity (§18.5.1). Heap failure emits a fixed diagnostic.
 
 `System.exit` carries the raw `Int` in `Exit::Code`, as the C VM keeps it, and
 the adapter maps it at the very end: 1 to 255 stay, any other value is 0. The
-adapter flushes standard output first, prints the diagnostic of a failure on
-standard error and exits 1. A reader found gone at the final flush makes a plain
+adapter flushes standard output first and prints failures on standard error.
+Heap failures exit 70 and other failures exit 1. A reader found gone at the
+final flush makes a plain
 end or a raw code of 0 exit 141, so `System.exit(-1)` and `System.exit(256)`
 stay 0 and an explicit 1 to 255 wins. Another write failure at the end is a
 `RUNTIME-INTERNAL` diagnostic, exit 1; a program that waits for nothing is the
@@ -314,19 +315,19 @@ budget (section 4).
 - **Ask before a big allocation.** Big buffers grow with `try_reserve`, which
   asks the real allocator (fragmentation included) and fails softly: the run
   ends with `RUNTIME-HEAP-LIMIT` (code and exit 70 of the C VM, `docs/vm/05`
-  §6.3). Small nodes (`Rc::new`) abort on failure, so at each `STEP` the VM
-  reads `Memory::available()` and ends the run below a margin larger than any
-  one instruction allocates unasked. If a first-fit list still fails small
-  requests, a size-class pool for small nodes fixes it.
+  §6.3). The VM reads `Memory::available()` at each `STEP` and native
+  callback turn. The 4096-byte margin leaves slack for allocator probes and
+  frame growth. The heap-limit report uses static text in both formats.
   Map edits reserve their slot and collision buffers as they copy each path.
   Bulk list builders check each trie node as they build it. Text already
   built into a String buffer can be shared without copying its bytes.
 - **Deep values never recurse.** Drop, equality, printing, hashing and JSON
   encoding use an explicit stack; JSON decoding and any walk that cannot be
-  iterative stop at a depth limit with a diagnostic. Drop moves children out
-  with `Option::take` or `mem::take` onto a work list, continuing only for
-  children held alone (`Rc::try_unwrap`). If the list cannot grow (only at the
-  limit) the rest is forgotten: never recursion, never an abort.
+  iterative stop at a depth limit with a diagnostic. Drop links uniquely
+  owned values through a slot in each existing allocation. It removes the
+  link before draining that value's children, so shared values are visited
+  only when their last owner drops. The list and map trie walks are bounded
+  by their index and hash widths. Value nesting needs no extra heap or stack.
 - **Text and equality are not charged.** The C VM charges them to the turn
   cost, which only ends a turn: `--max-steps` does not stop them there either.
   Here the turn cost comes with the scheduler (phase 7), and the size of a text
@@ -337,6 +338,12 @@ budget (section 4).
 - **The boundary differs from the C VM's:** it counts its own bytes, this VM
   counts the allocator's. Conformance checks only gross cases (the code, exit
   70, stdout a prefix of the unlimited run's); the exact byte is tested here.
+
+Known gap (#12). Clippy catches named allocation APIs such as slice
+`to_vec`, `Vec::push`, and `Extend::extend`. The path rules cannot pick
+allocating implementations of `From` and `Clone` by receiver type. They
+also cannot see clones through generic code or prove that a reserved vector
+stays within its reservation.
 
 Tests: `testkit` has a counting allocator (live and total bytes, limit,
 `available()`), installed with `#[global_allocator]`; `FakeHost` reports

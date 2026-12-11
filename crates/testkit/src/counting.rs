@@ -8,6 +8,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 thread_local! {
+    static ATTEMPTS: Cell<usize> = const { Cell::new(0) };
     static LIVE: Cell<usize> = const { Cell::new(0) };
     static PEAK: Cell<usize> = const { Cell::new(0) };
     static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
@@ -29,6 +30,10 @@ impl Drop for ResetLimit {
 }
 
 impl Counting {
+    pub fn attempts() -> usize {
+        ATTEMPTS.with(Cell::get)
+    }
+
     /// Live bytes allocated on the current thread.
     pub fn live() -> usize {
         LIVE.with(Cell::get)
@@ -78,6 +83,7 @@ impl Counting {
 // thread's limit is refused with a null pointer, which `alloc` may return.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = ATTEMPTS.try_with(|count| count.set(count.get().saturating_add(1)));
         let allowed = LIVE
             .try_with(|live| {
                 let next = live.get().saturating_add(layout.size());

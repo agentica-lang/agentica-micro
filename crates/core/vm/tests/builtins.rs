@@ -218,6 +218,10 @@ fn inspect_prints_the_debug_form_and_returns_its_argument() {
 
 #[test]
 fn flush_and_program_name() {
+    use micro_testkit::Counting;
+    use micro_value::Value;
+    use micro_vm::{Code, Exit, Run, Status, TURN_STEPS, Vm};
+
     let builtins = [("IO.flush", 0), ("System.program_name", 0)];
     // flush leaves a Void in R1; the name goes to R2 through a second window
     let code = vec![
@@ -242,6 +246,16 @@ fn flush_and_program_name() {
         "ok \"prog\" steps=1"
     );
     assert_eq!(run(&bytes, None), "ok \"\" steps=1");
+
+    let mut vm = Vm::load(&bytes).unwrap();
+    vm.set_program_name("prog").unwrap();
+    let failure = Counting::with_limit(0, || vm.set_program_name("a longer name")).unwrap_err();
+    assert_eq!(failure.code, Code::RuntimeHeapLimit);
+    assert_eq!(
+        vm.run(&mut FakeHost::new(), TURN_STEPS),
+        Status::Finished(Exit::Code(0))
+    );
+    assert_eq!(vm.result().and_then(Value::as_str), Some("prog"));
 }
 
 #[test]

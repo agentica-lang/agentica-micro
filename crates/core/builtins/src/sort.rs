@@ -58,6 +58,10 @@ fn reserved<T>(n: usize) -> Result<Vec<T>, Outcome> {
 impl<'a> Keys<'a> {
     /// The keys of one kind, the kind of the first; another kind is a wrong
     /// tag.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "capacity reserves one word per key"
+    )]
     fn build(
         n: usize,
         first: &Value,
@@ -113,6 +117,10 @@ impl<'a> Keys<'a> {
 
     /// One round: the runs of `width` of `from` merged in pairs into `to`,
     /// which has room for all of them (a push in room does not allocate).
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the output buffer reserves the whole input before merging"
+    )]
     fn merge_round(&self, from: &[usize], to: &mut Vec<usize>, width: usize) {
         to.clear();
         let n = from.len();
@@ -161,6 +169,10 @@ pub(crate) fn sort_by_keys(items: &Value, keys: &[Value]) -> Result<Value, Outco
     finish_sort(items, list, n, keyed)
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the order buffer reserves one index per item"
+)]
 fn finish_sort(items: &Value, list: &List, n: usize, keyed: Keys<'_>) -> Result<Value, Outcome> {
     let direction = keyed.direction(n);
     if direction > 0 {

@@ -225,7 +225,10 @@ fn failure(constants: &[K], code: &[[u16; 4]]) -> (String, String) {
     let Status::Finished(Exit::Failed(d)) = vm.run(&mut host, 2000) else {
         panic!("the case should fail");
     };
-    (format!("{} {:?}", d.code, d.span), vm.diagnostic_json(&d))
+    (
+        format!("{} {:?}", d.code, d.span),
+        vm.diagnostic_json(&d).into_owned(),
+    )
 }
 
 #[test]

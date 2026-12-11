@@ -44,6 +44,10 @@ pub(crate) struct Records<'a> {
 impl<'a> Records<'a> {
     /// A `u32` count, then for each decodable struct its index (increasing),
     /// its linked name and a type per field. No linked name may repeat.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the loader reserves the table before filling it"
+    )]
     pub(crate) fn read_structs(
         r: &mut Reader<'a>,
         structs: &[Struct<'a>],
@@ -132,6 +136,10 @@ impl<'a> Records<'a> {
 
     /// Decodable enums: the enum index (increasing), the linked name and a
     /// type per payload item of its variants. Empty only when more follows.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the loader reserves the table before filling it"
+    )]
     fn read_enums(&mut self, r: &mut Reader<'a>, t: &Tables<'_, 'a>) -> Result<(), LoadError> {
         let count = r.count(8, Table::DecodableEnum)?;
         if count == 0 && r.left() < 4 {
@@ -178,6 +186,10 @@ impl<'a> Records<'a> {
     /// Struct instances (`Box[Int]`): the struct, the linked name with the type
     /// arguments, and a type per field. No linked name of a struct record, an
     /// enum record or an instance may repeat.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the loader reserves the table before filling it"
+    )]
     fn read_instances(&mut self, r: &mut Reader<'a>, t: &Tables<'_, 'a>) -> Result<(), LoadError> {
         let count = r.count(8, Table::StructInstance)?;
         if count == 0 && r.left() < 4 {
@@ -208,7 +220,7 @@ impl<'a> Records<'a> {
             .extend((0..count).filter_map(|i| u32::try_from(i).ok()));
         let instances = &self.instances;
         self.instances_by_struct
-            .sort_by_key(|&i| instances.get(i as usize).map(|x| x.struct_index));
+            .sort_unstable_by_key(|&i| (instances.get(i as usize).map(|x| x.struct_index), i));
         let named = (self.structs.len())
             .saturating_add(self.enums.len())
             .saturating_add(self.instances.len());
@@ -304,6 +316,10 @@ impl<'a> Records<'a> {
 }
 
 /// A type index per field, each in the type table.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 fn read_field_types(
     r: &mut Reader<'_>,
     count: usize,

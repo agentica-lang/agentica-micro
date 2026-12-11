@@ -288,8 +288,18 @@ fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
 
 fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
-    vm.set_program_name(&options.file.to_string_lossy());
-    let args_set = vm.set_args(&options.args);
+    if let Err(d) = vm
+        .set_program_name(&options.file.to_string_lossy())
+        .and_then(|()| vm.set_args(&options.args))
+    {
+        return Ok(report_exit(
+            &vm,
+            Exit::Failed(d),
+            Ok(()),
+            options.json,
+            io::stderr(),
+        ));
+    }
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
@@ -299,33 +309,46 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
         tty: io::stdout().is_terminal(),
         input: None,
     };
-    let exit = match args_set {
-        Err(d) => Exit::Failed(d),
-        Ok(()) => run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
-            let limit = wait
-                .until_ns
-                .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
-            match (&mut host.input, wait.stdin) {
-                (Some(input), true) => input.wait(limit),
-                _ => {
-                    if let Some(limit) = limit {
-                        thread::sleep(limit);
-                    }
+    let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+        let limit = wait
+            .until_ns
+            .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
+        match (&mut host.input, wait.stdin) {
+            (Some(input), true) => input.wait(limit),
+            _ => {
+                if let Some(limit) = limit {
+                    thread::sleep(limit);
                 }
             }
-        })
-        .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)))),
-    };
-    let (code, diagnostic) = settle(exit, host.stdout.flush());
+        }
+    })
+    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+    Ok(report_exit(
+        &vm,
+        exit,
+        host.stdout.flush(),
+        options.json,
+        io::stderr(),
+    ))
+}
+
+fn report_exit(
+    vm: &Vm<'_>,
+    exit: Exit,
+    flushed: io::Result<()>,
+    json: bool,
+    mut stderr: impl Write,
+) -> i32 {
+    let (code, diagnostic) = settle(exit, flushed);
     if let Some(d) = diagnostic {
-        let line = if options.json {
+        let line = if json {
             vm.diagnostic_json(&d)
         } else {
             vm.diagnostic_text(&d)
         };
-        let _ = io::stderr().write_all(line.as_bytes());
+        let _ = stderr.write_all(line.as_bytes());
     }
-    Ok(code)
+    code
 }
 
 fn main() -> ExitCode {
@@ -354,9 +377,35 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    use micro_testkit::Counting;
+
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
     #[test]
-    fn heap_limit_settles_with_exit_70_and_diagnostic() {
+    fn heap_limit_reports_with_no_allocator_headroom() {
+        let bytes = include_bytes!("../../../../fixtures/conformance/system-exit.agcb");
+        let vm = Vm::load(bytes).unwrap();
         let d = Diagnostic::new(Code::RuntimeHeapLimit).at(Span(0));
-        assert_eq!(settle(Exit::Failed(d), Ok(())), (70, Some(d)));
+        for (json, expected) in [
+            (
+                false,
+                "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n",
+            ),
+            (
+                true,
+                "{\"code\":\"RUNTIME-HEAP-LIMIT\",\"message\":\"the program needs more memory than --max-heap allows\"}\n",
+            ),
+        ] {
+            let mut buffer = [0; 128];
+            let attempts = Counting::attempts();
+            let code = Counting::with_limit(0, || {
+                report_exit(&vm, Exit::Failed(d), Ok(()), json, &mut buffer[..])
+            });
+            assert_eq!(Counting::attempts(), attempts);
+            assert_eq!(code, 70);
+            assert_eq!(&buffer[..expected.len()], expected.as_bytes());
+            assert_eq!(buffer[expected.len()], 0);
+        }
     }
 }

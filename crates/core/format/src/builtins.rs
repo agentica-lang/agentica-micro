@@ -14,6 +14,10 @@ pub struct Builtin<'a> {
     pub arity: u32,
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the loader reserves the table before filling it"
+)]
 pub(crate) fn read<'a>(r: &mut Reader<'a>) -> Result<Vec<Builtin<'a>>, LoadError> {
     let count = r.count(8, Table::Builtin)?;
     let mut builtins = r.table(count, cost::POINTER)?;

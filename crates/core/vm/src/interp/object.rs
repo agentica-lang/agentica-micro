@@ -50,6 +50,10 @@ fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
 }
 
 /// The struct types and the variants of the file, in the order of its tables.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "struct and variant slots are reserved before filling"
+)]
 pub(super) fn tables(
     program: &Program<'_>,
 ) -> Result<(Vec<Rc<StructType>>, Vec<Variant>), LoadError> {
@@ -59,27 +63,27 @@ pub(super) fn tables(
         let index = u32::try_from(index).map_err(|_| LoadError::TooMuchMemory)?;
         let fields = s.fields.iter().copied();
         let is_error = program.error == Some(usize::try_from(index).unwrap_or(usize::MAX));
-        structs.push(if is_error {
-            StructType::new_error(index)
-        } else {
-            StructType::new(index, written(s.name), fields)
-        });
+        structs.push(
+            if is_error {
+                StructType::try_new_error(index)
+            } else {
+                StructType::try_new(index, written(s.name), fields)
+            }
+            .map_err(|_| LoadError::TooMuchMemory)?,
+        );
     }
-    let mut owners: Vec<Rc<str>> = Vec::new();
-    reserve(&mut owners, program.enums.len())?;
-    owners.extend(program.enums.iter().map(|e| Rc::from(written(e.name))));
     let mut variants = Vec::new();
     reserve(&mut variants, program.variants.len())?;
     for (index, v) in program.variants.iter().enumerate() {
         let index = u32::try_from(index).map_err(|_| LoadError::TooMuchMemory)?;
         let owner = usize::try_from(v.owner).map_err(|_| LoadError::TooMuchMemory)?;
-        let name = owners.get(owner).ok_or(LoadError::IndexOutOfRange {
+        let owner_type = program.enums.get(owner).ok_or(LoadError::IndexOutOfRange {
             what: IndexKind::Enum,
         })?;
-        let name = name.clone();
         let arity = usize::try_from(v.arity).map_err(|_| LoadError::TooMuchMemory)?;
         let optional = program.optional == Some(owner);
-        let ty = VariantType::new(index, name, v.name, arity, optional);
+        let ty = VariantType::try_new(index, written(owner_type.name), v.name, arity, optional)
+            .map_err(|_| LoadError::TooMuchMemory)?;
         let shared = if arity == 0 {
             let none = Value::try_variant(&ty, core::iter::empty());
             Some(none.map_err(|_| LoadError::TooMuchMemory)?)
@@ -97,14 +101,20 @@ pub(super) fn error_kit(
     program: &Program<'_>,
     structs: &[Rc<StructType>],
     variants: &[Variant],
-) -> Option<ErrorKit> {
-    let ty = structs.get(program.error?)?;
-    let optional = program.enums.get(program.optional?)?;
-    let none = variants
-        .get(usize::try_from(optional.first_variant).ok()?)?
-        .shared
-        .clone()?;
-    ErrorKit::try_new(ty.clone(), none)
+) -> Result<Option<ErrorKit>, LoadError> {
+    let Some((ty, none)) = program.error.and_then(|index| structs.get(index)).zip(
+        program
+            .optional
+            .and_then(|index| program.enums.get(index))
+            .and_then(|optional| usize::try_from(optional.first_variant).ok())
+            .and_then(|index| variants.get(index))
+            .and_then(Variant::shared),
+    ) else {
+        return Ok(None);
+    };
+    ErrorKit::try_new(ty.clone(), none.clone())
+        .map(Some)
+        .map_err(|_| LoadError::TooMuchMemory)
 }
 
 fn failed(e: ObjectError) -> Fault {
@@ -266,5 +276,37 @@ impl Vm<'_> {
             code: Code::RuntimeCaseNoMatch,
             at: At::Offset(0),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use micro_testkit::Counting;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn loading_an_error_kit_requires_room_for_details() {
+        let bytes = include_bytes!("../../../../../fixtures/conformance/error-named.agcb");
+        let program = Program::parse(bytes).unwrap();
+        let (structs, variants) = tables(&program).unwrap();
+        assert!(error_kit(&program, &structs, &variants).unwrap().is_some());
+
+        let baseline = Counting::live();
+        let requests = Counting::attempts();
+        let kind = Value::try_string("error").unwrap();
+        let argument = Value::try_string("argument").unwrap();
+        let room = Counting::live().saturating_sub(baseline);
+        let string_requests = Counting::attempts().saturating_sub(requests);
+        drop((kind, argument));
+
+        let requests = Counting::attempts();
+        let kit = Counting::with_limit(room, || error_kit(&program, &structs, &variants));
+        assert!(matches!(kit, Err(LoadError::TooMuchMemory)));
+        assert_eq!(
+            Counting::attempts().saturating_sub(requests),
+            string_requests.saturating_add(1)
+        );
+        assert_eq!(Counting::live(), baseline);
     }
 }

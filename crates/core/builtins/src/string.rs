@@ -156,6 +156,10 @@ fn at(s: &str, index: i64) -> Outcome {
 
 /// The text of `s` with `map` applied to each character, in one exact
 /// reservation: a failed one is `RUNTIME-HEAP-LIMIT`, not an abort.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity covers the UTF-8 bytes of the mapping"
+)]
 fn mapped<I: Iterator<Item = char>>(s: &str, map: fn(char) -> I) -> Outcome {
     let size: usize = s.chars().flat_map(map).map(char::len_utf8).sum();
     let mut out = String::new();
@@ -174,6 +178,10 @@ fn upcase(s: &str) -> Outcome {
 /// result has the exact same byte length as the char-wise lowercase mapping
 /// (sigma and final sigma take two bytes each), so we reserve `size` once and
 /// write into it directly.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity covers the lowercase mapping including final sigma"
+)]
 fn downcase(s: &str) -> Outcome {
     if !s.contains('\u{3a3}') {
         return mapped(s, char::to_lowercase);
@@ -197,6 +205,10 @@ fn downcase(s: &str) -> Outcome {
     convert::text(out)
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reversal preserves the byte length reserved above"
+)]
 fn reverse(s: &str) -> Outcome {
     let mut out = String::new();
     if out.try_reserve_exact(s.len()).is_err() {
@@ -235,6 +247,10 @@ fn list_of(size: usize, items: impl Iterator<Item = Value>) -> Outcome {
         .map_or(HEAP, Outcome::Done)
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity reserves one entry per piece"
+)]
 fn split_into(
     count: usize,
     pieces: impl Iterator<Item = Result<Value, alloc::collections::TryReserveError>>,

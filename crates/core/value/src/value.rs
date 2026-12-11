@@ -3,9 +3,8 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
-use core::mem;
 
-use crate::drop::drop_pending;
+use crate::drop::{DropNode, drop_pending};
 use crate::float_text::write_float;
 use crate::list::List;
 use crate::map::Map;
@@ -35,18 +34,18 @@ pub(crate) enum Repr {
     String(Rc<str>),
     OwnedString(Rc<String>),
     Bytes(Rc<Vec<u8>>),
-    List(Rc<List>),
-    Map(Rc<Map>),
-    Set(Rc<Map>),
+    List(Rc<DropNode<List>>),
+    Map(Rc<DropNode<Map>>),
+    Set(Rc<DropNode<Map>>),
     Range {
         start: i64,
         end: i64,
         exclusive: bool,
     },
-    Fn(Rc<Closure>),
-    Struct(Rc<StructVal>),
-    Enum(Rc<EnumVal>),
-    Result(Rc<ResultVal>),
+    Fn(Rc<DropNode<Closure>>),
+    Struct(Rc<DropNode<StructVal>>),
+    Enum(Rc<DropNode<EnumVal>>),
+    Result(Rc<DropNode<ResultVal>>),
 }
 
 /// A function value: a function of the file and the values it captured, a
@@ -109,32 +108,32 @@ impl Value {
     #[cfg(any(test, feature = "testkit"))]
     #[allow(clippy::disallowed_methods)]
     pub fn list(list: List) -> Self {
-        Self(Repr::List(Rc::new(list)))
+        Self(Repr::List(Rc::new(DropNode::new(list))))
     }
 
     pub fn try_list(list: List) -> Result<Self, TryReserveError> {
-        Ok(Self(Repr::List(try_rc(list)?)))
+        Ok(Self(Repr::List(try_rc(DropNode::new(list))?)))
     }
 
     #[cfg(any(test, feature = "testkit"))]
     #[allow(clippy::disallowed_methods)]
     pub fn map(map: Map) -> Self {
-        Self(Repr::Map(Rc::new(map)))
+        Self(Repr::Map(Rc::new(DropNode::new(map))))
     }
 
     /// A Set is a `Map` whose values are all nil, under its own kind.
     pub fn try_map(map: Map) -> Result<Self, TryReserveError> {
-        Ok(Self(Repr::Map(try_rc(map)?)))
+        Ok(Self(Repr::Map(try_rc(DropNode::new(map))?)))
     }
 
     pub fn try_set(set: Map) -> Result<Self, TryReserveError> {
-        Ok(Self(Repr::Set(try_rc(set)?)))
+        Ok(Self(Repr::Set(try_rc(DropNode::new(set))?)))
     }
 
     #[cfg(any(test, feature = "testkit"))]
     #[allow(clippy::disallowed_methods)]
     pub fn set(set: Map) -> Self {
-        Self(Repr::Set(Rc::new(set)))
+        Self(Repr::Set(Rc::new(DropNode::new(set))))
     }
 
     pub fn as_map(&self) -> Option<&Map> {
@@ -160,6 +159,10 @@ impl Value {
     }
 
     /// A function value holding `captures`, which are asked of the heap first.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "room for the captures is reserved before extending"
+    )]
     pub fn try_function(
         function: u32,
         captures: impl ExactSizeIterator<Item = Value>,
@@ -167,10 +170,10 @@ impl Value {
         let mut held = Vec::new();
         held.try_reserve_exact(captures.len())?;
         held.extend(captures);
-        Ok(Self(Repr::Fn(try_rc(Closure {
+        Ok(Self(Repr::Fn(try_rc(DropNode::new(Closure {
             function,
             captures: held,
-        })?)))
+        }))?)))
     }
 
     /// The function of a function value and the values it holds.
@@ -389,25 +392,6 @@ impl Value {
 
 impl Drop for Value {
     fn drop(&mut self) {
-        let alone = match &self.0 {
-            Repr::List(list) => Rc::strong_count(list) == 1,
-            Repr::Map(map) | Repr::Set(map) => Rc::strong_count(map) == 1,
-            Repr::Fn(f) => Rc::strong_count(f) == 1 && !f.captures.is_empty(),
-            Repr::Struct(s) => Rc::strong_count(s) == 1 && !s.fields.is_empty(),
-            Repr::Enum(e) => Rc::strong_count(e) == 1 && !e.payload.is_empty(),
-            Repr::Result(r) => Rc::strong_count(r) == 1,
-            Repr::Int(_)
-            | Repr::Float(_)
-            | Repr::Bool(_)
-            | Repr::Nil
-            | Repr::Void
-            | Repr::String(_)
-            | Repr::OwnedString(_)
-            | Repr::Bytes(_)
-            | Repr::Range { .. } => false,
-        };
-        if alone {
-            drop_pending(mem::replace(&mut self.0, Repr::Nil));
-        }
+        drop_pending(self);
     }
 }

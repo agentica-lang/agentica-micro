@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_types,
+    reason = "the test host queues scripted input events"
+)]
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,

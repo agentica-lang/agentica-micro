@@ -23,6 +23,7 @@ const MASK: usize = WIDTH - 1;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Node {
+    Empty,
     Branch(Rc<[Node]>),
     Leaf(Rc<[Value]>),
 }
@@ -33,6 +34,26 @@ pub struct List {
     shift: u32,
     root: Option<Node>,
     tail: Rc<[Value]>,
+}
+
+impl Node {
+    fn drain_values(self, visit: &mut impl FnMut(&mut Value)) {
+        match self {
+            Self::Empty => {}
+            Self::Branch(mut nodes) => {
+                if let Some(nodes) = Rc::get_mut(&mut nodes) {
+                    for node in nodes {
+                        core::mem::replace(node, Self::Empty).drain_values(visit);
+                    }
+                }
+            }
+            Self::Leaf(mut values) => {
+                if let Some(values) = Rc::get_mut(&mut values) {
+                    values.iter_mut().for_each(visit);
+                }
+            }
+        }
+    }
 }
 
 fn slot(i: usize, level: u32) -> usize {
@@ -128,6 +149,7 @@ fn try_set_in(
     value: Value,
 ) -> Result<Option<Node>, TryReserveError> {
     match node {
+        Node::Empty => Ok(None),
         Node::Leaf(items) => Ok(try_with_item(items, index & MASK, value)?.map(Node::Leaf)),
         Node::Branch(children) => {
             let at = slot(index, level);
@@ -162,6 +184,10 @@ fn try_with_item(
 }
 
 /// The node with only its first `keep` leaves (`keep` at least 1).
+#[allow(
+    clippy::disallowed_methods,
+    reason = "room for the retained children is reserved"
+)]
 fn try_trim(node: &Node, level: u32, keep: usize) -> Result<Node, TryReserveError> {
     let Node::Branch(children) = node else {
         return Ok(node.clone());
@@ -194,11 +220,9 @@ impl Default for List {
 
 impl List {
     pub fn new() -> Self {
-        Self {
-            len: 0,
-            shift: 0,
-            root: None,
-            tail: Rc::from([]),
+        match Self::try_build(0, core::iter::empty()) {
+            Ok(list) => list,
+            Err(_) => alloc::alloc::handle_alloc_error(core::alloc::Layout::new::<[usize; 2]>()),
         }
     }
 
@@ -223,6 +247,7 @@ impl List {
         let mut level = self.shift;
         loop {
             match node {
+                Node::Empty => return None,
                 Node::Leaf(items) => return Some(items),
                 Node::Branch(children) => {
                     node = children.get(slot(i, level))?;
@@ -405,12 +430,15 @@ impl List {
         }
     }
 
-    pub(crate) fn root(&self) -> Option<&Node> {
-        self.root.as_ref()
-    }
-
-    pub(crate) fn tail(&self) -> &[Value] {
-        &self.tail
+    pub(crate) fn drain_values(self, visit: &mut impl FnMut(&mut Value)) {
+        let Self { mut tail, root, .. } = self;
+        if let Some(tail) = Rc::get_mut(&mut tail) {
+            tail.iter_mut().for_each(&mut *visit);
+        }
+        drop(tail);
+        if let Some(root) = root {
+            root.drain_values(visit);
+        }
     }
 }
 
@@ -447,6 +475,10 @@ fn reserved<T>(n: usize) -> Result<Vec<T>, TryReserveError> {
 }
 
 impl List {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "each trie level is reserved before filling it"
+    )]
     pub fn try_build(
         n: usize,
         items: impl Iterator<Item = Value>,
@@ -560,6 +592,7 @@ mod tests {
     /// Child counts of every branch, top down; leaves count their items.
     fn shape(node: &Node, out: &mut Vec<usize>) {
         match node {
+            Node::Empty => {}
             Node::Leaf(items) => out.push(items.len()),
             Node::Branch(children) => {
                 out.push(children.len());

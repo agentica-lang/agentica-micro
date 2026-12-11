@@ -6,6 +6,7 @@ use alloc::collections::TryReserveError;
 #[cfg(any(test, feature = "testkit"))]
 use alloc::rc::Rc;
 
+use crate::drop::DropNode;
 use crate::object::StructVal;
 use crate::value::{Repr, Value, try_rc};
 
@@ -29,11 +30,17 @@ impl Value {
     #[cfg(any(test, feature = "testkit"))]
     #[allow(clippy::disallowed_methods)]
     pub fn result(ok: bool, value: Value) -> Self {
-        Self(Repr::Result(Rc::new(ResultVal { ok, value })))
+        Self(Repr::Result(Rc::new(DropNode::new(ResultVal {
+            ok,
+            value,
+        }))))
     }
 
     pub fn try_result(ok: bool, value: Value) -> Result<Self, TryReserveError> {
-        Ok(Self(Repr::Result(try_rc(ResultVal { ok, value })?)))
+        Ok(Self(Repr::Result(try_rc(DropNode::new(ResultVal {
+            ok,
+            value,
+        }))?)))
     }
 
     /// Whether a Result is ok, and the value it holds (the error's value for

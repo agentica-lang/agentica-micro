@@ -3,18 +3,35 @@
 //! value needs no program, and a nullary variant is one value made once.
 
 use alloc::boxed::Box;
+use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::drop::DropNode;
 use crate::value::{Repr, Value, try_rc};
+
+fn try_name(name: &str) -> Result<String, TryReserveError> {
+    let mut owned = String::new();
+    owned.try_reserve_exact(name.len())?;
+    owned.push_str(name);
+    Ok(owned)
+}
+
+fn or_alloc_error<T>(result: Result<Rc<T>, TryReserveError>) -> Rc<T> {
+    match result {
+        Ok(value) => value,
+        Err(_) => alloc::alloc::handle_alloc_error(core::alloc::Layout::new::<T>()),
+    }
+}
 
 /// A struct of the program: its number in the file, its name and the names of
 /// its fields.
 #[derive(Debug)]
 pub struct StructType {
     index: u32,
-    name: Box<str>,
-    fields: Box<[Box<str>]>,
+    name: String,
+    fields: Vec<String>,
     /// The builtin record `Error`: it prints as the call that builds it.
     error: bool,
 }
@@ -23,28 +40,48 @@ pub struct StructType {
 const ERROR_FIELDS: [&str; 6] = ["kind", "message", "code", "details", "cause", "location"];
 
 impl StructType {
-    // Load-time type table only (`Vm::load`).
-    #[allow(clippy::disallowed_methods)]
     pub fn new<'a>(index: u32, name: &str, fields: impl Iterator<Item = &'a str>) -> Rc<Self> {
-        Rc::new(Self {
-            index,
-            name: name.into(),
-            fields: fields.map(Box::from).collect(),
-            error: false,
-        })
+        or_alloc_error(Self::try_new(index, name, fields))
     }
 
-    /// The program's builtin `Error` record (kind, message, code, details,
-    /// cause and location), which the loader found by its name, fields and
-    /// field types.
-    // Load-time type table only (`Vm::load`).
-    #[allow(clippy::disallowed_methods)]
+    pub fn try_new<'a>(
+        index: u32,
+        name: &str,
+        fields: impl Iterator<Item = &'a str>,
+    ) -> Result<Rc<Self>, TryReserveError> {
+        Self::try_build(index, name, fields, false)
+    }
+
+    /// The program's builtin `Error` record.
     pub fn new_error(index: u32) -> Rc<Self> {
-        Rc::new(Self {
+        or_alloc_error(Self::try_new_error(index))
+    }
+
+    pub fn try_new_error(index: u32) -> Result<Rc<Self>, TryReserveError> {
+        Self::try_build(index, "Error", ERROR_FIELDS.into_iter(), true)
+    }
+
+    fn try_build<'a>(
+        index: u32,
+        name: &str,
+        fields: impl Iterator<Item = &'a str>,
+        error: bool,
+    ) -> Result<Rc<Self>, TryReserveError> {
+        let mut names = Vec::new();
+        names.try_reserve_exact(fields.size_hint().0)?;
+        for field in fields {
+            names.try_reserve(1)?;
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "space for this field was just reserved"
+            )]
+            names.push(try_name(field)?);
+        }
+        try_rc(Self {
             index,
-            name: "Error".into(),
-            fields: ERROR_FIELDS.into_iter().map(Box::from).collect(),
-            error: true,
+            name: try_name(name)?,
+            fields: names,
+            error,
         })
     }
 
@@ -60,7 +97,7 @@ impl StructType {
         self.error
     }
 
-    pub(crate) fn fields(&self) -> &[Box<str>] {
+    pub(crate) fn fields(&self) -> &[String] {
         &self.fields
     }
 }
@@ -72,20 +109,28 @@ impl StructType {
 #[derive(Debug)]
 pub struct VariantType {
     index: u32,
-    owner: Rc<str>,
-    name: Box<str>,
+    owner: String,
+    name: String,
     arity: usize,
     optional: bool,
 }
 
 impl VariantType {
-    // Load-time type table only (`Vm::load`).
-    #[allow(clippy::disallowed_methods)]
     pub fn new(index: u32, owner: Rc<str>, name: &str, arity: usize, optional: bool) -> Rc<Self> {
-        Rc::new(Self {
+        or_alloc_error(Self::try_new(index, &owner, name, arity, optional))
+    }
+
+    pub fn try_new(
+        index: u32,
+        owner: &str,
+        name: &str,
+        arity: usize,
+        optional: bool,
+    ) -> Result<Rc<Self>, TryReserveError> {
+        try_rc(Self {
             index,
-            owner,
-            name: name.into(),
+            owner: try_name(owner)?,
+            name: try_name(name)?,
             arity,
             optional,
         })
@@ -131,6 +176,10 @@ pub enum ObjectError {
 }
 
 /// The `n` items, taken into one allocation that is asked of the heap first.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "room for n fields is reserved before taking at most n items"
+)]
 fn reserved(n: usize, mut items: impl Iterator<Item = Value>) -> Result<Box<[Value]>, ObjectError> {
     let mut held = Vec::new();
     held.try_reserve_exact(n).map_err(|_| ObjectError::Heap)?;
@@ -151,10 +200,10 @@ impl Value {
         fields: impl Iterator<Item = Value>,
     ) -> Result<Self, ObjectError> {
         Ok(Self(Repr::Struct(
-            try_rc(StructVal {
+            try_rc(DropNode::new(StructVal {
                 ty: ty.clone(),
                 fields: reserved(ty.fields.len(), fields)?,
-            })
+            }))
             .map_err(|_| ObjectError::Heap)?,
         )))
     }
@@ -166,10 +215,10 @@ impl Value {
         payload: impl Iterator<Item = Value>,
     ) -> Result<Self, ObjectError> {
         Ok(Self(Repr::Enum(
-            try_rc(EnumVal {
+            try_rc(DropNode::new(EnumVal {
                 ty: ty.clone(),
                 payload: reserved(ty.arity, payload)?,
-            })
+            }))
             .map_err(|_| ObjectError::Heap)?,
         )))
     }
@@ -193,6 +242,10 @@ impl Value {
     /// This struct, which must be of `ty`, with the fields of `updates` (a
     /// field number and its new value) replaced: one copy of the fields,
     /// nothing below them.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "room for the existing fields is reserved before copying"
+    )]
     pub fn try_with(
         &self,
         ty: &StructType,
@@ -213,12 +266,12 @@ impl Value {
             *fields.get_mut(at).ok_or(ObjectError::Shape)? = value;
         }
         Ok(Self(Repr::Struct(
-            try_rc(StructVal {
+            try_rc(DropNode::new(StructVal {
                 ty: old.ty.clone(),
                 // Capacity already reserved with try_reserve_exact above.
                 #[allow(clippy::disallowed_methods)]
                 fields: fields.into_boxed_slice(),
-            })
+            }))
             .map_err(|_| ObjectError::Heap)?,
         )))
     }

@@ -20,7 +20,7 @@ fn line(name: &str) -> String {
     loop {
         match vm.run(&mut host, TURN_STEPS) {
             Status::Yielded => {}
-            Status::Finished(Exit::Failed(d)) => return vm.diagnostic_json(&d),
+            Status::Finished(Exit::Failed(d)) => return vm.diagnostic_json(&d).into_owned(),
             other => panic!("{name}: {other:?}"),
         }
     }

@@ -52,18 +52,24 @@ pub(crate) struct Branch {
     slots: Vec<Slot>,
 }
 
-/// What a branch holds, for a drop that walks it without recursion.
-pub(crate) enum Part {
-    Branch(Rc<Branch>),
-    Leaf(Rc<Vec<Entry>>),
-}
-
 impl Branch {
-    pub(crate) fn parts(&self) -> impl Iterator<Item = Part> + '_ {
-        self.slots.iter().map(|slot| match slot {
-            Slot::Branch(b) => Part::Branch(b.clone()),
-            Slot::Leaf(es) => Part::Leaf(es.clone()),
-        })
+    fn drain_values(self, visit: &mut impl FnMut(&mut Value)) {
+        for slot in self.slots {
+            match slot {
+                Slot::Branch(branch) => {
+                    if let Ok(branch) = Rc::try_unwrap(branch) {
+                        branch.drain_values(visit);
+                    }
+                }
+                Slot::Leaf(entries) => {
+                    if let Ok(entries) = Rc::try_unwrap(entries) {
+                        for mut entry in entries {
+                            visit(&mut entry.value);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -115,6 +121,10 @@ enum Edit {
 }
 
 /// `slots` with the edit applied at `at`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity matches the edited slot count"
+)]
 fn spliced(slots: &[Slot], at: usize, edit: Edit) -> Result<Vec<Slot>, BuildError> {
     let (room, skip) = match edit {
         Edit::Insert(_) => (slots.len().saturating_add(1), at),
@@ -172,6 +182,7 @@ fn find<'a>(root: &'a Branch, hash: u64, key: &Value) -> Option<&'a Entry> {
 
 /// A slot that holds two entries of different hashes below `shift`, each in
 /// its slot or `a` and `b` in one.
+#[allow(clippy::disallowed_methods, reason = "room for both slots is reserved")]
 fn pair(shift: u32, a: (u64, Slot), b: (u64, Slot)) -> Result<Slot, BuildError> {
     let (bit_a, bit_b) = (bit(a.0, shift), bit(b.0, shift));
     let slots = if bit_a == bit_b {
@@ -202,6 +213,7 @@ struct Put<'a> {
 }
 
 impl Put<'_> {
+    #[allow(clippy::disallowed_methods, reason = "one entry is reserved")]
     fn leaf(&self) -> Result<Slot, BuildError> {
         let mut entries = reserved(1)?;
         entries.push(Entry {
@@ -215,6 +227,10 @@ impl Put<'_> {
 }
 
 /// `node` with the entry put under it, and whether the key is new.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "capacity includes the new entry when needed"
+)]
 fn put_in(node: &Branch, shift: u32, put: &Put<'_>) -> Result<(Branch, bool), BuildError> {
     let bit = bit(put.hash, shift);
     let at = position(node.bitmap, bit);
@@ -277,6 +293,10 @@ fn folded(branch: Branch) -> Result<Slot, BuildError> {
     })
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "room for all retained collision entries is reserved"
+)]
 fn take_in(node: &Branch, shift: u32, hash: u64, key: &Value) -> Result<Taken, BuildError> {
     let bit = bit(hash, shift);
     let at = position(node.bitmap, bit);
@@ -450,7 +470,14 @@ impl Map {
         Ok(map)
     }
 
-    pub(crate) fn root(&self) -> Option<Rc<Branch>> {
+    pub(crate) fn drain_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
+        if let Some(root) = self.root.take().and_then(|root| Rc::try_unwrap(root).ok()) {
+            root.drain_values(visit);
+        }
+    }
+
+    #[cfg(test)]
+    fn root(&self) -> Option<Rc<Branch>> {
         self.root.clone()
     }
 
@@ -505,6 +532,10 @@ impl Map {
     }
 
     /// The entries in insertion order. The room for them is reserved first.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "room for every map entry is reserved"
+    )]
     pub fn entries(&self) -> Result<Vec<&Entry>, TryReserveError> {
         let mut out = Vec::new();
         out.try_reserve_exact(self.len)?;
