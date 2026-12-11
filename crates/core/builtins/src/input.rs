@@ -16,13 +16,15 @@ use crate::{HEAP, Outcome, WRONG};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Gets,
+    GetsBang,
     Read,
     Eof,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Input> {
     Some(match (key, arity) {
-        ("IO.gets!", 0) => Input::Gets,
+        ("IO.gets", 0) => Input::Gets,
+        ("IO.gets!", 0) => Input::GetsBang,
         ("IO.read", 0) => Input::Read,
         ("IO.eof?", 0) => Input::Eof,
         _ => return None,
@@ -189,6 +191,13 @@ fn decode(bytes: &[u8]) -> Result<String, Outcome> {
 pub(crate) fn call(entry: Input, host: &mut impl Console, stdin: &mut Stdin) -> Outcome {
     let result = match entry {
         Input::Gets => stdin.line(host).and_then(|line| match line {
+            Some(text) => Ok(Value::result(true, Value::string(text))),
+            None => Err(Outcome::ErrorResult(
+                "io.eof",
+                Value::string("IO.gets reached the end of input"),
+            )),
+        }),
+        Input::GetsBang => stdin.line(host).and_then(|line| match line {
             Some(text) => Ok(Value::string(text)),
             None => Err(END_OF_INPUT),
         }),

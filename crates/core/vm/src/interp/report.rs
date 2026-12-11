@@ -1,8 +1,6 @@
 //! The diagnostic of a failed run as the one JSON line of `--json`, in the
 //! shape of the C VM (`print_json` in `vm/diag.c`): `code`, `file`, `message`
-//! and `range`, with the keys in that order. The `stack` member comes with the
-//! stack traces of phase 5, so a failure in a nested call has none yet and the
-//! line is the C VM's only for a single frame.
+//! and `range`, with the keys in that order. Stack frames are omitted.
 
 use alloc::string::String;
 use core::fmt::Write;
@@ -11,11 +9,6 @@ use micro_diag::{Code, Diagnostic, Span};
 
 use super::Vm;
 
-/// The message of a code, as the C VM words it. `RUNTIME-INTERNAL`,
-/// `RUNTIME-INDEX-OUT-OF-RANGE`, `RUNTIME-INVALID-CHARACTER` and
-/// `RUNTIME-INVALID-COUNT` have many messages there (a slice names its bounds,
-/// `String.code` its one character, `to_a` its limit); this VM has one,
-/// worded to fit every site.
 fn static_message(code: Code) -> &'static str {
     match code {
         Code::RuntimeIntegerOverflow => "Int result is outside the 64-bit range",
@@ -68,10 +61,9 @@ impl Vm<'_> {
         }
     }
 
-    /// The plain diagnostic of a failure: `file:line:column error[CODE]` and
-    /// the message. The source excerpt and caret of the C VM are not printed.
+    /// The plain diagnostic with its source line and caret.
     pub fn diagnostic_text(&self, d: &Diagnostic) -> String {
-        let (file, start_line, start_column, ..) = self.place(d);
+        let (file, start_line, start_column, end_line, end_column, source) = self.place(d);
         let mut out = String::new();
         let _ = writeln!(
             out,
@@ -79,27 +71,52 @@ impl Vm<'_> {
             d.code,
             self.message(d.code)
         );
+        let offset = usize::try_from(start_line.saturating_sub(1)).unwrap_or(0);
+        let line = source.split('\n').nth(offset).unwrap_or("");
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let gutter = out.len();
+        let _ = write!(out, "\n{start_line}");
+        let gutter = out.len().saturating_sub(gutter).saturating_sub(1);
+        let _ = write!(out, " | {line}\n{:gutter$} | ", "");
+        let start = usize::try_from(start_column.saturating_sub(1)).unwrap_or(0);
+        let mut chars = line.chars();
+        for _ in 0..start {
+            out.push(if chars.next() == Some('\t') {
+                '\t'
+            } else {
+                ' '
+            });
+        }
+        let room = chars.count();
+        let width = if start_line == end_line {
+            usize::try_from(end_column.saturating_sub(start_column))
+                .unwrap_or(room)
+                .min(room)
+        } else {
+            room
+        };
+        out.extend(core::iter::repeat_n('^', width.max(1)));
+        out.push('\n');
         out
     }
 
     /// The source name and the range of the span of a diagnostic.
-    fn place(&self, d: &Diagnostic) -> (&str, u32, u32, u32, u32) {
+    fn place(&self, d: &Diagnostic) -> (&str, u32, u32, u32, u32, &str) {
         let span = d.span.unwrap_or(Span(0));
         let record = usize::try_from(span.0)
             .ok()
             .and_then(|i| self.program.spans.get(i));
-        let file = record
-            .and_then(|r| self.program.sources.get(usize::try_from(r.source).ok()?))
-            .map_or("", |s| s.name);
+        let source = record.and_then(|r| self.program.sources.get(usize::try_from(r.source).ok()?));
+        let (file, text) = source.map_or(("", ""), |s| (s.name, s.text));
         let (sl, sc, el, ec) = record.map_or((0, 0, 0, 0), |r| {
             (r.start_line, r.start_column, r.end_line, r.end_column)
         });
-        (file, sl, sc, el, ec)
+        (file, sl, sc, el, ec, text)
     }
 
     /// The diagnostic line of a failure of this run, with its final newline.
     pub fn diagnostic_json(&self, d: &Diagnostic) -> String {
-        let (file, sl, sc, el, ec) = self.place(d);
+        let (file, sl, sc, el, ec, _) = self.place(d);
         let mut out = String::new();
         out.push_str("{\"code\":");
         put_json(&mut out, d.code.as_str());

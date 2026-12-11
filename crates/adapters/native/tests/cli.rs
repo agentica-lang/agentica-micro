@@ -162,8 +162,37 @@ fn a_failure_prints_the_json_line_of_the_c_vm_and_exits_1() {
     }
 }
 
-/// The plain form of the C VM goes on with a source excerpt; only the first
-/// line is pinned.
+#[test]
+fn a_prelude_error_reports_the_user_argument_in_both_formats() {
+    let path = program("prelude-argument.agcb");
+    let path = path.to_str().unwrap();
+    let rows = [
+        (vec!["run", "--", path], "prelude-argument.stderr"),
+        (vec!["run", "--json", "--", path], "prelude-argument.json"),
+    ];
+    for (args, fixture) in rows {
+        let out = run(&args, std::process::Stdio::piped());
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(out.stdout, b"before\n");
+        assert_eq!(out.stderr, fs::read(program(fixture)).unwrap());
+    }
+}
+
+#[test]
+fn conversions_return_the_c_vm_values_and_error_locations() {
+    let path = program("conversion-results.agcb");
+    let out = run(
+        &["run", "--json", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+    assert_eq!(
+        out.stdout,
+        fs::read(program("conversion-results.expected")).unwrap()
+    );
+}
+
 #[test]
 fn without_json_the_first_line_names_the_place_and_the_code() {
     let path = golden("division-by-zero");
@@ -325,59 +354,59 @@ fn a_builtin_error_is_reported_at_the_call_or_at_its_argument() {
     let rows = [
         (
             "int-abs-overflow",
-            "{\"code\":\"RUNTIME-INTEGER-OVERFLOW\",\"file\":\"int-abs-overflow.agc\",\"range\":{\"end\":{\"column\":17,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
+            "{\"code\":\"RUNTIME-INTEGER-OVERFLOW\",\"file\":\"int-abs-overflow.agc\",\"message\":\"Int result is outside the 64-bit range\",\"range\":{\"end\":{\"column\":17,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
         ),
         (
             "int-clamp-range",
-            "{\"code\":\"RUNTIME-INVALID-RANGE\",\"file\":\"int-clamp-range.agc\",\"range\":{\"end\":{\"column\":21,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-RANGE\",\"file\":\"int-clamp-range.agc\",\"message\":\"clamp needs min <= max\",\"range\":{\"end\":{\"column\":21,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
         ),
         (
             "int-pow-negative",
-            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-pow-negative.agc\",\"range\":{\"end\":{\"column\":19,\"line\":3},\"start\":{\"column\":14,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-pow-negative.agc\",\"message\":\"pow needs an exponent >= 0\",\"range\":{\"end\":{\"column\":19,\"line\":3},\"start\":{\"column\":14,\"line\":3}}}\n",
         ),
         (
             "math-sqrt-negative",
-            "{\"code\":\"RUNTIME-INVALID-NUMBER\",\"file\":\"math-sqrt-negative.agc\",\"range\":{\"end\":{\"column\":28,\"line\":3},\"start\":{\"column\":18,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-NUMBER\",\"file\":\"math-sqrt-negative.agc\",\"message\":\"Math.sqrt of a negative number\",\"range\":{\"end\":{\"column\":28,\"line\":3},\"start\":{\"column\":18,\"line\":3}}}\n",
         ),
         (
             "float-to-int-nan",
-            "{\"code\":\"RUNTIME-INVALID-NUMBER\",\"file\":\"float-to-int-nan.agc\",\"range\":{\"end\":{\"column\":25,\"line\":5},\"start\":{\"column\":8,\"line\":5}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-NUMBER\",\"file\":\"float-to-int-nan.agc\",\"message\":\"cannot convert +nan.0 to Int\",\"range\":{\"end\":{\"column\":25,\"line\":5},\"start\":{\"column\":8,\"line\":5}}}\n",
         ),
         (
             "float-clamp-nan",
-            "{\"code\":\"RUNTIME-INVALID-RANGE\",\"file\":\"float-clamp-nan.agc\",\"range\":{\"end\":{\"column\":33,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-RANGE\",\"file\":\"float-clamp-nan.agc\",\"message\":\"clamp needs min <= max, and no NaN bound\",\"range\":{\"end\":{\"column\":33,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
         ),
         (
             "float-round-overflow",
-            "{\"code\":\"RUNTIME-INTEGER-OVERFLOW\",\"file\":\"float-round-overflow.agc\",\"range\":{\"end\":{\"column\":20,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INTEGER-OVERFLOW\",\"file\":\"float-round-overflow.agc\",\"message\":\"Int result is outside the 64-bit range\",\"range\":{\"end\":{\"column\":20,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
         ),
         (
             "int-shift-right-negative",
-            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-right-negative.agc\",\"range\":{\"end\":{\"column\":29,\"line\":3},\"start\":{\"column\":27,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-right-negative.agc\",\"message\":\"shift count must be nonnegative\",\"range\":{\"end\":{\"column\":29,\"line\":3},\"start\":{\"column\":27,\"line\":3}}}\n",
         ),
         (
             "int-shift-right-unsigned-negative",
-            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-right-unsigned-negative.agc\",\"range\":{\"end\":{\"column\":60,\"line\":3},\"start\":{\"column\":36,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-right-unsigned-negative.agc\",\"message\":\"shift count must be nonnegative\",\"range\":{\"end\":{\"column\":60,\"line\":3},\"start\":{\"column\":36,\"line\":3}}}\n",
         ),
         (
             "int-shift-negative",
-            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-negative.agc\",\"range\":{\"end\":{\"column\":26,\"line\":4},\"start\":{\"column\":21,\"line\":4}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-negative.agc\",\"message\":\"shift count must be nonnegative\",\"range\":{\"end\":{\"column\":26,\"line\":4},\"start\":{\"column\":21,\"line\":4}}}\n",
         ),
         (
             "string-at-range",
-            "{\"code\":\"RUNTIME-INDEX-OUT-OF-RANGE\",\"file\":\"string-at-range.agc\",\"range\":{\"end\":{\"column\":26,\"line\":4},\"start\":{\"column\":24,\"line\":4}}}\n",
+            "{\"code\":\"RUNTIME-INDEX-OUT-OF-RANGE\",\"file\":\"string-at-range.agc\",\"message\":\"string index is out of range\",\"range\":{\"end\":{\"column\":26,\"line\":4},\"start\":{\"column\":24,\"line\":4}}}\n",
         ),
         (
             "string-code-length",
-            "{\"code\":\"RUNTIME-INVALID-CHARACTER\",\"file\":\"string-code-length.agc\",\"range\":{\"end\":{\"column\":12,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-CHARACTER\",\"file\":\"string-code-length.agc\",\"message\":\"String.code needs exactly one character\",\"range\":{\"end\":{\"column\":12,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
         ),
         (
             "string-from-code-invalid",
-            "{\"code\":\"RUNTIME-INVALID-CHARACTER\",\"file\":\"string-from-code-invalid.agc\",\"range\":{\"end\":{\"column\":30,\"line\":3},\"start\":{\"column\":25,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-CHARACTER\",\"file\":\"string-from-code-invalid.agc\",\"message\":\"not a Unicode scalar value\",\"range\":{\"end\":{\"column\":30,\"line\":3},\"start\":{\"column\":25,\"line\":3}}}\n",
         ),
         (
             "string-slice-range",
-            "{\"code\":\"RUNTIME-INDEX-OUT-OF-RANGE\",\"file\":\"string-slice-range.agc\",\"range\":{\"end\":{\"column\":24,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
+            "{\"code\":\"RUNTIME-INDEX-OUT-OF-RANGE\",\"file\":\"string-slice-range.agc\",\"message\":\"slice 4,3 is outside a string of length 6\",\"range\":{\"end\":{\"column\":24,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
         ),
     ];
     for (name, expected) in rows {
@@ -388,7 +417,7 @@ fn a_builtin_error_is_reported_at_the_call_or_at_its_argument() {
         );
         assert_eq!(out.status.code(), Some(1), "{name}");
         let line = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(without_message(&line), expected, "{name}");
+        assert_eq!(line, expected, "{name}");
     }
 }
 
@@ -501,7 +530,7 @@ fn errors_print_and_fail_as_the_c_vm_does() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(
         stderr,
-        "errors-lib.agc:68:8 error[RUNTIME-UNWRAP-ERROR]\nbad 4 (db.constraint)\n"
+        "errors-lib.agc:68:8 error[RUNTIME-UNWRAP-ERROR]\nbad 4 (db.constraint)\n\n68 |   puts(fail(4).unwrap!)\n   |        ^^^^^^^^^^^^^^^\n"
     );
 }
 
@@ -684,17 +713,17 @@ fn a_format_width_out_of_range_is_reported_at_the_width() {
         (
             777,
             0,
-            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"range\":{\"end\":{\"column\":33,\"line\":2},\"start\":{\"column\":28,\"line\":2}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"message\":\"a format width, precision or flag is out of range\",\"range\":{\"end\":{\"column\":33,\"line\":2},\"start\":{\"column\":28,\"line\":2}}}\n",
         ),
         (
             44,
             1,
-            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"range\":{\"end\":{\"column\":33,\"line\":3},\"start\":{\"column\":30,\"line\":3}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"message\":\"a format width, precision or flag is out of range\",\"range\":{\"end\":{\"column\":33,\"line\":3},\"start\":{\"column\":30,\"line\":3}}}\n",
         ),
         (
             12,
             2,
-            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"range\":{\"end\":{\"column\":29,\"line\":4},\"start\":{\"column\":26,\"line\":4}}}\n",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"format-limits.agc\",\"message\":\"a format width, precision or flag is out of range\",\"range\":{\"end\":{\"column\":29,\"line\":4},\"start\":{\"column\":26,\"line\":4}}}\n",
         ),
     ];
     for (width, printed, json) in rows {
@@ -718,11 +747,7 @@ fn a_format_width_out_of_range_is_reported_at_the_width() {
             printed,
             "{width}"
         );
-        assert_eq!(
-            without_message(&String::from_utf8(out.stderr).unwrap()),
-            json,
-            "{width}"
-        );
+        assert_eq!(String::from_utf8(out.stderr).unwrap(), json, "{width}");
     }
 }
 

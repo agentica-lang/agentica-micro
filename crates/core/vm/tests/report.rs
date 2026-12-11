@@ -113,7 +113,7 @@ fn a_failure_is_one_json_line_with_the_message_of_its_code() {
             line_of(&unsupported_builtin(), None),
             json(
                 "RUNTIME-UNSUPPORTED-BUILTIN",
-                "builtin is not supported by this VM",
+                "Bytes.new/1 is not in this VM's profile",
             ),
         ),
     ];

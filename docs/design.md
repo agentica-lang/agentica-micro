@@ -84,16 +84,12 @@ follow `vm/launch.c`, where an explicit exit code of 1 to 255 wins over a gone
 reader. A full buffer is not a promise of the port: it becomes a waiting item
 with the tasks (phase 7).
 
-A failed run ends with its diagnostic, which `Vm::diagnostic_json` words as the
-one `--json` line of the C VM (`code`, `file`, `message`, `range`). The line is
-byte for byte the C VM's only for a failure in a single frame: the `stack`
-member comes with phase 5. The plain form (`Vm::diagnostic_text`) is the first
-line, `file:line:column error[CODE]`, and the message; the C VM adds a source
-excerpt with a caret. Most runtime errors use a shared message per code.
-The logarithms supply their own messages for negative arguments. An argument
-error reports the span of the argument, as in the C VM.
-`RUNTIME-UNSUPPORTED-BUILTIN` does not name the key and arity, and the shape of
-`RUNTIME-HEAP-LIMIT` and its exit code 70 come with the memory phase (#12).
+A failed run ends with its diagnostic. The JSON form has the C VM's `code`,
+`file`, `message` and `range` fields. The plain form shows the message,
+source line and caret. Both omit the stack. A prelude failure reports the
+user's call, or the user's argument for a direct `CALL` with argument spans
+when the prelude names one. The unsupported-builtin message names its key
+and arity (§18.5.1). Heap failure exit 70 comes with the memory phase (#12).
 
 `System.exit` carries the raw `Int` in `Exit::Code`, as the C VM keeps it, and
 the adapter maps it at the very end: 1 to 255 stay, any other value is 0. The
@@ -118,16 +114,15 @@ at span 0, as in the C VM. A closed descriptor 0 (`prog <&-`) differs: Rust's
 `stdin` reads it as an empty input, where the C VM fails.
 
 Standard input is one buffer in the VM (`Stdin` in `builtins`, held by the
-interpreter and passed in `Env`), as in `vm/input.c`: `IO.gets!`, `IO.read` and
-`IO.eof?` read from it and ask the host for more only when it is empty. A line
+interpreter and passed in `Env`), as in `vm/input.c`. `IO.gets`, `IO.gets!`, `IO.read` and `IO.eof?` read from
+it and ask the host for more only when it is empty. A line
 ends at `\n`, `\r` or `\r\n`; invalid UTF-8 becomes one U+FFFD for each
 maximal invalid sequence; a line at the end of input needs no ending; an end of
 input that `IO.eof?` saw, or that ended a line at a `\r`, is seen again by the
 next reader. When the host says
 `Pending`, a builtin returns `Outcome::Wait`: the interpreter keeps the
 instruction, answers `Status::Waiting` with `stdin` set, and runs the same call
-again, which finds the bytes that came in the buffer. `IO.gets` (a `Result`)
-waits for phase 5.
+again, which finds the bytes that came in the buffer.
 
 `Float.floor`, `ceil`, `round` and `Math.sqrt` work on the bits and are
 exact. `Math.exp`, `log`, `log10`, `sin` and `cos` use `libm`. Their

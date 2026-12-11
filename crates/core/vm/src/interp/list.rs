@@ -2,6 +2,9 @@
 //! `WRONG_TAG`; an index outside the list is `RUNTIME-INDEX-OUT-OF-RANGE` at
 //! the instruction's span.
 
+use alloc::string::String;
+use core::fmt::Write;
+
 use micro_diag::Code;
 use micro_format::{Instr, Op};
 use micro_value::{List, Value};
@@ -30,11 +33,17 @@ impl Vm<'_> {
                 let list = self.register(base, usize::from(i.b))?.as_list();
                 let index = self.register(base, usize::from(i.c))?.as_int();
                 let (list, index) = (list.ok_or(WRONG_TAG)?, index.ok_or(WRONG_TAG)?);
-                usize::try_from(index)
-                    .ok()
-                    .and_then(|at| list.get(at))
-                    .ok_or(Code::RuntimeIndexOutOfRange)?
-                    .clone()
+                let Some(item) = usize::try_from(index).ok().and_then(|at| list.get(at)) else {
+                    let len = list.len();
+                    let mut message = String::new();
+                    message
+                        .try_reserve_exact(96)
+                        .map_err(|_| Code::RuntimeHeapLimit)?;
+                    let _ = write!(message, "index {index} is outside a list of length {len}");
+                    self.note = Some(message.into());
+                    return Err(Code::RuntimeIndexOutOfRange.into());
+                };
+                item.clone()
             }
         };
         *self.register_mut(base, usize::from(i.a))? = value;

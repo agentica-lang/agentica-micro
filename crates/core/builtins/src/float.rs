@@ -1,6 +1,6 @@
 //! `Float.*` and `Math.*` of the profile (§18.5.1), with the errors of
 //! `vm/numbers.c`. `trunc` and `sqrt` are exact. `exp`, `log`, `log10`, `sin`
-//! and `cos` use `libm`. `Float.to_int` gives a `Result` and waits for phase 5.
+//! and `cos` use `libm`.
 
 use micro_diag::Code;
 use micro_value::Value;
@@ -10,6 +10,7 @@ use crate::{Outcome, WRONG};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Float {
     FromInt,
+    ToInt,
     ToIntBang,
     Abs,
     Floor,
@@ -27,6 +28,7 @@ pub enum Float {
 pub(crate) fn link(key: &str, arity: u32) -> Option<Float> {
     Some(match (key, arity) {
         ("Float.from_int", 1) => Float::FromInt,
+        ("Float.to_int", 1) => Float::ToInt,
         ("Float.to_int!", 1) => Float::ToIntBang,
         ("Float.abs", 1) => Float::Abs,
         ("Float.floor", 1) => Float::Floor,
@@ -150,7 +152,11 @@ fn sqrt_positive(x: f64) -> f64 {
 
 fn sqrt(x: f64) -> Outcome {
     if x < 0.0 {
-        return Outcome::FailAt(Code::RuntimeInvalidNumber, 1);
+        return Outcome::FailAtWithMessage(
+            Code::RuntimeInvalidNumber,
+            1,
+            "Math.sqrt of a negative number",
+        );
     }
     if x == 0.0 || !x.is_finite() {
         return float(x);
@@ -169,20 +175,42 @@ fn log(x: f64, compute: fn(f64) -> f64, message: &'static str) -> Outcome {
 /// gives: NaN and the infinities are `RUNTIME-INVALID-NUMBER`, a value outside
 /// Int is `RUNTIME-INTEGER-OVERFLOW`.
 #[allow(clippy::cast_possible_truncation)] // the range is checked on the line before
-fn to_int(x: f64) -> Outcome {
-    if !x.is_finite() {
-        return Outcome::FailAt(Code::RuntimeInvalidNumber, 0);
-    }
+fn to_int(x: f64, bang: bool) -> Outcome {
     if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&x) {
-        return Outcome::Done(Value::int(x as i64));
+        let value = Value::int(x as i64);
+        return Outcome::Done(if bang {
+            value
+        } else {
+            Value::result(true, value)
+        });
     }
-    Outcome::FailAt(Code::RuntimeIntegerOverflow, 0)
+    let (code, message) = if x.is_finite() {
+        (Code::RuntimeIntegerOverflow, crate::convert::INT_RANGE)
+    } else {
+        let message = if x.is_nan() {
+            "cannot convert +nan.0 to Int"
+        } else if x.is_sign_positive() {
+            "cannot convert +inf.0 to Int"
+        } else {
+            "cannot convert -inf.0 to Int"
+        };
+        (Code::RuntimeInvalidNumber, message)
+    };
+    if bang {
+        Outcome::FailAtWithMessage(code, 0, message)
+    } else {
+        Outcome::ErrorResult("number.range", Value::string(message))
+    }
 }
 
 /// A NaN `x` is returned as it is; a NaN bound is no range.
 fn clamp(x: f64, low: f64, high: f64) -> Outcome {
     if low.partial_cmp(&high).is_none_or(|order| order.is_gt()) {
-        return Outcome::FailAt(Code::RuntimeInvalidRange, 0);
+        return Outcome::FailAtWithMessage(
+            Code::RuntimeInvalidRange,
+            0,
+            "clamp needs min <= max, and no NaN bound",
+        );
     }
     float(if x < low {
         low
@@ -198,11 +226,12 @@ pub(crate) fn call(entry: Float, args: &[Value]) -> Outcome {
     let float_at = |i: usize| args.get(i).and_then(Value::as_float);
     match (entry, args.first().and_then(Value::as_int), float_at(0)) {
         (Float::FromInt, Some(n), _) => float(n as f64),
-        (Float::ToIntBang, _, Some(x)) => to_int(x),
+        (Float::ToIntBang, _, Some(x)) => to_int(x, true),
+        (Float::ToInt, _, Some(x)) => to_int(x, false),
         (Float::Abs, _, Some(x)) => float(x.abs()),
-        (Float::Floor, _, Some(x)) => to_int(floor(x)),
-        (Float::Ceil, _, Some(x)) => to_int(ceil(x)),
-        (Float::Round, _, Some(x)) => to_int(round(x)),
+        (Float::Floor, _, Some(x)) => to_int(floor(x), true),
+        (Float::Ceil, _, Some(x)) => to_int(ceil(x), true),
+        (Float::Round, _, Some(x)) => to_int(round(x), true),
         (Float::Sqrt, _, Some(x)) => sqrt(x),
         (Float::Exp, _, Some(x)) => float(libm::exp(x)),
         (Float::Log, _, Some(x)) => log(x, libm::log, "Math.log of a negative number"),

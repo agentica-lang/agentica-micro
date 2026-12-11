@@ -1,10 +1,11 @@
 use alloc::string::String;
+use core::fmt::Write;
 
 use micro_builtins::{Builtin, Env, Outcome, Res};
 use micro_diag::Code;
 use micro_ports::Host;
 
-use super::{At, Fault, Flow, INTERNAL, Turn, Vm};
+use super::{At, Fault, Flow, INTERNAL, Turn, Vm, object::Sink};
 
 /// The window of a builtin call: where the result goes (`a` of the frame at
 /// `base`) and the arguments, `arity` registers from `start`.
@@ -28,14 +29,26 @@ impl Vm<'_> {
         index: usize,
         turn: &mut Turn,
     ) -> Result<Flow, Fault> {
-        let entry =
-            (*self.links.get(index).ok_or(INTERNAL)?).ok_or(Code::RuntimeUnsupportedBuiltin)?;
+        let builtin = self.program.builtins.get(index).ok_or(INTERNAL)?;
+        let Some(entry) = *self.links.get(index).ok_or(INTERNAL)? else {
+            let mut sink = Sink {
+                text: String::new(),
+                full: false,
+            };
+            write!(
+                sink,
+                "{}/{} is not in this VM's profile",
+                builtin.key, builtin.arity
+            )
+            .map_err(|_| Code::RuntimeHeapLimit)?;
+            self.note = Some(sink.text.into());
+            return Err(Code::RuntimeUnsupportedBuiltin.into());
+        };
         if entry == Builtin::Args {
             *self.register_mut(base, a)? = self.args.clone();
             return Ok(Flow::Next);
         }
-        let arity = usize::try_from(self.program.builtins.get(index).ok_or(INTERNAL)?.arity)
-            .map_err(|_| INTERNAL)?;
+        let arity = usize::try_from(builtin.arity).map_err(|_| INTERNAL)?;
         let start = base.saturating_add(a);
         let call = Call {
             base,
@@ -113,6 +126,15 @@ impl Vm<'_> {
                 *self.register_mut(base, a)? = value;
                 Ok(Flow::Next)
             }
+            Outcome::ErrorResult(kind, message) => {
+                let value = if let Some(kit) = &self.error_kit {
+                    kit.builtin_failure(kind, message, &self.call_place()?)?
+                } else {
+                    micro_value::Value::result(false, message)
+                };
+                *self.register_mut(base, a)? = value;
+                Ok(Flow::Next)
+            }
             Outcome::Optional(item) => {
                 let value = self.optional(item)?;
                 *self.register_mut(base, a)? = value;
@@ -121,6 +143,13 @@ impl Vm<'_> {
             Outcome::Exit(code) => Ok(Flow::Exit(code)),
             Outcome::Wait => Ok(Flow::Wait),
             Outcome::Start(machine) => self.start_native(machine, start, turn),
+            Outcome::FailAtWithText(code, n, message) => {
+                self.note = Some(message.into());
+                Err(Fault {
+                    code,
+                    at: At::Offset(n),
+                })
+            }
             Outcome::FailAtWithMessage(code, n, message) => {
                 self.note = Some(message.into());
                 Err(Fault {

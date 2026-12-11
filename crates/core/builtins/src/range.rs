@@ -60,7 +60,11 @@ pub(crate) fn call(entry: Rng, args: &[Value]) -> Outcome {
                 List::try_build(count, (first..=last).map(Value::int))
                     .map_or(HEAP, |items| Outcome::Done(Value::list(items)))
             }
-            _ => Outcome::FailAt(Code::RuntimeInvalidCount, 1),
+            _ => Outcome::FailAtWithMessage(
+                Code::RuntimeInvalidCount,
+                1,
+                "to_a needs a range of at most 1048576 values",
+            ),
         },
     }
 }

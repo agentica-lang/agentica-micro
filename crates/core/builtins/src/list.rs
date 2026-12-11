@@ -42,8 +42,13 @@ pub(crate) const MAX_COUNT: usize = 1 << 20;
 
 /// An argument error is reported at the span of the argument, which follows
 /// the span of the call: the second argument is two on.
-const BAD_INDEX: Outcome = Outcome::FailAt(Code::RuntimeIndexOutOfRange, 2);
-const BAD_COUNT: Outcome = Outcome::FailAt(Code::RuntimeInvalidCount, 2);
+const BAD_INDEX: Outcome = Outcome::FailAtWithMessage(
+    Code::RuntimeIndexOutOfRange,
+    2,
+    "list index is out of range",
+);
+const BAD_COUNT: Outcome =
+    Outcome::FailAtWithMessage(Code::RuntimeInvalidCount, 2, "count must be nonnegative");
 
 fn list(items: List) -> Outcome {
     Outcome::Done(Value::list(items))
@@ -61,12 +66,13 @@ fn clipped(count: i64, len: usize) -> Option<usize> {
 }
 
 fn repeat(item: &Value, count: i64) -> Outcome {
-    let Ok(count) = usize::try_from(count) else {
-        return BAD_COUNT;
+    let Some(count) = usize::try_from(count).ok().filter(|n| *n <= MAX_COUNT) else {
+        return Outcome::FailAtWithMessage(
+            Code::RuntimeInvalidCount,
+            2,
+            "count must be between 0 and 1048576",
+        );
     };
-    if count > MAX_COUNT {
-        return BAD_COUNT;
-    }
     built(count, core::iter::repeat_n(item.clone(), count))
 }
 

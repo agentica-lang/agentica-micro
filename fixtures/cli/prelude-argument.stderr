@@ -1,0 +1,5 @@
+prelude-argument.agc:3:26 error[RUNTIME-INVALID-COUNT]
+each_slice needs a size of at least 1, found 0
+
+3 |   puts((1..4).each_slice(0))
+  |                          ^

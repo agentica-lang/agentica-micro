@@ -40,6 +40,12 @@ impl ErrorKit {
         self.build(&self.argument, message, place)
     }
 
+    pub fn builtin_failure(&self, kind: &str, message: Value, place: &str) -> Result<Value, Code> {
+        self.build(&Value::string(kind), message, place)
+            .map(|error| Value::result(false, error))
+            .map_err(|_| Code::RuntimeHeapLimit)
+    }
+
     fn build(&self, kind: &Value, message: Value, place: &str) -> Result<Value, Outcome> {
         let fields = [
             kind.clone(),

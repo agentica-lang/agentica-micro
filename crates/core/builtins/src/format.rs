@@ -45,9 +45,10 @@ fn number(args: &[Value], at: usize, max: i64) -> Result<i64, Outcome> {
     if (0..=max).contains(&n) {
         return Ok(n);
     }
-    Err(Outcome::FailAt(
+    Err(Outcome::FailAtWithMessage(
         Code::RuntimeInvalidCount,
         u32::try_from(at.saturating_add(1)).unwrap_or(u32::MAX),
+        "a format width, precision or flag is out of range",
     ))
 }
 

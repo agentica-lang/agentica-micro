@@ -78,6 +78,7 @@ pub struct Env<'a> {
 #[derive(Debug)]
 pub enum Outcome {
     Done(Value),
+    ErrorResult(&'static str, Value),
     /// An Optional of the program: `some` of the value, or `none`. The VM makes
     /// it, because it holds the variants of the file's `Optional`.
     Optional(Option<Value>),
@@ -91,6 +92,7 @@ pub enum Outcome {
     /// reported at the argument.
     FailAt(Code, u32),
     FailAtWithMessage(Code, u32, &'static str),
+    FailAtWithText(Code, u32, alloc::string::String),
     /// The host has no input yet: the VM parks the task and runs the same call
     /// again when it has some. The call changed nothing but the input buffer.
     Wait,

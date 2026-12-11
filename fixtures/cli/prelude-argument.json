@@ -1,0 +1,1 @@
+{"code":"RUNTIME-INVALID-COUNT","file":"prelude-argument.agc","message":"each_slice needs a size of at least 1, found 0","range":{"end":{"column":27,"line":3},"start":{"column":26,"line":3}}}

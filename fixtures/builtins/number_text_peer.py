@@ -63,7 +63,13 @@ FROMS = ["", "a", "aa", "é", "ab", "x", "\U0001F600é", "abc"]
 TOS = ["", "-", "éé", "\U0001F600\U0001F600"]
 
 lines = ["# OP, then its text, then its argument, then the results"]
-for s in INTS: lines.append("\t".join(["to_int", hx(s), "-", to_int(s)]))
+for s in INTS:
+    integer = to_int(s)
+    result = {
+        "E:number@0": "number.parse",
+        "E:overflow@0": "number.range",
+    }.get(integer, integer)
+    lines.append("\t".join(["to_int", hx(s), result, integer]))
 for s in FLOATS: lines.append("\t".join(["to_float", hx(s), "-", to_float(s)]))
 for s in TEXTS:
     for n in COUNTS:
