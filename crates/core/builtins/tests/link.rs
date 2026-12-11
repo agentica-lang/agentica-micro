@@ -1,4 +1,4 @@
-use micro_builtins::{Builtin, Int, link};
+use micro_builtins::{Builtin, Int, Nat, link};
 
 #[test]
 fn a_pair_links_by_key_and_arity() {
@@ -20,7 +20,9 @@ fn a_pair_links_by_key_and_arity() {
             Some(Builtin::Int(Int::ShiftRightUnsigned)),
         ),
         ("Int.abs", 2, None),
-        ("Int.times", 2, None),
+        ("Int.times", 2, Some(Builtin::Native(Nat::Times))),
+        ("List.map", 2, Some(Builtin::Native(Nat::Map))),
+        ("List.map", 3, None),
         ("Int.upto", 3, None),
         ("Int.wrapping_add", 2, None),
         ("puts", 0, None),

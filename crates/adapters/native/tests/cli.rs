@@ -649,3 +649,74 @@ fn a_format_width_out_of_range_is_reported_at_the_width() {
         );
     }
 }
+
+/// The `--json` line up to the end of its range: the C VM adds a `stack`
+/// member (or `stack_omitted`), which is skipped (`docs/design.md`).
+fn without_stack(line: &str) -> String {
+    let line = without_message(line);
+    let from = line.find("\"start\":").unwrap();
+    let end = from + line[from..].find("}}").unwrap() + 2;
+    format!("{}}}\n", &line[..end])
+}
+
+/// The native builtins (`List.map`, `filter`, `each`, `Int.times`) run as the
+/// C VM runs them, steps included. `blocks-lib.expected` is the output of the
+/// pin, whose program takes 226 steps: a limit of 225 stops it in the last
+/// block, and limits of 82, 85 and 89 stop it at `3.times` itself, the first
+/// at its first step and the others after a block returned. A block fails at
+/// the third item; and 4,000 levels of a function that maps with a block that
+/// calls it would be 12,000 frames if native frames counted, while 6,000
+/// overflow at the call of `map`. All the lines are from `agentica run
+/// --json` of the pin.
+#[test]
+fn blocks_run_as_the_c_vm_runs_them() {
+    let run_json = |name: &str, extra: &[&str]| {
+        let path = program(name);
+        let mut args = vec!["run", "--json"];
+        args.extend(extra);
+        args.extend(["--", path.to_str().unwrap()]);
+        run(&args, std::process::Stdio::piped())
+    };
+    let out = run_json("blocks-lib.agcb", &["--max-steps", "226"]);
+    assert_eq!(out.status.code(), Some(0));
+    let expected = fs::read_to_string(program("blocks-lib.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+
+    let times = "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"blocks-lib.agc\",\"range\":{\"end\":{\"column\":26,\"line\":10},\"start\":{\"column\":3,\"line\":10}}}\n";
+    let rows: [(&str, &[&str], &str, &str); 6] = [
+        (
+            "blocks-lib.agcb",
+            &["--max-steps", "225"],
+            "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"blocks-lib.agc\",\"range\":{\"end\":{\"column\":78,\"line\":15},\"start\":{\"column\":77,\"line\":15}}}\n",
+            "",
+        ),
+        ("blocks-lib.agcb", &["--max-steps", "82"], times, ""),
+        ("blocks-lib.agcb", &["--max-steps", "85"], times, ""),
+        ("blocks-lib.agcb", &["--max-steps", "89"], times, ""),
+        (
+            "blocks-error.agcb",
+            &[],
+            "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"blocks-error.agc\",\"range\":{\"end\":{\"column\":32,\"line\":1},\"start\":{\"column\":31,\"line\":1}}}\n",
+            "",
+        ),
+        (
+            "blocks-deep.agcb",
+            &[],
+            "{\"code\":\"RUNTIME-STACK-OVERFLOW\",\"file\":\"blocks-deep.agc\",\"range\":{\"end\":{\"column\":36,\"line\":5},\"start\":{\"column\":3,\"line\":5}}}\n",
+            "4000\n",
+        ),
+    ];
+    for (name, extra, json, stdout) in rows {
+        let out = run_json(name, extra);
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        assert!(
+            String::from_utf8(out.stdout).unwrap().ends_with(stdout),
+            "{name}"
+        );
+        assert_eq!(
+            without_stack(&String::from_utf8(out.stderr).unwrap()),
+            json,
+            "{name}"
+        );
+    }
+}

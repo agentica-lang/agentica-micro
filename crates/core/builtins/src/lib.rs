@@ -13,6 +13,7 @@ mod format;
 mod input;
 mod int;
 mod list;
+mod native;
 mod range;
 mod stdio;
 mod string;
@@ -26,6 +27,7 @@ pub use format::Fmt;
 pub use input::{Input, Stdin};
 pub use int::Int;
 pub use list::Lst;
+pub use native::{Machine, Nat, Next};
 pub use range::Rng;
 pub use string::Str;
 
@@ -50,6 +52,7 @@ pub enum Builtin {
     Input(Input),
     List(Lst),
     Range(Rng),
+    Native(Nat),
 }
 
 /// What an entry gets from the run besides its arguments.
@@ -75,6 +78,9 @@ pub enum Outcome {
     /// The host has no input yet: the VM parks the task and runs the same call
     /// again when it has some. The call changed nothing but the input buffer.
     Wait,
+    /// The entry calls a function value for each item: the interpreter keeps
+    /// the machine in a native frame and asks it for each call.
+    Start(Machine),
 }
 
 /// A wrong argument kind, which no checker lets through: `RUNTIME-INTERNAL`
@@ -104,7 +110,8 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| format::link(key, arity).map(Builtin::Format))
                 .or_else(|| input::link(key, arity).map(Builtin::Input))
                 .or_else(|| list::link(key, arity).map(Builtin::List))
-                .or_else(|| range::link(key, arity).map(Builtin::Range));
+                .or_else(|| range::link(key, arity).map(Builtin::Range))
+                .or_else(|| native::link(key, arity).map(Builtin::Native));
         }
     })
 }
@@ -120,6 +127,7 @@ impl Builtin {
             Builtin::Input(entry) => input::call(entry, host, env.stdin),
             Builtin::List(entry) => list::call(entry, args),
             Builtin::Range(entry) => range::call(entry, args),
+            Builtin::Native(entry) => native::call(entry, args),
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)

@@ -99,11 +99,14 @@ Under `fixtures/`, found from the workspace root.
   explicit exit of 1 to 255 wins; the raw code decides, so `System.exit(-1)`
   stays 0). A `--json` line is compared byte for byte with what the pinned
   `agentica run --json` printed, with that run named in the row; this holds for
-  a failure in one frame only until the `stack` member (phase 5). The plain form
+  a failure in one frame only until the `stack` member (phase 5); a row that
+  compares more than one frame cuts the line after the range. The plain form
   is pinned by its first line only. `fixtures/cli/flood.agc`,
-  `lists-text.agc`, `lists-lib.agc` and `ranges-lib.agc` are the programs of
-  the rows that are not goldens (compiled by the same recipe; the `.expected`
-  files are what the pinned `agentica run` prints).
+  `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc` and the three
+  `blocks-*.agc` (native builtins: output, step limits, a failing block, the
+  frame limit through `map`) are the programs of the rows that are not
+  goldens (compiled by the same recipe; the `.expected` files are what the
+  pinned `agentica run` prints).
 
 ## Conformance tier
 

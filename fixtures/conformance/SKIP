@@ -11,8 +11,6 @@ bdd-match-errors	pending: phase 8	builtin JSON.null/0
 bdd-match-resolve	pending: phase 8	builtin JSON.null/0
 bdd-tags	pending: phase 5	opcode Closure
 callback-error	pending: phase 5	opcode Closure
-callback-exit	pending: phase 5	opcode Closure
-callback-overflow	pending: phase 5	opcode Closure
 callback-unwrap	pending: phase 5	opcode Closure
 case-guards	pending: phase 5	opcode IsOk
 case-guards-error	pending: phase 4	opcode Enum
@@ -92,12 +90,9 @@ result-registers	pending: phase 5	opcode CallValue
 results	pending: phase 5	opcode IsOk
 ruby-forms	pending: phase 4	opcode Enum
 safe-navigation	pending: phase 5	opcode CallValue
-same-basename	pending: phase 5	opcode Closure
 set-vectors	pending: phase 5	opcode Closure
 sort-by-error	pending: phase 5	opcode Closure
 stack-trace-big	pending: phase 7	builtin Task.spawn/2
-stack-trace-block	pending: phase 5	opcode Closure
-stack-trace-import	pending: phase 5	opcode Closure
 stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 std-queue	pending: phase 5	builtin Result.unwrap!/1
