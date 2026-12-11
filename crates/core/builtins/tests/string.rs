@@ -188,6 +188,14 @@ fn a_wrong_kind_is_an_internal_error() {
     let rows = [
         ("String.length", vec![Value::int(1)]),
         (
+            "String.index_of.optional",
+            vec![Value::int(1), Value::string("a")],
+        ),
+        (
+            "String.index_of.optional",
+            vec![Value::string("a"), Value::int(1)],
+        ),
+        (
             "String.slice",
             vec![Value::string("a"), Value::string("b"), Value::int(0)],
         ),
@@ -226,7 +234,7 @@ fn index_of_gives_the_character_index_of_the_first_match() {
         ("héllo", "l", Some(2)),
         ("日本語", "語", Some(2)),
         ("abc", "", Some(0)),
-        ("abcabc", "ca", Some(2)),
+        ("abcabc", "bc", Some(1)),
         ("abc", "z", None),
         ("", "a", None),
         ("", "", Some(0)),

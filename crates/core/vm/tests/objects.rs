@@ -243,7 +243,7 @@ fn a_void_has_no_text_and_a_string_is_escaped_in_the_message() {
 }
 
 /// `Map.get.optional(map, key)` with the map of the constants 1 and 2 (key
-/// 1 holds 2) and the key in R5, on a file whose enums are `enums`.
+/// 1 holds 2) and the key in R7, on a file whose enums are `enums`.
 fn get_optional(
     enums: &'static [(&'static str, &'static [(&'static str, u32)])],
     key: i64,
@@ -277,6 +277,11 @@ fn an_optional_builtin_makes_the_optional_of_the_file() {
     let renamed: &[(&str, &[(&str, u32)])] = &[("Maybe", &[("None", 0), ("Some", 1)])];
     assert_eq!(
         get_optional(renamed, 1),
+        "err RUNTIME-INTERNAL span=5 steps=1"
+    );
+    let reordered: &[(&str, &[(&str, u32)])] = &[("Optional", &[("Some", 1), ("None", 0)])];
+    assert_eq!(
+        get_optional(reordered, 1),
         "err RUNTIME-INTERNAL span=5 steps=1"
     );
     assert_eq!(get_optional(&[], 9), "err RUNTIME-INTERNAL span=5 steps=1");
