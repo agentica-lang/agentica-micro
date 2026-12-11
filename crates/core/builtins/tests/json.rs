@@ -152,7 +152,7 @@ fn documents_match_the_python_decoder() {
 }
 
 #[test]
-fn a_hundred_thousand_levels_parse_and_drop_on_a_small_stack() {
+fn a_hundred_thousand_levels_parse_compare_and_drop_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(|| {
@@ -166,9 +166,28 @@ fn a_hundred_thousand_levels_parse_and_drop_on_a_small_stack() {
                 node = items.first().unwrap();
             }
             assert!(matches!(node.as_json(), Some(JsonNode::Null)));
+            let prefix = "[{\"left\":0,\"right\":".repeat(50_000);
+            let reversed = "[{\"right\":".repeat(50_000);
+            let suffix = "}]".repeat(50_000);
+            let reversed_suffix = ",\"left\":0.0}]".repeat(50_000);
+            let left = parsed(&format!("{prefix}1{suffix}"));
+            let right = parsed(&format!("{reversed}1.0{reversed_suffix}"));
+            let different = parsed(&format!("{reversed}2.0{reversed_suffix}"));
+            assert_eq!(left.deep_equal(&right), Some(true));
+            assert_eq!(left.deep_equal(&different), Some(false));
             drop(root);
         })
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn binary32_rounding_matches_the_pinned_c_decoder() {
+    let source = "1.0000000596046447753906250000000001";
+    let root = parsed(source);
+    let Some(JsonNode::Float { rounded, .. }) = root.as_json() else {
+        panic!("expected a Float");
+    };
+    assert_eq!(rounded.to_bits(), 0x3f80_0001);
 }

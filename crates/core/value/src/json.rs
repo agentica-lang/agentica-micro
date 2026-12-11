@@ -1,7 +1,7 @@
 use alloc::collections::TryReserveError;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
+use core::fmt::{self, Write};
 
 use crate::drop::DropNode;
 use crate::value::{Repr, try_rc};
@@ -33,8 +33,55 @@ impl JsonNode {
         }
     }
 
+    pub(crate) fn scalar_equal(&self, other: &Self) -> bool {
+        use JsonNode::{BigInt, Bool, Float, Int, Null, String};
+
+        match (self, other) {
+            (Null, Null) => true,
+            (Bool(a), Bool(b)) => a == b,
+            (String(a), String(b)) | (BigInt(a), BigInt(b)) => a == b,
+            (Int(a), Int(b)) => a == b,
+            (Float { value: a, .. }, Float { value: b, .. }) => a == b,
+            (Int(int), BigInt(big)) | (BigInt(big), Int(int)) => big.parse::<i64>() == Ok(*int),
+            (Int(int), Float { value, .. }) | (Float { value, .. }, Int(int)) => {
+                int_float_equal(*int, *value)
+            }
+            (BigInt(big), Float { value, .. }) | (Float { value, .. }, BigInt(big)) => {
+                big_float_equal(big, *value)
+            }
+            _ => false,
+        }
+    }
+
     fn into_value(self) -> Result<Value, ParseJsonError> {
         Ok(Value(Repr::Json(try_rc(DropNode::new(self))?)))
+    }
+}
+
+const INT_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "check the range and integrality before casting"
+)]
+fn int_float_equal(int: i64, float: f64) -> bool {
+    (-INT_LIMIT..INT_LIMIT).contains(&float) && float % 1.0 == 0.0 && float as i64 == int
+}
+
+fn big_float_equal(big: &str, float: f64) -> bool {
+    if float.abs() < INT_LIMIT || float % 1.0 != 0.0 {
+        return false;
+    }
+    let mut remaining = DecimalMatch(big);
+    write!(remaining, "{float:.0}").is_ok() && remaining.0.is_empty()
+}
+
+struct DecimalMatch<'a>(&'a str);
+
+impl Write for DecimalMatch<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0 = self.0.strip_prefix(text).ok_or(fmt::Error)?;
+        Ok(())
     }
 }
 
