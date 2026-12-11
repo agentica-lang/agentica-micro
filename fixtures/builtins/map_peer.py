@@ -1,11 +1,12 @@
-"""Writes hash.tsv and map.tsv beside this file. hash.tsv has the hash of Int
+"""Writes hash.tsv, map.tsv and set.tsv beside this file. hash.tsv has the hash of Int
 and String keys: the finalizer of MurmurHash3 after an XOR with the key, and
 SipHash-1-3 of the bytes with the String domain, both written again here from
 their definitions on Python integers. map.tsv has scripts of `put` and
 `delete` on keys of both kinds and the entries after each script, from a
 Python dict, which keeps the order of first insertion: a repeated key keeps
 its place and a key deleted and put again goes last. `python3 map_peer.py`
-rewrites the files."""
+rewrites the files. set.tsv has `Set.*` on lists of keys with repeats: a
+Python dict keeps the order of first insertion, as a Set does."""
 import os
 
 M64 = 2**64 - 1
@@ -104,3 +105,28 @@ for seed, steps, space, dels in [(1, 40, 6, 3), (2, 200, 40, 3), (3, 500, 40, 6)
     ops, model = script(seed, steps, space, dels)
     lines.append(" ".join(ops) + "\t" + " ".join("%s=%d" % (key_text(k), v) for k, v in model.items()))
 open(os.path.join(here, "map.tsv"), "w").write("\n".join(lines) + "\n")
+
+
+def keys_text(ks):
+    return " ".join(key_text(k) for k in ks) or "-"
+
+
+def uniq(ks):
+    return list(dict.fromkeys(ks))
+
+
+UNIVERSE = [0, 1, -1, 2**63 - 1, 7, 33, "", "a", "b", "ab", "h\u00e9", "x" * 20]
+lines = ["# a, b, x, then new(a), empty?(new(a)), add, delete and include? of x on new(a), and union, intersection, difference, subset? of new(a), new(b)",
+         "# a key is i<int> or s<hex of the UTF-8 bytes>; - is an empty list; the sets are in order of first insertion"]
+rng = Rng(11)
+for _ in range(60):
+    a = [UNIVERSE[rng.next(12)] for _ in range(rng.next(10))]
+    b = [UNIVERSE[rng.next(12)] for _ in range(rng.next(10))]
+    sa, sb = uniq(a), uniq(b)
+    x = UNIVERSE[rng.next(12)]
+    cells = [keys_text(a), keys_text(b), key_text(x), keys_text(sa), str(not sa).lower(),
+             keys_text(uniq(sa + [x])), keys_text([k for k in sa if k != x]), str(x in sa).lower(),
+             keys_text(uniq(sa + sb)), keys_text([k for k in sa if k in sb]),
+             keys_text([k for k in sa if k not in sb]), str(all(k in sb for k in sa)).lower()]
+    lines.append("\t".join(cells))
+open(os.path.join(here, "set.tsv"), "w").write("\n".join(lines) + "\n")

@@ -66,10 +66,10 @@ Under `fixtures/`, found from the workspace root.
   `list.tsv` and `range.tsv` (`list_peer.py`) check `List.*` against Python
   lists (lists of 0 to 65 items, counts and indexes from `i64::MIN` to
   `i64::MAX`) and `Range.*` against Python integers (ends around 2^20 and the
-  ends of Int). `hash.tsv` and `map.tsv` (`map_peer.py`) check the hash of Int
-  and String keys (written again in Python from the definitions) and the
-  entries of a `Map` in order after scripts of puts and deletes (a Python
-  dict).
+  ends of Int). `hash.tsv`, `map.tsv` and `set.tsv` (`map_peer.py`) check the hash of Int
+  and String keys (written again in Python from the definitions), the entries
+  of a `Map` in order after scripts of puts and deletes (a Python dict), and
+  `Set.*` on lists of keys with repeats.
   `text.tsv` (`text_peer.py`) checks case mapping, `trim` and the quoted form
   of a String against Python's `str` and `unicodedata` (Unicode 15.1): named
   rows, and a digest per plane of the results for every code point that Python
@@ -104,10 +104,10 @@ Under `fixtures/`, found from the workspace root.
   a failure in one frame only until the `stack` member (phase 5); a row that
   compares more than one frame cuts the line after the range. The plain form
   is pinned by its first line only. `fixtures/cli/flood.agc`,
-  `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc` and the five
-  `blocks-*.agc` (native builtins: output, step limits, a failing block, the
-  frame limit through `map`, the ends of the integers) are the programs of the rows that are not
-  goldens (compiled by the same recipe; the `.expected` files are what the
+  `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc`, `maps-lib.agc` and the
+  five `blocks-*.agc` (native builtins: output, step limits, a failing block,
+  the frame limit through `map`, the ends of the integers) are the programs of
+  the rows that are not goldens (compiled by the same recipe; the `.expected` files are what the
   pinned `agentica run` prints).
 
 ## Conformance tier
