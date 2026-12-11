@@ -1,14 +1,16 @@
-//! `List.map`, `filter`, `each` and `Int.times`: the builtins that call a
-//! function value once for each item (18.4.5). They never call the
-//! interpreter. `call` returns the machine of the run, the interpreter keeps
-//! it on its own stack (a native frame), and `resume` is asked for the next
-//! call of the function until it says `Done`. So a callback that maps again
-//! grows the interpreter's stacks, never the stack of the host.
+//! The builtins that call a function value for each item or each number
+//! (18.4.5): `List.map`, `filter`, `each`, `any?`, `all?`, `reduce`,
+//! `sort_by`, `Range.each`, `Int.times`, `upto` and `downto`. They never call
+//! the interpreter. `call` returns the machine of the run, the interpreter
+//! keeps it on its own stack (a native frame), and `resume` is asked for the
+//! next call of the function until it says `Done`. So a callback that maps
+//! again grows the interpreter's stacks, never the stack of the host.
 
 use alloc::vec::Vec;
 
 use micro_value::{List, Value};
 
+use crate::sort::sort_by_keys;
 use crate::{HEAP, Outcome, WRONG};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +18,14 @@ pub enum Nat {
     Map,
     Filter,
     Each,
+    Any,
+    All,
+    Reduce,
+    SortBy,
+    RangeEach,
     Times,
+    Upto,
+    Downto,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Nat> {
@@ -24,7 +33,14 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Nat> {
         ("List.map", 2) => Nat::Map,
         ("List.filter", 2) => Nat::Filter,
         ("List.each", 2) => Nat::Each,
+        ("List.any?", 2) => Nat::Any,
+        ("List.all?", 2) => Nat::All,
+        ("List.reduce", 3) => Nat::Reduce,
+        ("List.sort_by", 2) => Nat::SortBy,
+        ("Range.each", 2) => Nat::RangeEach,
         ("Int.times", 2) => Nat::Times,
+        ("Int.upto", 3) => Nat::Upto,
+        ("Int.downto", 3) => Nat::Downto,
         _ => return None,
     })
 }
@@ -32,12 +48,13 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Nat> {
 /// What the interpreter does next for a native frame.
 #[derive(Debug)]
 pub enum Next {
-    /// Call `function` with `arg`; `step` charges a step first (the counting
-    /// loops do, as the C VM's do; the list ones charge no step: the C VM
-    /// charges a turn cost for each callback, which comes with the scheduler,
-    /// phase 7).
+    /// Call `function` with `acc` (when there is one: `reduce`) and `arg`;
+    /// `step` charges a step first (the counting loops do, as the C VM's do;
+    /// the list ones charge no step: the C VM charges a turn cost for each
+    /// callback, which comes with the scheduler, phase 7).
     Call {
         function: Value,
+        acc: Option<Value>,
         arg: Value,
         step: bool,
     },
@@ -45,19 +62,26 @@ pub enum Next {
     Done(Value),
 }
 
+/// What the machine walks: a list and the next index, or the numbers of a
+/// counting loop (the next, the last, and whether there is one left; program
+/// values, 64 bits whatever the target).
+#[derive(Debug)]
+enum Run {
+    List { list: Value, at: usize },
+    Count { cur: i64, last: i64, more: bool },
+}
+
 /// The state of one run of a native builtin.
 #[derive(Debug)]
 pub struct Machine {
     kind: Nat,
     function: Value,
-    list: Value,
-    /// The next item of a list, or the next number of a count: 64 bits, so a
-    /// count past the range of a 32-bit `usize` still runs.
-    at: u64,
-    /// How many calls there are: the length of the list, or the count.
-    count: u64,
-    /// The item the function is being called with, for `filter`.
-    item: Value,
+    run: Run,
+    /// The running value of `reduce` (it is out of the machine while the
+    /// function has it) or the item that `filter` is asking about.
+    held: Value,
+    /// The results of `map`, the items that `filter` keeps, the keys of
+    /// `sort_by`.
     kept: Vec<Value>,
 }
 
@@ -67,32 +91,66 @@ fn function_of(v: &Value) -> Result<(), Outcome> {
 
 impl Machine {
     fn start(kind: Nat, args: &[Value]) -> Result<Self, Outcome> {
-        let [first, function] = args else {
-            return Err(WRONG);
+        let (subject, function, init) = match (kind, args) {
+            (Nat::Reduce, [list, init, function]) => (list, function, init.clone()),
+            (Nat::Upto | Nat::Downto, [from, to, function]) => (from, function, to.clone()),
+            (Nat::Reduce | Nat::Upto | Nat::Downto, _) => return Err(WRONG),
+            (_, [subject, function]) => (subject, function, Value::nil()),
+            _ => return Err(WRONG),
         };
+        function_of(function)?;
+        let mut held = Value::nil();
         let mut kept = Vec::new();
-        let (list, count) = match kind {
+        let run = match kind {
             Nat::Times => {
-                let n = first.as_int().ok_or(WRONG)?;
-                function_of(function)?;
-                (Value::nil(), u64::try_from(n).unwrap_or(0))
+                let n = subject.as_int().ok_or(WRONG)?;
+                Run::Count {
+                    cur: 0,
+                    last: n.saturating_sub(1),
+                    more: n > 0,
+                }
+            }
+            Nat::RangeEach => {
+                if !subject.is_range() {
+                    return Err(WRONG);
+                }
+                let (cur, last) = subject.range_bounds().unwrap_or_default();
+                Run::Count {
+                    cur,
+                    last,
+                    more: subject.range_bounds().is_some(),
+                }
+            }
+            Nat::Upto | Nat::Downto => {
+                let cur = subject.as_int().ok_or(WRONG)?;
+                let last = init.as_int().ok_or(WRONG)?;
+                Run::Count {
+                    cur,
+                    last,
+                    more: if kind == Nat::Downto {
+                        cur >= last
+                    } else {
+                        cur <= last
+                    },
+                }
             }
             _ => {
-                let len = first.as_list().ok_or(WRONG)?.len();
-                function_of(function)?;
-                if matches!(kind, Nat::Map | Nat::Filter) {
+                let len = subject.as_list().ok_or(WRONG)?.len();
+                held = init;
+                if matches!(kind, Nat::Map | Nat::Filter | Nat::SortBy) {
                     kept.try_reserve_exact(len).map_err(|_| HEAP)?;
                 }
-                (first.clone(), u64::try_from(len).map_err(|_| WRONG)?)
+                Run::List {
+                    list: subject.clone(),
+                    at: 0,
+                }
             }
         };
         Ok(Self {
             kind,
             function: function.clone(),
-            list,
-            at: 0,
-            count,
-            item: Value::nil(),
+            run,
+            held,
             kept,
         })
     }
@@ -100,38 +158,67 @@ impl Machine {
     /// `last` is the result of the function's previous call, `None` the first
     /// time. A result of the wrong kind is `RUNTIME-INTERNAL` at span 0.
     pub fn resume(&mut self, last: Option<Value>) -> Result<Next, Outcome> {
+        let Run::List { list, at } = &mut self.run else {
+            return self.count();
+        };
         if let Some(got) = last {
             match self.kind {
-                Nat::Map => self.kept.push(got),
+                Nat::Map | Nat::SortBy => self.kept.push(got),
                 Nat::Filter => {
                     if got.as_bool().ok_or(WRONG)? {
                         self.kept
-                            .push(core::mem::replace(&mut self.item, Value::nil()));
+                            .push(core::mem::replace(&mut self.held, Value::nil()));
                     }
                 }
-                Nat::Each | Nat::Times => {}
+                Nat::Any | Nat::All => {
+                    if got.as_bool().ok_or(WRONG)? == (self.kind == Nat::Any) {
+                        return Ok(Next::Done(got));
+                    }
+                }
+                Nat::Reduce => self.held = got,
+                Nat::Each | Nat::RangeEach | Nat::Times | Nat::Upto | Nat::Downto => {}
             }
         }
-        if self.at >= self.count {
+        let item = list.as_list().and_then(|items| items.get(*at)).cloned();
+        let Some(arg) = item else {
             return self.finish();
-        }
-        let arg = match self.kind {
-            Nat::Times => Value::int(i64::try_from(self.at).map_err(|_| WRONG)?),
-            _ => usize::try_from(self.at)
-                .ok()
-                .zip(self.list.as_list())
-                .and_then(|(at, items)| items.get(at))
-                .cloned()
-                .ok_or(WRONG)?,
         };
-        self.at = self.at.saturating_add(1);
+        *at = at.saturating_add(1);
         if self.kind == Nat::Filter {
-            self.item = arg.clone();
+            self.held = arg.clone();
+        }
+        let acc =
+            (self.kind == Nat::Reduce).then(|| core::mem::replace(&mut self.held, Value::nil()));
+        Ok(Next::Call {
+            function: self.function.clone(),
+            acc,
+            arg,
+            step: false,
+        })
+    }
+
+    fn count(&mut self) -> Result<Next, Outcome> {
+        let Run::Count { cur, last, more } = &mut self.run else {
+            return Err(WRONG);
+        };
+        if !*more {
+            return Ok(Next::Done(Value::void()));
+        }
+        let arg = Value::int(*cur);
+        *more = *cur != *last;
+        if *more {
+            let next = if self.kind == Nat::Downto {
+                cur.checked_sub(1)
+            } else {
+                cur.checked_add(1)
+            };
+            *cur = next.ok_or(WRONG)?;
         }
         Ok(Next::Call {
             function: self.function.clone(),
+            acc: None,
             arg,
-            step: self.kind == Nat::Times,
+            step: true,
         })
     }
 
@@ -142,7 +229,16 @@ impl Machine {
                 let list = List::try_build(kept.len(), kept.into_iter()).map_err(|_| HEAP)?;
                 Value::list(list)
             }
-            Nat::Each | Nat::Times => Value::void(),
+            Nat::SortBy => {
+                let Run::List { list, .. } = &self.run else {
+                    return Err(WRONG);
+                };
+                sort_by_keys(list, &core::mem::take(&mut self.kept))?
+            }
+            Nat::Any => Value::bool(false),
+            Nat::All => Value::bool(true),
+            Nat::Reduce => core::mem::replace(&mut self.held, Value::nil()),
+            Nat::Each | Nat::RangeEach | Nat::Times | Nat::Upto | Nat::Downto => Value::void(),
         }))
     }
 }

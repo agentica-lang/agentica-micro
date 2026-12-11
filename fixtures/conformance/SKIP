@@ -48,7 +48,6 @@ imports-named	pending: phase 5	opcode CallValue
 imports-reexport	pending: phase 5	opcode CallValue
 io-gets	pending: phase 5	opcode IsOk
 io-inspect	pending: phase 5	builtin ok/1
-jit-block-calls	pending: phase 5	opcode Closure
 json-builders	pending: phase 8	builtin JSON.null/0
 json-deep	pending: phase 8	builtin JSON.parse/1
 json-encode-not-finite	pending: phase 8	builtin JSON.encode/1
@@ -86,7 +85,6 @@ results	pending: phase 5	opcode IsOk
 ruby-forms	pending: phase 4	opcode Enum
 safe-navigation	pending: phase 5	opcode CallValue
 set-vectors	pending: phase 5	opcode Closure
-sort-by-error	pending: phase 5	opcode Closure
 stack-trace-big	pending: phase 7	builtin Task.spawn/2
 stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
@@ -116,6 +114,5 @@ test-report-exit	pending: phase 8	builtin JSON.null/0
 test-report-run	pending: phase 8	builtin JSON.null/0
 time	pending: phase 7	builtin Time.now_ms/0
 time-monotonic-ns	pending: phase 7	builtin Time.monotonic_ns/0
-times-callback-error	pending: phase 5	opcode Closure
 unwrap-control-error	pending: phase 5	builtin error/1
 unwrap-error	pending: phase 5	builtin ok/1
