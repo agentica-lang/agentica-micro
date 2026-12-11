@@ -101,7 +101,7 @@ fn the_grid_agrees_with_the_python_peer() {
     };
     let indexes = numbers("# indexes ");
     let codes = numbers("# codes ");
-    assert_eq!((texts.len(), indexes.len(), codes.len()), (10, 9, 18));
+    assert_eq!((texts.len(), indexes.len(), codes.len()), (11, 9, 18));
     let mut rows = 0;
     for line in lines.filter(|l| !l.starts_with('#')) {
         let f: Vec<&str> = line.split('\t').collect();
@@ -137,7 +137,7 @@ fn the_grid_agrees_with_the_python_peer() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 4 + 1 + 4 * 10 + 10 + 10 * 9);
+    assert_eq!(rows, 4 + 1 + 4 * 11 + 11 + 11 * 9);
 }
 
 #[test]

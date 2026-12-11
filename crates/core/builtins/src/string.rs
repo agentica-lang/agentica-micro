@@ -50,9 +50,11 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
 
 /// An argument error is reported at the span of the argument, which follows
 /// the span of the call: the second argument is two on, a lone one is one on.
+/// A slice is reported at the call.
 const BAD_INDEX: Outcome = Outcome::FailAt(Code::RuntimeIndexOutOfRange, 2);
 const BAD_SLICE: Outcome = Outcome::FailAt(Code::RuntimeIndexOutOfRange, 0);
 const BAD_CHARACTER: Outcome = Outcome::FailAt(Code::RuntimeInvalidCharacter, 1);
+const HEAP: Outcome = Outcome::FailAt(Code::RuntimeHeapLimit, 0);
 
 fn count(n: usize) -> Value {
     Value::int(i64::try_from(n).unwrap_or(i64::MAX))
@@ -70,21 +72,31 @@ fn order(o: Ordering) -> Value {
     })
 }
 
-/// The byte offset of character `n` of `s`, or its end past the last one.
-fn offset(s: &str, n: usize) -> usize {
-    s.char_indices().nth(n).map_or(s.len(), |(at, _)| at)
+fn char_text(c: char) -> Outcome {
+    text(&*c.encode_utf8(&mut [0; 4]))
 }
 
+/// One walk: the byte offsets of the characters and then the end of the
+/// string, so the offset of character `start` and of `start + length` are two
+/// `nth` calls, and a slice past the end runs the iterator out.
 fn slice(s: &str, start: i64, length: i64) -> Outcome {
-    let total = s.chars().count();
     let (Ok(start), Ok(length)) = (usize::try_from(start), usize::try_from(length)) else {
         return BAD_SLICE;
     };
-    if start > total || length > total.saturating_sub(start) {
+    let mut offsets = s
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain(core::iter::once(s.len()));
+    let Some(from) = offsets.nth(start) else {
         return BAD_SLICE;
-    }
-    let from = offset(s, start);
-    let to = offset(s, start.saturating_add(length));
+    };
+    let to = match length.checked_sub(1) {
+        None => from,
+        Some(more) => match offsets.nth(more) {
+            Some(to) => to,
+            None => return BAD_SLICE,
+        },
+    };
     s.get(from..to).map_or(WRONG, text)
 }
 
@@ -92,7 +104,16 @@ fn at(s: &str, index: i64) -> Outcome {
     usize::try_from(index)
         .ok()
         .and_then(|n| s.chars().nth(n))
-        .map_or(BAD_INDEX, |c| text(String::from(c)))
+        .map_or(BAD_INDEX, char_text)
+}
+
+fn reverse(s: &str) -> Outcome {
+    let mut out = String::new();
+    if out.try_reserve_exact(s.len()).is_err() {
+        return HEAP;
+    }
+    out.extend(s.chars().rev());
+    text(out)
 }
 
 fn code(s: &str) -> Outcome {
@@ -107,7 +128,7 @@ fn from_code(n: i64) -> Outcome {
     u32::try_from(n)
         .ok()
         .and_then(char::from_u32)
-        .map_or(BAD_CHARACTER, |c| text(String::from(c)))
+        .map_or(BAD_CHARACTER, char_text)
 }
 
 fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
@@ -126,7 +147,7 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
         }
         (Str::Length, [s]) => Outcome::Done(count(s.as_str()?.chars().count())),
         (Str::Bytesize, [s]) => Outcome::Done(count(s.as_str()?.len())),
-        (Str::Reverse, [s]) => text(s.as_str()?.chars().rev().collect::<String>()),
+        (Str::Reverse, [s]) => reverse(s.as_str()?),
         (Str::Code, [s]) => code(s.as_str()?),
         (Str::FromCode, [n]) => from_code(n.as_int()?),
         (Str::At, [s, i]) => at(s.as_str()?, i.as_int()?),

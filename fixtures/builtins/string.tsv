@@ -1,52 +1,56 @@
-# texts - 61 c3a9 e282ac f09f9880 61c3a9e282acf09f9880 f09f9880e282acc3a961 efbd9e 6162 616263
+# texts - 61 c3a9 e282ac f09f9880 61c3a9e282acf09f9880 f09f9880e282acc3a961 efbd9e 6162 616263 65cc81
 # indexes -9223372036854775808 -1 0 1 2 3 4 5 9223372036854775807
 # codes -9223372036854775808 -1 0 65 233 2047 2048 8364 55295 55296 57343 57344 65535 65536 128512 1114111 1114112 9223372036854775807
 # OP, its arguments before the last place, then a result for each text, each index or each code in the last place
-length	-	-	0	1	1	1	1	4	4	1	2	3
-bytesize	-	-	0	1	2	3	4	10	10	3	2	3
-reverse	-	-	-	61	c3a9	e282ac	f09f9880	f09f9880e282acc3a961	61c3a9e282acf09f9880	efbd9e	6261	636261
-code	-	-	E:char	97	233	8364	128512	E:char	E:char	65374	E:char	E:char
+length	-	-	0	1	1	1	1	4	4	1	2	3	2
+bytesize	-	-	0	1	2	3	4	10	10	3	2	3	3
+reverse	-	-	-	61	c3a9	e282ac	f09f9880	f09f9880e282acc3a961	61c3a9e282acf09f9880	efbd9e	6261	636261	cc8165
+code	-	-	E:char	97	233	8364	128512	E:char	E:char	65374	E:char	E:char	E:char
 from_code	-	-	E:char	E:char	00	41	c3a9	dfbf	e0a080	e282ac	ed9fbf	E:char	E:char	ee8080	efbfbf	f0908080	f09f9880	f48fbfbf	E:char	E:char
-compare	-	-	0	-1	-1	-1	-1	-1	-1	-1	-1	-1
-compare	61	-	1	0	-1	-1	-1	-1	-1	-1	-1	-1
-compare	c3a9	-	1	1	0	-1	-1	1	-1	-1	1	1
-compare	e282ac	-	1	1	1	0	-1	1	-1	-1	1	1
-compare	f09f9880	-	1	1	1	1	0	1	-1	1	1	1
-compare	61c3a9e282acf09f9880	-	1	1	-1	-1	-1	0	-1	-1	1	1
-compare	f09f9880e282acc3a961	-	1	1	1	1	1	1	0	1	1	1
-compare	efbd9e	-	1	1	1	1	-1	1	-1	0	1	1
-compare	6162	-	1	1	-1	-1	-1	-1	-1	-1	0	-1
-compare	616263	-	1	1	-1	-1	-1	-1	-1	-1	1	0
-contains?	-	-	true	false	false	false	false	false	false	false	false	false
-contains?	61	-	true	true	false	false	false	false	false	false	false	false
-contains?	c3a9	-	true	false	true	false	false	false	false	false	false	false
-contains?	e282ac	-	true	false	false	true	false	false	false	false	false	false
-contains?	f09f9880	-	true	false	false	false	true	false	false	false	false	false
-contains?	61c3a9e282acf09f9880	-	true	true	true	true	true	true	false	false	false	false
-contains?	f09f9880e282acc3a961	-	true	true	true	true	true	false	true	false	false	false
-contains?	efbd9e	-	true	false	false	false	false	false	false	true	false	false
-contains?	6162	-	true	true	false	false	false	false	false	false	true	false
-contains?	616263	-	true	true	false	false	false	false	false	false	true	true
-starts_with?	-	-	true	false	false	false	false	false	false	false	false	false
-starts_with?	61	-	true	true	false	false	false	false	false	false	false	false
-starts_with?	c3a9	-	true	false	true	false	false	false	false	false	false	false
-starts_with?	e282ac	-	true	false	false	true	false	false	false	false	false	false
-starts_with?	f09f9880	-	true	false	false	false	true	false	false	false	false	false
-starts_with?	61c3a9e282acf09f9880	-	true	true	false	false	false	true	false	false	false	false
-starts_with?	f09f9880e282acc3a961	-	true	false	false	false	true	false	true	false	false	false
-starts_with?	efbd9e	-	true	false	false	false	false	false	false	true	false	false
-starts_with?	6162	-	true	true	false	false	false	false	false	false	true	false
-starts_with?	616263	-	true	true	false	false	false	false	false	false	true	true
-ends_with?	-	-	true	false	false	false	false	false	false	false	false	false
-ends_with?	61	-	true	true	false	false	false	false	false	false	false	false
-ends_with?	c3a9	-	true	false	true	false	false	false	false	false	false	false
-ends_with?	e282ac	-	true	false	false	true	false	false	false	false	false	false
-ends_with?	f09f9880	-	true	false	false	false	true	false	false	false	false	false
-ends_with?	61c3a9e282acf09f9880	-	true	false	false	false	true	true	false	false	false	false
-ends_with?	f09f9880e282acc3a961	-	true	true	false	false	false	false	true	false	false	false
-ends_with?	efbd9e	-	true	false	false	false	false	false	false	true	false	false
-ends_with?	6162	-	true	false	false	false	false	false	false	false	true	false
-ends_with?	616263	-	true	false	false	false	false	false	false	false	false	true
+compare	-	-	0	-1	-1	-1	-1	-1	-1	-1	-1	-1	-1
+compare	61	-	1	0	-1	-1	-1	-1	-1	-1	-1	-1	-1
+compare	c3a9	-	1	1	0	-1	-1	1	-1	-1	1	1	1
+compare	e282ac	-	1	1	1	0	-1	1	-1	-1	1	1	1
+compare	f09f9880	-	1	1	1	1	0	1	-1	1	1	1	1
+compare	61c3a9e282acf09f9880	-	1	1	-1	-1	-1	0	-1	-1	1	1	-1
+compare	f09f9880e282acc3a961	-	1	1	1	1	1	1	0	1	1	1	1
+compare	efbd9e	-	1	1	1	1	-1	1	-1	0	1	1	1
+compare	6162	-	1	1	-1	-1	-1	-1	-1	-1	0	-1	-1
+compare	616263	-	1	1	-1	-1	-1	-1	-1	-1	1	0	-1
+compare	65cc81	-	1	1	-1	-1	-1	1	-1	-1	1	1	0
+contains?	-	-	true	false	false	false	false	false	false	false	false	false	false
+contains?	61	-	true	true	false	false	false	false	false	false	false	false	false
+contains?	c3a9	-	true	false	true	false	false	false	false	false	false	false	false
+contains?	e282ac	-	true	false	false	true	false	false	false	false	false	false	false
+contains?	f09f9880	-	true	false	false	false	true	false	false	false	false	false	false
+contains?	61c3a9e282acf09f9880	-	true	true	true	true	true	true	false	false	false	false	false
+contains?	f09f9880e282acc3a961	-	true	true	true	true	true	false	true	false	false	false	false
+contains?	efbd9e	-	true	false	false	false	false	false	false	true	false	false	false
+contains?	6162	-	true	true	false	false	false	false	false	false	true	false	false
+contains?	616263	-	true	true	false	false	false	false	false	false	true	true	false
+contains?	65cc81	-	true	false	false	false	false	false	false	false	false	false	true
+starts_with?	-	-	true	false	false	false	false	false	false	false	false	false	false
+starts_with?	61	-	true	true	false	false	false	false	false	false	false	false	false
+starts_with?	c3a9	-	true	false	true	false	false	false	false	false	false	false	false
+starts_with?	e282ac	-	true	false	false	true	false	false	false	false	false	false	false
+starts_with?	f09f9880	-	true	false	false	false	true	false	false	false	false	false	false
+starts_with?	61c3a9e282acf09f9880	-	true	true	false	false	false	true	false	false	false	false	false
+starts_with?	f09f9880e282acc3a961	-	true	false	false	false	true	false	true	false	false	false	false
+starts_with?	efbd9e	-	true	false	false	false	false	false	false	true	false	false	false
+starts_with?	6162	-	true	true	false	false	false	false	false	false	true	false	false
+starts_with?	616263	-	true	true	false	false	false	false	false	false	true	true	false
+starts_with?	65cc81	-	true	false	false	false	false	false	false	false	false	false	true
+ends_with?	-	-	true	false	false	false	false	false	false	false	false	false	false
+ends_with?	61	-	true	true	false	false	false	false	false	false	false	false	false
+ends_with?	c3a9	-	true	false	true	false	false	false	false	false	false	false	false
+ends_with?	e282ac	-	true	false	false	true	false	false	false	false	false	false	false
+ends_with?	f09f9880	-	true	false	false	false	true	false	false	false	false	false	false
+ends_with?	61c3a9e282acf09f9880	-	true	false	false	false	true	true	false	false	false	false	false
+ends_with?	f09f9880e282acc3a961	-	true	true	false	false	false	false	true	false	false	false	false
+ends_with?	efbd9e	-	true	false	false	false	false	false	false	true	false	false	false
+ends_with?	6162	-	true	false	false	false	false	false	false	false	true	false	false
+ends_with?	616263	-	true	false	false	false	false	false	false	false	false	true	false
+ends_with?	65cc81	-	true	false	false	false	false	false	false	false	false	false	true
 at	-	-	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
 slice	-	-9223372036854775808	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
 slice	-	-1	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
@@ -147,3 +151,13 @@ slice	616263	3	E:range	E:range	-	E:range	E:range	E:range	E:range	E:range	E:range
 slice	616263	4	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
 slice	616263	5	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
 slice	616263	9223372036854775807	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
+at	65cc81	-	E:range	E:range	65	cc81	E:range	E:range	E:range	E:range	E:range
+slice	65cc81	-9223372036854775808	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
+slice	65cc81	-1	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
+slice	65cc81	0	E:range	E:range	-	65	65cc81	E:range	E:range	E:range	E:range
+slice	65cc81	1	E:range	E:range	-	cc81	E:range	E:range	E:range	E:range	E:range
+slice	65cc81	2	E:range	E:range	-	E:range	E:range	E:range	E:range	E:range	E:range
+slice	65cc81	3	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
+slice	65cc81	4	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
+slice	65cc81	5	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range
+slice	65cc81	9223372036854775807	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range	E:range

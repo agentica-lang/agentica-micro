@@ -13,7 +13,7 @@ MIN, MAX = -2**63, 2**63 - 1
 def hx(s): return s.encode().hex() or "-"
 
 TEXTS = ["", "a", "é", "€", "\U0001F600", "aé€\U0001F600", "\U0001F600€éa",
-         "～", "ab", "abc"]
+         "～", "ab", "abc", "e\u0301"]
 INDEXES = [MIN, -1, 0, 1, 2, 3, 4, 5, MAX]
 CODES = [MIN, -1, 0, 65, 0xE9, 0x7FF, 0x800, 0x20AC, 0xD7FF, 0xD800, 0xDFFF, 0xE000, 0xFFFF, 0x10000,
          0x1F600, 0x10FFFF, 0x110000, MAX]
