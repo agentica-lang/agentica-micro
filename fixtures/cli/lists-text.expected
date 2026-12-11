@@ -1,0 +1,26 @@
+[]
+[[], []]
+[[1, 2], [], [3]]
+[[[1]], [[2, 3], []]]
+["a\"b", "tab\t", "nl\n", "é λ", "", "\\", "#{1}", "cr\r"]
+[1.5, -0.0, 2.0, 100000000.0, 1e+22, 0.1]
+[true, false]
+[["x"], ["y", "z"]]
+t:[1, 2] ["s"]
+[[1], [2]]
+true
+false
+true
+true
+true
+false
+false
+true
+false
+true
+true
+true
+true
+false
+true
+1

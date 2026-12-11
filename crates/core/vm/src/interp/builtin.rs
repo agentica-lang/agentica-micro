@@ -1,4 +1,4 @@
-use micro_builtins::{Env, Outcome};
+use micro_builtins::{Builtin, Env, Outcome};
 use micro_diag::Code;
 use micro_ports::Host;
 
@@ -17,6 +17,10 @@ impl Vm<'_> {
     ) -> Result<Flow, Fault> {
         let entry =
             (*self.links.get(index).ok_or(INTERNAL)?).ok_or(Code::RuntimeUnsupportedBuiltin)?;
+        if entry == Builtin::Args {
+            *self.register_mut(base, a)? = self.args.clone();
+            return Ok(Flow::Next);
+        }
         let arity = usize::try_from(self.program.builtins.get(index).ok_or(INTERNAL)?.arity)
             .map_err(|_| INTERNAL)?;
         let start = base.saturating_add(a);

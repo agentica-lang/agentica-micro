@@ -32,6 +32,9 @@ pub enum Builtin {
     ProgramName,
     Exit,
     ValueEqual,
+    /// `System.args`: the program's arguments are the interpreter's state, so
+    /// it answers this entry itself.
+    Args,
     Int(Int),
     Float(Float),
     Str(Str),
@@ -72,6 +75,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("System.program_name", 0) => Builtin::ProgramName,
         ("System.exit", 1) => Builtin::Exit,
         ("Value.equal", 2) => Builtin::ValueEqual,
+        ("System.args", 0) => Builtin::Args,
         _ => {
             return int::link(key, arity)
                 .map(Builtin::Int)
@@ -99,6 +103,7 @@ impl Builtin {
             | Builtin::Warn
             | Builtin::Inspect
             | Builtin::Flush
+            | Builtin::Args
             | Builtin::ProgramName
             | Builtin::Exit => stdio::call(self, args, host, env),
         }
