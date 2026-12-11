@@ -57,7 +57,7 @@ impl Kit {
         let pairs = details
             .iter()
             .map(|(k, v)| (Value::string(*k), Value::string(*v)));
-        let details = Value::map(Map::try_build(details.len(), pairs).unwrap());
+        let details = Value::map(Map::try_build(pairs).unwrap());
         let fields = [
             Value::string(kind),
             Value::string(message),

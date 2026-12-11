@@ -147,6 +147,27 @@ fn list_sort_reserves_its_vectors_and_a_full_heap_is_an_error() {
         }
     }
 
+    let reversed = [Value::list(
+        [Value::string("b"), Value::string("a")]
+            .into_iter()
+            .collect(),
+    )];
+    let baseline = Counting::live();
+    let result = call(
+        &reversed,
+        Some(2 * size_of::<Value>() + 2 * size_of::<usize>()),
+    );
+    assert!(matches!(result, Outcome::FailAt(code, 0) if code.as_str() == "RUNTIME-HEAP-LIMIT"));
+    assert_eq!(Counting::live(), baseline);
+    assert_eq!(
+        reversed[0]
+            .as_list()
+            .unwrap()
+            .get(0)
+            .and_then(Value::as_str),
+        Some("b")
+    );
+
     let ordered_arg = [Value::list((0..N as i64).map(Value::int).collect())];
     let (took, Outcome::Done(_)) = Counting::peak_of(|| call(&ordered_arg, None)) else {
         panic!("not done");

@@ -58,11 +58,27 @@ fn shift_for(leaves: usize) -> u32 {
     shift
 }
 
+#[repr(C, align(8))]
+struct AlignedWord([u8; 8]);
+
+fn slice_probe_layout<T>(items: &[T]) -> (usize, bool) {
+    let wide = align_of::<T>() > align_of::<usize>();
+    let align = if wide {
+        align_of::<AlignedWord>()
+    } else {
+        align_of::<usize>()
+    };
+    let header = size_of::<[usize; 2]>().next_multiple_of(align);
+    (header.saturating_add(core::mem::size_of_val(items)), wide)
+}
+
 fn try_slice<T: Clone>(items: &[T]) -> Result<Rc<[T]>, TryReserveError> {
-    let words = core::mem::size_of_val(items)
-        .div_ceil(size_of::<usize>())
-        .saturating_add(2);
-    Vec::<usize>::new().try_reserve_exact(words)?;
+    let (bytes, wide) = slice_probe_layout(items);
+    if wide {
+        Vec::<AlignedWord>::new().try_reserve_exact(bytes.div_ceil(size_of::<AlignedWord>()))?;
+    } else {
+        Vec::<usize>::new().try_reserve_exact(bytes.div_ceil(size_of::<usize>()))?;
+    }
     Ok(Rc::from(items))
 }
 
@@ -502,6 +518,29 @@ mod tests {
         let mut nodes = vec![];
         list.root.iter().for_each(|root| shape(root, &mut nodes));
         (list.len, list.shift, list.tail.len(), nodes)
+    }
+
+    #[test]
+    fn slice_probe_matches_the_rc_header_and_payload_layout() {
+        use core::alloc::Layout;
+
+        for len in [0, 1, WIDTH] {
+            let values: [Value; WIDTH] = core::array::from_fn(|_| Value::nil());
+            let slice = values.get(..len).unwrap();
+            let (bytes, wide) = slice_probe_layout(slice);
+            let actual = if wide {
+                Layout::array::<AlignedWord>(bytes.div_ceil(size_of::<AlignedWord>())).unwrap()
+            } else {
+                Layout::array::<usize>(bytes.div_ceil(size_of::<usize>())).unwrap()
+            };
+            let (expected, _) = Layout::new::<[usize; 2]>()
+                .extend(Layout::for_value(slice))
+                .unwrap();
+            assert_eq!(actual, expected.pad_to_align());
+            let (rc_bytes, held) = micro_testkit::Counting::peak_of(|| Rc::<[Value]>::from(slice));
+            assert_eq!(actual.size(), rc_bytes);
+            drop(held);
+        }
     }
 
     #[test]

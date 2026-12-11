@@ -192,7 +192,7 @@ pub(crate) fn call(entry: Input, host: &mut impl Console, stdin: &mut Stdin) -> 
     let result = match entry {
         Input::Gets => stdin.line(host).and_then(|line| match line {
             Some(text) => Value::try_owned_string(text)
-                .map(|value| Value::result(true, value))
+                .and_then(|value| Value::try_result(true, value))
                 .map_err(|_| HEAP),
             None => Err(Outcome::ErrorResult(
                 "io.eof",

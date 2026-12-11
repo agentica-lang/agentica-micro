@@ -185,5 +185,7 @@ fn finish_sort(items: &Value, list: &List, n: usize, keyed: Keys<'_>) -> Result<
 }
 
 fn build(n: usize, items: impl Iterator<Item = Value>) -> Result<Value, Outcome> {
-    List::try_build(n, items).map(Value::list).map_err(|_| HEAP)
+    List::try_build(n, items)
+        .and_then(Value::try_list)
+        .map_err(|_| HEAP)
 }

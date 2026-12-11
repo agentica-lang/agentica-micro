@@ -60,7 +60,7 @@ pub(crate) fn call(entry: Rng, args: &[Value]) -> Outcome {
         Rng::First | Rng::Last => match range.range_bounds() {
             Some((first, last)) => {
                 let end = if entry == Rng::First { first } else { last };
-                Outcome::Done(Value::result(true, Value::int(end)))
+                Value::try_result(true, Value::int(end)).map_or(HEAP, Outcome::Done)
             }
             None => Outcome::ErrorResult("argument", Value::string("the range is empty")),
         },

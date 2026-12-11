@@ -89,7 +89,7 @@ impl Value {
         let mut data = Vec::new();
         data.try_reserve_exact(bytes.len())?;
         data.extend_from_slice(bytes);
-        Ok(Self(Repr::Bytes(Rc::new(data))))
+        Ok(Self(Repr::Bytes(try_rc(data)?)))
     }
 
     pub fn list(list: List) -> Self {
@@ -147,10 +147,10 @@ impl Value {
         let mut held = Vec::new();
         held.try_reserve_exact(captures.len())?;
         held.extend(captures);
-        Ok(Self(Repr::Fn(Rc::new(Closure {
+        Ok(Self(Repr::Fn(try_rc(Closure {
             function,
             captures: held,
-        }))))
+        })?)))
     }
 
     /// The function of a function value and the values it holds.

@@ -42,7 +42,7 @@ impl ErrorKit {
 
     pub fn builtin_failure(&self, kind: &str, message: Value, place: &str) -> Result<Value, Code> {
         self.build(&Value::string(kind), message, place)
-            .map(|error| Value::result(false, error))
+            .and_then(|error| Value::try_result(false, error).map_err(|_| HEAP))
             .map_err(|_| Code::RuntimeHeapLimit)
     }
 
@@ -131,8 +131,8 @@ fn run(
     place: &str,
 ) -> Result<Value, Outcome> {
     match (entry, args) {
-        (Res::Ok0, []) => Ok(Value::result(true, Value::void())),
-        (Res::Ok1, [value]) => Ok(Value::result(true, value.clone())),
+        (Res::Ok0, []) => Value::try_result(true, Value::void()).map_err(|_| HEAP),
+        (Res::Ok1, [value]) => Value::try_result(true, value.clone()).map_err(|_| HEAP),
         (Res::Error, [value]) => made(value, error, place),
         (Res::IsA, [error, family]) => {
             let kind = error.error_kind().ok_or(WRONG)?;
@@ -165,10 +165,8 @@ fn run(
 /// the record, and stays the String when it has not.
 fn made(value: &Value, kit: Option<&ErrorKit>, place: &str) -> Result<Value, Outcome> {
     let Some(kit) = kit else {
-        return value
-            .as_str()
-            .map(|_| Value::result(false, value.clone()))
-            .ok_or(WRONG);
+        value.as_str().ok_or(WRONG)?;
+        return Value::try_result(false, value.clone()).map_err(|_| HEAP);
     };
     let error = if value.is_error() {
         if value.error_location().ok_or(WRONG)?.is_empty() {
@@ -180,5 +178,5 @@ fn made(value: &Value, kit: Option<&ErrorKit>, place: &str) -> Result<Value, Out
         value.as_str().ok_or(WRONG)?;
         kit.build(&kit.kind, value.clone(), place)?
     };
-    Ok(Value::result(false, error))
+    Value::try_result(false, error).map_err(|_| HEAP)
 }

@@ -216,25 +216,71 @@ fn map_growth_stops_at_the_actual_reservation_boundary() {
     let Outcome::Done(second) = second else {
         panic!("{second:?}")
     };
+    let one = Value::int(0);
+    let hash = micro_value::key_hash(&one).unwrap();
+    let two = (1..)
+        .map(Value::int)
+        .find(|key| {
+            let other = micro_value::key_hash(key).unwrap();
+            other & 31 == hash & 31 && other & 1023 != hash & 1023
+        })
+        .unwrap();
+    let map = Value::map(
+        Map::new()
+            .put(one.clone(), Value::int(10))
+            .unwrap()
+            .put(two, Value::int(20))
+            .unwrap(),
+    );
     for (key, args) in [
         ("Set.new", vec![source]),
         ("Set.union", vec![first.clone(), second]),
-        ("Set.add", vec![first, Value::int(256)]),
+        ("Set.add", vec![first.clone(), Value::int(256)]),
+        ("Set.delete", vec![first, Value::int(0)]),
+        ("Map.delete", vec![map.clone(), one.clone()]),
+        ("Map.put", vec![map, one, Value::int(30)]),
         (
             "Map.put",
             vec![Value::map(Map::new()), Value::int(1), Value::int(2)],
         ),
     ] {
+        let mut original = String::new();
+        args[0].write_debug(&mut original).unwrap();
         let baseline = Counting::live();
         let (room, result) = peak_of(key, &args);
         drop(result);
         assert_eq!(Counting::live(), baseline, "{key}");
-        let result = Counting::with_limit(room - 1, || call(key, &args));
-        assert!(is_heap_limit(&result), "{key}: {result:?}");
-        assert_eq!(Counting::live(), baseline, "{key}");
+        for short in [room / 2, room - 1] {
+            let result = Counting::with_limit(short, || call(key, &args));
+            assert!(is_heap_limit(&result), "{key} at {short}: {result:?}");
+            assert_eq!(Counting::live(), baseline, "{key}");
+            let mut after = String::new();
+            args[0].write_debug(&mut after).unwrap();
+            assert_eq!(after, original, "{key}");
+        }
         let result = Counting::with_limit(room, || call(key, &args));
         assert!(matches!(result, Outcome::Done(_)), "{key}");
         drop(result);
         assert_eq!(Counting::live(), baseline, "{key}");
     }
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn list_append_releases_partial_promotion() {
+    let source = Value::list(List::try_build(1056, (0..1056).map(Value::int)).unwrap());
+    let args = [source.clone(), Value::int(1056)];
+    let baseline = Counting::live();
+    let result = Counting::with_limit(119, || call("List.append", &args));
+    assert!(is_heap_limit(&result));
+    assert_eq!(Counting::live(), baseline);
+    assert_eq!(source.as_list().unwrap().len(), 1056);
+    assert!(
+        source
+            .as_list()
+            .unwrap()
+            .iter()
+            .zip(0..1056)
+            .all(|(item, n)| item.as_int() == Some(n))
+    );
 }

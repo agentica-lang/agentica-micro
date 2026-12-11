@@ -25,7 +25,7 @@ impl Vm<'_> {
                 .0
                 .iter()
                 .map(|[key, value]| (key.clone(), value.clone()));
-            let map = Map::try_build(count, pairs).map_err(|e| match e {
+            let map = Map::try_build(pairs).map_err(|e| match e {
                 BuildError::Heap => Fault::from(Code::RuntimeHeapLimit),
                 BuildError::BadKey => WRONG_TAG,
             })?;
@@ -42,8 +42,11 @@ impl Vm<'_> {
                     full: false,
                 };
                 sink.write_str("key ").map_err(|_| Code::RuntimeHeapLimit)?;
-                key.try_debug(&mut sink)
-                    .map_err(|_| Code::RuntimeHeapLimit)?;
+                key.try_debug(&mut sink).map_err(|err| match err {
+                    micro_value::DebugError::Heap => Fault::from(Code::RuntimeHeapLimit),
+                    micro_value::DebugError::Sink if sink.full => Code::RuntimeHeapLimit.into(),
+                    micro_value::DebugError::Sink => WRONG_TAG,
+                })?;
                 sink.write_str(" is not in the map")
                     .map_err(|_| Code::RuntimeHeapLimit)?;
                 self.note = Some(sink.text.into());

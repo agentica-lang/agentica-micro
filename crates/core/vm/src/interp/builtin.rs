@@ -130,7 +130,8 @@ impl Vm<'_> {
                 let value = if let Some(kit) = &self.error_kit {
                     kit.builtin_failure(kind, message, &self.call_place()?)?
                 } else {
-                    micro_value::Value::result(false, message)
+                    micro_value::Value::try_result(false, message)
+                        .map_err(|_| Code::RuntimeHeapLimit)?
                 };
                 *self.register_mut(base, a)? = value;
                 Ok(Flow::Next)

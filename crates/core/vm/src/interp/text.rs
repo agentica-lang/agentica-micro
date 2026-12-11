@@ -68,3 +68,45 @@ fn make_text(value: &Value, debug: bool) -> Result<Value, Fault> {
     }
     Value::try_owned_string(sink.text).map_err(|_| Code::RuntimeHeapLimit.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use micro_testkit::Counting;
+    use micro_value::List;
+
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn compound_text_failure_preserves_its_source() {
+        let bytes = include_bytes!("../../../../../fixtures/conformance/system-exit-zero.agcb");
+        for op in [Op::ToText, Op::Inspect] {
+            let item = Value::string("abcdefghijklmnopqrstuvwxyz0123456789");
+            let source = Value::list(List::try_build(10, core::iter::repeat_n(item, 10)).unwrap());
+            let mut vm = Vm::load(bytes).unwrap();
+            vm.registers = alloc::vec![Value::nil(), source.clone()];
+            let instruction = Instr {
+                op,
+                a: 0,
+                b: 1,
+                c: 0,
+            };
+            let baseline = Counting::live();
+            let failed = Counting::with_limit(128, || vm.text(instruction, 0));
+            assert_eq!(
+                failed.err().map(|error| error.code),
+                Some(Code::RuntimeHeapLimit)
+            );
+            assert_eq!(Counting::live(), baseline);
+            assert!(vm.register(0, 0).is_ok_and(Value::is_nil));
+            let held = vm.register(0, 1).ok().and_then(Value::as_list).unwrap();
+            assert_eq!(held.len(), 10);
+            assert!(
+                held.iter()
+                    .all(|item| item.as_str() == Some("abcdefghijklmnopqrstuvwxyz0123456789"))
+            );
+        }
+    }
+}

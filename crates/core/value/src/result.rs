@@ -2,10 +2,11 @@
 //! Result holds its kind and one value, and an Error is a struct that prints
 //! as the call that builds it (`vm/text.c`).
 
+use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
 
 use crate::object::StructVal;
-use crate::value::{Repr, Value};
+use crate::value::{Repr, Value, try_rc};
 
 /// The first field of an `Error` that is not shown unless it differs from its
 /// default.
@@ -26,6 +27,10 @@ pub(crate) struct ResultVal {
 impl Value {
     pub fn result(ok: bool, value: Value) -> Self {
         Self(Repr::Result(Rc::new(ResultVal { ok, value })))
+    }
+
+    pub fn try_result(ok: bool, value: Value) -> Result<Self, TryReserveError> {
+        Ok(Self(Repr::Result(try_rc(ResultVal { ok, value })?)))
     }
 
     /// Whether a Result is ok, and the value it holds (the error's value for

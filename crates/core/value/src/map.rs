@@ -405,7 +405,6 @@ impl Map {
 
     pub fn try_extend(
         &self,
-        _n: usize,
         pairs: impl Iterator<Item = (Value, Value)>,
     ) -> Result<Map, BuildError> {
         let mut map = self.clone();
@@ -439,10 +438,7 @@ impl Map {
         })
     }
 
-    pub fn try_build(
-        _n: usize,
-        pairs: impl Iterator<Item = (Value, Value)>,
-    ) -> Result<Map, BuildError> {
+    pub fn try_build(pairs: impl Iterator<Item = (Value, Value)>) -> Result<Map, BuildError> {
         let mut map = Map::new();
         for (key, value) in pairs {
             map = map.try_put(key, value)?;
@@ -520,6 +516,26 @@ impl Map {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[global_allocator]
+    static COUNTING: micro_testkit::Counting = micro_testkit::Counting;
+
+    #[test]
+    fn a_collision_leaf_can_fail_without_editing_the_original() {
+        use micro_testkit::Counting;
+
+        let key = Value::int(1);
+        let source = Map::new().put_hashed(7, key.clone(), Value::int(10));
+        let shared = source.clone();
+        let before = Counting::live();
+        let failed = Counting::with_limit(size_of::<[Entry; 2]>().saturating_sub(1), || {
+            source.try_put_hashed(7, Value::int(2), Value::int(20))
+        });
+        assert_eq!(failed.err(), Some(BuildError::Heap));
+        assert_eq!(Counting::live(), before);
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared.get_hashed(7, &key).and_then(Value::as_int), Some(10));
+    }
 
     #[test]
     fn add_leaves_a_member_alone() {

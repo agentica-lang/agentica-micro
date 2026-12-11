@@ -43,7 +43,7 @@ pub(crate) fn to_int(s: &str, bang: bool) -> Outcome {
     }
     match s.parse::<i64>() {
         Ok(n) if bang => Outcome::Done(Value::int(n)),
-        Ok(n) => Outcome::Done(Value::result(true, Value::int(n))),
+        Ok(n) => Value::try_result(true, Value::int(n)).map_or(HEAP, Outcome::Done),
         Err(_) if bang => Outcome::FailAt(Code::RuntimeIntegerOverflow, 0),
         Err(_) => Outcome::ErrorResult("number.range", Value::string(INT_RANGE)),
     }
@@ -108,11 +108,11 @@ pub(crate) fn to_float(s: &str, bang: bool) -> Outcome {
         }
     };
     let value = Value::float(x);
-    Outcome::Done(if bang {
-        value
+    if bang {
+        Outcome::Done(value)
     } else {
-        Value::result(true, value)
-    })
+        Value::try_result(true, value).map_or(HEAP, Outcome::Done)
+    }
 }
 
 pub(crate) fn multiply(whole: &Value, s: &str, count: i64) -> Outcome {

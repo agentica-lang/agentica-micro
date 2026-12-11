@@ -94,8 +94,8 @@ fn listed(map: &Map, values: bool) -> Outcome {
         .map_or(HEAP, done)
 }
 
-fn built(n: usize, keys: impl Iterator<Item = Value>) -> Outcome {
-    match Map::try_build(n, keys.map(|key| (key, Value::nil()))) {
+fn built(keys: impl Iterator<Item = Value>) -> Outcome {
+    match Map::try_build(keys.map(|key| (key, Value::nil()))) {
         Ok(map) => Value::try_set(map).map_or(HEAP, done),
         Err(BuildError::Heap) => HEAP,
         Err(BuildError::BadKey) => WRONG,
@@ -115,7 +115,7 @@ fn filtered(first: &Value, a: &Map, b: &Map, keep_present: bool) -> Outcome {
     if count == entries.len() {
         return done(first.clone());
     }
-    built(count, entries.iter().filter(kept).map(|e| e.key().clone()))
+    built(entries.iter().filter(kept).map(|e| e.key().clone()))
 }
 
 fn union(first: &Value, second: &Value, a: &Map, b: &Map) -> Outcome {
@@ -129,7 +129,7 @@ fn union(first: &Value, second: &Value, a: &Map, b: &Map) -> Outcome {
         return HEAP;
     };
     let pairs = keys.iter().map(|e| (e.key().clone(), Value::nil()));
-    match a.try_extend(keys.len(), pairs) {
+    match a.try_extend(pairs) {
         Ok(map) if map.len() == a.len() => done(first.clone()),
         Ok(map) => Value::try_set(map).map_or(HEAP, done),
         Err(BuildError::Heap) => HEAP,
@@ -164,7 +164,7 @@ pub(crate) fn call(entry: Coll, args: &[Value]) -> Outcome {
         }
         (Coll::SetNew, ..) => first
             .and_then(Value::as_list)
-            .map_or(WRONG, |items| built(items.len(), items.iter().cloned())),
+            .map_or(WRONG, |items| built(items.iter().cloned())),
         (Coll::SetAdd, _, Some(k), _) => set.map_or(WRONG, |s| {
             checked(s.try_add(k.clone(), Value::nil()), Value::try_set)
         }),
