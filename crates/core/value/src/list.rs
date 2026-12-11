@@ -58,37 +58,55 @@ fn shift_for(leaves: usize) -> u32 {
     shift
 }
 
-/// `children` with the one at `at` replaced, or added when `at` is the end.
-fn with_child(children: &[Node], at: usize, child: Node) -> Rc<[Node]> {
-    let mut out = Vec::with_capacity(children.len().saturating_add(1));
-    out.extend(children.iter().take(at).cloned());
-    out.push(child);
-    out.extend(children.iter().skip(at.saturating_add(1)).cloned());
-    Rc::from(out)
+fn try_slice<T: Clone>(items: &[T]) -> Result<Rc<[T]>, TryReserveError> {
+    let words = core::mem::size_of_val(items)
+        .div_ceil(size_of::<usize>())
+        .saturating_add(2);
+    Vec::<usize>::new().try_reserve_exact(words)?;
+    Ok(Rc::from(items))
 }
 
-/// A path of one-child branches from `level` down to the leaf.
-fn path_to(level: u32, leaf: Node) -> Node {
+fn with_child(children: &[Node], at: usize, child: Node) -> Rc<[Node]> {
+    infallible(try_with_child(children, at, child))
+}
+
+fn try_with_child(
+    children: &[Node],
+    at: usize,
+    child: Node,
+) -> Result<Rc<[Node]>, TryReserveError> {
+    let len = children.len().max(at.saturating_add(1));
+    let items: [Node; WIDTH] = core::array::from_fn(|i| {
+        if i == at {
+            child.clone()
+        } else {
+            children.get(i).unwrap_or(&child).clone()
+        }
+    });
+    try_slice(items.get(..len).unwrap_or(&items))
+}
+
+fn path_to(level: u32, leaf: Node) -> Result<Node, TryReserveError> {
     let mut node = leaf;
     let mut at = 0;
     while at < level {
-        node = Node::Branch(Rc::from([node]));
+        node = Node::Branch(try_slice(&[node])?);
         at = at.saturating_add(BITS);
     }
-    node
+    Ok(node)
 }
 
-fn insert_leaf(node: &Node, level: u32, index: usize, leaf: Node) -> Node {
+fn insert_leaf(node: &Node, level: u32, index: usize, leaf: Node) -> Result<Node, TryReserveError> {
     let Node::Branch(children) = node else {
-        return node.clone();
+        return Ok(node.clone());
     };
     let at = slot(index, level);
     let below = level.saturating_sub(BITS);
     let child = match children.get(at) {
         Some(child) if below > 0 => insert_leaf(child, below, index, leaf),
         _ => path_to(below, leaf),
-    };
-    Node::Branch(with_child(children, at, child))
+    }?;
+    Ok(Node::Branch(try_with_child(children, at, child)?))
 }
 
 fn set_in(node: &Node, level: u32, index: usize, value: Value) -> Option<Node> {
@@ -182,50 +200,51 @@ impl List {
     }
 
     pub fn push(&self, value: Value) -> List {
+        infallible(self.try_push(value))
+    }
+
+    pub fn try_push(&self, value: Value) -> Result<List, TryReserveError> {
         let len = self.len.saturating_add(1);
         if self.tail.len() < WIDTH {
-            let tail = self.tail.iter().cloned().chain(iter::once(value)).collect();
-            return List {
+            let tail = chunk_from(
+                self.tail.iter().cloned().chain(iter::once(value)),
+                self.tail.len().saturating_add(1),
+            )?;
+            return Ok(List {
                 len,
                 tail,
                 root: self.root.clone(),
                 shift: self.shift,
-            };
+            });
         }
-        self.promote(Rc::from([value]))
+        self.promote(try_slice(&[value])?)
     }
 
-    /// The list whose full tail has become a leaf and whose new tail is
-    /// `tail`, 1 to 32 items.
-    fn promote(&self, tail: Rc<[Value]>) -> List {
+    fn promote(&self, tail: Rc<[Value]>) -> Result<List, TryReserveError> {
         let len = self.len.saturating_add(tail.len());
         let leaf = Node::Leaf(self.tail.clone());
         let (root, shift) = match &self.root {
-            None => (Node::Branch(Rc::from([leaf])), BITS),
+            None => (Node::Branch(try_slice(&[leaf])?), BITS),
             Some(root) if self.tail_off() >> BITS >= leaves_under(self.shift) => {
-                let kids = [root.clone(), path_to(self.shift, leaf)];
+                let kids = [root.clone(), path_to(self.shift, leaf)?];
                 (
-                    Node::Branch(Rc::from(kids)),
+                    Node::Branch(try_slice(&kids)?),
                     self.shift.saturating_add(BITS),
                 )
             }
             Some(root) => (
-                insert_leaf(root, self.shift, self.tail_off(), leaf),
+                insert_leaf(root, self.shift, self.tail_off(), leaf)?,
                 self.shift,
             ),
         };
-        List {
+        Ok(List {
             len,
             shift,
             root: Some(root),
             tail,
-        }
+        })
     }
 
-    /// The items of `self` and then those of `other`; the result shares the
-    /// trie of `self`. When `other` has more than one leaf, the room for its
-    /// items is asked first, once, and then it is added a leaf at a time
-    /// (`agc_list_concat`), so no flat copy of the items is made.
     pub fn concat(&self, other: &List) -> Result<List, TryReserveError> {
         if other.is_empty() {
             return Ok(self.clone());
@@ -233,27 +252,19 @@ impl List {
         if self.is_empty() {
             return Ok(other.clone());
         }
-        if other.len() <= WIDTH {
-            return Ok(other
-                .iter()
-                .fold(self.clone(), |all, v| all.push(v.clone())));
-        }
-        probe(other.len())?;
         let mut items = other.iter().cloned();
         let mut out = self.clone();
         while out.tail.len() < WIDTH {
             let Some(item) = items.next() else {
                 return Ok(out);
             };
-            out = out.push(item);
+            out = out.try_push(item)?;
         }
-        loop {
-            let tail: Rc<[Value]> = items.by_ref().take(WIDTH).collect();
-            if tail.is_empty() {
-                return Ok(out);
-            }
-            out = out.promote(tail);
+        while items.len() > 0 {
+            let len = items.len().min(WIDTH);
+            out = out.promote(chunk_from(&mut items, len)?)?;
         }
+        Ok(out)
     }
 
     /// The list with item `i` replaced, or `None` when `i` is out of range.
@@ -342,13 +353,29 @@ impl List {
     }
 }
 
-/// Asks for the room of `n` items, and gives it back at once: the one question
-/// to the heap before a build of `n` items, which then makes its nodes.
-///
-/// The leaves, the branches and the counts of the nodes weigh a few per cent
-/// on the items, so the question is for `n + n / 16` of them.
-fn probe(n: usize) -> Result<(), TryReserveError> {
-    Vec::<Value>::new().try_reserve_exact(n.saturating_add(n / 16))
+fn infallible<T>(result: Result<T, TryReserveError>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(_) => alloc::alloc::handle_alloc_error(core::alloc::Layout::new::<Value>()),
+    }
+}
+
+fn chunk_from(
+    mut items: impl Iterator<Item = Value>,
+    len: usize,
+) -> Result<Rc<[Value]>, TryReserveError> {
+    let mut count = 0_usize;
+    let chunk: [Value; WIDTH] = core::array::from_fn(|i| {
+        if i < len
+            && let Some(item) = items.next()
+        {
+            count = count.saturating_add(1);
+            return item;
+        }
+        Value::nil()
+    });
+    debug_assert_eq!(count, len, "try_build: the iterator is short");
+    try_slice(chunk.get(..len).unwrap_or(&chunk))
 }
 
 fn reserved<T>(n: usize) -> Result<Vec<T>, TryReserveError> {
@@ -358,27 +385,17 @@ fn reserved<T>(n: usize) -> Result<Vec<T>, TryReserveError> {
 }
 
 impl List {
-    /// The list of the first `n` items of `items`, which must give that many,
-    /// built in one pass in the canonical shape: leaves of 32 straight from
-    /// the iterator, then the branch levels, the vector of each level
-    /// reserved. The heap is asked for `n` items first, so a list that cannot
-    /// fit is an `Err` before anything is built. No flat vector of the items
-    /// is made.
     pub fn try_build(
         n: usize,
         items: impl Iterator<Item = Value>,
     ) -> Result<List, TryReserveError> {
-        probe(n)?;
         let off = n.saturating_sub(tail_len(n));
         let mut items = items.take(n);
         let mut level: Vec<Node> = reserved(off >> BITS)?;
         for _ in 0..off >> BITS {
-            let leaf: Rc<[Value]> = items.by_ref().take(WIDTH).collect();
-            debug_assert_eq!(leaf.len(), WIDTH, "try_build: the iterator is short");
-            level.push(Node::Leaf(leaf));
+            level.push(Node::Leaf(chunk_from(&mut items, WIDTH)?));
         }
-        let tail: Rc<[Value]> = items.collect();
-        debug_assert_eq!(tail.len(), tail_len(n), "try_build: the iterator is short");
+        let tail = chunk_from(items, tail_len(n))?;
         if level.is_empty() {
             return Ok(Self {
                 len: n,
@@ -390,7 +407,9 @@ impl List {
         let mut shift: u32 = 0;
         while level.len() > 1 || shift == 0 {
             let mut up = reserved(level.len().div_ceil(WIDTH))?;
-            up.extend(level.chunks(WIDTH).map(|kids| Node::Branch(Rc::from(kids))));
+            for kids in level.chunks(WIDTH) {
+                up.push(Node::Branch(try_slice(kids)?));
+            }
             level = up;
             shift = shift.saturating_add(BITS);
         }

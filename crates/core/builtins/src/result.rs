@@ -68,10 +68,10 @@ impl ErrorKit {
 
 /// The location field: the place, whose copy is asked of the heap first.
 fn located(place: &str) -> Result<Value, Outcome> {
-    String::new()
-        .try_reserve_exact(place.len())
-        .map_err(|_| HEAP)?;
-    Ok(Value::string(place))
+    let mut text = String::new();
+    text.try_reserve_exact(place.len()).map_err(|_| HEAP)?;
+    text.push_str(place);
+    Value::try_owned_string(text).map_err(|_| HEAP)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

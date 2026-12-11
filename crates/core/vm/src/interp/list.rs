@@ -22,7 +22,7 @@ impl Vm<'_> {
                     .ok_or(WRONG_TAG)?;
                 let items = List::try_build(window.len(), window.iter().cloned())
                     .map_err(|_| Code::RuntimeHeapLimit)?;
-                Value::list(items)
+                Value::try_list(items).map_err(|_| Code::RuntimeHeapLimit)?
             }
             Op::ListLen => {
                 let list = self.register(base, usize::from(i.b))?.as_list();

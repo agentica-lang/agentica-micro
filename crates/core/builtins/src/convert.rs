@@ -24,8 +24,8 @@ const BAD_COUNT: Outcome =
 /// The longest result of `multiply`.
 const REPEAT_MAX_BYTES: usize = 256 * 1024 * 1024;
 
-fn text(s: String) -> Outcome {
-    Outcome::Done(Value::string(s))
+pub(crate) fn text(s: String) -> Outcome {
+    Value::try_owned_string(s).map_or(HEAP, Outcome::Done)
 }
 
 fn digits(s: &str) -> bool {
@@ -69,7 +69,8 @@ fn invalid_number(s: &str, suffix: &str, bang: bool) -> Outcome {
     if bang {
         Outcome::FailAtWithText(Code::RuntimeInvalidNumber, 0, message)
     } else {
-        Outcome::ErrorResult("number.parse", Value::string(message))
+        Value::try_owned_string(message)
+            .map_or(HEAP, |value| Outcome::ErrorResult("number.parse", value))
     }
 }
 

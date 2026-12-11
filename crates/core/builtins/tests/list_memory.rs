@@ -183,3 +183,58 @@ fn the_keys_of_a_big_map_are_asked_for() {
         }
     }
 }
+
+#[test]
+fn bulk_list_growth_stops_at_the_actual_reservation_boundary() {
+    let source = Value::list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap());
+    for (key, args) in [
+        ("List.repeat", vec![Value::nil(), Value::int(N as i64)]),
+        ("List.concat", vec![source.clone(), source.clone()]),
+    ] {
+        let baseline = Counting::live();
+        let (room, result) = peak_of(key, &args);
+        drop(result);
+        assert_eq!(Counting::live(), baseline, "{key}");
+        let result = Counting::with_limit(room - 1, || call(key, &args));
+        assert!(is_heap_limit(&result), "{key}: {result:?}");
+        assert_eq!(Counting::live(), baseline, "{key}");
+        let result = Counting::with_limit(room, || call(key, &args));
+        assert!(matches!(result, Outcome::Done(_)), "{key}");
+        drop(result);
+        assert_eq!(Counting::live(), baseline, "{key}");
+    }
+}
+
+#[test]
+fn map_growth_stops_at_the_actual_reservation_boundary() {
+    let source = Value::list(List::try_build(256, (0..256).map(Value::int)).unwrap());
+    let first = call("Set.new", std::slice::from_ref(&source));
+    let Outcome::Done(first) = first else {
+        panic!("{first:?}")
+    };
+    let second = call("Set.add", &[first.clone(), Value::int(256)]);
+    let Outcome::Done(second) = second else {
+        panic!("{second:?}")
+    };
+    for (key, args) in [
+        ("Set.new", vec![source]),
+        ("Set.union", vec![first.clone(), second]),
+        ("Set.add", vec![first, Value::int(256)]),
+        (
+            "Map.put",
+            vec![Value::map(Map::new()), Value::int(1), Value::int(2)],
+        ),
+    ] {
+        let baseline = Counting::live();
+        let (room, result) = peak_of(key, &args);
+        drop(result);
+        assert_eq!(Counting::live(), baseline, "{key}");
+        let result = Counting::with_limit(room - 1, || call(key, &args));
+        assert!(is_heap_limit(&result), "{key}: {result:?}");
+        assert_eq!(Counting::live(), baseline, "{key}");
+        let result = Counting::with_limit(room, || call(key, &args));
+        assert!(matches!(result, Outcome::Done(_)), "{key}");
+        drop(result);
+        assert_eq!(Counting::live(), baseline, "{key}");
+    }
+}

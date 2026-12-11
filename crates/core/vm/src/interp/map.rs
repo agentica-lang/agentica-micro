@@ -29,7 +29,7 @@ impl Vm<'_> {
                 BuildError::Heap => Fault::from(Code::RuntimeHeapLimit),
                 BuildError::BadKey => WRONG_TAG,
             })?;
-            Value::map(map)
+            Value::try_map(map).map_err(|_| Code::RuntimeHeapLimit)?
         } else {
             let map = self
                 .register(base, usize::from(i.b))?

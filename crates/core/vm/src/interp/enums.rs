@@ -128,10 +128,7 @@ impl Vm<'_> {
             sink.write_str(", ...")
                 .map_err(|_| Code::RuntimeHeapLimit)?;
         }
-        if String::new().try_reserve_exact(sink.text.len()).is_err() {
-            return Err(Code::RuntimeHeapLimit.into());
-        }
-        let message = Value::string(sink.text);
+        let message = Value::try_owned_string(sink.text).map_err(|_| Code::RuntimeHeapLimit)?;
         let error = match &self.error_kit {
             None => message,
             Some(kit) => kit

@@ -1,5 +1,6 @@
 use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 use core::mem;
@@ -13,6 +14,11 @@ use crate::quote::write_quoted;
 use crate::result::ResultVal;
 use crate::walk::{self, DebugError};
 
+pub(crate) fn try_rc<T>(value: T) -> Result<Rc<T>, TryReserveError> {
+    Vec::<(usize, usize, T)>::new().try_reserve_exact(1)?;
+    Ok(Rc::new(value))
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum Repr {
     Int(i64),
@@ -21,6 +27,7 @@ pub(crate) enum Repr {
     Nil,
     Void,
     String(Rc<str>),
+    OwnedString(Rc<String>),
     Bytes(Rc<Vec<u8>>),
     List(Rc<List>),
     Map(Rc<Map>),
@@ -74,6 +81,10 @@ impl Value {
         Self(Repr::String(s.into()))
     }
 
+    pub fn try_owned_string(text: String) -> Result<Self, TryReserveError> {
+        Ok(Self(Repr::OwnedString(try_rc(text)?)))
+    }
+
     pub fn try_bytes(bytes: &[u8]) -> Result<Self, TryReserveError> {
         let mut data = Vec::new();
         data.try_reserve_exact(bytes.len())?;
@@ -85,11 +96,23 @@ impl Value {
         Self(Repr::List(Rc::new(list)))
     }
 
+    pub fn try_list(list: List) -> Result<Self, TryReserveError> {
+        Ok(Self(Repr::List(try_rc(list)?)))
+    }
+
     pub fn map(map: Map) -> Self {
         Self(Repr::Map(Rc::new(map)))
     }
 
     /// A Set is a `Map` whose values are all nil, under its own kind.
+    pub fn try_map(map: Map) -> Result<Self, TryReserveError> {
+        Ok(Self(Repr::Map(try_rc(map)?)))
+    }
+
+    pub fn try_set(set: Map) -> Result<Self, TryReserveError> {
+        Ok(Self(Repr::Set(try_rc(set)?)))
+    }
+
     pub fn set(set: Map) -> Self {
         Self(Repr::Set(Rc::new(set)))
     }
@@ -190,6 +213,7 @@ impl Value {
     pub fn as_str(&self) -> Option<&str> {
         match &self.0 {
             Repr::String(s) => Some(s),
+            Repr::OwnedString(s) => Some(s),
             _ => None,
         }
     }
@@ -215,12 +239,14 @@ impl Value {
     /// `None` for any other pair, which the interpreter makes an internal
     /// error. A list is one of them: `==` on lists is `Value.equal`.
     pub fn equal(&self, other: &Value) -> Option<bool> {
+        if let (Some(x), Some(y)) = (self.as_str(), other.as_str()) {
+            return Some(x == y);
+        }
         match (&self.0, &other.0) {
             (Repr::Int(x), Repr::Int(y)) => Some(x == y),
             (Repr::Float(x), Repr::Float(y)) => Some(x == y),
             (Repr::Bool(x), Repr::Bool(y)) => Some(x == y),
             (Repr::Nil, Repr::Nil) => Some(true),
-            (Repr::String(x), Repr::String(y)) => Some(x == y),
             (
                 Repr::Range {
                     start: a,
@@ -241,6 +267,9 @@ impl Value {
     /// another by `eqv?` (NaN is the same as NaN, `0.0` is not the same as
     /// `-0.0`); other pairs as `equal`.
     pub fn same(&self, other: &Value) -> Option<bool> {
+        if let (Some(x), Some(y)) = (self.as_str(), other.as_str()) {
+            return Some(x == y);
+        }
         match (&self.0, &other.0) {
             (Repr::Float(x), Repr::Float(y)) => Some(if x.is_nan() {
                 y.is_nan()
@@ -258,6 +287,7 @@ impl Value {
     pub fn write_text(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
             Repr::String(s) => out.write_str(s),
+            Repr::OwnedString(s) => out.write_str(s),
             Repr::Bytes(bytes) => write!(out, "<Bytes {}>", bytes.len()),
             Repr::Struct(_) if self.is_error() => out.write_str(
                 self.error_message()
@@ -296,6 +326,7 @@ impl Value {
             Repr::Nil => out.write_str("nil"),
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
+            Repr::OwnedString(s) => write_quoted(out, s),
             Repr::Bytes(bytes) => {
                 const PREVIEW: usize = 32;
                 write!(out, "<Bytes {}", bytes.len())?;
@@ -349,6 +380,7 @@ impl Drop for Value {
             | Repr::Nil
             | Repr::Void
             | Repr::String(_)
+            | Repr::OwnedString(_)
             | Repr::Bytes(_)
             | Repr::Range { .. } => false,
         };

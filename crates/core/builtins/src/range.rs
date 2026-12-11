@@ -68,7 +68,8 @@ pub(crate) fn call(entry: Rng, args: &[Value]) -> Outcome {
             Some(Ok(count)) if count <= MAX_COUNT => {
                 let (first, last) = range.range_bounds().unwrap_or((0, -1));
                 List::try_build(count, (first..=last).map(Value::int))
-                    .map_or(HEAP, |items| Outcome::Done(Value::list(items)))
+                    .and_then(Value::try_list)
+                    .map_or(HEAP, Outcome::Done)
             }
             _ => Outcome::FailAtWithMessage(
                 Code::RuntimeInvalidCount,

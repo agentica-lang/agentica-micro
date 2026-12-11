@@ -227,7 +227,7 @@ impl Machine {
             Nat::Map | Nat::Filter => {
                 let kept = core::mem::take(&mut self.kept);
                 let list = List::try_build(kept.len(), kept.into_iter()).map_err(|_| HEAP)?;
-                Value::list(list)
+                Value::try_list(list).map_err(|_| HEAP)?
             }
             Nat::SortBy => {
                 let Run::List { list, .. } = &self.run else {
