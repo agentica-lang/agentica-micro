@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! The `--json` line of a failed run, as the C VM prints it (`vm/diag.c`):
 //! the keys in the order code, file, message, range, and the message of the

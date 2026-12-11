@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `Format.int`, `Format.float` and `Format.text` on values, against
 //! `fixtures/builtins/format.tsv` (written by `format_peer.py` from Python's
@@ -127,7 +128,11 @@ fn the_rows_agree_with_the_python_peer() {
                 _ => (
                     seen(
                         "Format.text",
-                        &[Value::string(text(f[2])), int(f[3]), int(f[4])],
+                        &[
+                            Value::try_string(&text(f[2])).unwrap(),
+                            int(f[3]),
+                            int(f[4]),
+                        ],
                     ),
                     f[5],
                 ),
@@ -140,7 +145,10 @@ fn the_rows_agree_with_the_python_peer() {
             let (w, fl) = (Value::int(width), Value::int(flags));
             match (f[1], precision) {
                 ("int", _) => seen("Format.int", &[int(f[2]), w, fl]),
-                ("text", _) => seen("Format.text", &[Value::string(text(f[2])), w, fl]),
+                ("text", _) => seen(
+                    "Format.text",
+                    &[Value::try_string(&text(f[2])).unwrap(), w, fl],
+                ),
                 (_, p) => {
                     let x = Value::float(float(f[2]));
                     seen("Format.float", &[x, Value::int(p.unwrap()), w, fl])

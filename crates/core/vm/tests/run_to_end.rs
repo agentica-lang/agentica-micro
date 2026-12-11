@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::expect_used, clippy::panic)]
 
 use micro_ports::{Clock, Host};

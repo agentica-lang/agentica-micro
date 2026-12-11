@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used)]
 //! The text and debug forms (`docs/vm/02-reference-behavior.md` 2.2 to 2.4).
 //! The Float rows are in `fixtures/value/float-text.tsv`: the text is what the
@@ -68,7 +69,7 @@ fn a_string_is_raw_in_text_form_and_quoted_in_debug_form() {
         ("caf\u{e9} \u{1f600}", "\"caf\u{e9} \u{1f600}\""),
     ];
     for (s, quoted) in rows {
-        let v = Value::string(s);
+        let v = Value::try_string(s).unwrap();
         assert_eq!(text(&v), s);
         assert_eq!(debug(&v), quoted);
         assert_eq!(v.as_str(), Some(s));
@@ -143,13 +144,17 @@ fn the_quoted_form_agrees_with_the_python_peer() {
                     all.push(char::from_u32(cp).unwrap());
                     all.push(separator);
                 }
-                let quoted = debug(&Value::string(all));
+                let quoted = debug(&Value::try_string(&all).unwrap());
                 assert_eq!(fnv(quoted.as_bytes()), f[2], "{op} of plane {plane}");
                 bulk += 1;
             }
             "row-inspect" => {
                 let s = hex_text(f[1]);
-                assert_eq!(debug(&Value::string(s.as_str())), hex_text(f[2]), "{s:?}");
+                assert_eq!(
+                    debug(&Value::try_string(s.as_str()).unwrap()),
+                    hex_text(f[2]),
+                    "{s:?}"
+                );
                 named += 1;
             }
             _ => {}

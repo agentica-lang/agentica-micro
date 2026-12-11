@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `Float.*`, `Math.sqrt` and `String.from_int` / `from_float` on values. The
 //! grid is `fixtures/builtins/float.tsv`, written by `float_peer.py` from

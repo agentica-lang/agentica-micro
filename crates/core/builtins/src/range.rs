@@ -62,7 +62,8 @@ pub(crate) fn call(entry: Rng, args: &[Value]) -> Outcome {
                 let end = if entry == Rng::First { first } else { last };
                 Value::try_result(true, Value::int(end)).map_or(HEAP, Outcome::Done)
             }
-            None => Outcome::ErrorResult("argument", Value::string("the range is empty")),
+            None => Value::try_string("the range is empty")
+                .map_or(HEAP, |msg| Outcome::ErrorResult("argument", msg)),
         },
         Rng::ToA => match size(range).map(usize::try_from) {
             Some(Ok(count)) if count <= MAX_COUNT => {

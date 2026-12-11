@@ -3,6 +3,7 @@
 //! as the call that builds it (`vm/text.c`).
 
 use alloc::collections::TryReserveError;
+#[cfg(any(test, feature = "testkit"))]
 use alloc::rc::Rc;
 
 use crate::object::StructVal;
@@ -25,6 +26,8 @@ pub(crate) struct ResultVal {
 }
 
 impl Value {
+    #[cfg(any(test, feature = "testkit"))]
+    #[allow(clippy::disallowed_methods)]
     pub fn result(ok: bool, value: Value) -> Self {
         Self(Repr::Result(Rc::new(ResultVal { ok, value })))
     }

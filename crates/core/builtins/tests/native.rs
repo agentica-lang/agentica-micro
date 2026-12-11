@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! The machines of the builtins that call a function, driven by
 //! hand as the interpreter drives them: ask for the first call, answer each
@@ -53,7 +54,8 @@ fn function() -> Value {
 }
 
 fn ints(items: &[i64]) -> Value {
-    Value::list(items.iter().map(|n| Value::int(*n)).collect::<List>())
+    Value::try_list(List::try_build(items.len(), items.iter().map(|n| Value::int(*n))).unwrap())
+        .unwrap()
 }
 
 /// One call of the machine: the running value (`reduce`), the argument, and
@@ -190,7 +192,8 @@ fn a_count_past_the_range_of_a_32_bit_usize_still_runs() {
 }
 
 fn bools(items: &[bool]) -> Value {
-    Value::list(items.iter().map(|b| Value::bool(*b)).collect::<List>())
+    Value::try_list(List::try_build(items.len(), items.iter().map(|b| Value::bool(*b))).unwrap())
+        .unwrap()
 }
 
 #[test]
@@ -347,8 +350,8 @@ fn keys_of_two_kinds_or_of_no_order_are_a_wrong_tag() {
     };
     assert!(!sort(vec![Value::int(1), Value::float(1.0)]));
     assert!(!sort(vec![Value::float(1.0), Value::int(1)]));
-    assert!(!sort(vec![Value::string("a"), Value::int(1)]));
-    assert!(!sort(vec![Value::int(1), Value::string("a")]));
+    assert!(!sort(vec![Value::try_string("a").unwrap(), Value::int(1)]));
+    assert!(!sort(vec![Value::int(1), Value::try_string("a").unwrap()]));
     assert!(!sort(vec![Value::bool(true), Value::bool(false)]));
     assert!(sort(vec![Value::int(2), Value::int(1)]));
 }

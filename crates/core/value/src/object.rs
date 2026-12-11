@@ -23,6 +23,8 @@ pub struct StructType {
 const ERROR_FIELDS: [&str; 6] = ["kind", "message", "code", "details", "cause", "location"];
 
 impl StructType {
+    // Load-time type table only (`Vm::load`).
+    #[allow(clippy::disallowed_methods)]
     pub fn new<'a>(index: u32, name: &str, fields: impl Iterator<Item = &'a str>) -> Rc<Self> {
         Rc::new(Self {
             index,
@@ -35,6 +37,8 @@ impl StructType {
     /// The program's builtin `Error` record (kind, message, code, details,
     /// cause and location), which the loader found by its name, fields and
     /// field types.
+    // Load-time type table only (`Vm::load`).
+    #[allow(clippy::disallowed_methods)]
     pub fn new_error(index: u32) -> Rc<Self> {
         Rc::new(Self {
             index,
@@ -75,6 +79,8 @@ pub struct VariantType {
 }
 
 impl VariantType {
+    // Load-time type table only (`Vm::load`).
+    #[allow(clippy::disallowed_methods)]
     pub fn new(index: u32, owner: Rc<str>, name: &str, arity: usize, optional: bool) -> Rc<Self> {
         Rc::new(Self {
             index,
@@ -132,6 +138,8 @@ fn reserved(n: usize, mut items: impl Iterator<Item = Value>) -> Result<Box<[Val
     if held.len() != n || items.next().is_some() {
         return Err(ObjectError::Shape);
     }
+    // Capacity already reserved with try_reserve_exact above.
+    #[allow(clippy::disallowed_methods)]
     Ok(held.into_boxed_slice())
 }
 
@@ -207,6 +215,8 @@ impl Value {
         Ok(Self(Repr::Struct(
             try_rc(StructVal {
                 ty: old.ty.clone(),
+                // Capacity already reserved with try_reserve_exact above.
+                #[allow(clippy::disallowed_methods)]
                 fields: fields.into_boxed_slice(),
             })
             .map_err(|_| ObjectError::Heap)?,

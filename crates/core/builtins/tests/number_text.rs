@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `String.to_int!`, `to_float!`, `multiply` and `replace` on values, against
 //! `fixtures/builtins/number_text.tsv` (written by `number_text_peer.py` from
@@ -108,11 +109,11 @@ fn the_rows_agree_with_the_python_peer() {
         match f[0] {
             "to_int" => {
                 assert_eq!(
-                    seen("String.to_int!", &[Value::string(s.as_str())]),
+                    seen("String.to_int!", &[Value::try_string(s.as_str()).unwrap()]),
                     f[3],
                     "{s:?}"
                 );
-                match run("String.to_int", &[Value::string(s.as_str())]) {
+                match run("String.to_int", &[Value::try_string(s.as_str()).unwrap()]) {
                     Outcome::Done(value) => {
                         let (ok, integer) = value.as_result().unwrap();
                         assert!(ok, "{s:?}");
@@ -125,11 +126,14 @@ fn the_rows_agree_with_the_python_peer() {
             }
             "to_float" => {
                 assert_eq!(
-                    seen("String.to_float!", &[Value::string(s.as_str())]),
+                    seen(
+                        "String.to_float!",
+                        &[Value::try_string(s.as_str()).unwrap()]
+                    ),
                     f[3],
                     "{s:?}"
                 );
-                match run("String.to_float", &[Value::string(s.as_str())]) {
+                match run("String.to_float", &[Value::try_string(s.as_str()).unwrap()]) {
                     Outcome::Done(value) => {
                         let (ok, float) = value.as_result().unwrap();
                         let x = float.as_float().unwrap();
@@ -152,7 +156,7 @@ fn the_rows_agree_with_the_python_peer() {
             }
             "multiply" => {
                 let n: i64 = f[2].parse().unwrap();
-                let args = [Value::string(s.as_str()), Value::int(n)];
+                let args = [Value::try_string(s.as_str()).unwrap(), Value::int(n)];
                 if f[3].starts_with("len:") && n > BIG {
                     // The 256 MiB boundary is in `the_longest_repeat_is_built`.
                 } else if let Some(size) = f[3].strip_prefix("len:") {
@@ -173,9 +177,9 @@ fn the_rows_agree_with_the_python_peer() {
                 let from = text(f[2]);
                 for (to, expected) in tos.iter().zip(&f[3..]) {
                     let args = [
-                        Value::string(s.as_str()),
-                        Value::string(from.as_str()),
-                        Value::string(text(to)),
+                        Value::try_string(s.as_str()).unwrap(),
+                        Value::try_string(from.as_str()).unwrap(),
+                        Value::try_string(&text(to)).unwrap(),
                     ];
                     assert_eq!(
                         seen("String.replace", &args),
@@ -198,11 +202,18 @@ fn a_wrong_kind_is_an_internal_error() {
         ("String.to_float!", vec![Value::float(1.0)]),
         (
             "String.multiply",
-            vec![Value::string("a"), Value::string("b")],
+            vec![
+                Value::try_string("a").unwrap(),
+                Value::try_string("b").unwrap(),
+            ],
         ),
         (
             "String.replace",
-            vec![Value::string("a"), Value::string("b"), Value::int(0)],
+            vec![
+                Value::try_string("a").unwrap(),
+                Value::try_string("b").unwrap(),
+                Value::int(0),
+            ],
         ),
     ];
     for (key, args) in rows {
@@ -231,7 +242,7 @@ fn the_longest_repeat_is_built() {
         let s = text(f[1]);
         let Outcome::Done(out) = run(
             "String.multiply",
-            &[Value::string(s.as_str()), Value::int(n)],
+            &[Value::try_string(s.as_str()).unwrap(), Value::int(n)],
         ) else {
             panic!("{s:?} * {n}")
         };
@@ -252,37 +263,56 @@ fn string_results_need_only_one_buffer() {
     use micro_testkit::Counting;
 
     let source = "a".repeat(4096);
-    let list = micro_value::List::from(vec![Value::string(source.as_str()); 2]);
+    let list = micro_value::List::try_build(
+        2,
+        core::iter::repeat_n(Value::try_string(source.as_str()).unwrap(), 2),
+    )
+    .unwrap();
     let cases = [
         (
             "Format.text",
-            vec![Value::string("abc"), Value::int(1000), Value::int(0)],
+            vec![
+                Value::try_string("abc").unwrap(),
+                Value::int(1000),
+                Value::int(0),
+            ],
             1000,
         ),
         (
             "String.multiply",
-            vec![Value::string("a"), Value::int(4096)],
+            vec![Value::try_string("a").unwrap(), Value::int(4096)],
             4096,
         ),
         (
             "String.replace",
             vec![
-                Value::string(source.as_str()),
-                Value::string("a"),
-                Value::string("bb"),
+                Value::try_string(source.as_str()).unwrap(),
+                Value::try_string("a").unwrap(),
+                Value::try_string("bb").unwrap(),
             ],
             8192,
         ),
-        ("String.reverse", vec![Value::string(source.as_str())], 4096),
-        ("String.upcase", vec![Value::string(source.as_str())], 4096),
+        (
+            "String.reverse",
+            vec![Value::try_string(source.as_str()).unwrap()],
+            4096,
+        ),
+        (
+            "String.upcase",
+            vec![Value::try_string(source.as_str()).unwrap()],
+            4096,
+        ),
         (
             "String.downcase",
-            vec![Value::string(source.as_str())],
+            vec![Value::try_string(source.as_str()).unwrap()],
             4096,
         ),
         (
             "String.join",
-            vec![Value::list(list), Value::string("")],
+            vec![
+                Value::try_list(list).unwrap(),
+                Value::try_string("").unwrap(),
+            ],
             8192,
         ),
     ];
@@ -300,11 +330,11 @@ fn string_results_need_only_one_buffer() {
             panic!("{key}: {result:?}")
         };
         assert_eq!(value.as_str().unwrap().len(), size, "{key}");
-        let other = Value::string(value.as_str().unwrap());
+        let other = Value::try_string(value.as_str().unwrap()).unwrap();
         assert_eq!(value.equal(&other), Some(true), "{key}");
         assert_eq!(value.same(&other), Some(true), "{key}");
         let map = micro_value::Map::new()
-            .put(value.clone(), Value::int(1))
+            .try_put(value.clone(), Value::int(1))
             .unwrap();
         assert_eq!(
             map.get(&other).unwrap().and_then(Value::as_int),

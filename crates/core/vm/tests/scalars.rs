@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! The scalar opcodes and the jumps, on whole files built by `common`. A row
 //! runs `main` = `STEP; CONST R1; CONST R2; OP R0 R1 R2; RETURN R0` (the op is

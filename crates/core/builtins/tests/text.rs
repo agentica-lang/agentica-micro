@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `String.upcase`, `downcase` and `trim`, against `fixtures/builtins/text.tsv`
 //! (written by `text_peer.py` from Python's `str`): the rows that name a text,
@@ -38,7 +39,7 @@ impl Console for NoHost {
 fn run(op: &str, s: &str) -> String {
     let entry = link(&format!("String.{op}"), 1).unwrap();
     match entry.call(
-        &[Value::string(s)],
+        &[Value::try_string(s).unwrap()],
         &mut NoHost,
         &mut Env {
             program_name: "",
@@ -129,7 +130,7 @@ fn the_results_agree_with_the_python_peer() {
 
 fn quoted(s: &str) -> String {
     let mut out = String::new();
-    Value::string(s).write_debug(&mut out).unwrap();
+    Value::try_string(s).unwrap().write_debug(&mut out).unwrap();
     out
 }
 

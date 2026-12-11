@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `RANGE` and `RANGE_BOUNDS` on whole files built by `common`: the text of a
 //! range, its first and last included values and the empty flag, `EQ`, `NE`

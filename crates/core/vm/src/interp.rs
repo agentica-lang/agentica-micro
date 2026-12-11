@@ -33,8 +33,7 @@ pub const MAX_REGISTERS: usize = 1 << 24;
 /// The steps of a turn (`AGC_TURN_STEPS`).
 pub const TURN_STEPS: u32 = 2000;
 
-/// Minimum free heap bytes required at each `STEP` so small unasked
-/// allocations (`Rc::new`, short headers) never hit the real limit.
+/// Minimum free heap bytes required at each `STEP` as slack for the probes' own bookkeeping and frame growth.
 pub const HEAP_MARGIN: usize = 4096;
 
 #[derive(Debug, Clone, Copy)]
@@ -150,7 +149,9 @@ impl<'a> Vm<'a> {
                 Constant::Bool(b) => Value::bool(*b),
                 Constant::Int(n) => Value::int(*n),
                 Constant::Float(x) => Value::float(*x),
-                Constant::String(s) => Value::string(*s),
+                Constant::String(s) => {
+                    Value::try_string(s).map_err(|_| LoadError::TooMuchMemory)?
+                }
                 Constant::Bytes(b) => Value::try_bytes(b).map_err(|_| LoadError::TooMuchMemory)?,
             });
         }
@@ -205,7 +206,7 @@ impl<'a> Vm<'a> {
             optional,
             note: None,
             program_name: String::new(),
-            args: Value::list(List::new()),
+            args: Value::try_list(List::new()).map_err(|_| LoadError::TooMuchMemory)?,
             stdin: Stdin::default(),
             globals,
             registers: file,
@@ -226,16 +227,22 @@ impl<'a> Vm<'a> {
 
     /// What `System.program_name` gives.
     pub fn set_program_name(&mut self, name: &str) {
-        self.program_name = String::from(name);
+        self.program_name.clear();
+        if self.program_name.try_reserve_exact(name.len()).is_ok() {
+            self.program_name.push_str(name);
+        }
     }
 
-    /// What `System.args` gives: the program's arguments, in order. The
-    /// list is asked of the heap first (`RUNTIME-HEAP-LIMIT`); the strings are
-    /// not, as in `CONCAT`.
+    /// What `System.args` gives: the program's arguments, in order.
     pub fn set_args<S: AsRef<str>>(&mut self, args: &[S]) -> Result<(), Diagnostic> {
-        let items = List::try_build(args.len(), args.iter().map(|a| Value::string(a.as_ref())))
-            .map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
-        self.args = Value::list(items);
+        let heap = || Diagnostic::new(Code::RuntimeHeapLimit);
+        let mut values = Vec::new();
+        values.try_reserve_exact(args.len()).map_err(|_| heap())?;
+        for arg in args {
+            values.push(Value::try_string(arg.as_ref()).map_err(|_| heap())?);
+        }
+        let items = List::try_build(values.len(), values.into_iter()).map_err(|_| heap())?;
+        self.args = Value::try_list(items).map_err(|_| heap())?;
         Ok(())
     }
 

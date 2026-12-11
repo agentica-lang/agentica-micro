@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 use micro_builtins::{Builtin, Int, Lst, Nat, link};
 
 #[test]

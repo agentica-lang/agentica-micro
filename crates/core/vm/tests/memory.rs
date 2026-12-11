@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects, clippy::panic)]
 //! Heap margin at `STEP`, worst-case unasked allocation, and whole-run
 //! live-byte cleanup after `RUNTIME-HEAP-LIMIT`.
@@ -113,6 +114,7 @@ fn native_callback_turn_checks_heap_margin() {
         0,
     );
 
+    let baseline = Counting::live();
     let mut host = DropBelowAfter {
         inner: FakeHost::new(),
         reads: Cell::new(0),
@@ -121,10 +123,16 @@ fn native_callback_turn_checks_heap_margin() {
     let mut vm = Vm::load(&bytes).unwrap();
     let status = vm.run(&mut host, TURN_STEPS);
     assert!(
-        matches!(status, Status::Finished(Exit::Failed(d)) if d.code == Code::RuntimeHeapLimit),
-        "expected RUNTIME-HEAP-LIMIT mid-map, got {status:?}"
+        matches!(
+            status,
+            Status::Finished(Exit::Failed(d))
+                if d.code == Code::RuntimeHeapLimit && d.span == Some(Span(7))
+        ),
+        "expected RUNTIME-HEAP-LIMIT at CALL_BUILTIN span 7 mid-map, got {status:?}"
     );
     assert!(host.reads.get() > 2);
+    drop(vm);
+    assert_eq!(Counting::live(), baseline);
 }
 
 #[test]

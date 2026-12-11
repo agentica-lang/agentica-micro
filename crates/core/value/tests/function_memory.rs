@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
 //! The memory of a function value of 10,000 captures: the captures are
 //! reserved once and exactly, before they are taken, and a heap that cannot

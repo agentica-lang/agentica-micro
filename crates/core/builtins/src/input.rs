@@ -194,10 +194,8 @@ pub(crate) fn call(entry: Input, host: &mut impl Console, stdin: &mut Stdin) -> 
             Some(text) => Value::try_owned_string(text)
                 .and_then(|value| Value::try_result(true, value))
                 .map_err(|_| HEAP),
-            None => Err(Outcome::ErrorResult(
-                "io.eof",
-                Value::string("IO.gets reached the end of input"),
-            )),
+            None => Err(Value::try_string("IO.gets reached the end of input")
+                .map_or(HEAP, |msg| Outcome::ErrorResult("io.eof", msg))),
         }),
         Input::GetsBang => stdin.line(host).and_then(|line| match line {
             Some(text) => Value::try_owned_string(text).map_err(|_| HEAP),
@@ -212,6 +210,7 @@ pub(crate) fn call(entry: Input, host: &mut impl Console, stdin: &mut Stdin) -> 
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 mod tests {
     use super::*;
 

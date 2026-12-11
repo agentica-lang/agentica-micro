@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 //! Shared by the test files of this crate.
 #![allow(dead_code)]
 

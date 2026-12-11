@@ -141,6 +141,7 @@ fn shared<T>(value: T) -> Result<Rc<T>, BuildError> {
     try_rc(value).map_err(|_| BuildError::Heap)
 }
 
+#[cfg(any(test, feature = "testkit"))]
 fn legacy(result: Result<Map, BuildError>) -> Result<Map, BadKey> {
     match result {
         Ok(map) => Ok(map),
@@ -382,6 +383,7 @@ impl Map {
         find(root, hash, key).map(Entry::value)
     }
 
+    #[cfg(any(test, feature = "testkit"))]
     pub fn put(&self, key: Value, value: Value) -> Result<Map, BadKey> {
         legacy(self.try_put(key, value))
     }
@@ -391,6 +393,7 @@ impl Map {
         self.try_put_hashed(hash, key, value)
     }
 
+    #[cfg(any(test, feature = "testkit"))]
     pub fn add(&self, key: Value, value: Value) -> Result<Map, BadKey> {
         legacy(self.try_add(key, value))
     }
@@ -415,6 +418,7 @@ impl Map {
     }
 
     #[cfg(test)]
+    #[allow(clippy::unwrap_used)]
     fn put_hashed(&self, hash: u64, key: Value, value: Value) -> Map {
         legacy(self.try_put_hashed(hash, key, value)).unwrap()
     }
@@ -451,6 +455,7 @@ impl Map {
     }
 
     /// The map without `key`; the same map when it is not in.
+    #[cfg(any(test, feature = "testkit"))]
     pub fn delete(&self, key: &Value) -> Result<Map, BadKey> {
         legacy(self.try_delete(key))
     }
@@ -460,6 +465,7 @@ impl Map {
     }
 
     #[cfg(test)]
+    #[allow(clippy::unwrap_used)]
     fn delete_hashed(&self, hash: u64, key: &Value) -> Map {
         legacy(self.try_delete_hashed(hash, key)).unwrap()
     }
@@ -512,7 +518,12 @@ impl Map {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::disallowed_methods,
+    clippy::disallowed_macros
+)]
 mod tests {
     use super::*;
     use alloc::vec;

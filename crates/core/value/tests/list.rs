@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -11,7 +12,7 @@ use std::thread;
 use micro_value::{List, Value};
 
 fn ints(items: &[i64]) -> List {
-    items.iter().map(|&n| Value::int(n)).collect()
+    List::try_build(items.len(), items.iter().map(|&n| Value::int(n))).unwrap()
 }
 
 fn contents(list: &List) -> Vec<i64> {
@@ -19,9 +20,9 @@ fn contents(list: &List) -> Vec<i64> {
 }
 
 fn pushed(items: &[i64]) -> List {
-    items
-        .iter()
-        .fold(List::new(), |list, &n| list.push(Value::int(n)))
+    items.iter().fold(List::new(), |list, &n| {
+        list.try_push(Value::int(n)).unwrap()
+    })
 }
 
 fn same(list: &List, model: &[i64]) {
@@ -56,7 +57,7 @@ fn push_keeps_every_older_version() {
         if EDGES.contains(&i) || EDGES.contains(&(i + 1)) {
             versions.push((i, list.clone()));
         }
-        list = list.push(Value::int(n));
+        list = list.try_push(Value::int(n)).unwrap();
     }
     same(&list, &all);
     for (n, old) in &versions {
@@ -69,14 +70,14 @@ fn set_copies_the_path_and_leaves_the_old_list_alone() {
     let before = model(1100);
     let list = ints(&before);
     for i in [0, 31, 32, 33, 1023, 1024, 1055, 1056, 1057, 1099] {
-        let after = list.set(i, Value::int(-1)).unwrap();
+        let after = list.try_set(i, Value::int(-1)).unwrap().unwrap();
         let mut want = before.clone();
         want[i] = -1;
         same(&after, &want);
         same(&list, &before);
     }
-    assert!(list.set(1100, Value::int(0)).is_none());
-    assert!(List::new().set(0, Value::int(0)).is_none());
+    assert!(list.try_set(1100, Value::int(0)).unwrap().is_none());
+    assert!(List::new().try_set(0, Value::int(0)).unwrap().is_none());
 }
 
 #[test]
@@ -85,10 +86,12 @@ fn take_gives_the_same_list_as_building_it() {
     let list = pushed(&all);
     let extra: Vec<i64> = (0..70).map(|n| -n).collect();
     for n in (0..=1101).chain([2000]) {
-        let taken = list.take(n);
+        let taken = list.try_take(n).unwrap();
         let want = &all[..n.min(all.len())];
         same(&taken, want);
-        let more = extra.iter().fold(taken, |l, &x| l.push(Value::int(x)));
+        let more = extra
+            .iter()
+            .fold(taken, |l, &x| l.try_push(Value::int(x)).unwrap());
         let want: Vec<i64> = want.iter().chain(&extra).copied().collect();
         same(&more, &want);
         same(&list, &all);
@@ -100,9 +103,9 @@ fn take_crosses_the_deep_levels() {
     let all = model(33_900);
     let list = ints(&all);
     for n in EDGES.into_iter().chain([1024, 32_768, 32_769, 33_000]) {
-        let taken = list.take(n);
+        let taken = list.try_take(n).unwrap();
         same(&taken, &all[..n]);
-        let grown = (0..40).fold(taken, |l, x| l.push(Value::int(x)));
+        let grown = (0..40).fold(taken, |l, x| l.try_push(Value::int(x)).unwrap());
         let want: Vec<i64> = all[..n].iter().copied().chain(0..40).collect();
         same(&grown, &want);
     }
@@ -115,7 +118,7 @@ fn a_bulk_build_and_pushes_give_the_same_list() {
         let (bulk, pushes) = (ints(&all), pushed(&all));
         same(&bulk, &all);
         same(&pushes, &all);
-        let more = |l: List| (0..35).fold(l, |l, x| l.push(Value::int(x)));
+        let more = |l: List| (0..35).fold(l, |l, x| l.try_push(Value::int(x)).unwrap());
         assert_eq!(contents(&more(bulk)), contents(&more(pushes)));
     }
 }
@@ -147,7 +150,7 @@ fn random_operations_agree_with_a_vec() {
         let list = match rng.below(10) {
             0..=3 => {
                 want.push(next);
-                list.push(Value::int(next))
+                list.try_push(Value::int(next)).unwrap()
             }
             4..=6 => {
                 let burst = rng.below(300);
@@ -155,14 +158,14 @@ fn random_operations_agree_with_a_vec() {
                 for k in 0..burst {
                     let n = next * 1000 + i64::try_from(k).unwrap();
                     want.push(n);
-                    l = l.push(Value::int(n));
+                    l = l.try_push(Value::int(n)).unwrap();
                 }
                 l
             }
             7 | 8 if !want.is_empty() => {
                 let i = rng.below(want.len());
                 want[i] = -next;
-                list.set(i, Value::int(-next)).unwrap()
+                list.try_set(i, Value::int(-next)).unwrap().unwrap()
             }
             _ => {
                 let n = if rng.below(4) == 0 {
@@ -171,7 +174,7 @@ fn random_operations_agree_with_a_vec() {
                     want.len().saturating_sub(rng.below(70))
                 };
                 want.truncate(n);
-                list.take(n)
+                list.try_take(n).unwrap()
             }
         };
         same(&list, &want);
@@ -190,7 +193,7 @@ fn nested(depth: usize, width: usize) -> Value {
     (0..depth).fold(Value::int(0), |inner, _| {
         let mut items = vec![Value::int(1); width];
         items[0] = inner;
-        Value::list(items.into_iter().collect())
+        Value::try_list(List::try_build(items.len(), items.into_iter()).unwrap()).unwrap()
     })
 }
 
@@ -225,7 +228,8 @@ fn a_chain_that_holds_each_level_twice_drops_on_a_small_stack() {
         .stack_size(256 * 1024)
         .spawn(|| {
             let chain = (0..100_000).fold(Value::int(0), |inner, _| {
-                Value::list([inner.clone(), inner].into_iter().collect())
+                Value::try_list(List::try_build(2, [inner.clone(), inner].into_iter()).unwrap())
+                    .unwrap()
             });
             drop(chain);
         })
@@ -236,8 +240,10 @@ fn a_chain_that_holds_each_level_twice_drops_on_a_small_stack() {
 
 #[test]
 fn a_shared_child_survives_the_drop_of_its_parent() {
-    let child = Value::list(ints(&[1, 2, 3]));
-    let parent = Value::list([child.clone(), child.clone()].into_iter().collect());
+    let child = Value::try_list(ints(&[1, 2, 3])).unwrap();
+    let parent =
+        Value::try_list(List::try_build(2, [child.clone(), child.clone()].into_iter()).unwrap())
+            .unwrap();
     drop(parent);
     assert_eq!(contents(child.as_list().unwrap()), [1, 2, 3]);
 }

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 //! A builder of whole `.agcb` files for the interpreter rows. Every file has
 //! one source and at least 16 spans (as many as the longest function has
 //! instructions); the span of an instruction is its index in its function, so

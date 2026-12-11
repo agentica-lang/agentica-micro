@@ -104,7 +104,7 @@ pub(super) fn error_kit(
         .get(usize::try_from(optional.first_variant).ok()?)?
         .shared
         .clone()?;
-    Some(ErrorKit::new(ty.clone(), none))
+    ErrorKit::try_new(ty.clone(), none)
 }
 
 fn failed(e: ObjectError) -> Fault {

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -7,6 +8,11 @@
 //! on random trees, and on values a hundred thousand deep on a small stack.
 
 use std::thread;
+
+fn list_from(items: impl IntoIterator<Item = Value>) -> List {
+    let v: Vec<Value> = items.into_iter().collect();
+    List::try_build(v.len(), v.into_iter()).unwrap()
+}
 
 use micro_value::{List, Value};
 
@@ -21,8 +27,11 @@ impl Tree {
     fn value(&self) -> Value {
         match self {
             Tree::Int(n) => Value::int(*n),
-            Tree::Str(s) => Value::string(s.as_str()),
-            Tree::List(items) => Value::list(items.iter().map(Tree::value).collect()),
+            Tree::Str(s) => Value::try_string(s.as_str()).unwrap(),
+            Tree::List(items) => Value::try_list(
+                List::try_build(items.len(), items.iter().map(Tree::value)).unwrap(),
+            )
+            .unwrap(),
         }
     }
 
@@ -107,7 +116,7 @@ fn lists_of_more_than_one_leaf_compare_and_print() {
             .map(Value::int)
             .chain([Value::int(last)])
             .collect();
-        Value::list(List::from(items))
+        Value::try_list(List::try_build(items.len(), items.into_iter()).unwrap()).unwrap()
     };
     assert_eq!(big(1).deep_equal(&big(1)), Some(true));
     assert_eq!(big(1).deep_equal(&big(2)), Some(false));
@@ -118,7 +127,7 @@ fn lists_of_more_than_one_leaf_compare_and_print() {
 
 fn deep(depth: usize) -> Value {
     (0..depth).fold(Value::int(0), |inner, _| {
-        Value::list([inner].into_iter().collect())
+        Value::try_list(list_from([inner])).unwrap()
     })
 }
 
@@ -161,30 +170,30 @@ fn a_million_deep_list_compares_and_prints_on_a_small_stack() {
 
 #[test]
 fn a_void_in_a_list_has_no_form_and_no_equality_with_a_value() {
-    let with_void = Value::list([Value::int(1), Value::void()].into_iter().collect());
+    let with_void = Value::try_list(list_from([Value::int(1), Value::void()])).unwrap();
     assert!(with_void.write_debug(&mut String::new()).is_err());
-    let same = Value::list([Value::int(1), Value::void()].into_iter().collect());
+    let same = Value::try_list(list_from([Value::int(1), Value::void()])).unwrap();
     assert_eq!(with_void.deep_equal(&same), Some(true));
-    let other = Value::list([Value::int(1), Value::int(2)].into_iter().collect());
+    let other = Value::try_list(list_from([Value::int(1), Value::int(2)])).unwrap();
     assert_eq!(with_void.deep_equal(&other), Some(false));
 }
 
 #[test]
 fn a_function_in_a_list_has_a_form_and_no_equality() {
     let f = Value::try_function(1, std::iter::empty()).unwrap();
-    let list = || Value::list([f.clone()].into_iter().collect());
+    let list = || Value::try_list(list_from([f.clone()])).unwrap();
     let mut text = String::new();
     list().write_debug(&mut text).unwrap();
     assert_eq!(text, "[<Fn>]");
     assert_eq!(list().deep_equal(&list()), None);
-    let other = Value::list([Value::int(1)].into_iter().collect());
+    let other = Value::try_list(list_from([Value::int(1)])).unwrap();
     assert_eq!(list().deep_equal(&other), Some(false));
 }
 
 /// `x = [x, x]` repeated: a walk of every path is two to the power of `depth`.
 fn shared(depth: usize, leaf: f64) -> Value {
     (0..depth).fold(Value::float(leaf), |inner, _| {
-        Value::list([inner.clone(), inner].into_iter().collect())
+        Value::try_list(list_from([inner.clone(), inner])).unwrap()
     })
 }
 
@@ -213,7 +222,9 @@ impl Shape {
         match self {
             Shape::Int(n) => Value::int(*n),
             Shape::Nan => Value::float(f64::NAN),
-            Shape::List(items) => Value::list(items.iter().map(Shape::value).collect()),
+            Shape::List(items) => {
+                Value::try_list(list_from(items.iter().map(Shape::value))).unwrap()
+            }
         }
     }
 
@@ -229,7 +240,7 @@ impl Shape {
 }
 
 fn pair_list(items: &[&Value]) -> Value {
-    Value::list(items.iter().map(|v| (*v).clone()).collect())
+    Value::try_list(list_from(items.iter().map(|v| (*v).clone()))).unwrap()
 }
 
 #[test]
@@ -261,7 +272,7 @@ fn the_skip_of_a_repeated_shared_pair_does_not_change_the_answer() {
 }
 
 fn ints(n: i64) -> Value {
-    Value::list([Value::int(n)].into_iter().collect())
+    Value::try_list(list_from([Value::int(n)])).unwrap()
 }
 
 #[test]
@@ -277,7 +288,7 @@ fn random_shared_values_agree_with_the_recursive_model() {
         let picks: Vec<usize> = (0..width)
             .map(|_| usize::try_from(rng.below(pool.len() as u64)).unwrap())
             .collect();
-        let value = Value::list(picks.iter().map(|&i| pool[i].0.clone()).collect());
+        let value = Value::try_list(list_from(picks.iter().map(|&i| pool[i].0.clone()))).unwrap();
         let shape = Shape::List(picks.iter().map(|&i| pool[i].1.clone()).collect());
         pool.push((value, shape));
     }
@@ -306,7 +317,7 @@ fn random_shared_values_agree_with_the_recursive_model() {
 /// another by both ends and the kind (`vm/equal.c`).
 #[test]
 fn a_range_in_a_list_prints_and_compares_by_ends_and_kind() {
-    let list = |r: &[Value]| Value::list(r.iter().cloned().collect());
+    let list = |r: &[Value]| Value::try_list(list_from(r.iter().cloned())).unwrap();
     let (a, b, c) = (
         Value::range(1, 3, false),
         Value::range(1, 3, true),

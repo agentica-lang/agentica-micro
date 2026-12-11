@@ -151,6 +151,11 @@ fn defer(item: Pending, next: &mut Option<Pending>, work: &mut Vec<Pending>) {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::disallowed_methods,
+    clippy::disallowed_macros
+)]
 mod tests {
     use super::*;
     use alloc::vec;

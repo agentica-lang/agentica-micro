@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 //! `CLOSURE` and `CALL_VALUE` (18.4.5) on whole files built by `common`: the

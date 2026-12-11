@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
 //! The memory of structs: a struct is asked of the heap first (an `Err`, not an
 //! abort, and nothing kept), an update copies the fields of that one struct
@@ -30,7 +31,10 @@ fn peak_of<T>(f: impl FnOnce() -> T) -> (usize, T) {
 fn a_struct_is_asked_for_and_an_update_copies_its_fields_once() {
     let names: Vec<String> = (0..FIELDS).map(|k| format!("f{k}")).collect();
     let ty: Rc<StructType> = StructType::new(0, "Wide", names.iter().map(String::as_str));
-    let held = Value::list(micro_value::List::from(vec![Value::int(1); 8]));
+    let held = Value::try_list(
+        micro_value::List::try_build(8, core::iter::repeat_n(Value::int(1), 8)).unwrap(),
+    )
+    .unwrap();
     let asked = FIELDS * std::mem::size_of::<Value>();
 
     let (extra, wide) =
@@ -58,9 +62,9 @@ fn a_struct_is_asked_for_and_an_update_copies_its_fields_once() {
     // the order of a map that is printed is asked of the heap
     let mut map = micro_value::Map::new();
     for n in 0..1_000 {
-        map = map.put(Value::int(n), Value::nil()).unwrap();
+        map = map.try_put(Value::int(n), Value::nil()).unwrap();
     }
-    let map = Value::map(map);
+    let map = Value::try_map(map).unwrap();
     let refused = Counting::with_limit(100, || map.try_debug(&mut Nothing));
     assert_eq!(refused, Err(micro_value::DebugError::Heap));
     assert_eq!(map.try_debug(&mut Nothing), Ok(()));

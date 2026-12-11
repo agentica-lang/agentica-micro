@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `CONCAT`, `TO_TEXT`, `INSPECT` and the builtin calls, on whole files built by
 //! `common`. Text rows print through `puts` and compare the bytes of stdout.
@@ -523,7 +524,12 @@ fn text_opcodes_fail_at_the_reservation_boundary() {
         let mut vm = Vm::load(&bytes).unwrap();
         let status = Counting::with_limit(room - 1, || vm.run(&mut host, 100));
         assert!(
-            matches!(status, Status::Finished(Exit::Failed(d)) if d.code == Code::RuntimeHeapLimit)
+            matches!(
+                status,
+                Status::Finished(Exit::Failed(d))
+                    if d.code == Code::RuntimeHeapLimit && d.span == Some(micro_vm::Span(3))
+            ),
+            "expected RUNTIME-HEAP-LIMIT at span 3, got {status:?}"
         );
         assert!(vm.result().is_none());
         drop(vm);

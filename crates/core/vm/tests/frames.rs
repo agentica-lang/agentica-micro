@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 //! The interpreter core: registers, calls, tail calls, globals, `STEP` and the

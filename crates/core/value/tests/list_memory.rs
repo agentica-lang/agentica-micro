@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(
     clippy::unwrap_used,
     clippy::arithmetic_side_effects,
@@ -18,7 +19,7 @@ fn push_bytes(n: usize) -> usize {
     let before = Counting::live();
     let mut list = List::new();
     for i in 0..n {
-        list = list.push(Value::int(i as i64));
+        list = list.try_push(Value::int(i as i64)).unwrap();
         kept.push(list.clone());
     }
     let used = Counting::live() - before;

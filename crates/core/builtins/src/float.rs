@@ -5,7 +5,7 @@
 use micro_diag::Code;
 use micro_value::Value;
 
-use crate::{Outcome, WRONG};
+use crate::{HEAP, Outcome, WRONG};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Float {
@@ -199,7 +199,7 @@ fn to_int(x: f64, bang: bool) -> Outcome {
     if bang {
         Outcome::FailAtWithMessage(code, 0, message)
     } else {
-        Outcome::ErrorResult("number.range", Value::string(message))
+        Value::try_string(message).map_or(HEAP, |msg| Outcome::ErrorResult("number.range", msg))
     }
 }
 

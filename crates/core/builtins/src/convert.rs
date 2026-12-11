@@ -45,7 +45,8 @@ pub(crate) fn to_int(s: &str, bang: bool) -> Outcome {
         Ok(n) if bang => Outcome::Done(Value::int(n)),
         Ok(n) => Value::try_result(true, Value::int(n)).map_or(HEAP, Outcome::Done),
         Err(_) if bang => Outcome::FailAt(Code::RuntimeIntegerOverflow, 0),
-        Err(_) => Outcome::ErrorResult("number.range", Value::string(INT_RANGE)),
+        Err(_) => Value::try_string(INT_RANGE)
+            .map_or(HEAP, |msg| Outcome::ErrorResult("number.range", msg)),
     }
 }
 

@@ -24,14 +24,14 @@ pub struct ErrorKit {
 impl ErrorKit {
     /// `ty` is the program's `Error` (`StructType::new_error`) and `none` the
     /// value `none` of its `Optional`.
-    pub fn new(ty: Rc<StructType>, none: Value) -> Self {
-        Self {
+    pub fn try_new(ty: Rc<StructType>, none: Value) -> Option<Self> {
+        Some(Self {
             ty,
             none,
-            kind: Value::string("error"),
-            argument: Value::string("argument"),
-            details: Value::map(Map::new()),
-        }
+            kind: Value::try_string("error").ok()?,
+            argument: Value::try_string("argument").ok()?,
+            details: Value::try_map(Map::new()).ok()?,
+        })
     }
 
     /// An `Error` of kind `argument` (a bad argument of a builtin), made at
@@ -150,7 +150,7 @@ fn run(
             (false, _) => Ok(default.clone()),
         },
         (Res::Message, [result]) => match result.as_result().ok_or(WRONG)? {
-            (true, _) => Ok(Value::string(String::new())),
+            (true, _) => Value::try_string("").map_err(|_| HEAP),
             (false, payload) => payload
                 .error_message()
                 .or_else(|| payload.as_str().map(|_| payload))

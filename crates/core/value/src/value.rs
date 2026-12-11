@@ -19,6 +19,8 @@ pub(crate) fn try_rc<T>(value: T) -> Result<Rc<T>, TryReserveError> {
     struct RcProbe<T>(usize, usize, T);
 
     Vec::<RcProbe<T>>::new().try_reserve_exact(1)?;
+    // Probed above via Vec::<RcProbe<T>>::try_reserve_exact(1).
+    #[allow(clippy::disallowed_methods)]
     Ok(Rc::new(value))
 }
 
@@ -29,6 +31,7 @@ pub(crate) enum Repr {
     Bool(bool),
     Nil,
     Void,
+    #[cfg_attr(not(any(test, feature = "testkit")), allow(dead_code))]
     String(Rc<str>),
     OwnedString(Rc<String>),
     Bytes(Rc<Vec<u8>>),
@@ -80,6 +83,7 @@ impl Value {
         Self(Repr::Void)
     }
 
+    #[cfg(any(test, feature = "testkit"))]
     pub fn string(s: impl Into<Rc<str>>) -> Self {
         Self(Repr::String(s.into()))
     }
@@ -102,6 +106,8 @@ impl Value {
         Ok(Self(Repr::Bytes(try_rc(data)?)))
     }
 
+    #[cfg(any(test, feature = "testkit"))]
+    #[allow(clippy::disallowed_methods)]
     pub fn list(list: List) -> Self {
         Self(Repr::List(Rc::new(list)))
     }
@@ -110,6 +116,8 @@ impl Value {
         Ok(Self(Repr::List(try_rc(list)?)))
     }
 
+    #[cfg(any(test, feature = "testkit"))]
+    #[allow(clippy::disallowed_methods)]
     pub fn map(map: Map) -> Self {
         Self(Repr::Map(Rc::new(map)))
     }
@@ -123,6 +131,8 @@ impl Value {
         Ok(Self(Repr::Set(try_rc(set)?)))
     }
 
+    #[cfg(any(test, feature = "testkit"))]
+    #[allow(clippy::disallowed_methods)]
     pub fn set(set: Map) -> Self {
         Self(Repr::Set(Rc::new(set)))
     }

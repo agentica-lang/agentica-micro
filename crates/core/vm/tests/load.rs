@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used)]
 
 use micro_format::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};

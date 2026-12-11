@@ -239,6 +239,7 @@ impl List {
         self.chunk(i)?.get(i & MASK)
     }
 
+    #[cfg(any(test, feature = "testkit"))]
     pub fn push(&self, value: Value) -> List {
         infallible(self.try_push(value))
     }
@@ -308,6 +309,7 @@ impl List {
     }
 
     /// The list with item `i` replaced, or `None` when `i` is out of range.
+    #[cfg(any(test, feature = "testkit"))]
     pub fn set(&self, i: usize, value: Value) -> Option<List> {
         infallible(self.try_set(i, value))
     }
@@ -342,6 +344,7 @@ impl List {
     }
 
     /// The first `n` items (all of them when `n` is past the end).
+    #[cfg(any(test, feature = "testkit"))]
     pub fn take(&self, n: usize) -> List {
         infallible(self.try_take(n))
     }
@@ -411,6 +414,7 @@ impl List {
     }
 }
 
+#[cfg(any(test, feature = "testkit"))]
 fn infallible<T>(result: Result<T, TryReserveError>) -> T {
     match result {
         Ok(value) => value,
@@ -480,6 +484,7 @@ impl List {
     }
 }
 
+#[cfg(any(test, feature = "testkit"))]
 impl From<Vec<Value>> for List {
     /// For tests and for lists that the program text bounds; an amount of data
     /// that a program chooses is `try_build`. A heap that cannot hold it
@@ -493,6 +498,8 @@ impl From<Vec<Value>> for List {
     }
 }
 
+#[cfg(any(test, feature = "testkit"))]
+#[allow(clippy::disallowed_methods)]
 impl FromIterator<Value> for List {
     fn from_iter<I: IntoIterator<Item = Value>>(items: I) -> Self {
         Self::from(items.into_iter().collect::<Vec<_>>())
@@ -540,7 +547,12 @@ impl<'a> IntoIterator for &'a List {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::disallowed_methods,
+    clippy::disallowed_macros
+)]
 mod tests {
     use super::*;
     use alloc::vec;

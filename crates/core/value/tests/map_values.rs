@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
 //! Maps and sets as values: the text, `Value.equal` (order does not matter),
 //! and values a hundred thousand levels deep, which print, compare and drop
@@ -6,26 +7,24 @@
 use std::rc::Rc;
 use std::thread;
 
-use micro_value::{Map, Value, key_hash};
+use micro_value::{List, Map, StructType, Value, key_hash};
 
 fn map(pairs: &[(Value, Value)]) -> Value {
-    Value::map(
-        pairs
-            .iter()
-            .fold(Map::new(), |m, (k, v)| m.put(k.clone(), v.clone()).unwrap()),
-    )
+    Value::try_map(pairs.iter().fold(Map::new(), |m, (k, v)| {
+        m.try_put(k.clone(), v.clone()).unwrap()
+    }))
+    .unwrap()
 }
 
 fn set(items: &[Value]) -> Value {
-    Value::set(
-        items
-            .iter()
-            .fold(Map::new(), |m, k| m.put(k.clone(), Value::nil()).unwrap()),
-    )
+    Value::try_set(items.iter().fold(Map::new(), |m, k| {
+        m.try_put(k.clone(), Value::nil()).unwrap()
+    }))
+    .unwrap()
 }
 
 fn list(items: &[Value]) -> Value {
-    Value::list(items.iter().cloned().collect())
+    Value::try_list(List::try_build(items.len(), items.iter().cloned()).unwrap()).unwrap()
 }
 
 fn text(v: &Value) -> String {
@@ -39,7 +38,7 @@ fn i(n: i64) -> Value {
 }
 
 fn s(t: &str) -> Value {
-    Value::string(t)
+    Value::try_string(t).unwrap()
 }
 
 #[test]
@@ -98,7 +97,7 @@ fn string_and_bytes_keys_have_distinct_domains_and_entries() {
         entries.get(&fresh_bytes).unwrap().and_then(Value::as_int),
         Some(3)
     );
-    let deleted = Value::map(entries.delete(&fresh_bytes).unwrap());
+    let deleted = Value::try_map(entries.try_delete(&fresh_bytes).unwrap()).unwrap();
     assert_eq!(text(&deleted), r#"{"a": 1}"#);
 }
 
@@ -204,15 +203,15 @@ fn a_million_deep_map_drops_compares_and_prints_on_a_small_stack() {
 /// A map held by a map held by a list: nothing is leaked or freed twice.
 #[test]
 fn a_drop_frees_what_a_map_held() {
-    let probe: Rc<str> = Rc::from("probe");
-    let leaf = Value::string(probe.clone());
+    let probe = StructType::new(0, "Probe", core::iter::empty());
+    let leaf = Value::try_struct(&probe, core::iter::empty()).unwrap();
     let chain = deep_with(leaf, 100_000);
     assert_eq!(Rc::strong_count(&probe), 2);
     drop(chain);
     assert_eq!(Rc::strong_count(&probe), 1);
 
-    let probe: Rc<str> = Rc::from("probe");
-    let inner = Value::string(probe.clone());
+    let probe = StructType::new(0, "Probe", core::iter::empty());
+    let inner = Value::try_struct(&probe, core::iter::empty()).unwrap();
     let twice = (0..100_000).fold(inner, |v, _| map(&[(i(1), v.clone()), (i(2), v)]));
     drop(twice);
     assert_eq!(Rc::strong_count(&probe), 1);

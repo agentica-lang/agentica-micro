@@ -1,0 +1,21 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+disallowed-methods = [
+    { path = "alloc::rc::Rc::new", reason = "use fallible try_rc or try_reserve_exact" },
+    { path = "alloc::rc::Rc::make_mut", reason = "infallible clone-on-write allocates" },
+    { path = "alloc::boxed::Box::new", reason = "use fallible allocation" },
+    { path = "alloc::vec::Vec::with_capacity", reason = "use Vec::new() + try_reserve_exact" },
+    { path = "alloc::vec::Vec::into_boxed_slice", reason = "use try_reserve_exact" },
+    { path = "alloc::string::String::with_capacity", reason = "use String::new() + try_reserve_exact" },
+    { path = "alloc::string::String::into_boxed_str", reason = "use try_reserve_exact" },
+    { path = "alloc::string::ToString::to_string", reason = "use fallible formatting" },
+    { path = "alloc::borrow::ToOwned::to_owned", reason = "use fallible allocation" },
+    { path = "core::iter::Iterator::collect", reason = "use Vec::new() + try_reserve_exact" },
+]
+disallowed-macros = [
+    { path = "alloc::vec", reason = "use Vec::new() + try_reserve_exact" },
+    { path = "alloc::format", reason = "use String::new() + try_reserve_exact" },
+]
