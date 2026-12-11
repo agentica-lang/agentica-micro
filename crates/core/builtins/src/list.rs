@@ -2,8 +2,6 @@
 //! `List.sort` and the block entries wait for later phases. A list is
 //! immutable: every entry returns a new list that shares what it can.
 
-use alloc::vec::Vec;
-
 use micro_diag::Code;
 use micro_value::{List, Value};
 
@@ -49,14 +47,9 @@ fn list(items: List) -> Outcome {
     Outcome::Done(Value::list(items))
 }
 
-/// `n` items from `items`, the room reserved first.
-fn built<'a>(n: usize, items: impl Iterator<Item = &'a Value>) -> Outcome {
-    let mut out = Vec::new();
-    if out.try_reserve_exact(n).is_err() {
-        return HEAP;
-    }
-    out.extend(items.take(n).cloned());
-    list(List::from(out))
+/// `n` items of `items` as a list; the heap is asked for them first.
+fn built(n: usize, items: impl Iterator<Item = Value>) -> Outcome {
+    List::try_build(n, items).map_or(HEAP, list)
 }
 
 /// How many items `take` and `drop` move: a count past the end is the end.
@@ -72,70 +65,55 @@ fn repeat(item: &Value, count: i64) -> Outcome {
     if count > MAX_COUNT {
         return BAD_COUNT;
     }
-    built(count, core::iter::repeat_n(item, count))
+    built(count, core::iter::repeat_n(item.clone(), count))
 }
 
 pub(crate) fn call(entry: Lst, args: &[Value]) -> Outcome {
     let (Some(first), second) = (args.first(), args.get(1)) else {
         return WRONG;
     };
-    if entry == Lst::Repeat {
-        return second
-            .and_then(Value::as_int)
-            .map_or(WRONG, |n| repeat(first, n));
-    }
-    let Some(items) = first.as_list() else {
-        return WRONG;
-    };
     let index = || second.and_then(Value::as_int);
-    match entry {
-        Lst::Size => Outcome::Done(Value::int(i64::try_from(items.len()).unwrap_or(i64::MAX))),
-        Lst::Reverse if items.len() < 2 => Outcome::Done(first.clone()),
-        Lst::Reverse => {
-            let mut out = Vec::new();
-            if out.try_reserve_exact(items.len()).is_err() {
-                return HEAP;
-            }
-            out.extend(items.iter().cloned());
-            out.reverse();
-            list(List::from(out))
+    match (entry, first.as_list()) {
+        (Lst::Repeat, _) => index().map_or(WRONG, |n| repeat(first, n)),
+        (_, None) => WRONG,
+        (Lst::Size, Some(items)) => {
+            Outcome::Done(Value::int(i64::try_from(items.len()).unwrap_or(i64::MAX)))
         }
-        Lst::Append => second.map_or(WRONG, |item| list(items.push(item.clone()))),
-        Lst::Concat => match second.map(|other| (other, other.as_list())) {
-            Some((_, Some(other))) if other.is_empty() => Outcome::Done(first.clone()),
-            Some((other, Some(_))) if items.is_empty() => Outcome::Done(other.clone()),
-            Some((_, Some(other))) => list(
-                other
-                    .iter()
-                    .fold(items.clone(), |all, item| all.push(item.clone())),
-            ),
-            _ => WRONG,
+        (Lst::Reverse, Some(items)) if items.len() < 2 => Outcome::Done(first.clone()),
+        (Lst::Reverse, Some(items)) => {
+            let last = items.len().saturating_sub(1);
+            let backwards = (0..items.len()).filter_map(|k| items.get(last.saturating_sub(k)));
+            built(items.len(), backwards.cloned())
+        }
+        (Lst::Append, Some(items)) => second.map_or(WRONG, |item| list(items.push(item.clone()))),
+        (Lst::Concat, Some(items)) => match second.and_then(Value::as_list) {
+            None => WRONG,
+            Some(other) => items.concat(other).map_or(HEAP, list),
         },
-        Lst::At => match index() {
+        (Lst::At, Some(items)) => match index() {
             None => WRONG,
             Some(i) => usize::try_from(i)
                 .ok()
                 .and_then(|at| items.get(at))
                 .map_or(BAD_INDEX, |item| Outcome::Done(item.clone())),
         },
-        Lst::Set => match (index(), args.get(2)) {
+        (Lst::Set, Some(items)) => match (index(), args.get(2)) {
             (Some(i), Some(item)) => usize::try_from(i)
                 .ok()
                 .and_then(|at| items.set(at, item.clone()))
                 .map_or(BAD_INDEX, list),
             _ => WRONG,
         },
-        Lst::Repeat => WRONG,
-        Lst::Take => match index() {
+        (Lst::Take, Some(items)) => match index() {
             None => WRONG,
             Some(n) => clipped(n, items.len()).map_or(BAD_COUNT, |k| list(items.take(k))),
         },
-        Lst::Drop => match index() {
+        (Lst::Drop, Some(items)) => match index() {
             None => WRONG,
             Some(n) => match clipped(n, items.len()) {
                 None => BAD_COUNT,
                 Some(0) => Outcome::Done(first.clone()),
-                Some(k) => built(items.len().saturating_sub(k), items.iter().skip(k)),
+                Some(k) => built(items.len().saturating_sub(k), items.iter().skip(k).cloned()),
             },
         },
     }
