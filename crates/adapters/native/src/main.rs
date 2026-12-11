@@ -8,9 +8,12 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
+use std::io::{self, BufWriter, ErrorKind, IsTerminal, Read, Write};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use micro_ports::{Clock, Console, READER_GONE, StdinRead, WriteError};
@@ -122,6 +125,83 @@ struct Native {
     start: Instant,
     stdout: BufWriter<io::Stdout>,
     tty: bool,
+    input: Option<Input>,
+}
+
+/// Standard input, read by a thread that starts with the first read, so the
+/// VM never blocks on it and nothing is taken from a pipe that the program
+/// does not ask for. The channel holds one chunk: a program that stops
+/// reading stops the thread.
+struct Input {
+    chunks: Receiver<Vec<u8>>,
+    held: Vec<u8>,
+    used: usize,
+}
+
+impl Input {
+    fn start() -> Self {
+        let (send, chunks) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            let mut stdin = io::stdin().lock();
+            loop {
+                let mut chunk = vec![0; 64 * 1024];
+                match stdin.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        chunk.truncate(n);
+                        if send.send(chunk).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            chunks,
+            held: Vec::new(),
+            used: 0,
+        }
+    }
+
+    fn has_held(&self) -> bool {
+        self.used < self.held.len()
+    }
+
+    fn take(&mut self, chunk: Vec<u8>) {
+        self.held = chunk;
+        self.used = 0;
+    }
+
+    fn read(&mut self, buf: &mut [u8]) -> StdinRead {
+        if !self.has_held() {
+            match self.chunks.try_recv() {
+                Ok(chunk) => self.take(chunk),
+                Err(TryRecvError::Empty) => return StdinRead::Pending,
+                Err(TryRecvError::Disconnected) => return StdinRead::Eof,
+            }
+        }
+        let rest = self.held.get(self.used..).unwrap_or_default();
+        let n = rest.len().min(buf.len());
+        buf[..n].copy_from_slice(&rest[..n]);
+        self.used += n;
+        NonZeroUsize::new(n).map_or(StdinRead::Pending, StdinRead::Bytes)
+    }
+
+    /// Blocks until a chunk or the end of input has come, or `limit` is up.
+    fn wait(&mut self, limit: Option<Duration>) {
+        if self.has_held() {
+            return;
+        }
+        let chunk = match limit {
+            None => self.chunks.recv().ok(),
+            Some(limit) => self.chunks.recv_timeout(limit).ok(),
+        };
+        if let Some(chunk) = chunk {
+            self.take(chunk);
+        }
+    }
 }
 
 impl Clock for Native {
@@ -143,9 +223,8 @@ impl Console for Native {
         io::stderr().write_all(bytes).map_err(|e| classify(&e))
     }
 
-    /// Phase 3 reads standard input.
-    fn read_stdin(&mut self, _buf: &mut [u8]) -> StdinRead {
-        StdinRead::Eof
+    fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
+        self.input.get_or_insert_with(Input::start).read(buf)
     }
 }
 
@@ -181,12 +260,21 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
         start: Instant::now(),
         stdout: BufWriter::new(io::stdout()),
         tty: io::stdout().is_terminal(),
+        input: None,
     };
     let exit = match args_set {
         Err(d) => Exit::Failed(d),
         Ok(()) => run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
-            if let Some(until) = wait.until_ns {
-                std::thread::sleep(Duration::from_nanos(until.saturating_sub(host.now_ns())));
+            let limit = wait
+                .until_ns
+                .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
+            match (&mut host.input, wait.stdin) {
+                (Some(input), true) => input.wait(limit),
+                _ => {
+                    if let Some(limit) = limit {
+                        thread::sleep(limit);
+                    }
+                }
             }
         })
         .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)))),

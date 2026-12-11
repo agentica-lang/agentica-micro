@@ -9,6 +9,7 @@ extern crate alloc;
 
 mod convert;
 mod float;
+mod input;
 mod int;
 mod stdio;
 mod string;
@@ -18,6 +19,7 @@ use micro_ports::Host;
 use micro_value::Value;
 
 pub use float::Float;
+pub use input::{Input, Stdin};
 pub use int::Int;
 pub use string::Str;
 
@@ -38,11 +40,14 @@ pub enum Builtin {
     Int(Int),
     Float(Float),
     Str(Str),
+    Input(Input),
 }
 
 /// What an entry gets from the run besides its arguments.
 pub struct Env<'a> {
     pub program_name: &'a str,
+    /// The bytes of standard input that were read and not used.
+    pub stdin: &'a mut Stdin,
 }
 
 /// What an entry returns.
@@ -58,6 +63,9 @@ pub enum Outcome {
     /// A failure at the span of the call plus this many: an argument error is
     /// reported at the argument.
     FailAt(Code, u32),
+    /// The host has no input yet: the VM parks the task and runs the same call
+    /// again when it has some. The call changed nothing but the input buffer.
+    Wait,
 }
 
 /// A wrong argument kind, which no checker lets through: `RUNTIME-INTERNAL`
@@ -83,18 +91,20 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
             return int::link(key, arity)
                 .map(Builtin::Int)
                 .or_else(|| float::link(key, arity).map(Builtin::Float))
-                .or_else(|| string::link(key, arity).map(Builtin::Str));
+                .or_else(|| string::link(key, arity).map(Builtin::Str))
+                .or_else(|| input::link(key, arity).map(Builtin::Input));
         }
     })
 }
 
 impl Builtin {
     /// Runs the entry on its arguments, `args.len()` being its arity.
-    pub fn call<H: Host>(self, args: &[Value], host: &mut H, env: &Env<'_>) -> Outcome {
+    pub fn call<H: Host>(self, args: &[Value], host: &mut H, env: &mut Env<'_>) -> Outcome {
         match self {
             Builtin::Int(entry) => int::call(entry, args),
             Builtin::Float(entry) => float::call(entry, args),
             Builtin::Str(entry) => string::call(entry, args),
+            Builtin::Input(entry) => input::call(entry, host, env.stdin),
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)

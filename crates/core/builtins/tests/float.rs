@@ -4,7 +4,7 @@
 //! Python's exact integers and fractions (not from this VM's arithmetic);
 //! the rows below it are the cases the grid does not name.
 
-use micro_builtins::{Env, Outcome, link};
+use micro_builtins::{Env, Outcome, Stdin, link};
 use micro_ports::{Clock, Console, StdinRead, WriteError};
 use micro_value::Value;
 
@@ -34,8 +34,11 @@ impl Console for NoHost {
 /// Int in decimal, `E:number`, `E:overflow` or `E:range`.
 fn call(key: &str, args: &[Value]) -> String {
     let entry = link(key, u32::try_from(args.len()).unwrap()).unwrap();
-    let env = Env { program_name: "" };
-    match entry.call(args, &mut NoHost, &env) {
+    let mut env = Env {
+        program_name: "",
+        stdin: &mut Stdin::default(),
+    };
+    match entry.call(args, &mut NoHost, &mut env) {
         Outcome::Done(value) => match (value.as_float(), value.as_int()) {
             (Some(x), _) if x.is_nan() => "nan".to_string(),
             (Some(x), _) => format!("{:016x}", x.to_bits()),
@@ -183,7 +186,14 @@ fn a_wrong_kind_is_an_internal_error() {
     ];
     for (key, args) in rows {
         let entry = link(key, u32::try_from(args.len()).unwrap()).unwrap();
-        match entry.call(&args, &mut NoHost, &Env { program_name: "" }) {
+        match entry.call(
+            &args,
+            &mut NoHost,
+            &mut Env {
+                program_name: "",
+                stdin: &mut Stdin::default(),
+            },
+        ) {
             Outcome::Fail(code) => assert_eq!(code.as_str(), "RUNTIME-INTERNAL", "{key}"),
             other => panic!("{key}: {other:?}"),
         }

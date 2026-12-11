@@ -474,3 +474,48 @@ fn an_argument_that_is_not_utf8_has_one_question_mark_per_bad_sequence() {
         );
     }
 }
+
+/// Standard input through the binary, given in pieces with a pause between them
+/// (the VM waits for the thread that reads it), against the lines of the C VM
+/// (0.43.0-beta.1) for the same bytes.
+#[test]
+fn standard_input_is_read_in_pieces_as_the_c_vm_reads_it() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let program =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/stdin-lines.agcb");
+    let rows: [(&[&[u8]], &str); 3] = [
+        (
+            &[b"ab\r", b"\ncd\n", b"\r\xff\xc3", b"(e"],
+            "\"ab\"\n\"cd\"\n\"\"\n\"\u{fffd}\u{fffd}(e\"\n\"\"\n",
+        ),
+        (&[], "\"\"\n"),
+        (&[b"x\r"], "\"x\"\n\"\"\n"),
+    ];
+    for (pieces, stdout) in rows {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json", "--"])
+            .arg(&program)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        for piece in pieces {
+            stdin.write_all(piece).unwrap();
+            stdin.flush().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        drop(stdin);
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), stdout, "{pieces:?}");
+        assert_eq!(out.status.code(), Some(1));
+        let line = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            without_message(&line),
+            "{\"code\":\"RUNTIME-END-OF-INPUT\",\"file\":\"stdin-lines.agc\",\"range\":{\"end\":{\"column\":18,\"line\":6},\"start\":{\"column\":8,\"line\":6}}}\n"
+        );
+    }
+}

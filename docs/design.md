@@ -108,7 +108,21 @@ is found gone at the first full buffer or at the end. A closed descriptor 1
 the C VM exits 1.
 
 `Console` has no flush: `IO.flush` is a no-op and the adapter flushes at the
-end. `read_stdin` returns `Eof` in the native adapter until phase 3.
+end. The native adapter reads stdin with a thread that starts at the first read
+and hands over chunks through a channel of one, so `read_stdin` never blocks
+(`Pending` when nothing came) and a pipe is not drained for a program that does
+not read it; `wait` blocks on the channel when the VM waits for input.
+
+Standard input is one buffer in the VM (`Stdin` in `builtins`, held by the
+interpreter and passed in `Env`), as in `vm/input.c`: `IO.gets!`, `IO.read` and
+`IO.eof?` read from it and ask the host for more only when it is empty. A line
+ends at `\n`, `\r` or `\r\n`; invalid UTF-8 becomes one U+FFFD for each
+maximal invalid sequence; a line at the end of input needs no ending; an end of
+input that was seen is seen again by the next reader. When the host says
+`Pending`, a builtin returns `Outcome::Wait`: the interpreter keeps the
+instruction, answers `Status::Waiting` with `stdin` set, and runs the same call
+again, which finds the bytes that came in the buffer. `IO.gets` (a `Result`)
+waits for phase 5.
 
 The core has no libm (`core::f64` has `abs` only). `Float.floor`, `ceil`,
 `round` and `Math.sqrt` are written on the bits and are exact; `Math.exp`,
