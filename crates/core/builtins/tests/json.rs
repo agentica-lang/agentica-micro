@@ -3,8 +3,12 @@
 use std::fmt::Write as _;
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_testkit::FakeHost;
-use micro_value::{JsonNode, Value};
+use micro_diag::Code;
+use micro_testkit::{Counting, FakeHost};
+use micro_value::{JsonNode, List, Map, Value};
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
 
 fn parse(text: &str) -> Outcome {
     link("JSON.parse", 1).unwrap().call(
@@ -17,15 +21,21 @@ fn parse(text: &str) -> Outcome {
     )
 }
 
-fn encode(value: &Value) -> Value {
-    let Outcome::Done(text) = link("JSON.encode", 1).unwrap().call(
+fn try_encode(value: &Value) -> Outcome {
+    let mut host = FakeHost::default();
+    let mut stdin = Stdin::default();
+    link("JSON.encode", 1).unwrap().call(
         std::slice::from_ref(value),
-        &mut FakeHost::default(),
+        &mut host,
         &mut Env {
             program_name: "",
-            stdin: &mut Stdin::default(),
+            stdin: &mut stdin,
         },
-    ) else {
+    )
+}
+
+fn encode(value: &Value) -> Value {
+    let Outcome::Done(text) = try_encode(value) else {
         panic!("expected successful encoding");
     };
     text
@@ -223,4 +233,44 @@ fn number_and_escape_text_match_the_pinned_c_encoder() {
         let (source, expected) = row.split_once('\t').unwrap();
         assert_eq!(encode(&parsed(source)).as_str(), Some(expected), "{source}");
     }
+}
+
+#[test]
+fn failed_encode_frees_all_temporary_allocations() {
+    let nested = parsed(r#"{"a":[{"b":"hello\nworld","c":["x","y",{"d":"value"}]}]}"#);
+    let baseline = Counting::live();
+    let mut limit = 0usize;
+    loop {
+        let outcome = Counting::with_limit(limit, || try_encode(&nested));
+        match outcome {
+            Outcome::Done(text) => {
+                drop(text);
+                assert_eq!(Counting::live(), baseline);
+                break;
+            }
+            Outcome::FailAt(Code::RuntimeHeapLimit, 0) => {
+                assert_eq!(Counting::live(), baseline, "leaked at limit {limit}");
+            }
+            other => panic!("unexpected outcome at limit {limit}: {other:?}"),
+        }
+        limit = limit.saturating_add(1);
+    }
+    assert!(limit > 0);
+
+    let mut deep_nan = Value::float(f64::NAN);
+    let key = Value::try_string("k").unwrap();
+    for level in 0..20 {
+        deep_nan = if level % 2 == 0 {
+            Value::try_list(List::try_build(1, [deep_nan].into_iter()).unwrap()).unwrap()
+        } else {
+            Value::try_map(Map::new().try_put(key.clone(), deep_nan).unwrap()).unwrap()
+        };
+    }
+    let baseline = Counting::live();
+    let outcome = try_encode(&deep_nan);
+    assert!(
+        matches!(outcome, Outcome::FailAt(Code::RuntimeJsonEncode, 0)),
+        "expected non-finite error, got {outcome:?}"
+    );
+    assert_eq!(Counting::live(), baseline);
 }
