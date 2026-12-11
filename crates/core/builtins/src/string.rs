@@ -2,9 +2,10 @@
 //! A String counts and indexes by character (`length`, `at`, `slice`,
 //! `code`, `reverse`); `bytesize` counts its UTF-8 bytes, and `compare` orders
 //! by them, which is the order of the code points. `upcase` and `downcase` map
-//! with the Unicode tables of the toolchain (`text.tsv` checks them against the
-//! C VM, final sigma and the multi-character mappings included). `from_int` and
-//! `from_float` give the text form that `puts` and `#{}` print.
+//! with the Unicode tables of the toolchain, which are checked against Python's
+//! `str` (`text.tsv`) and, locally, the pinned C binary: final sigma and the
+//! multi-character mappings included. `from_int` and `from_float` give the text
+//! form that `puts` and `#{}` print.
 
 use alloc::string::String;
 use core::cmp::Ordering;
@@ -121,6 +122,42 @@ fn at(s: &str, index: i64) -> Outcome {
         .map_or(BAD_INDEX, char_text)
 }
 
+/// The text of `s` with `map` applied to each character, in one exact
+/// reservation: a failed one is `RUNTIME-HEAP-LIMIT`, not an abort.
+fn mapped<I: Iterator<Item = char>>(s: &str, map: fn(char) -> I) -> Outcome {
+    let size: usize = s.chars().flat_map(map).map(char::len_utf8).sum();
+    let mut out = String::new();
+    if out.try_reserve_exact(size).is_err() {
+        return HEAP;
+    }
+    out.extend(s.chars().flat_map(map));
+    text(out)
+}
+
+fn upcase(s: &str) -> Outcome {
+    mapped(s, char::to_uppercase)
+}
+
+/// A capital sigma maps by the characters around it (final sigma), a rule that
+/// only `str::to_lowercase` has; its result is as long as the char-wise one
+/// (sigma and final sigma take two bytes each), which is reserved first. The
+/// copy that `to_lowercase` then makes can still abort: the same class as the
+/// copy of the program text (issue #12).
+fn downcase(s: &str) -> Outcome {
+    if !s.contains('\u{3a3}') {
+        return mapped(s, char::to_lowercase);
+    }
+    let size: usize = s
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(char::len_utf8)
+        .sum();
+    if String::new().try_reserve_exact(size).is_err() {
+        return HEAP;
+    }
+    text(s.to_lowercase())
+}
+
 fn reverse(s: &str) -> Outcome {
     let mut out = String::new();
     if out.try_reserve_exact(s.len()).is_err() {
@@ -162,8 +199,8 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
         (Str::Length, [s]) => Outcome::Done(count(s.as_str()?.chars().count())),
         (Str::Bytesize, [s]) => Outcome::Done(count(s.as_str()?.len())),
         (Str::Reverse, [s]) => reverse(s.as_str()?),
-        (Str::Upcase, [s]) => text(s.as_str()?.to_uppercase()),
-        (Str::Downcase, [s]) => text(s.as_str()?.to_lowercase()),
+        (Str::Upcase, [s]) => upcase(s.as_str()?),
+        (Str::Downcase, [s]) => downcase(s.as_str()?),
         (Str::Trim, [s]) => text(s.as_str()?.trim_matches(is_blank)),
         (Str::Code, [s]) => code(s.as_str()?),
         (Str::FromCode, [n]) => from_code(n.as_int()?),

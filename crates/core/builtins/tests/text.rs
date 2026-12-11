@@ -58,6 +58,11 @@ fn fnv(data: &[u8]) -> String {
 
 #[test]
 fn the_results_agree_with_the_python_peer() {
+    assert_eq!(
+        char::UNICODE_VERSION,
+        (17, 0, 0),
+        "the toolchain moved: rerun all-code-points.agc (testing.md)"
+    );
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../fixtures/builtins/text.tsv");
     let file = std::fs::read_to_string(path).unwrap();
@@ -120,10 +125,9 @@ fn quoted(s: &str) -> String {
 /// value, which the peer rows cannot do for the characters that Python's data
 /// lacks. Run it when the pin or the toolchain moves.
 #[test]
+#[ignore = "needs MICRO_ALL_CODE_POINTS from the pinned binary"]
 fn every_code_point_agrees_with_the_pinned_binary() {
-    let Some(path) = std::env::var_os("MICRO_ALL_CODE_POINTS") else {
-        return;
-    };
+    let path = std::env::var_os("MICRO_ALL_CODE_POINTS").unwrap();
     let file = std::fs::read_to_string(path).unwrap();
     let mut seen = 0;
     for line in file.lines() {

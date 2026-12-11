@@ -69,7 +69,7 @@ Under `fixtures/`, found from the workspace root.
   assigns. The characters added since are checked locally, once per pin or
   toolchain move: run `fixtures/builtins/all-code-points.agc` with the pinned
   `agentica run`, then `MICRO_ALL_CODE_POINTS=THE_OUTPUT cargo test -p
-  micro-builtins --test text`.
+  micro-builtins --test text -- --ignored`.
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2
