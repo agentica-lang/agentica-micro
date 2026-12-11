@@ -13,7 +13,7 @@ use micro_format::LoadError;
 use micro_ports::Host;
 use micro_value::{ChannelKey, ChannelReleases, TaskKey, Value};
 
-use super::task::{Scheduler, timeout_deadline};
+use super::task::Scheduler;
 use super::{At, Fault, Flow, INTERNAL, Turn, Vm, WRONG_TAG};
 
 const FIRST_SLOTS: usize = 8;
@@ -430,11 +430,7 @@ impl Vm<'_> {
                 }
                 let flow = self.channel_send(key, value, turn, start, timeout == 0)?;
                 if matches!(flow, Flow::Park) {
-                    self.scheduler.park_channel(timeout_deadline(
-                        host.now_ns(),
-                        timeout.unsigned_abs(),
-                        false,
-                    ))?;
+                    self.scheduler.park_channel(host, timeout.unsigned_abs())?;
                 }
                 Ok(flow)
             }
@@ -453,11 +449,7 @@ impl Vm<'_> {
                 }
                 let flow = self.channel_recv(key, start, timeout == 0)?;
                 if matches!(flow, Flow::Park) {
-                    self.scheduler.park_channel(timeout_deadline(
-                        host.now_ns(),
-                        timeout.unsigned_abs(),
-                        false,
-                    ))?;
+                    self.scheduler.park_channel(host, timeout.unsigned_abs())?;
                 }
                 Ok(flow)
             }

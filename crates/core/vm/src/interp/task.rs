@@ -44,6 +44,7 @@ pub(super) struct TaskSlot {
     state: State,
     waiters: Vec<TaskKey>,
     parked: Option<Parked>,
+    timer_index: Option<usize>,
     await_timed_out: bool,
     pub(super) channel: super::channel::ChannelWait,
 }
@@ -81,49 +82,57 @@ impl Timers {
         clippy::disallowed_methods,
         reason = "timer slot is reserved before push"
     )]
-    fn arm(&mut self, task: TaskKey, deadline_ns: u64) -> Result<(), Code> {
+    fn arm(&mut self, slots: &mut [Slot], task: TaskKey, deadline_ns: u64) -> Result<(), Code> {
         self.seq = self.seq.checked_add(1).ok_or(INTERNAL)?;
         self.heap
             .try_reserve(1)
             .map_err(|_| Code::RuntimeHeapLimit)?;
+        let index = self.heap.len();
+        Self::set_index(slots, task, Some(index));
         self.heap.push(Timer {
             deadline_ns,
             seq: self.seq,
             task,
         });
-        self.sift_up(self.heap.len().saturating_sub(1));
+        self.sift_up(slots, index);
         Ok(())
     }
 
-    fn pop_due(&mut self, now_ns: u64) -> Option<TaskKey> {
+    fn pop_due(&mut self, slots: &mut [Slot], now_ns: u64) -> Option<TaskKey> {
         let first = self.heap.first()?;
         if first.deadline_ns > now_ns {
             return None;
         }
-        Some(self.remove(0))
+        Some(self.remove(slots, 0))
     }
 
-    fn disarm(&mut self, task: TaskKey) {
-        if let Some(index) = self.heap.iter().position(|timer| timer.task == task) {
-            self.remove(index);
+    fn set_index(slots: &mut [Slot], task: TaskKey, index: Option<usize>) {
+        if let Some(task) = slot_task(slots, task) {
+            task.timer_index = index;
         }
     }
 
-    fn remove(&mut self, index: usize) -> TaskKey {
+    fn remove(&mut self, slots: &mut [Slot], index: usize) -> TaskKey {
         let removed = self.heap.swap_remove(index);
-        if self
-            .heap
-            .get(index)
-            .is_some_and(|timer| timer.before(removed))
-        {
-            self.sift_up(index);
-        } else {
-            self.sift_down(index);
+        Self::set_index(slots, removed.task, None);
+        if let Some(&moved) = self.heap.get(index) {
+            Self::set_index(slots, moved.task, Some(index));
+            if moved.before(removed) {
+                self.sift_up(slots, index);
+            } else {
+                self.sift_down(slots, index);
+            }
         }
         removed.task
     }
 
-    fn sift_up(&mut self, mut index: usize) {
+    fn swap(&mut self, slots: &mut [Slot], left: (usize, Timer), right: (usize, Timer)) {
+        self.heap.swap(left.0, right.0);
+        Self::set_index(slots, left.1.task, Some(right.0));
+        Self::set_index(slots, right.1.task, Some(left.0));
+    }
+
+    fn sift_up(&mut self, slots: &mut [Slot], mut index: usize) {
         while index > 0 {
             let parent = index.saturating_sub(1) / 2;
             let Some(&child) = self.heap.get(index) else {
@@ -135,12 +144,12 @@ impl Timers {
             if !child.before(up) {
                 break;
             }
-            self.heap.swap(index, parent);
+            self.swap(slots, (index, child), (parent, up));
             index = parent;
         }
     }
 
-    fn sift_down(&mut self, mut index: usize) {
+    fn sift_down(&mut self, slots: &mut [Slot], mut index: usize) {
         loop {
             let left = index.saturating_mul(2).saturating_add(1);
             let Some(&(mut best_timer)) = self.heap.get(left) else {
@@ -160,10 +169,17 @@ impl Timers {
             if !best_timer.before(cur) {
                 break;
             }
-            self.heap.swap(index, best);
+            self.swap(slots, (index, cur), (best, best_timer));
             index = best;
         }
     }
+}
+
+fn slot_task(slots: &mut [Slot], key: TaskKey) -> Option<&mut TaskSlot> {
+    slots
+        .get_mut(key.index)
+        .filter(|slot| slot.generation == key.generation)
+        .and_then(|slot| slot.task.as_mut())
 }
 
 pub(super) struct Scheduler {
@@ -172,6 +188,7 @@ pub(super) struct Scheduler {
     ready: VecDeque<TaskKey>,
     stdin: VecDeque<TaskKey>,
     timers: Timers,
+    pending_channel_timer: Option<(TaskKey, u64)>,
     releases: TaskReleases,
     active: Option<TaskKey>,
     remaining: u32,
@@ -194,6 +211,7 @@ impl Scheduler {
                 state: State::default(),
                 waiters: Vec::new(),
                 parked: None,
+                timer_index: None,
                 await_timed_out: false,
                 channel: super::channel::ChannelWait::default(),
             }),
@@ -208,6 +226,7 @@ impl Scheduler {
             ready,
             stdin,
             timers: Timers::default(),
+            pending_channel_timer: None,
             releases,
             active: Some(MAIN),
             remaining: TURN_STEPS,
@@ -221,11 +240,7 @@ impl Scheduler {
     }
 
     pub(super) fn task(&mut self, key: TaskKey) -> Result<&mut TaskSlot, Code> {
-        self.slots
-            .get_mut(key.index)
-            .filter(|slot| slot.generation == key.generation)
-            .and_then(|slot| slot.task.as_mut())
-            .ok_or(INTERNAL)
+        slot_task(&mut self.slots, key).ok_or(INTERNAL)
     }
 
     pub(super) fn is_waiting(&self, key: TaskKey) -> bool {
@@ -244,18 +259,36 @@ impl Scheduler {
         let Ok(task) = self.task(key) else {
             return;
         };
-        if let Some(parked) = task.parked.take() {
-            if !matches!(parked, Parked::Await { timed: false, .. }) {
-                self.timers.disarm(key);
-            }
-            self.ready.push_back(key);
+        if task.parked.take().is_none() {
+            return;
         }
+        if let Some(index) = task.timer_index {
+            self.timers.remove(&mut self.slots, index);
+        } else if self
+            .pending_channel_timer
+            .is_some_and(|(task, _)| task == key)
+        {
+            self.pending_channel_timer = None;
+        }
+        self.ready.push_back(key);
     }
 
-    pub(super) fn park_channel(&mut self, deadline: u64) -> Result<(), Code> {
+    fn arm_timer(&mut self, key: TaskKey, deadline_ns: u64) -> Result<(), Code> {
+        self.timers.arm(&mut self.slots, key, deadline_ns)
+    }
+
+    fn start_pending_channel_timer(&mut self, host: &impl Host) -> Result<(), Code> {
+        if let Some((key, timeout_ms)) = self.pending_channel_timer.take() {
+            self.arm_timer(key, timeout_deadline(host.now_ns(), timeout_ms, false))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn park_channel(&mut self, host: &impl Host, timeout_ms: u64) -> Result<(), Code> {
         let key = self.active_key()?;
-        self.timers.arm(key, deadline)?;
+        self.start_pending_channel_timer(host)?;
         self.task(key)?.parked = Some(Parked::Channel);
+        self.pending_channel_timer = Some((key, timeout_ms));
         Ok(())
     }
 
@@ -318,6 +351,7 @@ impl Scheduler {
                 state,
                 waiters: Vec::new(),
                 parked: None,
+                timer_index: None,
                 await_timed_out: false,
                 channel: super::channel::ChannelWait::default(),
             }),
@@ -377,7 +411,7 @@ impl Scheduler {
     }
 }
 
-pub(super) fn timeout_deadline(now_ns: u64, ms: u64, await_timeout: bool) -> u64 {
+fn timeout_deadline(now_ns: u64, ms: u64, await_timeout: bool) -> u64 {
     let deadline_ms = (now_ns / 1_000_000).saturating_add(ms).saturating_add(1);
     let deadline_ms = if await_timeout {
         deadline_ms | 1
@@ -400,7 +434,11 @@ impl Vm<'_> {
         if due > now_ns {
             return Ok(());
         }
-        while let Some(key) = self.scheduler.timers.pop_due(now_ns) {
+        while let Some(key) = self
+            .scheduler
+            .timers
+            .pop_due(&mut self.scheduler.slots, now_ns)
+        {
             let task = self.scheduler.task(key)?;
             match task.parked.take().ok_or(INTERNAL)? {
                 Parked::Sleep => {}
@@ -469,8 +507,7 @@ impl Vm<'_> {
             }
             if timed {
                 self.scheduler
-                    .timers
-                    .arm(caller, timeout_deadline(host.now_ns(), timeout, true))?;
+                    .arm_timer(caller, timeout_deadline(host.now_ns(), timeout, true))?;
             }
             let waiters = &mut self.scheduler.task(target)?.waiters;
             waiters.try_reserve(1).map_err(|_| Code::RuntimeHeapLimit)?;
@@ -537,7 +574,7 @@ impl Vm<'_> {
                     .now_ns()
                     .saturating_add(ms.saturating_mul(1_000_000))
                     .min(i64::MAX.unsigned_abs());
-                self.scheduler.timers.arm(active, deadline_ns)?;
+                self.scheduler.arm_timer(active, deadline_ns)?;
                 self.scheduler.task(active)?.parked = Some(Parked::Sleep);
                 return Ok(Flow::Sleep);
             }
@@ -557,6 +594,9 @@ impl Vm<'_> {
             }
             self.fire_due_timers(host).map_err(Diagnostic::new)?;
             let Some(key) = self.scheduler.ready.pop_front() else {
+                self.scheduler
+                    .start_pending_channel_timer(host)
+                    .map_err(Diagnostic::new)?;
                 return Ok(Status::Waiting(Wait {
                     until_ns: self.scheduler.timers.next_due(),
                     stdin: !self.scheduler.stdin.is_empty(),
@@ -599,9 +639,21 @@ impl Vm<'_> {
         self.scheduler.active = None;
         self.scheduler.reclaim().map_err(Diagnostic::new)?;
         self.channels.reclaim().map_err(Diagnostic::new)?;
+        if self
+            .scheduler
+            .pending_channel_timer
+            .is_some_and(|(task, _)| task != key)
+        {
+            self.scheduler
+                .start_pending_channel_timer(host)
+                .map_err(Diagnostic::new)?;
+        }
         self.fire_due_timers(host).map_err(Diagnostic::new)?;
         if self.scheduler.ready.is_empty() && matches!(flow, Flow::Wait | Flow::Park | Flow::Sleep)
         {
+            self.scheduler
+                .start_pending_channel_timer(host)
+                .map_err(Diagnostic::new)?;
             return Ok(Status::Waiting(Wait {
                 until_ns: self.scheduler.timers.next_due(),
                 stdin: !self.scheduler.stdin.is_empty(),
