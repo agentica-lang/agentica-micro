@@ -46,15 +46,8 @@ empty-literals	pending: phase 7	builtin Task.spawn/2
 enum-derivations	pending: phase 5	opcode Closure
 enums-case	pending: phase 4	opcode Enum
 error-named	pending: phase 5	opcode IsOk
-float-clamp-nan	pending: phase 3	builtin Float.clamp/3
 float-convert	pending: phase 5	opcode IsOk
-float-floor-infinity	pending: phase 3	builtin Float.floor/1
 float-ops	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
-float-round-overflow	pending: phase 3	builtin Float.round/1
-float-text	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
-float-to-int-inf	pending: phase 3	builtin Float.to_int!/1
-float-to-int-nan	pending: phase 3	builtin Float.to_int!/1
-float-to-int-overflow	pending: phase 3	builtin Float.to_int!/1
 fn-alias-block	pending: phase 5	opcode CallValue
 fn-field-call	pending: phase 5	opcode CallValue
 generic-functions	pending: phase 5	opcode CallValue
@@ -69,7 +62,6 @@ imports-reexport	pending: phase 5	opcode CallValue
 index-out-of-range	pending: phase 4	opcode List
 int-bits	pending: phase 4	opcode List
 int-key-not-found	pending: phase 4	opcode Map
-interpolation	pending: phase 3	builtin String.from_int/1
 io-gets	pending: phase 5	opcode IsOk
 io-inspect	pending: phase 5	builtin ok/1
 io-read-empty	pending: phase 3	builtin IO.read/0
@@ -108,7 +100,6 @@ map-library	pending: phase 4	opcode IsVariant
 maps	pending: phase 5	opcode IsOk
 math-helpers	pending: phase 5	builtin __fail_arg/3
 math-log-negative	pending: phase 3	builtin Math.log10/1
-math-sqrt-negative	pending: phase 3	builtin Math.sqrt/1
 nil-and-bool	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
 one-line-def	pending: phase 5	opcode Closure
 optional-unwrap-none	pending: phase 5	builtin __fail_arg/3
@@ -149,7 +140,7 @@ string-slice-walk	pending: phase 4	opcode List
 string-to-float-invalid	pending: phase 3	builtin String.to_float!/1
 string-to-int-invalid	pending: phase 3	builtin String.to_int!/1
 string-to-int-overflow	pending: phase 3	builtin String.to_int!/1
-strings	pending: phase 3	builtin String.from_int/1
+strings	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
 struct-defaults	pending: phase 4	opcode Enum
 struct-members	pending: phase 5	opcode Closure
 struct-private-fields	pending: phase 8	builtin JSON.encode/1

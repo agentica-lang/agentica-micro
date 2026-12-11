@@ -70,7 +70,7 @@ pub(crate) fn call<H: Host>(
                 None => WRONG,
             }
         }
-        Builtin::Int(_) => WRONG,
+        Builtin::Int(_) | Builtin::Float(_) | Builtin::Str(_) => WRONG,
     }
 }
 
@@ -98,6 +98,10 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
             Some(n) => Outcome::Exit(n),
             None => WRONG,
         },
-        Builtin::Flush | Builtin::ProgramName | Builtin::Int(_) => WRONG,
+        Builtin::Flush
+        | Builtin::ProgramName
+        | Builtin::Int(_)
+        | Builtin::Float(_)
+        | Builtin::Str(_) => WRONG,
     }
 }

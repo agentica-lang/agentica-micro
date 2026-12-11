@@ -37,6 +37,7 @@ size:
 # verify: it needs python3, which the Rust steps do not.
 peers:
     python3 -I fixtures/builtins/int_peer.py
+    python3 -I fixtures/builtins/float_peer.py
     git diff --exit-code -- fixtures/builtins
 
 verify: fmt-check lint test targets doc

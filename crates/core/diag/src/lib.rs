@@ -64,6 +64,7 @@ codes! {
     RuntimeHeapLimit = "RUNTIME-HEAP-LIMIT",
     RuntimeDivisionByZero = "RUNTIME-DIVISION-BY-ZERO",
     RuntimeInvalidCount = "RUNTIME-INVALID-COUNT",
+    RuntimeInvalidNumber = "RUNTIME-INVALID-NUMBER",
     RuntimeInvalidRange = "RUNTIME-INVALID-RANGE",
     RuntimeInternal = "RUNTIME-INTERNAL",
     RuntimeIntegerOverflow = "RUNTIME-INTEGER-OVERFLOW",
