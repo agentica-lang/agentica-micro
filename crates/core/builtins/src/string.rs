@@ -163,7 +163,7 @@ fn mapped<I: Iterator<Item = char>>(s: &str, map: fn(char) -> I) -> Outcome {
         return HEAP;
     }
     out.extend(s.chars().flat_map(map));
-    text(out)
+    convert::text(out)
 }
 
 fn upcase(s: &str) -> Outcome {
@@ -187,7 +187,7 @@ fn downcase(s: &str) -> Outcome {
     if String::new().try_reserve_exact(size).is_err() {
         return HEAP;
     }
-    text(s.to_lowercase())
+    convert::text(s.to_lowercase())
 }
 
 fn reverse(s: &str) -> Outcome {
@@ -196,7 +196,7 @@ fn reverse(s: &str) -> Outcome {
         return HEAP;
     }
     out.extend(s.chars().rev());
-    text(out)
+    convert::text(out)
 }
 
 fn code(s: &str) -> Outcome {
@@ -223,7 +223,9 @@ fn from_code(n: i64) -> Outcome {
 }
 
 fn list_of(size: usize, items: impl Iterator<Item = Value>) -> Outcome {
-    List::try_build(size, items).map_or(HEAP, |list| Outcome::Done(Value::list(list)))
+    List::try_build(size, items)
+        .and_then(Value::try_list)
+        .map_or(HEAP, Outcome::Done)
 }
 
 /// The pieces between the matches of `sep`, or each character for an empty
@@ -262,7 +264,7 @@ fn join(parts: &List, sep: &str) -> Outcome {
         }
         out.push_str(part.as_str().unwrap_or_default());
     }
-    text(out)
+    convert::text(out)
 }
 
 fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
@@ -271,13 +273,13 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
             n.as_int()?;
             let mut out = String::new();
             n.write_text(&mut out).ok()?;
-            text(out)
+            convert::text(out)
         }
         (Str::FromFloat, [x]) => {
             x.as_float()?;
             let mut out = String::new();
             x.write_text(&mut out).ok()?;
-            text(out)
+            convert::text(out)
         }
         (Str::Length, [s]) => Outcome::Done(count(s.as_str()?.chars().count())),
         (Str::Bytesize, [s]) => Outcome::Done(count(s.as_str()?.len())),

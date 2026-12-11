@@ -113,7 +113,7 @@ fn padded(text: &str, chars: usize, width: i64, flags: i64, sign: usize) -> Outc
         fill(&mut out, ' ');
         out.push_str(text);
     }
-    Outcome::Done(Value::string(out))
+    Value::try_owned_string(out).map_or(HEAP, Outcome::Done)
 }
 
 /// A negative number is `-` and the digits of its magnitude, in hex too.

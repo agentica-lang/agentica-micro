@@ -24,8 +24,8 @@ const BAD_COUNT: Outcome =
 /// The longest result of `multiply`.
 const REPEAT_MAX_BYTES: usize = 256 * 1024 * 1024;
 
-fn text(s: String) -> Outcome {
-    Outcome::Done(Value::string(s))
+pub(crate) fn text(s: String) -> Outcome {
+    Value::try_owned_string(s).map_or(HEAP, Outcome::Done)
 }
 
 fn digits(s: &str) -> bool {
@@ -43,7 +43,7 @@ pub(crate) fn to_int(s: &str, bang: bool) -> Outcome {
     }
     match s.parse::<i64>() {
         Ok(n) if bang => Outcome::Done(Value::int(n)),
-        Ok(n) => Outcome::Done(Value::result(true, Value::int(n))),
+        Ok(n) => Value::try_result(true, Value::int(n)).map_or(HEAP, Outcome::Done),
         Err(_) if bang => Outcome::FailAt(Code::RuntimeIntegerOverflow, 0),
         Err(_) => Outcome::ErrorResult("number.range", Value::string(INT_RANGE)),
     }
@@ -69,7 +69,8 @@ fn invalid_number(s: &str, suffix: &str, bang: bool) -> Outcome {
     if bang {
         Outcome::FailAtWithText(Code::RuntimeInvalidNumber, 0, message)
     } else {
-        Outcome::ErrorResult("number.parse", Value::string(message))
+        Value::try_owned_string(message)
+            .map_or(HEAP, |value| Outcome::ErrorResult("number.parse", value))
     }
 }
 
@@ -107,11 +108,11 @@ pub(crate) fn to_float(s: &str, bang: bool) -> Outcome {
         }
     };
     let value = Value::float(x);
-    Outcome::Done(if bang {
-        value
+    if bang {
+        Outcome::Done(value)
     } else {
-        Value::result(true, value)
-    })
+        Value::try_result(true, value).map_or(HEAP, Outcome::Done)
+    }
 }
 
 pub(crate) fn multiply(whole: &Value, s: &str, count: i64) -> Outcome {

@@ -89,6 +89,7 @@ fn to_text_prints_every_kind_in_its_text_form() {
         (K::Float(0.1 + 0.2), "0.30000000000000004"),
         (K::Bool(true), "true"),
         (K::Bool(false), "false"),
+        (K::Bytes(b"hi"), "<Bytes 2>"),
         (K::Nil, "nil"),
         (s("a\"b\n"), "a\"b\n"),
     ];
@@ -151,6 +152,10 @@ fn inspect_escapes_a_string_and_prints_the_other_kinds() {
     }
     let found = run(&print_of(Some(INSPECT), vec![K::Void]), None);
     assert_eq!(found, "err RUNTIME-INTERNAL span=0 steps=1");
+    assert_eq!(
+        stdout_of(&print_of(Some(INSPECT), vec![K::Bytes(b"hi")])),
+        "<Bytes 2 6869>\n"
+    );
 }
 
 #[test]
@@ -448,4 +453,67 @@ fn flush_returns_void() {
         0,
     );
     assert_eq!(run(&bytes, None), "ok false steps=1");
+}
+
+#[global_allocator]
+static COUNTING: micro_testkit::Counting = micro_testkit::Counting;
+
+#[test]
+fn text_opcodes_fail_at_the_reservation_boundary() {
+    use micro_testkit::Counting;
+    use micro_vm::{Code, Exit, Run, Status, Vm};
+
+    let piece = "abcdefghijklmnopqrstuvwxyz0123456789";
+    for (opcode, constant, expected) in [
+        (CONCAT, s(piece), piece.repeat(2)),
+        (TO_TEXT, K::Int(i64::MIN), i64::MIN.to_string()),
+        (INSPECT, s(piece), format!("\"{piece}\"")),
+    ] {
+        let bytes = file(
+            &[constant, s(piece)],
+            0,
+            &[F {
+                params: 0,
+                registers: 3,
+                code: vec![
+                    op(STEP, 1, 0, 0),
+                    opx(CONST, 1, 0),
+                    opx(CONST, 2, 1),
+                    op(opcode, 1, 1, 2),
+                    op(RETURN, 1, 0, 0),
+                ],
+            }],
+            0,
+        );
+        let baseline = Counting::live();
+        let mut host = FakeHost::new();
+        let mut vm = Vm::load(&bytes).unwrap();
+        let (room, status) = Counting::peak_of(|| vm.run(&mut host, 100));
+        assert_eq!(status, Status::Finished(Exit::Code(0)));
+        assert_eq!(
+            vm.result().and_then(micro_value::Value::as_str),
+            Some(expected.as_str())
+        );
+        drop(vm);
+        assert_eq!(Counting::live(), baseline);
+
+        let mut vm = Vm::load(&bytes).unwrap();
+        let status = Counting::with_limit(room - 1, || vm.run(&mut host, 100));
+        assert!(
+            matches!(status, Status::Finished(Exit::Failed(d)) if d.code == Code::RuntimeHeapLimit)
+        );
+        assert!(vm.result().is_none());
+        drop(vm);
+        assert_eq!(Counting::live(), baseline);
+
+        let mut vm = Vm::load(&bytes).unwrap();
+        let status = Counting::with_limit(room, || vm.run(&mut host, 100));
+        assert_eq!(status, Status::Finished(Exit::Code(0)));
+        assert_eq!(
+            vm.result().and_then(micro_value::Value::as_str),
+            Some(expected.as_str())
+        );
+        drop(vm);
+        assert_eq!(Counting::live(), baseline);
+    }
 }

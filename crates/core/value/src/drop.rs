@@ -21,7 +21,7 @@ enum Pending {
     Node(Node),
     Map(Rc<Map>),
     Branch(Rc<Branch>),
-    Leaf(Rc<[Entry]>),
+    Leaf(Rc<Vec<Entry>>),
 }
 
 /// A list, a map or a set held alone, with its trie and everything below it.
@@ -130,6 +130,7 @@ fn defer_values(values: &[Value], work: &mut Vec<Pending>) {
             | Repr::Nil
             | Repr::Void
             | Repr::String(_)
+            | Repr::OwnedString(_)
             | Repr::Bytes(_)
             | Repr::Range { .. } => {}
         }

@@ -178,11 +178,11 @@ fn log(x: f64, compute: fn(f64) -> f64, message: &'static str) -> Outcome {
 fn to_int(x: f64, bang: bool) -> Outcome {
     if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&x) {
         let value = Value::int(x as i64);
-        return Outcome::Done(if bang {
-            value
+        return if bang {
+            Outcome::Done(value)
         } else {
-            Value::result(true, value)
-        });
+            Value::try_result(true, value).map_or(crate::HEAP, Outcome::Done)
+        };
     }
     let (code, message) = if x.is_finite() {
         (Code::RuntimeIntegerOverflow, crate::convert::INT_RANGE)

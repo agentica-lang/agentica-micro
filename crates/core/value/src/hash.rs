@@ -80,6 +80,7 @@ pub fn key_hash(key: &Value) -> Option<u64> {
     match &key.0 {
         Repr::Int(n) => Some(int_hash(*n)),
         Repr::String(s) => Some(siphash13(STRING_DOMAIN, s.as_bytes())),
+        Repr::OwnedString(s) => Some(siphash13(STRING_DOMAIN, s.as_bytes())),
         Repr::Bytes(bytes) => Some(siphash13(BYTES_DOMAIN, bytes)),
         _ => None,
     }

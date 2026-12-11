@@ -3,7 +3,9 @@
 //! keys come in the order of first insertion; a list made of them is asked of
 //! the heap first (`Map::entries`, `List::try_build`).
 
-use micro_value::{BadKey, BuildError, List, Map, Value};
+use alloc::collections::TryReserveError;
+
+use micro_value::{BuildError, List, Map, Value};
 
 use crate::{HEAP, Outcome, WRONG};
 
@@ -63,8 +65,15 @@ fn size(map: &Map) -> Outcome {
     done(Value::int(i64::try_from(map.len()).unwrap_or(i64::MAX)))
 }
 
-fn checked(result: Result<Map, BadKey>, wrap: fn(Map) -> Value) -> Outcome {
-    result.map_or(WRONG, |map| done(wrap(map)))
+fn checked(
+    result: Result<Map, BuildError>,
+    wrap: fn(Map) -> Result<Value, TryReserveError>,
+) -> Outcome {
+    match result {
+        Ok(map) => wrap(map).map_or(HEAP, done),
+        Err(BuildError::Heap) => HEAP,
+        Err(BuildError::BadKey) => WRONG,
+    }
 }
 
 fn has(map: &Map, key: &Value) -> Outcome {
@@ -80,14 +89,14 @@ fn listed(map: &Map, values: bool) -> Outcome {
     let items = entries
         .iter()
         .map(|e| if values { e.value() } else { e.key() }.clone());
-    List::try_build(entries.len(), items).map_or(HEAP, |list| done(Value::list(list)))
+    List::try_build(entries.len(), items)
+        .and_then(Value::try_list)
+        .map_or(HEAP, done)
 }
 
-/// `n` is the count of keys that come, not of the distinct ones: asking for
-/// room for repeats too is deliberate.
-fn built(n: usize, keys: impl Iterator<Item = Value>) -> Outcome {
-    match Map::try_build(n, keys.map(|key| (key, Value::nil()))) {
-        Ok(map) => done(Value::set(map)),
+fn built(keys: impl Iterator<Item = Value>) -> Outcome {
+    match Map::try_build(keys.map(|key| (key, Value::nil()))) {
+        Ok(map) => Value::try_set(map).map_or(HEAP, done),
         Err(BuildError::Heap) => HEAP,
         Err(BuildError::BadKey) => WRONG,
     }
@@ -106,7 +115,7 @@ fn filtered(first: &Value, a: &Map, b: &Map, keep_present: bool) -> Outcome {
     if count == entries.len() {
         return done(first.clone());
     }
-    built(count, entries.iter().filter(kept).map(|e| e.key().clone()))
+    built(entries.iter().filter(kept).map(|e| e.key().clone()))
 }
 
 fn union(first: &Value, second: &Value, a: &Map, b: &Map) -> Outcome {
@@ -120,9 +129,9 @@ fn union(first: &Value, second: &Value, a: &Map, b: &Map) -> Outcome {
         return HEAP;
     };
     let pairs = keys.iter().map(|e| (e.key().clone(), Value::nil()));
-    match a.try_extend(keys.len(), pairs) {
+    match a.try_extend(pairs) {
         Ok(map) if map.len() == a.len() => done(first.clone()),
-        Ok(map) => done(Value::set(map)),
+        Ok(map) => Value::try_set(map).map_or(HEAP, done),
         Err(BuildError::Heap) => HEAP,
         Err(BuildError::BadKey) => WRONG,
     }
@@ -135,9 +144,9 @@ pub(crate) fn call(entry: Coll, args: &[Value]) -> Outcome {
     let set = first.and_then(Value::as_set);
     let other_set = second.and_then(Value::as_set);
     match (entry, first, second, third) {
-        (Coll::Put, Some(_), Some(k), Some(v)) => {
-            map.map_or(WRONG, |m| checked(m.put(k.clone(), v.clone()), Value::map))
-        }
+        (Coll::Put, Some(_), Some(k), Some(v)) => map.map_or(WRONG, |m| {
+            checked(m.try_put(k.clone(), v.clone()), Value::try_map)
+        }),
         (Coll::HasKey, _, Some(k), _) => map.map_or(WRONG, |m| has(m, k)),
         (Coll::Size, ..) => map.map_or(WRONG, size),
         (Coll::Keys, ..) => map.map_or(WRONG, |m| listed(m, false)),
@@ -150,14 +159,18 @@ pub(crate) fn call(entry: Coll, args: &[Value]) -> Outcome {
             m.get(k)
                 .map_or(WRONG, |found| Outcome::Optional(found.cloned()))
         }),
-        (Coll::Delete, _, Some(k), _) => map.map_or(WRONG, |m| checked(m.delete(k), Value::map)),
+        (Coll::Delete, _, Some(k), _) => {
+            map.map_or(WRONG, |m| checked(m.try_delete(k), Value::try_map))
+        }
         (Coll::SetNew, ..) => first
             .and_then(Value::as_list)
-            .map_or(WRONG, |items| built(items.len(), items.iter().cloned())),
+            .map_or(WRONG, |items| built(items.iter().cloned())),
         (Coll::SetAdd, _, Some(k), _) => set.map_or(WRONG, |s| {
-            checked(s.add(k.clone(), Value::nil()), Value::set)
+            checked(s.try_add(k.clone(), Value::nil()), Value::try_set)
         }),
-        (Coll::SetDelete, _, Some(k), _) => set.map_or(WRONG, |s| checked(s.delete(k), Value::set)),
+        (Coll::SetDelete, _, Some(k), _) => {
+            set.map_or(WRONG, |s| checked(s.try_delete(k), Value::try_set))
+        }
         (Coll::SetInclude, _, Some(k), _) => set.map_or(WRONG, |s| has(s, k)),
         (Coll::SetSize, ..) => set.map_or(WRONG, size),
         (Coll::SetEmpty, ..) => set.map_or(WRONG, |s| done(Value::bool(s.is_empty()))),

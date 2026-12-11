@@ -51,7 +51,7 @@ const BAD_COUNT: Outcome =
     Outcome::FailAtWithMessage(Code::RuntimeInvalidCount, 2, "count must be nonnegative");
 
 fn list(items: List) -> Outcome {
-    Outcome::Done(Value::list(items))
+    Value::try_list(items).map_or(HEAP, Outcome::Done)
 }
 
 /// `n` items of `items` as a list; the heap is asked for them first.
@@ -94,7 +94,9 @@ pub(crate) fn call(entry: Lst, args: &[Value]) -> Outcome {
             built(items.len(), backwards.cloned())
         }
         (Lst::Sort, Some(_)) => crate::sort::sort_list(first).map_or_else(|err| err, Outcome::Done),
-        (Lst::Append, Some(items)) => second.map_or(WRONG, |item| list(items.push(item.clone()))),
+        (Lst::Append, Some(items)) => second.map_or(WRONG, |item| {
+            items.try_push(item.clone()).map_or(HEAP, list)
+        }),
         (Lst::Concat, Some(items)) => match second.and_then(Value::as_list) {
             None => WRONG,
             Some(other) => items.concat(other).map_or(HEAP, list),

@@ -191,17 +191,21 @@ fn decode(bytes: &[u8]) -> Result<String, Outcome> {
 pub(crate) fn call(entry: Input, host: &mut impl Console, stdin: &mut Stdin) -> Outcome {
     let result = match entry {
         Input::Gets => stdin.line(host).and_then(|line| match line {
-            Some(text) => Ok(Value::result(true, Value::string(text))),
+            Some(text) => Value::try_owned_string(text)
+                .and_then(|value| Value::try_result(true, value))
+                .map_err(|_| HEAP),
             None => Err(Outcome::ErrorResult(
                 "io.eof",
                 Value::string("IO.gets reached the end of input"),
             )),
         }),
         Input::GetsBang => stdin.line(host).and_then(|line| match line {
-            Some(text) => Ok(Value::string(text)),
+            Some(text) => Value::try_owned_string(text).map_err(|_| HEAP),
             None => Err(END_OF_INPUT),
         }),
-        Input::Read => stdin.read_all(host).map(Value::string),
+        Input::Read => stdin
+            .read_all(host)
+            .and_then(|text| Value::try_owned_string(text).map_err(|_| HEAP)),
         Input::Eof => stdin.at_end(host).map(Value::bool),
     };
     result.map_or_else(|outcome| outcome, Outcome::Done)

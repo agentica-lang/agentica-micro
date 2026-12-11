@@ -100,7 +100,7 @@ impl Vm<'_> {
         for (v, slot) in defs.iter().zip(slots) {
             if v.arity == 0 && v.name == text {
                 let shared = slot.shared().cloned().ok_or(INTERNAL)?;
-                return Ok(Value::result(true, shared));
+                return Value::try_result(true, shared).map_err(|_| Code::RuntimeHeapLimit.into());
             }
         }
         let mut sink = Sink {
@@ -128,17 +128,14 @@ impl Vm<'_> {
             sink.write_str(", ...")
                 .map_err(|_| Code::RuntimeHeapLimit)?;
         }
-        if String::new().try_reserve_exact(sink.text.len()).is_err() {
-            return Err(Code::RuntimeHeapLimit.into());
-        }
-        let message = Value::string(sink.text);
+        let message = Value::try_owned_string(sink.text).map_err(|_| Code::RuntimeHeapLimit)?;
         let error = match &self.error_kit {
             None => message,
             Some(kit) => kit
                 .argument(message, &self.call_place()?)
                 .map_err(|_| Code::RuntimeHeapLimit)?,
         };
-        Ok(Value::result(false, error))
+        Value::try_result(false, error).map_err(|_| Code::RuntimeHeapLimit.into())
     }
 
     /// A failure with the code the prelude names, reported at argument

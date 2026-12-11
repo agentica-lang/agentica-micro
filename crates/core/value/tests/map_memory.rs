@@ -6,9 +6,8 @@
 //! The memory of a `Map` of 10,000 entries: the entries of the map in order
 //! take one pointer each and are reserved before they are taken (a heap that
 //! cannot hold them is an `Err`, not an abort), and a put or a delete copies
-//! a path and nothing that grows with the map. The map of a `MAP` instruction
-//! is asked of the heap first, once: under a small limit `Map::try_build` is an
-//! `Err` and what it took is given back.
+//! a path and nothing that grows with the map except a collision leaf.
+//! A failed `Map::try_build` releases the partial trie.
 
 use micro_testkit::Counting;
 use micro_value::{BuildError, Map, Value};
@@ -25,7 +24,7 @@ fn peak_of<T>(f: impl FnOnce() -> T) -> (usize, T) {
 
 #[test]
 fn the_entries_are_asked_for_and_an_update_copies_a_path() {
-    a_map_built_from_pairs_is_asked_for_first();
+    a_map_builder_releases_its_partial_trie_on_failure();
     let mut map = Map::new();
     for n in 0..N as i64 {
         map = map.put(Value::int(n), Value::int(n)).unwrap();
@@ -53,16 +52,16 @@ fn the_entries_are_asked_for_and_an_update_copies_a_path() {
     assert_eq!(map.len(), N);
 }
 
-fn a_map_built_from_pairs_is_asked_for_first() {
+fn a_map_builder_releases_its_partial_trie_on_failure() {
     let pairs = || (0..10_000i32).map(|n| (Value::int(n.into()), Value::int(n.into())));
     let before = Counting::live();
-    let refused = Counting::with_limit(300_000, || Map::try_build(10_000, pairs()));
+    let refused = Counting::with_limit(300_000, || Map::try_build(pairs()));
     assert_eq!(refused.err(), Some(BuildError::Heap));
     assert_eq!(Counting::live(), before);
-    let built = Map::try_build(10_000, pairs()).unwrap();
+    let built = Map::try_build(pairs()).unwrap();
     assert_eq!(built.len(), 10_000);
     let bad = [(Value::float(1.0), Value::nil())].into_iter();
-    assert_eq!(Map::try_build(1, bad).err(), Some(BuildError::BadKey));
+    assert_eq!(Map::try_build(bad).err(), Some(BuildError::BadKey));
 }
 
 fn put_bytes(n: usize) -> usize {

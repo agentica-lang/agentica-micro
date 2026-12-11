@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
-use crate::value::{Repr, Value};
+use crate::value::{Repr, Value, try_rc};
 
 /// A struct of the program: its number in the file, its name and the names of
 /// its fields.
@@ -142,10 +142,13 @@ impl Value {
         ty: &Rc<StructType>,
         fields: impl Iterator<Item = Value>,
     ) -> Result<Self, ObjectError> {
-        Ok(Self(Repr::Struct(Rc::new(StructVal {
-            ty: ty.clone(),
-            fields: reserved(ty.fields.len(), fields)?,
-        }))))
+        Ok(Self(Repr::Struct(
+            try_rc(StructVal {
+                ty: ty.clone(),
+                fields: reserved(ty.fields.len(), fields)?,
+            })
+            .map_err(|_| ObjectError::Heap)?,
+        )))
     }
 
     /// A variant of `ty` holding `payload`, which are as many as the variant
@@ -154,10 +157,13 @@ impl Value {
         ty: &Rc<VariantType>,
         payload: impl Iterator<Item = Value>,
     ) -> Result<Self, ObjectError> {
-        Ok(Self(Repr::Enum(Rc::new(EnumVal {
-            ty: ty.clone(),
-            payload: reserved(ty.arity, payload)?,
-        }))))
+        Ok(Self(Repr::Enum(
+            try_rc(EnumVal {
+                ty: ty.clone(),
+                payload: reserved(ty.arity, payload)?,
+            })
+            .map_err(|_| ObjectError::Heap)?,
+        )))
     }
 
     /// The type of a struct and its fields.
@@ -198,9 +204,12 @@ impl Value {
         for (at, value) in updates {
             *fields.get_mut(at).ok_or(ObjectError::Shape)? = value;
         }
-        Ok(Self(Repr::Struct(Rc::new(StructVal {
-            ty: old.ty.clone(),
-            fields: fields.into_boxed_slice(),
-        }))))
+        Ok(Self(Repr::Struct(
+            try_rc(StructVal {
+                ty: old.ty.clone(),
+                fields: fields.into_boxed_slice(),
+            })
+            .map_err(|_| ObjectError::Heap)?,
+        )))
     }
 }

@@ -190,3 +190,43 @@ fn a_function_value_has_no_equality_and_is_not_the_same_as_another_kind() {
     }
     assert_eq!(compare(SAME, true), "ok false steps=1");
 }
+
+#[global_allocator]
+static COUNTING: micro_testkit::Counting = micro_testkit::Counting;
+
+#[test]
+fn closure_header_failure_releases_all_ten_captures() {
+    use micro_testkit::{Counting, FakeHost};
+    use micro_value::Value;
+    use micro_vm::{Code, Exit, Run, Status, Vm};
+
+    let bytes = file_captures(
+        &[],
+        &[],
+        0,
+        &[
+            F {
+                params: 0,
+                registers: 10,
+                code: vec![op(STEP, 1, 0, 0), opx(CLOSURE, 0, 1), op(RETURN, 0, 0, 0)],
+            },
+            F {
+                params: 0,
+                registers: 10,
+                code: vec![op(STEP, 1, 0, 0), op(RETURN, 0, 0, 0)],
+            },
+        ],
+        &[0, 10],
+        0,
+    );
+    let mut vm = Vm::load(&bytes).unwrap();
+    let baseline = Counting::live();
+    let status = Counting::with_limit(10 * size_of::<Value>(), || {
+        vm.run(&mut FakeHost::new(), 100)
+    });
+    assert!(
+        matches!(status, Status::Finished(Exit::Failed(d)) if d.code == Code::RuntimeHeapLimit)
+    );
+    assert!(vm.result().is_none());
+    assert_eq!(Counting::live(), baseline);
+}

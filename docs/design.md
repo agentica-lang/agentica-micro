@@ -318,6 +318,9 @@ budget (section 4).
   reads `Memory::available()` and ends the run below a margin larger than any
   one instruction allocates unasked. If a first-fit list still fails small
   requests, a size-class pool for small nodes fixes it.
+  Map edits reserve their slot and collision buffers as they copy each path.
+  Bulk list builders check each trie node as they build it. Text already
+  built into a String buffer can be shared without copying its bytes.
 - **Deep values never recurse.** Drop, equality, printing, hashing and JSON
   encoding use an explicit stack; JSON decoding and any walk that cannot be
   iterative stop at a depth limit with a diagnostic. Drop moves children out

@@ -236,3 +236,76 @@ fn the_longest_repeat_is_built() {
     }
     assert_eq!(built, 1);
 }
+
+#[global_allocator]
+static COUNTING: micro_testkit::Counting = micro_testkit::Counting;
+
+#[test]
+fn string_results_need_only_one_buffer() {
+    use micro_diag::Code;
+    use micro_testkit::Counting;
+
+    let source = "a".repeat(4096);
+    let list = micro_value::List::from(vec![Value::string(source.as_str()); 2]);
+    let cases = [
+        (
+            "Format.text",
+            vec![Value::string("abc"), Value::int(1000), Value::int(0)],
+            1000,
+        ),
+        (
+            "String.multiply",
+            vec![Value::string("a"), Value::int(4096)],
+            4096,
+        ),
+        (
+            "String.replace",
+            vec![
+                Value::string(source.as_str()),
+                Value::string("a"),
+                Value::string("bb"),
+            ],
+            8192,
+        ),
+        ("String.reverse", vec![Value::string(source.as_str())], 4096),
+        ("String.upcase", vec![Value::string(source.as_str())], 4096),
+        (
+            "String.downcase",
+            vec![Value::string(source.as_str())],
+            4096,
+        ),
+        (
+            "String.join",
+            vec![Value::list(list), Value::string("")],
+            8192,
+        ),
+    ];
+    for (key, args, size) in cases {
+        let baseline = Counting::live();
+        let room = size + 5 * size_of::<usize>();
+        let failed = Counting::with_limit(room - 1, || run(key, &args));
+        assert!(
+            matches!(failed, Outcome::FailAt(Code::RuntimeHeapLimit, 0)),
+            "{key}"
+        );
+        assert_eq!(Counting::live(), baseline, "{key}");
+        let result = Counting::with_limit(room, || run(key, &args));
+        let Outcome::Done(value) = result else {
+            panic!("{key}: {result:?}")
+        };
+        assert_eq!(value.as_str().unwrap().len(), size, "{key}");
+        let other = Value::string(value.as_str().unwrap());
+        assert_eq!(value.equal(&other), Some(true), "{key}");
+        assert_eq!(value.same(&other), Some(true), "{key}");
+        let map = micro_value::Map::new()
+            .put(value.clone(), Value::int(1))
+            .unwrap();
+        assert_eq!(
+            map.get(&other).unwrap().and_then(Value::as_int),
+            Some(1),
+            "{key}"
+        );
+        drop((value, other, map));
+        assert_eq!(Counting::live(), baseline, "{key}");
+    }
+}

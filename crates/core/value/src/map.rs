@@ -5,16 +5,14 @@
 //! again goes last. Keys are Ints, Strings and Bytes.
 //!
 //! Recursion here follows the depth of the trie (13 levels at most), never the
-//! nesting of values. The only allocation that grows with the map is the
-//! vector of `entries`, which is reserved first.
+//! nesting of values.
 
-use alloc::boxed::Box;
 use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use crate::hash::key_hash;
-use crate::value::{Repr, Value};
+use crate::value::{Repr, Value, try_rc};
 
 const BITS: u32 = 5;
 const MASK: u64 = 31;
@@ -44,20 +42,20 @@ impl Entry {
 #[derive(Debug, Clone)]
 enum Slot {
     /// The entries whose keys have this whole hash: one, unless they collide.
-    Leaf(Rc<[Entry]>),
+    Leaf(Rc<Vec<Entry>>),
     Branch(Rc<Branch>),
 }
 
 #[derive(Debug)]
 pub(crate) struct Branch {
     bitmap: u32,
-    slots: Box<[Slot]>,
+    slots: Vec<Slot>,
 }
 
 /// What a branch holds, for a drop that walks it without recursion.
 pub(crate) enum Part {
     Branch(Rc<Branch>),
-    Leaf(Rc<[Entry]>),
+    Leaf(Rc<Vec<Entry>>),
 }
 
 impl Branch {
@@ -100,9 +98,11 @@ fn position(bitmap: u32, bit: u32) -> usize {
 }
 
 fn same_key(a: &Value, b: &Value) -> bool {
+    if let (Some(a), Some(b)) = (a.as_str(), b.as_str()) {
+        return a == b;
+    }
     match (&a.0, &b.0) {
         (Repr::Int(x), Repr::Int(y)) => x == y,
-        (Repr::String(x), Repr::String(y)) => x == y,
         (Repr::Bytes(x), Repr::Bytes(y)) => x == y,
         _ => false,
     }
@@ -115,26 +115,40 @@ enum Edit {
 }
 
 /// `slots` with the edit applied at `at`.
-fn spliced(slots: &[Slot], at: usize, edit: Edit) -> Box<[Slot]> {
+fn spliced(slots: &[Slot], at: usize, edit: Edit) -> Result<Vec<Slot>, BuildError> {
     let (room, skip) = match edit {
         Edit::Insert(_) => (slots.len().saturating_add(1), at),
         Edit::Replace(_) => (slots.len(), at.saturating_add(1)),
         Edit::Remove => (slots.len().saturating_sub(1), at.saturating_add(1)),
     };
-    let mut out = Vec::with_capacity(room);
+    let mut out = reserved(room)?;
     out.extend(slots.iter().take(at).cloned());
     match edit {
         Edit::Insert(slot) | Edit::Replace(slot) => out.push(slot),
         Edit::Remove => {}
     }
     out.extend(slots.iter().skip(skip).cloned());
-    out.into_boxed_slice()
+    Ok(out)
 }
 
-fn probe(n: usize) -> Result<(), BuildError> {
-    Vec::<Entry>::new()
-        .try_reserve_exact(n.saturating_add(n / 8))
-        .map_err(|_| BuildError::Heap)
+fn reserved<T>(n: usize) -> Result<Vec<T>, BuildError> {
+    let mut items = Vec::new();
+    items.try_reserve_exact(n).map_err(|_| BuildError::Heap)?;
+    Ok(items)
+}
+
+fn shared<T>(value: T) -> Result<Rc<T>, BuildError> {
+    try_rc(value).map_err(|_| BuildError::Heap)
+}
+
+fn legacy(result: Result<Map, BuildError>) -> Result<Map, BadKey> {
+    match result {
+        Ok(map) => Ok(map),
+        Err(BuildError::BadKey) => Err(BadKey),
+        Err(BuildError::Heap) => {
+            alloc::alloc::handle_alloc_error(core::alloc::Layout::new::<Branch>())
+        }
+    }
 }
 
 fn find<'a>(root: &'a Branch, hash: u64, key: &Value) -> Option<&'a Entry> {
@@ -157,24 +171,26 @@ fn find<'a>(root: &'a Branch, hash: u64, key: &Value) -> Option<&'a Entry> {
 
 /// A slot that holds two entries of different hashes below `shift`, each in
 /// its slot or `a` and `b` in one.
-fn pair(shift: u32, a: (u64, Slot), b: (u64, Slot)) -> Slot {
+fn pair(shift: u32, a: (u64, Slot), b: (u64, Slot)) -> Result<Slot, BuildError> {
     let (bit_a, bit_b) = (bit(a.0, shift), bit(b.0, shift));
-    if bit_a == bit_b {
-        let below = pair(shift.saturating_add(BITS), a, b);
-        return Slot::Branch(Rc::new(Branch {
-            bitmap: bit_a,
-            slots: Box::new([below]),
-        }));
-    }
-    let (first, second) = if bit_a < bit_b {
-        (a.1, b.1)
+    let slots = if bit_a == bit_b {
+        let below = pair(shift.saturating_add(BITS), a, b)?;
+        let mut slots = reserved(1)?;
+        slots.push(below);
+        slots
     } else {
-        (b.1, a.1)
+        let mut slots = reserved(2)?;
+        slots.extend(if bit_a < bit_b {
+            [a.1, b.1]
+        } else {
+            [b.1, a.1]
+        });
+        slots
     };
-    Slot::Branch(Rc::new(Branch {
+    Ok(Slot::Branch(shared(Branch {
         bitmap: bit_a | bit_b,
-        slots: Box::new([first, second]),
-    }))
+        slots,
+    })?))
 }
 
 struct Put<'a> {
@@ -185,26 +201,28 @@ struct Put<'a> {
 }
 
 impl Put<'_> {
-    fn leaf(&self) -> Slot {
-        Slot::Leaf(Rc::from([Entry {
+    fn leaf(&self) -> Result<Slot, BuildError> {
+        let mut entries = reserved(1)?;
+        entries.push(Entry {
             hash: self.hash,
             seq: self.seq,
             key: self.key.clone(),
             value: self.value.clone(),
-        }]))
+        });
+        Ok(Slot::Leaf(shared(entries)?))
     }
 }
 
 /// `node` with the entry put under it, and whether the key is new.
-fn put_in(node: &Branch, shift: u32, put: &Put<'_>) -> (Branch, bool) {
+fn put_in(node: &Branch, shift: u32, put: &Put<'_>) -> Result<(Branch, bool), BuildError> {
     let bit = bit(put.hash, shift);
     let at = position(node.bitmap, bit);
     let edit = |edit: Edit, bitmap: u32, added: bool| {
-        let slots = spliced(&node.slots, at, edit);
-        (Branch { bitmap, slots }, added)
+        let slots = spliced(&node.slots, at, edit)?;
+        Ok((Branch { bitmap, slots }, added))
     };
     let Some(slot) = node.slots.get(at).filter(|_| node.bitmap & bit != 0) else {
-        return edit(Edit::Insert(put.leaf()), node.bitmap | bit, true);
+        return edit(Edit::Insert(put.leaf()?), node.bitmap | bit, true);
     };
     let (keep, below) = (node.bitmap, shift.saturating_add(BITS));
     match slot {
@@ -216,25 +234,28 @@ fn put_in(node: &Branch, shift: u32, put: &Put<'_>) -> (Branch, bool) {
                 key: old.map_or_else(|| put.key.clone(), |e| e.key.clone()),
                 value: put.value.clone(),
             };
-            let all: Rc<[Entry]> = match at {
-                Some(k) => es
-                    .iter()
-                    .enumerate()
-                    .map(|(i, e)| if i == k { entry(Some(e)) } else { e.clone() })
-                    .collect(),
-                None => es.iter().cloned().chain(Some(entry(None))).collect(),
-            };
             let added = at.is_none();
-            edit(Edit::Replace(Slot::Leaf(all)), keep, added)
+            let mut all = reserved(es.len().saturating_add(usize::from(added)))?;
+            all.extend(es.iter().enumerate().map(|(i, e)| {
+                if Some(i) == at {
+                    entry(Some(e))
+                } else {
+                    e.clone()
+                }
+            }));
+            if added {
+                all.push(entry(None));
+            }
+            edit(Edit::Replace(Slot::Leaf(shared(all)?)), keep, added)
         }
         Slot::Leaf(es) => {
             let hash = es.first().map_or(0, |e| e.hash);
-            let merged = pair(below, (hash, slot.clone()), (put.hash, put.leaf()));
+            let merged = pair(below, (hash, slot.clone()), (put.hash, put.leaf()?))?;
             edit(Edit::Replace(merged), keep, true)
         }
         Slot::Branch(child) => {
-            let (child, added) = put_in(child, below, put);
-            edit(Edit::Replace(Slot::Branch(Rc::new(child))), keep, added)
+            let (child, added) = put_in(child, below, put)?;
+            edit(Edit::Replace(Slot::Branch(shared(child)?)), keep, added)
         }
     }
 }
@@ -248,45 +269,49 @@ enum Taken {
 
 /// The slot that stands for `branch` in its parent: a branch that holds one
 /// leaf is that leaf in the parent's slot.
-fn folded(branch: Branch) -> Slot {
-    match branch.slots.as_ref() {
+fn folded(branch: Branch) -> Result<Slot, BuildError> {
+    Ok(match branch.slots.as_slice() {
         [single @ Slot::Leaf(_)] => single.clone(),
-        _ => Slot::Branch(Rc::new(branch)),
-    }
+        _ => Slot::Branch(shared(branch)?),
+    })
 }
 
-fn take_in(node: &Branch, shift: u32, hash: u64, key: &Value) -> Taken {
+fn take_in(node: &Branch, shift: u32, hash: u64, key: &Value) -> Result<Taken, BuildError> {
     let bit = bit(hash, shift);
     let at = position(node.bitmap, bit);
     let Some(slot) = node.slots.get(at).filter(|_| node.bitmap & bit != 0) else {
-        return Taken::Absent;
+        return Ok(Taken::Absent);
     };
-    let without = |slots: Box<[Slot]>, bitmap: u32| {
-        Taken::Now((!slots.is_empty()).then_some(Branch { bitmap, slots }))
+    let without = |slots: Vec<Slot>, bitmap: u32| {
+        Ok(Taken::Now(
+            (!slots.is_empty()).then_some(Branch { bitmap, slots }),
+        ))
     };
     let swapped = |slot: Slot| {
-        Taken::Now(Some(Branch {
+        Ok(Taken::Now(Some(Branch {
             bitmap: node.bitmap,
-            slots: spliced(&node.slots, at, Edit::Replace(slot)),
-        }))
+            slots: spliced(&node.slots, at, Edit::Replace(slot))?,
+        })))
     };
     match slot {
         Slot::Leaf(es) => {
             let Some(k) = es.iter().position(|e| same_key(&e.key, key)) else {
-                return Taken::Absent;
+                return Ok(Taken::Absent);
             };
             if es.len() == 1 {
-                return without(spliced(&node.slots, at, Edit::Remove), node.bitmap & !bit);
+                return without(spliced(&node.slots, at, Edit::Remove)?, node.bitmap & !bit);
             }
             let rest = es.iter().enumerate().filter(|(i, _)| *i != k);
-            let mut left = Vec::with_capacity(es.len().saturating_sub(1));
+            let mut left = reserved(es.len().saturating_sub(1))?;
             left.extend(rest.map(|(_, e)| e.clone()));
-            swapped(Slot::Leaf(Rc::from(left)))
+            swapped(Slot::Leaf(shared(left)?))
         }
-        Slot::Branch(child) => match take_in(child, shift.saturating_add(BITS), hash, key) {
-            Taken::Absent => Taken::Absent,
-            Taken::Now(None) => without(spliced(&node.slots, at, Edit::Remove), node.bitmap & !bit),
-            Taken::Now(Some(rest)) => swapped(folded(rest)),
+        Slot::Branch(child) => match take_in(child, shift.saturating_add(BITS), hash, key)? {
+            Taken::Absent => Ok(Taken::Absent),
+            Taken::Now(None) => {
+                without(spliced(&node.slots, at, Edit::Remove)?, node.bitmap & !bit)
+            }
+            Taken::Now(Some(rest)) => swapped(folded(rest)?),
         },
     }
 }
@@ -357,40 +382,44 @@ impl Map {
         find(root, hash, key).map(Entry::value)
     }
 
-    /// The map with `key` set to `value`. A key that is in keeps its place; a
-    /// new one goes last.
     pub fn put(&self, key: Value, value: Value) -> Result<Map, BadKey> {
-        let hash = key_hash(&key).ok_or(BadKey)?;
-        Ok(self.put_hashed(hash, key, value))
+        legacy(self.try_put(key, value))
     }
 
-    /// The map with `key` added, or this map when the key is in already.
+    pub fn try_put(&self, key: Value, value: Value) -> Result<Map, BuildError> {
+        let hash = key_hash(&key).ok_or(BuildError::BadKey)?;
+        self.try_put_hashed(hash, key, value)
+    }
+
     pub fn add(&self, key: Value, value: Value) -> Result<Map, BadKey> {
-        let hash = key_hash(&key).ok_or(BadKey)?;
+        legacy(self.try_add(key, value))
+    }
+
+    pub fn try_add(&self, key: Value, value: Value) -> Result<Map, BuildError> {
+        let hash = key_hash(&key).ok_or(BuildError::BadKey)?;
         if self.get_hashed(hash, &key).is_some() {
             return Ok(self.clone());
         }
-        Ok(self.put_hashed(hash, key, value))
+        self.try_put_hashed(hash, key, value)
     }
 
-    /// This map with each of `pairs` added, in order: a key that is in keeps
-    /// its place and its value. `n` is how many pairs come, those whose key is
-    /// in already too (an over-ask); the room for them is asked of the heap
-    /// first, once, as in `try_build`.
     pub fn try_extend(
         &self,
-        n: usize,
         pairs: impl Iterator<Item = (Value, Value)>,
     ) -> Result<Map, BuildError> {
-        probe(n)?;
         let mut map = self.clone();
         for (key, value) in pairs {
-            map = map.add(key, value).map_err(|_| BuildError::BadKey)?;
+            map = map.try_add(key, value)?;
         }
         Ok(map)
     }
 
+    #[cfg(test)]
     fn put_hashed(&self, hash: u64, key: Value, value: Value) -> Map {
+        legacy(self.try_put_hashed(hash, key, value)).unwrap()
+    }
+
+    fn try_put_hashed(&self, hash: u64, key: Value, value: Value) -> Result<Map, BuildError> {
         let put = Put {
             hash,
             seq: self.next_seq,
@@ -399,36 +428,20 @@ impl Map {
         };
         let empty = Branch {
             bitmap: 0,
-            slots: Box::new([]),
+            slots: Vec::new(),
         };
-        let (root, added) = put_in(self.root.as_deref().unwrap_or(&empty), 0, &put);
-        Map {
-            len: if added {
-                self.len.saturating_add(1)
-            } else {
-                self.len
-            },
-            next_seq: if added {
-                self.next_seq.saturating_add(1)
-            } else {
-                self.next_seq
-            },
-            root: Some(Rc::new(root)),
-        }
+        let (root, added) = put_in(self.root.as_deref().unwrap_or(&empty), 0, &put)?;
+        Ok(Map {
+            len: self.len.saturating_add(usize::from(added)),
+            next_seq: self.next_seq.saturating_add(u64::from(added)),
+            root: Some(shared(root)?),
+        })
     }
 
-    /// The map of `pairs` put in order, so a repeated key keeps its first
-    /// place and takes the last value. `n` is how many pairs come; the room
-    /// for the entries and for the nodes around them (an eighth more) is
-    /// asked of the heap first, once.
-    pub fn try_build(
-        n: usize,
-        pairs: impl Iterator<Item = (Value, Value)>,
-    ) -> Result<Map, BuildError> {
-        probe(n)?;
+    pub fn try_build(pairs: impl Iterator<Item = (Value, Value)>) -> Result<Map, BuildError> {
         let mut map = Map::new();
         for (key, value) in pairs {
-            map = map.put(key, value).map_err(|_| BuildError::BadKey)?;
+            map = map.try_put(key, value)?;
         }
         Ok(map)
     }
@@ -439,14 +452,23 @@ impl Map {
 
     /// The map without `key`; the same map when it is not in.
     pub fn delete(&self, key: &Value) -> Result<Map, BadKey> {
-        Ok(self.delete_hashed(key_hash(key).ok_or(BadKey)?, key))
+        legacy(self.try_delete(key))
     }
 
+    pub fn try_delete(&self, key: &Value) -> Result<Map, BuildError> {
+        self.try_delete_hashed(key_hash(key).ok_or(BuildError::BadKey)?, key)
+    }
+
+    #[cfg(test)]
     fn delete_hashed(&self, hash: u64, key: &Value) -> Map {
+        legacy(self.try_delete_hashed(hash, key)).unwrap()
+    }
+
+    fn try_delete_hashed(&self, hash: u64, key: &Value) -> Result<Map, BuildError> {
         let Some(root) = self.root.as_deref() else {
-            return self.clone();
+            return Ok(self.clone());
         };
-        match take_in(root, 0, hash, key) {
+        Ok(match take_in(root, 0, hash, key)? {
             Taken::Absent => self.clone(),
             Taken::Now(None) => Map {
                 len: 0,
@@ -456,9 +478,9 @@ impl Map {
             Taken::Now(Some(rest)) => Map {
                 len: self.len.saturating_sub(1),
                 next_seq: self.next_seq,
-                root: Some(Rc::new(rest)),
+                root: Some(shared(rest)?),
             },
-        }
+        })
     }
 
     /// Every entry, in no order, with nothing allocated.
@@ -494,6 +516,26 @@ impl Map {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[global_allocator]
+    static COUNTING: micro_testkit::Counting = micro_testkit::Counting;
+
+    #[test]
+    fn a_collision_leaf_can_fail_without_editing_the_original() {
+        use micro_testkit::Counting;
+
+        let key = Value::int(1);
+        let source = Map::new().put_hashed(7, key.clone(), Value::int(10));
+        let shared = source.clone();
+        let before = Counting::live();
+        let failed = Counting::with_limit(size_of::<[Entry; 2]>().saturating_sub(1), || {
+            source.try_put_hashed(7, Value::int(2), Value::int(20))
+        });
+        assert_eq!(failed.err(), Some(BuildError::Heap));
+        assert_eq!(Counting::live(), before);
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared.get_hashed(7, &key).and_then(Value::as_int), Some(10));
+    }
 
     #[test]
     fn add_leaves_a_member_alone() {
@@ -588,7 +630,7 @@ mod tests {
         );
         let folded = near.delete_hashed(5, &Value::int(1));
         assert!(matches!(
-            folded.root.as_deref().unwrap().slots.as_ref(),
+            folded.root.as_deref().unwrap().slots.as_slice(),
             [Slot::Leaf(_)]
         ));
         assert_eq!(order(&folded), vec![2]);
