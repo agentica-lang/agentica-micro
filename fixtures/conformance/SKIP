@@ -3,19 +3,14 @@ await-timeout-cancelled	pending: phase 7	builtin Task.sleep/1
 await-timeout-cycle	pending: phase 7	builtin Channel.recv/2
 await-timeout-invalid	pending: phase 7	builtin Task.await/2
 await-timeout-void	pending: phase 7	builtin Channel.recv/2
-channel-close	pending: phase 7	builtin Channel.new/1
 channel-deadlock	pending: phase 7	builtin Channel.recv/2
-channel-fan-in	pending: phase 7	builtin Channel.send/3
-channel-fifo	pending: phase 7	builtin Channel.new/1
-channel-full-empty	pending: phase 7	builtin Channel.new/1
-channel-invalid-arguments	pending: phase 7	builtin Channel.new/1
-channel-pipeline	pending: phase 7	builtin Channel.send/3
-channel-reader-closed	pending: phase 7	builtin Channel.send/3
+channel-full-empty	pending: phase 7	known gap: channel timeouts
+channel-invalid-arguments	pending: phase 7	known gap: task crash records
+channel-reader-closed	pending: phase 7	builtin Task.await_result/1
 channel-returned-order	pending: phase 7	builtin Task.sleep/1
 channel-task-cancelled	pending: phase 7	builtin Task.sleep/1
 stack-trace-big	pending: phase 7	known gap: task crash records
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
-struct-private-fields	pending: phase 7	builtin Channel.new/1
 task-await-cycle	pending: phase 7	builtin Channel.recv/2
 task-basic	pending: phase 7	builtin Task.await_result/1
 task-cancel	pending: phase 7	builtin Task.sleep/1

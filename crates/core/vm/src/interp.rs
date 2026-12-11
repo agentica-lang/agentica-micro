@@ -13,6 +13,7 @@ use micro_value::{List, StructType, Value};
 use crate::run::{Exit, Run, Status};
 
 mod builtin;
+mod channel;
 mod enums;
 mod function;
 mod list;
@@ -139,6 +140,7 @@ pub struct Vm<'a> {
     globals: Vec<Value>,
     state: task::State,
     scheduler: task::Scheduler,
+    channels: channel::ChannelTable,
     steps: u64,
     max_steps: Option<u64>,
     exit: Option<Exit>,
@@ -237,6 +239,7 @@ impl<'a> Vm<'a> {
                 ..task::State::default()
             },
             scheduler: task::Scheduler::new()?,
+            channels: channel::ChannelTable::new()?,
             steps: 0,
             max_steps: None,
             exit: None,

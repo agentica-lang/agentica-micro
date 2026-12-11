@@ -54,6 +54,7 @@ pub enum Builtin {
     Exit,
     ValueEqual,
     Task(Task),
+    Channel(Channel),
     /// `System.args`: the program's arguments are the interpreter's state, so
     /// it answers this entry itself.
     Args,
@@ -88,6 +89,18 @@ pub enum Task {
     Alive,
     PendingCount,
     Sleep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    New0,
+    New1,
+    Send,
+    Recv,
+    Close1,
+    Close2,
+    Closed,
+    Empty,
 }
 
 /// What an entry gets from the run besides its arguments.
@@ -156,6 +169,14 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("Task.alive?", 1) => Builtin::Task(Task::Alive),
         ("Task.pending_count", 0) => Builtin::Task(Task::PendingCount),
         ("Task.sleep", 1) => Builtin::Task(Task::Sleep),
+        ("Channel.new", 0) => Builtin::Channel(Channel::New0),
+        ("Channel.new", 1) => Builtin::Channel(Channel::New1),
+        ("Channel.send", 3) => Builtin::Channel(Channel::Send),
+        ("Channel.recv", 2) => Builtin::Channel(Channel::Recv),
+        ("Channel.close", 1) => Builtin::Channel(Channel::Close1),
+        ("Channel.close", 2) => Builtin::Channel(Channel::Close2),
+        ("Channel.closed?", 1) => Builtin::Channel(Channel::Closed),
+        ("Channel.empty?", 1) => Builtin::Channel(Channel::Empty),
         _ => {
             return int::link(key, arity)
                 .map(Builtin::Int)
@@ -220,7 +241,7 @@ impl Builtin {
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
             Builtin::Time(entry) => time::call(entry, host, args),
-            Builtin::Result(_) | Builtin::Task(_) => WRONG,
+            Builtin::Result(_) | Builtin::Task(_) | Builtin::Channel(_) => WRONG,
             Builtin::JsonParse => json::parse(args),
             Builtin::JsonEncode => json::encode(args, units),
             Builtin::Json(entry) => json::call_metered(entry, args, units),
