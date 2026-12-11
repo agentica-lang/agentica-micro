@@ -660,13 +660,14 @@ fn without_stack(line: &str) -> String {
 }
 
 /// The native builtins (`List.map`, `filter`, `each`, `Int.times`) run as the
-/// C VM runs them, steps included: `blocks-lib.expected` is the output of the
-/// pin, whose program takes 226 steps (a limit of 225 stops it in the last block, and
-/// limits of 82, 85 and 89 stop it at `3.times` itself, the first at its first
-/// step and the others after a block returned); a block that fails at the third item; and 4,000
-/// levels of a function that maps with a block that calls it, which would be
-/// 12,000 frames if native frames counted, then 6,000, which overflow at the
-/// call of `map`. All the lines are from `agentica run --json` of the pin.
+/// C VM runs them, steps included. `blocks-lib.expected` is the output of the
+/// pin, whose program takes 226 steps: a limit of 225 stops it in the last
+/// block, and limits of 82, 85 and 89 stop it at `3.times` itself, the first
+/// at its first step and the others after a block returned. A block fails at
+/// the third item; and 4,000 levels of a function that maps with a block that
+/// calls it would be 12,000 frames if native frames counted, while 6,000
+/// overflow at the call of `map`. All the lines are from `agentica run
+/// --json` of the pin.
 #[test]
 fn blocks_run_as_the_c_vm_runs_them() {
     let run_json = |name: &str, extra: &[&str]| {

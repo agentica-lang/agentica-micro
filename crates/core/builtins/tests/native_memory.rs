@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
-//! The memory of `List.map` and `List.filter` over 100,000 items: the output
-//! is reserved once, before the first call, and a heap that cannot hold it is
-//! `RUNTIME-HEAP-LIMIT` at the call, not an abort. One test in this file, so
+//! The memory of `List.map` and `List.filter` over 100,000 items: the vector
+//! of the results is reserved for the whole list at the start, before the
+//! first call, and a heap that cannot hold it is `RUNTIME-HEAP-LIMIT` at the
+//! call, not an abort. (At the end the list is built from that vector, so the
+//! peak is about twice the result.) One test in this file, so
 //! nothing else allocates while it runs.
 
 use std::alloc::{GlobalAlloc, Layout, System};

@@ -33,7 +33,9 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Nat> {
 #[derive(Debug)]
 pub enum Next {
     /// Call `function` with `arg`; `step` charges a step first (the counting
-    /// loops do, as the C VM's do, the list ones do not).
+    /// loops do, as the C VM's do; the list ones charge no step: the C VM
+    /// charges a turn cost for each callback, which comes with the scheduler,
+    /// phase 7).
     Call {
         function: Value,
         arg: Value,
@@ -49,10 +51,11 @@ pub struct Machine {
     kind: Nat,
     function: Value,
     list: Value,
-    /// The next item of a list, or the next number of a count.
-    at: usize,
-    /// How many times a count calls the function.
-    count: usize,
+    /// The next item of a list, or the next number of a count: 64 bits, so a
+    /// count past the range of a 32-bit `usize` still runs.
+    at: u64,
+    /// How many calls there are: the length of the list, or the count.
+    count: u64,
     /// The item the function is being called with, for `filter`.
     item: Value,
     kept: Vec<Value>,
@@ -67,22 +70,22 @@ impl Machine {
         let [first, function] = args else {
             return Err(WRONG);
         };
+        let mut kept = Vec::new();
         let (list, count) = match kind {
             Nat::Times => {
                 let n = first.as_int().ok_or(WRONG)?;
                 function_of(function)?;
-                (Value::nil(), usize::try_from(n).unwrap_or(0))
+                (Value::nil(), u64::try_from(n).unwrap_or(0))
             }
             _ => {
                 let len = first.as_list().ok_or(WRONG)?.len();
                 function_of(function)?;
-                (first.clone(), len)
+                if matches!(kind, Nat::Map | Nat::Filter) {
+                    kept.try_reserve_exact(len).map_err(|_| HEAP)?;
+                }
+                (first.clone(), u64::try_from(len).map_err(|_| WRONG)?)
             }
         };
-        let mut kept = Vec::new();
-        if matches!(kind, Nat::Map | Nat::Filter) {
-            kept.try_reserve_exact(count).map_err(|_| HEAP)?;
-        }
         Ok(Self {
             kind,
             function: function.clone(),
@@ -114,10 +117,10 @@ impl Machine {
         }
         let arg = match self.kind {
             Nat::Times => Value::int(i64::try_from(self.at).map_err(|_| WRONG)?),
-            _ => self
-                .list
-                .as_list()
-                .and_then(|items| items.get(self.at))
+            _ => usize::try_from(self.at)
+                .ok()
+                .zip(self.list.as_list())
+                .and_then(|(at, items)| items.get(at))
                 .cloned()
                 .ok_or(WRONG)?,
         };

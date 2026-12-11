@@ -114,3 +114,25 @@ impl Vm<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_of_a_machine_is_at_the_span_of_its_call() {
+        let at_index = |fault: Fault, want: u32| matches!(fault.at, At::Index(n) if n == want);
+        assert!(at_index(
+            from_outcome(7, Outcome::FailAt(Code::RuntimeHeapLimit, 0)),
+            7
+        ));
+        assert!(at_index(
+            from_outcome(7, Outcome::FailAt(Code::RuntimeHeapLimit, 2)),
+            9
+        ));
+        let wrong = from_outcome(7, Outcome::Fail(Code::RuntimeInternal));
+        assert!(matches!(wrong.at, At::Zero));
+        // a fault that was relative to the running instruction moves to the call
+        assert!(at_index(at(7, Code::RuntimeStackOverflow.into()), 7));
+    }
+}

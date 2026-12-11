@@ -232,7 +232,12 @@ machine on its own stack; the machine says which call to make, the callback is
 an ordinary frame above the native one, and its `RETURN` resumes the machine
 with the result. A failure of the machine is reported at the span of the
 `CALL_BUILTIN`, whatever instruction runs when it happens. `Int.times` charges
-a step for each call, the list builtins none, as the C VM does. Nothing
+a step for each call and the list builtins none, as the C VM does (it charges
+a turn cost for each callback, which comes with the scheduler, phase 7). The
+counts are 64 bits, so `Int.times` of a number past the range of a 32-bit
+`usize` runs on a board as on the host. `map` and `filter` keep their results
+in a vector reserved for the whole list and build the list from it, so their
+peak is about twice the result. Nothing
 recurses, so a block that maps again uses the frame stack and a task can wait
 inside a block (phase 7).
 

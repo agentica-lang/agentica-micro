@@ -135,3 +135,21 @@ fn a_wrong_kind_is_an_internal_error_at_span_zero() {
     assert!(matches!(m.resume(None), Ok(Next::Call { .. })));
     bad(m.resume(Some(Value::int(1))).unwrap_err());
 }
+
+#[test]
+fn a_count_past_the_range_of_a_32_bit_usize_still_runs() {
+    // 2^33 calls are never made: the first three are, and none is the last.
+    let mut m = start("Int.times", &[Value::int(1 << 33), function()]).unwrap();
+    let mut last = None;
+    for n in 0..3 {
+        match m.resume(last.take()).unwrap() {
+            Next::Call { arg, step, .. } => {
+                assert_eq!((arg.as_int(), step), (Some(n), true));
+                last = Some(Value::void());
+            }
+            Next::Done(_) => panic!("done after {n} calls"),
+        }
+    }
+    let mut m = start("Int.times", &[Value::int(i64::MAX), function()]).unwrap();
+    assert!(matches!(m.resume(None), Ok(Next::Call { .. })));
+}

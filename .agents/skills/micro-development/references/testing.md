@@ -104,9 +104,9 @@ Under `fixtures/`, found from the workspace root.
   is pinned by its first line only. `fixtures/cli/flood.agc`,
   `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc` and the three
   `blocks-*.agc` (native builtins: output, step limits, a failing block, the
-  frame limit through `map`) are the programs of
-  the rows that are not goldens (compiled by the same recipe; the `.expected`
-  files are what the pinned `agentica run` prints).
+  frame limit through `map`) are the programs of the rows that are not
+  goldens (compiled by the same recipe; the `.expected` files are what the
+  pinned `agentica run` prints).
 
 ## Conformance tier
 
