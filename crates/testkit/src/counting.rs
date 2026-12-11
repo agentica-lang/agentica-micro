@@ -1,0 +1,92 @@
+//! A per-thread counting allocator for memory tests.
+//!
+//! Each thread tracks its own live bytes, peak and limit in thread-local
+//! storage so rows running on other threads cannot change a count or hit a
+//! limit.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+thread_local! {
+    static LIVE: Cell<usize> = const { Cell::new(0) };
+    static PEAK: Cell<usize> = const { Cell::new(0) };
+    static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+/// Global allocator wrapper that counts allocations per thread.
+pub struct Counting;
+
+struct ResetLimit;
+
+impl Drop for ResetLimit {
+    fn drop(&mut self) {
+        Counting::reset_limit();
+    }
+}
+
+impl Counting {
+    /// Live bytes allocated on the current thread.
+    pub fn live() -> usize {
+        LIVE.with(Cell::get)
+    }
+
+    /// Sets the allocation limit for the current thread.
+    pub fn set_limit(limit: usize) {
+        LIMIT.with(|l| l.set(limit));
+    }
+
+    /// Resets the allocation limit for the current thread to unlimited.
+    pub fn reset_limit() {
+        Self::set_limit(usize::MAX);
+    }
+
+    /// Runs `f` and returns `(extra_peak_bytes, result)` on the current thread.
+    pub fn peak_of<T>(f: impl FnOnce() -> T) -> (usize, T) {
+        let before = Self::live();
+        PEAK.with(|p| p.set(before));
+        let out = f();
+        let extra = PEAK.with(Cell::get).saturating_sub(before);
+        (extra, out)
+    }
+
+    /// Runs `f` with `room` bytes of heap above the current thread's live
+    /// bytes, resetting the limit afterward.
+    pub fn with_limit<T>(room: usize, f: impl FnOnce() -> T) -> T {
+        Self::set_limit(Self::live().saturating_add(room));
+        let _reset = ResetLimit;
+        f()
+    }
+}
+
+// SAFETY: every call goes to `System` with the same arguments; the counters
+// only observe the sizes on the calling thread, and a request over that
+// thread's limit is refused with a null pointer, which `alloc` may return.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let allowed = LIVE
+            .try_with(|live| {
+                let next = live.get().saturating_add(layout.size());
+                let limit = LIMIT.try_with(Cell::get).unwrap_or(usize::MAX);
+                if next > limit {
+                    return false;
+                }
+                live.set(next);
+                let _ = PEAK.try_with(|peak| peak.set(peak.get().max(next)));
+                true
+            })
+            .unwrap_or(true);
+        if !allowed {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: the caller's contract for `alloc` is ours.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        let _ = LIVE.try_with(|live| {
+            live.set(live.get().saturating_sub(layout.size()));
+        });
+        // SAFETY: the caller's contract for `dealloc` is ours.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}

@@ -8,6 +8,7 @@ version = "0.0.0"
 dependencies = [
  "micro-diag",
  "micro-ports",
+ "micro-testkit",
  "micro-value",
 ]
 
@@ -55,6 +56,9 @@ dependencies = [
 [[package]]
 name = "micro-value"
 version = "0.0.0"
+dependencies = [
+ "micro-testkit",
+]
 
 [[package]]
 name = "micro-vm"

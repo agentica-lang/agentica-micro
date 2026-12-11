@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use micro_testkit::FakeHost;
 use micro_testkit::golden::{self, Golden, Observed};
@@ -50,7 +51,12 @@ fn run(bytes: &[u8], args: &[String], limit: Option<u64>) -> Result<Observed, St
 fn check(name: &str, bytes: &[u8], args: &[String], golden: &Golden) -> Result<(), String> {
     let found = run(bytes, args, None).and_then(|seen| golden::check(golden, &seen));
     found.map_err(|e| format!("{name}: {e}"))?;
-    let runs = golden::sweep_limits(golden.steps)
+    let limits = if golden::slow_sweep() {
+        golden::sweep_limits(golden.steps)
+    } else {
+        golden::fast_limits(golden.steps, u64::from(TURN_STEPS))
+    };
+    let runs = limits
         .into_iter()
         .map(|limit| run(bytes, args, Some(limit)).map(|seen| (limit, seen)))
         .collect::<Result<Vec<_>, _>>()
@@ -122,7 +128,7 @@ fn every_committed_golden_passes_in_process() {
     let manifest = fs::read_to_string(folder().join("MANIFEST")).unwrap();
     let all = goldens(&folder());
     assert!(!all.is_empty(), "a phase commits the goldens it makes pass");
-    for e in all {
+    for e in &all {
         let name = &e.name;
         let row = manifest
             .lines()
@@ -138,6 +144,41 @@ fn every_committed_golden_passes_in_process() {
                 "{name}: {sidecar}"
             );
         }
-        check(name, &e.bytes, &e.args, &e.golden.unwrap()).unwrap();
     }
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(all.len());
+    let next = AtomicUsize::new(0);
+    let failures: Vec<String> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut failed = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(e) = all.get(i) else { break };
+                        let res = e
+                            .golden
+                            .as_ref()
+                            .map_err(Clone::clone)
+                            .and_then(|g| check(&e.name, &e.bytes, &e.args, g));
+                        if let Err(err) = res {
+                            failed.push(err);
+                        }
+                    }
+                    failed
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    });
+    assert!(
+        failures.is_empty(),
+        "{} golden(s) failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

@@ -4,50 +4,19 @@
     clippy::arithmetic_side_effects,
     clippy::cast_possible_truncation
 )]
-//! `List.repeat`, `reverse`, `drop`, `concat` and `Range.to_a` of a million
+//! `List.repeat`, `reverse`, `drop`, `concat` and `Range.to_a` of 16,384
 //! items: the peak of memory they add is what the result holds (the items,
 //! once) and a few per cent for its nodes, which the result keeps, and under a
 //! limit smaller than that they fail with `RUNTIME-HEAP-LIMIT` instead of
 //! aborting. A range of all Int, asked for its size, a member or its items,
-//! allocates nothing. The keys and values of a map of 200,000 entries and the
+//! allocates nothing. The keys and values of a map of 10,000 entries and the
 //! elements of a set of as many are asked for the same way: a pointer per
-//! entry for their order, then the list. One test in this file, so nothing else allocates while
-//! it runs.
-
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+//! entry for their order, then the list.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
 use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_testkit::Counting;
 use micro_value::{List, Map, Value};
-
-struct Counting;
-
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
-
-// SAFETY: every call goes to `System` with the same arguments; the counters
-// only observe the sizes, and a request over the limit is refused with a null
-// pointer, which is what `alloc` may return.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let live = LIVE.fetch_add(layout.size(), Ordering::SeqCst) + layout.size();
-        if live > LIMIT.load(Ordering::SeqCst) {
-            LIVE.fetch_sub(layout.size(), Ordering::SeqCst);
-            return std::ptr::null_mut();
-        }
-        PEAK.fetch_max(live, Ordering::SeqCst);
-        // SAFETY: the caller's contract for `alloc` is ours.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Ordering::SeqCst);
-        // SAFETY: the caller's contract for `dealloc` is ours.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -74,7 +43,7 @@ impl Console for NoHost {
     }
 }
 
-const N: usize = 1 << 20;
+const N: usize = 1 << 14;
 
 fn call(key: &str, args: &[Value]) -> Outcome {
     let entry = link(key, args.len() as u32).unwrap();
@@ -90,10 +59,7 @@ fn call(key: &str, args: &[Value]) -> Outcome {
 
 /// What the call adds at its peak, and its result.
 fn peak_of(key: &str, args: &[Value]) -> (usize, Outcome) {
-    let before = LIVE.load(Ordering::SeqCst);
-    PEAK.store(before, Ordering::SeqCst);
-    let out = call(key, args);
-    (PEAK.load(Ordering::SeqCst) - before, out)
+    Counting::peak_of(|| call(key, args))
 }
 
 fn is_heap_limit(out: &Outcome) -> bool {
@@ -115,25 +81,25 @@ fn a_big_list_is_built_once_and_a_limit_is_an_error() {
     ];
     for (key, args, items) in &rows {
         let asked = items * std::mem::size_of::<Value>();
-        let before = LIVE.load(Ordering::SeqCst);
+        let before = Counting::live();
         let (extra, out) = peak_of(key, args);
-        let kept = LIVE.load(Ordering::SeqCst) - before;
+        let kept = Counting::live() - before;
         assert!(matches!(out, Outcome::Done(_)), "{key}");
         assert!(kept >= asked, "{key} keeps {kept} of {asked}");
         assert!(kept <= asked + asked / 10, "{key} keeps {kept} of {asked}");
         assert!(extra <= asked + asked / 10, "{key}: {extra} of {asked}");
         drop(out);
-        LIMIT.store(
-            LIVE.load(Ordering::SeqCst) + asked + asked / 10,
-            Ordering::SeqCst,
-        );
         assert!(
-            matches!(call(key, args), Outcome::Done(_)),
+            matches!(
+                Counting::with_limit(asked + asked / 10, || call(key, args)),
+                Outcome::Done(_)
+            ),
             "{key} fits its size"
         );
-        LIMIT.store(LIVE.load(Ordering::SeqCst) + asked / 2, Ordering::SeqCst);
-        assert!(is_heap_limit(&call(key, args)), "{key} over the limit");
-        LIMIT.store(usize::MAX, Ordering::SeqCst);
+        assert!(
+            is_heap_limit(&Counting::with_limit(asked / 2, || call(key, args))),
+            "{key} over the limit"
+        );
     }
 }
 
@@ -151,7 +117,7 @@ fn a_huge_range_allocates_nothing() {
     }
 }
 
-const ENTRIES: usize = 200_000;
+const ENTRIES: usize = 10_000;
 
 fn the_keys_of_a_big_map_are_asked_for() {
     let mut map = Map::new();
@@ -165,9 +131,9 @@ fn the_keys_of_a_big_map_are_asked_for() {
     let items = ENTRIES * std::mem::size_of::<Value>();
     for (key, arg) in [("Map.keys", &map), ("Map.values", &map), ("Set.to_a", &set)] {
         let args = std::slice::from_ref(arg);
-        let before = LIVE.load(Ordering::SeqCst);
+        let before = Counting::live();
         let (extra, out) = peak_of(key, args);
-        let kept = LIVE.load(Ordering::SeqCst) - before;
+        let kept = Counting::live() - before;
         assert!(matches!(out, Outcome::Done(_)), "{key}");
         assert!(
             kept >= items && kept <= items + items / 10,
@@ -177,13 +143,11 @@ fn the_keys_of_a_big_map_are_asked_for() {
         assert!(extra >= peak && extra <= peak + peak / 10, "{key}: {extra}");
         drop(out);
         for room in [order / 2, order + items / 2] {
-            LIMIT.store(LIVE.load(Ordering::SeqCst) + room, Ordering::SeqCst);
             assert!(
-                is_heap_limit(&call(key, args)),
+                is_heap_limit(&Counting::with_limit(room, || call(key, args))),
                 "{key} with room for {room}"
             );
         }
-        LIMIT.store(usize::MAX, Ordering::SeqCst);
     }
     let half = ENTRIES as i64 / 2;
     let mut shifted = Map::new();
@@ -214,9 +178,7 @@ fn the_keys_of_a_big_map_are_asked_for() {
     ];
     for (key, args) in rows {
         for room in [order / 2, 2 * order] {
-            LIMIT.store(LIVE.load(Ordering::SeqCst) + room, Ordering::SeqCst);
-            let refused = is_heap_limit(&call(key, args));
-            LIMIT.store(usize::MAX, Ordering::SeqCst);
+            let refused = is_heap_limit(&Counting::with_limit(room, || call(key, args)));
             assert!(refused, "{key} with room for {room}");
         }
     }

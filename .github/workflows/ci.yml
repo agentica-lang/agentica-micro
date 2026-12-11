@@ -5,6 +5,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * 0'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -18,6 +20,7 @@ env:
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: [self-hosted, agentica-lang]
     timeout-minutes: 30
     steps:
@@ -57,5 +60,41 @@ jobs:
         run: just doc
 
       # Printed so that a regression of the binary shows from the start.
+      - name: Size and start of the native binary
+        run: just size
+
+  slow:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, agentica-lang]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            echo "the runner image needs rustup; see the gh-runner Dockerfile" >&2
+            exit 1
+          fi
+          rustup --version
+          rustup toolchain install --no-self-update
+          rustc --version
+          cargo --version
+
+      - name: Format
+        run: just fmt-check
+
+      - name: Clippy
+        run: just lint
+
+      - name: Test (slow)
+        run: MICRO_SLOW=1 just test
+
+      - name: Build the core for wasm32-wasip1 and without std
+        run: just targets
+
+      - name: Docs
+        run: just doc
+
       - name: Size and start of the native binary
         run: just size

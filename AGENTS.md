@@ -27,11 +27,14 @@ A crate folder exists only when it has code.
 just verify    # runs the commands below, in order (`just fmt` formats)
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace                                 # seconds
+cargo test --locked --workspace                                 # under ~30 s on runner
 cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value
 cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value  # no std
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
+
+`MICRO_SLOW=1 just test` runs the full `--max-steps` sweep of the conformance
+goldens (run weekly and on `workflow_dispatch` in CI, not on PRs).
 
 `just peers` reruns the Python peers of `fixtures/builtins/` and fails if a grid
 changes (it needs python3; not part of `just verify`).
@@ -77,7 +80,9 @@ ephemeral runner or an approval gate.
 ## Tests
 
 - Fast, in memory, fixture-driven: no sleep, real clock, network or path outside
-  `fixtures/`. Time moves by `FakeHost::wait_for`.
+  `fixtures/`. Time moves by `FakeHost::wait_for`. `cargo test --workspace` must
+  stay under about 30 s on the runner; the full `--max-steps` sweep runs only
+  under `MICRO_SLOW=1`.
 - Tables, not one function per case. An empty table or an orphan `.expect`
   fails. `MICRO_CASE=name` runs one row; `MICRO_BLESS=1` rewrites `.expect`
   files and the conformance MANIFEST (read the diff). A reader and a writer of
