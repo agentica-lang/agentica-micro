@@ -10,6 +10,7 @@ use crate::list::List;
 use crate::map::Map;
 use crate::object::{EnumVal, StructVal};
 use crate::quote::write_quoted;
+use crate::result::ResultVal;
 use crate::walk;
 
 #[derive(Debug, Clone)]
@@ -31,6 +32,7 @@ pub(crate) enum Repr {
     Fn(Rc<Closure>),
     Struct(Rc<StructVal>),
     Enum(Rc<EnumVal>),
+    Result(Rc<ResultVal>),
 }
 
 /// A function value: a function of the file and the values it captured, a
@@ -248,6 +250,11 @@ impl Value {
     pub fn write_text(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
             Repr::String(s) => out.write_str(s),
+            Repr::Struct(_) if self.is_error() => out.write_str(
+                self.error_message()
+                    .and_then(Value::as_str)
+                    .ok_or(fmt::Error)?,
+            ),
             _ => self.write_debug(out),
         }
     }
@@ -255,9 +262,12 @@ impl Value {
     /// The debug form (2.4). A String is quoted with the escapes of 2.3.
     pub fn write_debug(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
-            Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Struct(_) | Repr::Enum(_) => {
-                walk::write_compound(self, out)
-            }
+            Repr::List(_)
+            | Repr::Map(_)
+            | Repr::Set(_)
+            | Repr::Struct(_)
+            | Repr::Enum(_)
+            | Repr::Result(_) => walk::write_compound(self, out),
             _ => self.write_scalar(out),
         }
     }
@@ -271,9 +281,12 @@ impl Value {
             Repr::Nil => out.write_str("nil"),
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
-            Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Struct(_) | Repr::Enum(_) => {
-                Err(fmt::Error)
-            }
+            Repr::List(_)
+            | Repr::Map(_)
+            | Repr::Set(_)
+            | Repr::Struct(_)
+            | Repr::Enum(_)
+            | Repr::Result(_) => Err(fmt::Error),
             Repr::Range {
                 start,
                 end,
@@ -300,6 +313,7 @@ impl Drop for Value {
             Repr::Fn(f) => Rc::strong_count(f) == 1 && !f.captures.is_empty(),
             Repr::Struct(s) => Rc::strong_count(s) == 1 && !s.fields.is_empty(),
             Repr::Enum(e) => Rc::strong_count(e) == 1 && !e.payload.is_empty(),
+            Repr::Result(r) => Rc::strong_count(r) == 1,
             Repr::Int(_)
             | Repr::Float(_)
             | Repr::Bool(_)

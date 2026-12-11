@@ -31,6 +31,7 @@ fn message(code: Code) -> &'static str {
         Code::RuntimeEndOfInput => "IO.gets reached the end of input",
         Code::RuntimeHeapLimit => "heap limit exceeded",
         Code::RuntimeUnsupportedBuiltin => "builtin is not supported by this VM",
+        Code::RuntimeUnwrapError => "unwrap of an error Result",
         _ => "internal error",
     }
 }

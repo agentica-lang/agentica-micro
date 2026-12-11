@@ -16,6 +16,7 @@ mod list;
 mod map;
 mod native;
 mod range;
+mod result;
 mod sort;
 mod stdio;
 mod string;
@@ -32,6 +33,7 @@ pub use list::Lst;
 pub use map::Coll;
 pub use native::{Machine, Nat, Next};
 pub use range::Rng;
+pub use result::Res;
 pub use string::Str;
 
 /// An entry of the table.
@@ -57,6 +59,7 @@ pub enum Builtin {
     Coll(Coll),
     Range(Rng),
     Native(Nat),
+    Result(Res),
 }
 
 /// What an entry gets from the run besides its arguments.
@@ -116,6 +119,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| list::link(key, arity).map(Builtin::List))
                 .or_else(|| map::link(key, arity).map(Builtin::Coll))
                 .or_else(|| range::link(key, arity).map(Builtin::Range))
+                .or_else(|| result::link(key, arity).map(Builtin::Result))
                 .or_else(|| native::link(key, arity).map(Builtin::Native));
         }
     })
@@ -134,6 +138,7 @@ impl Builtin {
             Builtin::Coll(entry) => map::call(entry, args),
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
+            Builtin::Result(entry) => result::call(entry, args),
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)

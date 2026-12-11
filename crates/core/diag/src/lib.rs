@@ -75,6 +75,7 @@ codes! {
     RuntimeStackOverflow = "RUNTIME-STACK-OVERFLOW",
     RuntimeStepLimit = "RUNTIME-STEP-LIMIT",
     RuntimeUnsupportedBuiltin = "RUNTIME-UNSUPPORTED-BUILTIN",
+    RuntimeUnwrapError = "RUNTIME-UNWRAP-ERROR",
 }
 
 impl fmt::Display for Code {

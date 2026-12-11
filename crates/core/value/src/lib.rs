@@ -13,6 +13,7 @@ mod map;
 mod object;
 mod print_ranges;
 mod quote;
+mod result;
 mod value;
 mod walk;
 

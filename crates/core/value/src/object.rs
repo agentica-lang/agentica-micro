@@ -15,7 +15,12 @@ pub struct StructType {
     index: u32,
     name: Box<str>,
     fields: Box<[Box<str>]>,
+    /// The builtin record `Error`: it prints as the call that builds it.
+    error: bool,
 }
+
+/// The fields of the builtin `Error`, in the order of its layout.
+const ERROR_FIELDS: [&str; 6] = ["kind", "message", "code", "details", "cause", "location"];
 
 impl StructType {
     pub fn new<'a>(index: u32, name: &str, fields: impl Iterator<Item = &'a str>) -> Rc<Self> {
@@ -23,6 +28,19 @@ impl StructType {
             index,
             name: name.into(),
             fields: fields.map(Box::from).collect(),
+            error: false,
+        })
+    }
+
+    /// The program's builtin `Error` record (kind, message, code, details,
+    /// cause and location), which the loader found by its name, fields and
+    /// field types.
+    pub fn new_error(index: u32) -> Rc<Self> {
+        Rc::new(Self {
+            index,
+            name: "Error".into(),
+            fields: ERROR_FIELDS.into_iter().map(Box::from).collect(),
+            error: true,
         })
     }
 
@@ -32,6 +50,10 @@ impl StructType {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    pub(crate) fn is_error(&self) -> bool {
+        self.error
     }
 
     pub(crate) fn fields(&self) -> &[Box<str>] {

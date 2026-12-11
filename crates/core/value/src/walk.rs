@@ -10,9 +10,10 @@ use core::slice;
 
 use crate::list::Iter;
 use crate::map::{Entry, Map, Walk};
+use crate::result::{LOCATION, Shown, printed};
 use crate::value::{Repr, Value};
 
-/// The items of an open list, map, set, struct or enum value.
+/// The items of an open list, map, set, struct, enum or Result value.
 enum Items<'a> {
     List(Iter<'a>),
     /// A map in insertion order: key and value.
@@ -22,6 +23,8 @@ enum Items<'a> {
     /// The fields of a struct, each with its name.
     Fields(core::iter::Zip<slice::Iter<'a, Box<str>>, slice::Iter<'a, Value>>),
     Payload(slice::Iter<'a, Value>),
+    /// The fields of an Error that print.
+    Shown(Shown<'a>),
 }
 
 /// What is written before an item: a map key or a field name.
@@ -40,6 +43,7 @@ impl<'a> Items<'a> {
             Items::Keys(entries) => entries.next().map(|e| (None, e.key())),
             Items::Fields(fields) => fields.next().map(|(n, v)| (Some(Label::Name(n)), v)),
             Items::Payload(items) => items.next().map(|v| (None, v)),
+            Items::Shown(shown) => shown.next().map(|(n, v)| (n.map(Label::Name), v)),
         }
     }
 }
@@ -54,10 +58,14 @@ struct Open<'a> {
 /// queues its items; a value with no items is written whole. `Err` when the
 /// heap cannot hold the frame or the order of a map.
 fn open<'a>(v: &'a Value, out: &mut impl Write, stack: &mut Vec<Open<'a>>) -> fmt::Result {
-    let (items, text, close) = match &v.0 {
+    let (items, text, close) = match &printed(v).0 {
         Repr::List(list) => (Items::List(list.iter()), "[", ']'),
         Repr::Map(map) => (Items::Pairs(ordered(map)?), "{", '}'),
         Repr::Set(set) => (Items::Keys(ordered(set)?), "Set[", ']'),
+        Repr::Struct(s) if s.ty.is_error() => {
+            out.write_str("error")?;
+            (Items::Shown(Shown::new(s)), "(", ')')
+        }
         Repr::Struct(s) => {
             out.write_str(s.ty.name())?;
             let names = s.ty.fields().iter().zip(s.fields.iter());
@@ -77,6 +85,17 @@ fn open<'a>(v: &'a Value, out: &mut impl Write, stack: &mut Vec<Open<'a>>) -> fm
             let nothing: &[Value] = &[];
             let hidden = matches!(&*e.payload, [only] if only.is_void());
             let shown = if hidden { nothing } else { &e.payload };
+            (Items::Payload(shown.iter()), "(", ')')
+        }
+        Repr::Result(r) => {
+            out.write_str(if r.ok { "ok" } else { "error" })?;
+            // ok() holds a Void, which prints nothing
+            let hidden = r.ok && r.value.is_void();
+            let shown = if hidden {
+                &[]
+            } else {
+                slice::from_ref(&r.value)
+            };
             (Items::Payload(shown.iter()), "(", ')')
         }
         _ => return Err(fmt::Error),
@@ -100,12 +119,17 @@ fn ordered(map: &Map) -> Result<vec::IntoIter<&Entry>, fmt::Error> {
 fn compound(v: &Value) -> bool {
     matches!(
         v.0,
-        Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Struct(_) | Repr::Enum(_)
+        Repr::List(_)
+            | Repr::Map(_)
+            | Repr::Set(_)
+            | Repr::Struct(_)
+            | Repr::Enum(_)
+            | Repr::Result(_)
     )
 }
 
 /// `[a, b, [c], []]`, `{k: v}`, `Set[a, b]`, `Point(x: 1, y: 2)` and
-/// `Shape.Circle(3)`: the items with `, ` between, a nested one opened in
+/// `Shape.Circle(3)`, `ok(1)` and `error("m")`: the items with `, ` between, a nested one opened in
 /// place, a map in the order of insertion.
 pub(crate) fn write_compound(root: &Value, out: &mut impl Write) -> fmt::Result {
     let mut stack = Vec::new();
@@ -276,7 +300,23 @@ fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Optio
             if x.ty.index() != y.ty.index() || x.fields.len() != y.fields.len() {
                 return Some(false);
             }
-            let cursor = Cursor::Items(x.fields.iter(), y.fields.iter());
+            // an Error is equal whatever its location (the last field)
+            let n = if x.ty.is_error() {
+                LOCATION
+            } else {
+                x.fields.len()
+            };
+            let cursor = Cursor::Items(x.fields.get(..n)?.iter(), y.fields.get(..n)?.iter());
+            queue(frames, cursor, shared_pair(x, y))
+        }
+        (Repr::Result(x), Repr::Result(y)) => {
+            if x.ok != y.ok {
+                return Some(false);
+            }
+            let cursor = Cursor::Items(
+                slice::from_ref(&x.value).iter(),
+                slice::from_ref(&y.value).iter(),
+            );
             queue(frames, cursor, shared_pair(x, y))
         }
         (Repr::Enum(x), Repr::Enum(y)) => {
@@ -294,6 +334,7 @@ fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Optio
             | Repr::Set(_)
             | Repr::Struct(_)
             | Repr::Enum(_)
+            | Repr::Result(_)
             | Repr::Void,
             _,
         )
@@ -304,6 +345,7 @@ fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Optio
             | Repr::Set(_)
             | Repr::Struct(_)
             | Repr::Enum(_)
+            | Repr::Result(_)
             | Repr::Void,
         ) => Some(false),
         _ => Some(a.equal(b).unwrap_or(false)),

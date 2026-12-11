@@ -9,6 +9,7 @@ use core::mem;
 use crate::list::{List, Node};
 use crate::map::{Branch, Entry, Map, Part};
 use crate::object::{EnumVal, StructVal};
+use crate::result::ResultVal;
 use crate::value::{Closure, Repr, Value};
 
 enum Pending {
@@ -16,6 +17,7 @@ enum Pending {
     Fn(Rc<Closure>),
     Struct(Rc<StructVal>),
     Enum(Rc<EnumVal>),
+    Result(Rc<ResultVal>),
     Node(Node),
     Map(Rc<Map>),
     Branch(Rc<Branch>),
@@ -30,6 +32,7 @@ pub(crate) fn drop_pending(held: Repr) {
         Repr::Fn(f) => Pending::Fn(f),
         Repr::Struct(s) => Pending::Struct(s),
         Repr::Enum(e) => Pending::Enum(e),
+        Repr::Result(r) => Pending::Result(r),
         _ => return,
     };
     let mut work: Vec<Pending> = Vec::new();
@@ -65,6 +68,11 @@ fn release(item: Pending, work: &mut Vec<Pending>) {
         Pending::Enum(mut e) => {
             if Rc::get_mut(&mut e).is_some() {
                 defer_values(&e.payload, work);
+            }
+        }
+        Pending::Result(mut r) => {
+            if Rc::get_mut(&mut r).is_some() {
+                defer_values(core::slice::from_ref(&r.value), work);
             }
         }
         Pending::Map(mut map) => {
@@ -114,6 +122,7 @@ fn defer_values(values: &[Value], work: &mut Vec<Pending>) {
             Repr::Fn(f) => defer(Pending::Fn(f.clone()), work),
             Repr::Struct(s) => defer(Pending::Struct(s.clone()), work),
             Repr::Enum(e) => defer(Pending::Enum(e.clone()), work),
+            Repr::Result(r) => defer(Pending::Result(r.clone()), work),
             Repr::Map(map) | Repr::Set(map) => defer(Pending::Map(map.clone()), work),
             Repr::Int(_)
             | Repr::Float(_)

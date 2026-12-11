@@ -17,6 +17,7 @@ mod map;
 mod native;
 mod range;
 mod report;
+mod result;
 mod scalar;
 mod text;
 
@@ -134,12 +135,13 @@ impl<'a> Vm<'a> {
         }
         let mut links = Vec::new();
         reserve(&mut links, program.builtins.len())?;
-        links.extend(
-            program
-                .builtins
-                .iter()
-                .map(|b| micro_builtins::link(b.key, b.arity)),
-        );
+        // `error` of a program that has the Error record builds one; that is
+        // not here yet, so the call is refused rather than made without it.
+        let has_error_record = program.structs.iter().any(|s| s.name == "Error");
+        links.extend(program.builtins.iter().map(|b| {
+            let refused = has_error_record && (b.key, b.arity) == ("error", 1);
+            micro_builtins::link(b.key, b.arity).filter(|_| !refused)
+        }));
         let slots = usize::try_from(program.globals).map_err(|_| LoadError::TooMuchMemory)?;
         let mut globals = Vec::new();
         reserve(&mut globals, slots)?;
@@ -327,6 +329,7 @@ impl<'a> Vm<'a> {
             Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
             Op::Map | Op::MapGet => self.map(i, base)?,
             Op::Range | Op::RangeBounds => self.range(i, base)?,
+            Op::Try | Op::IsOk | Op::ResultValue => return self.result_op(i, base, turn),
             _ => return self.scalar(i, base),
         }
         Ok(Flow::Next)
