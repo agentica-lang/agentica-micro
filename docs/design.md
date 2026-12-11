@@ -161,6 +161,15 @@ matching before every character and at the end. A result is sized first and
 reserved with `try_reserve_exact`: a heap that cannot hold it is
 `RUNTIME-HEAP-LIMIT`.
 
+`Format.int`, `float` and `text` (what `format("%5.2f", x)` lowers to) check
+their numbers again, because bytecode may come from anywhere: a width over
+1000, a precision over 50, flags over 7 or a negative number is
+`RUNTIME-INVALID-COUNT` at that argument, the width before the flags (the
+precision first for a Float). A Float is written by `core::fmt` into a fixed
+buffer, which rounds from the exact binary value as C's `%.*f`; the zero flag
+does not apply to NaN, `Inf` and `-Inf`. `String.split` and `join` size their
+List or text first, like the rest.
+
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
 `Run` trait with its first interpreter step) runs until the turn budget ends,
