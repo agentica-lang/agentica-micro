@@ -225,6 +225,17 @@ host), so the accepted files do not depend on the target. Every reservation is f
 runs out fails with `LOAD-TOO-MUCH-MEMORY`; `RUNTIME-HEAP-LIMIT` is for the
 run. After a load, a wrong tag or bound is `RUNTIME-INTERNAL`, not a panic.
 
+A builtin that calls a function value for each item (`List.map`, `filter`,
+`each`, `Int.times`) returns `Outcome::Start(machine)`. The interpreter pushes
+a native frame (no instructions, not counted toward the 10,000 frames) and the
+machine on its own stack; the machine says which call to make, the callback is
+an ordinary frame above the native one, and its `RETURN` resumes the machine
+with the result. A failure of the machine is reported at the span of the
+`CALL_BUILTIN`, whatever instruction runs when it happens. `Int.times` charges
+a step for each call, the list builtins none, as the C VM does. Nothing
+recurses, so a block that maps again uses the frame stack and a task can wait
+inside a block (phase 7).
+
 ## 5. Memory
 
 There is no tracing collector. This section is the run; the loader has its own
