@@ -210,6 +210,21 @@ fn deep_nesting_drops_without_recursion() {
 }
 
 #[test]
+fn a_chain_that_holds_each_level_twice_drops_on_a_small_stack() {
+    thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let chain = (0..100_000).fold(Value::int(0), |inner, _| {
+                Value::list([inner.clone(), inner].into_iter().collect())
+            });
+            drop(chain);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn a_shared_child_survives_the_drop_of_its_parent() {
     let child = Value::list(ints(&[1, 2, 3]));
     let parent = Value::list([child.clone(), child.clone()].into_iter().collect());

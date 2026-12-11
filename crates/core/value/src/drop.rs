@@ -1,7 +1,6 @@
 //! Dropping a list of lists without recursion (`docs/design.md` 5). The
-//! children that nobody else holds go onto a work list, and the parent is
-//! released while they still have a second owner, so no drop calls another
-//! one for a nested value.
+//! children go onto a work list, and the parent is released while they still
+//! have a second owner, so no drop calls another one for a nested value.
 
 use alloc::rc::Rc;
 use alloc::vec::Vec;
@@ -24,27 +23,29 @@ pub(crate) fn drop_list(list: Rc<List>) {
     }
 }
 
-fn held_alone(node: &Node) -> bool {
-    match node {
-        Node::Leaf(items) => Rc::strong_count(items) == 1,
-        Node::Branch(children) => Rc::strong_count(children) == 1,
-    }
-}
-
-/// Queues the children that only this parent holds; a shared one is left to
-/// its other owners, and the parent's release only lowers its count.
+/// Queues every child and releases the parent while each still has another
+/// owner, so no drop of a slot runs another list's drop. A child with a second
+/// owner is not walked: its last owner does, so a shared child is walked once.
 fn release(item: Pending, work: &mut Vec<Pending>) {
     match item {
-        Pending::List(list) => {
-            defer_values(list.tail(), work);
-            if let Some(root) = list.root().filter(|root| held_alone(root)) {
-                defer(Pending::Node(root.clone()), work);
+        Pending::List(mut list) => {
+            if Rc::get_mut(&mut list).is_some() {
+                defer_values(list.tail(), work);
+                if let Some(root) = list.root() {
+                    defer(Pending::Node(root.clone()), work);
+                }
             }
         }
-        Pending::Node(Node::Leaf(items)) => defer_values(&items, work),
-        Pending::Node(Node::Branch(children)) => {
-            for child in children.iter().filter(|child| held_alone(child)) {
-                defer(Pending::Node(child.clone()), work);
+        Pending::Node(Node::Leaf(mut items)) => {
+            if Rc::get_mut(&mut items).is_some() {
+                defer_values(&items, work);
+            }
+        }
+        Pending::Node(Node::Branch(mut children)) => {
+            if Rc::get_mut(&mut children).is_some() {
+                for child in children.iter() {
+                    defer(Pending::Node(child.clone()), work);
+                }
             }
         }
     }
@@ -53,11 +54,8 @@ fn release(item: Pending, work: &mut Vec<Pending>) {
 fn defer_values(values: &[Value], work: &mut Vec<Pending>) {
     for value in values {
         match &value.0 {
-            Repr::List(list) if Rc::strong_count(list) == 1 => {
-                defer(Pending::List(list.clone()), work);
-            }
-            Repr::List(_)
-            | Repr::Int(_)
+            Repr::List(list) => defer(Pending::List(list.clone()), work),
+            Repr::Int(_)
             | Repr::Float(_)
             | Repr::Bool(_)
             | Repr::Nil
@@ -88,6 +86,17 @@ mod tests {
         let innermost = Value(Repr::String(probe.clone()));
         let chain = (0..100_000).fold(innermost, |inner, _| Value::list(List::from(vec![inner])));
         assert_eq!(Rc::strong_count(&probe), 2);
+        drop(chain);
+        assert_eq!(Rc::strong_count(&probe), 1);
+    }
+
+    #[test]
+    fn a_chain_that_holds_each_level_twice_drops_flat() {
+        let probe: Rc<str> = Rc::from("probe");
+        let innermost = Value(Repr::String(probe.clone()));
+        let chain = (0..100_000).fold(innermost, |inner, _| {
+            Value::list(List::from(vec![inner.clone(), inner]))
+        });
         drop(chain);
         assert_eq!(Rc::strong_count(&probe), 1);
     }
