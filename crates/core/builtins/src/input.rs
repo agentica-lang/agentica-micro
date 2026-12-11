@@ -57,14 +57,17 @@ impl Stdin {
             self.pending_eof = false;
             return Ok(Fill::Eof);
         }
-        let mut chunk = [0; CHUNK];
-        match host.read_stdin(&mut chunk) {
-            StdinRead::Bytes(n) => {
-                let got = chunk.get(..n.get()).ok_or(WRONG)?;
-                self.buf.try_reserve(got.len()).map_err(|_| HEAP)?;
-                self.buf.extend_from_slice(got);
-                Ok(Fill::Data)
-            }
+        self.buf.try_reserve(CHUNK).map_err(|_| HEAP)?;
+        let len = self.buf.len();
+        self.buf.resize(len.saturating_add(CHUNK), 0);
+        let read = host.read_stdin(self.buf.get_mut(len..).ok_or(WRONG)?);
+        let got = match read {
+            StdinRead::Bytes(n) => n.get().min(CHUNK),
+            _ => 0,
+        };
+        self.buf.truncate(len.saturating_add(got));
+        match read {
+            StdinRead::Bytes(_) => Ok(Fill::Data),
             StdinRead::Eof => Ok(Fill::Eof),
             StdinRead::Pending => Err(Outcome::Wait),
             StdinRead::Failed => Err(Outcome::Fail(Code::RuntimeInternal)),
@@ -193,4 +196,18 @@ pub(crate) fn call(entry: Input, host: &mut impl Console, stdin: &mut Stdin) -> 
         Input::Eof => stdin.at_end(host).map(Value::bool),
     };
     result.map_or_else(|outcome| outcome, Outcome::Done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_big_buffer_is_dropped_when_it_empties() {
+        let mut stdin = Stdin::default();
+        stdin.buf.resize(1_500_000, b'x');
+        stdin.start = stdin.buf.len();
+        stdin.compact();
+        assert_eq!(stdin.buf.capacity(), 0);
+    }
 }

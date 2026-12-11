@@ -4,11 +4,13 @@
     clippy::arithmetic_side_effects,
     clippy::cast_possible_truncation
 )]
-//! `List.repeat`, `reverse`, `drop` and `concat` of a million items: the peak
-//! of memory they add is what the result holds (the items, once) and a few per
-//! cent for its nodes, which the result keeps, and under a limit smaller than that they fail with
-//! `RUNTIME-HEAP-LIMIT` instead of aborting. One test in this file, so nothing
-//! else allocates while it runs.
+//! `List.repeat`, `reverse`, `drop`, `concat` and `Range.to_a` of a million
+//! items: the peak of memory they add is what the result holds (the items,
+//! once) and a few per cent for its nodes, which the result keeps, and under a
+//! limit smaller than that they fail with `RUNTIME-HEAP-LIMIT` instead of
+//! aborting. A range of all Int, asked for its size, a member or its items,
+//! allocates nothing. One test in this file, so nothing else allocates while
+//! it runs.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -98,13 +100,15 @@ fn is_heap_limit(out: &Outcome) -> bool {
 
 #[test]
 fn a_big_list_is_built_once_and_a_limit_is_an_error() {
+    a_huge_range_allocates_nothing();
     let big = Value::list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap());
     let one = Value::int(7);
-    let rows: [(&str, Vec<Value>, usize); 4] = [
+    let rows: [(&str, Vec<Value>, usize); 5] = [
         ("List.repeat", vec![one, Value::int(N as i64)], N),
         ("List.reverse", vec![big.clone()], N),
         ("List.drop", vec![big.clone(), Value::int(1)], N - 1),
         ("List.concat", vec![big.clone(), big.clone()], N),
+        ("Range.to_a", vec![Value::range(0, N as i64 - 1, false)], N),
     ];
     for (key, args, items) in &rows {
         let asked = items * std::mem::size_of::<Value>();
@@ -127,5 +131,19 @@ fn a_big_list_is_built_once_and_a_limit_is_an_error() {
         LIMIT.store(LIVE.load(Ordering::SeqCst) + asked / 2, Ordering::SeqCst);
         assert!(is_heap_limit(&call(key, args)), "{key} over the limit");
         LIMIT.store(usize::MAX, Ordering::SeqCst);
+    }
+}
+
+/// A range of the whole of Int is two ends: asking its size, a member or its
+/// items allocates nothing, and the items are refused before any is made.
+fn a_huge_range_allocates_nothing() {
+    let huge = Value::range(i64::MIN, i64::MAX - 1, false);
+    for (key, args) in [
+        ("Range.size", vec![huge.clone()]),
+        ("Range.include?", vec![huge.clone(), Value::int(0)]),
+        ("Range.to_a", vec![huge.clone()]),
+    ] {
+        let (extra, _) = peak_of(key, &args);
+        assert_eq!(extra, 0, "{key}");
     }
 }

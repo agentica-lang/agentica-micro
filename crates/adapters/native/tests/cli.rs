@@ -430,6 +430,22 @@ fn list_entries_print_as_the_c_vm_does() {
     assert!(stderr.starts_with("lists-lib.agc:28:14 error[RUNTIME-INDEX-OUT-OF-RANGE]"));
 }
 
+/// `ranges-lib.expected` is what the C VM of the pin prints: ranges as
+/// values, their text and equality, `for` over a range held in a variable,
+/// the ends of Int, and `to_a` at its limit.
+#[test]
+fn ranges_print_and_iterate_as_the_c_vm_does() {
+    let path = program("ranges-lib.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+    let expected = fs::read_to_string(program("ranges-lib.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
 /// The arguments after the file are the program's, whatever they look like;
 /// `system-args` with its `.args` is the golden of the same rule.
 #[test]
@@ -520,6 +536,7 @@ fn standard_input_is_read_in_pieces_as_the_c_vm_reads_it() {
             .spawn()
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
+        // Written in pieces (they may arrive as one read).
         for piece in pieces {
             stdin.write_all(piece).unwrap();
             stdin.flush().unwrap();
@@ -554,4 +571,26 @@ fn a_standard_input_that_cannot_be_read_is_an_internal_error() {
         without_message(&String::from_utf8(out.stderr).unwrap()),
         "{\"code\":\"RUNTIME-INTERNAL\",\"file\":\"stdin-lines.agc\",\"range\":{\"end\":{\"column\":1,\"line\":8},\"start\":{\"column\":1,\"line\":1}}}\n"
     );
+}
+
+/// One `IO.gets!` takes one chunk of 64 KiB from a file and no more, as the C
+/// VM does: the thread reads only when asked.
+#[test]
+fn a_program_that_reads_one_line_takes_one_chunk_of_the_input() {
+    use std::io::Seek as _;
+
+    let program =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/cli/stdin-one-line.agcb");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stdin-200k.txt");
+    std::fs::write(&path, format!("{}\n", "x".repeat(98)).repeat(2000)).unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--"])
+        .arg(&program)
+        .stdin(std::process::Stdio::from(file.try_clone().unwrap()))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout.len(), 99);
+    assert_eq!(file.stream_position().unwrap(), 65536);
 }

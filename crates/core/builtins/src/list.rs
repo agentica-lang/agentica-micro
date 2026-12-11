@@ -36,7 +36,7 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Lst> {
 }
 
 /// The most items `List.repeat` makes (`AGC_MAX_LIST_COUNT`).
-const MAX_COUNT: usize = 1 << 20;
+pub(crate) const MAX_COUNT: usize = 1 << 20;
 
 /// An argument error is reported at the span of the argument, which follows
 /// the span of the call: the second argument is two on.

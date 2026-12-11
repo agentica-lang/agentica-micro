@@ -4,9 +4,10 @@
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects
 )]
-//! `List.*` on values: the grid of the Python peer (`list_peer.py`), then what
-//! a grid cannot say: the spans of the errors, a shared list left as it was,
-//! a wrong kind of argument.
+//! `List.*` and `Range.*` on values: the grids of the Python peer
+//! (`list_peer.py`), then what a grid cannot say: the spans of the errors, a
+//! shared list left as it was, a wrong kind of argument, a huge range that
+//! allocates nothing.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
 use micro_ports::{Clock, Console, StdinRead, WriteError};
@@ -86,6 +87,7 @@ fn seen(outcome: Outcome) -> String {
         Outcome::FailAt(code, _) => match code.as_str() {
             "RUNTIME-INDEX-OUT-OF-RANGE" => "E:index".into(),
             "RUNTIME-INVALID-COUNT" => "E:count".into(),
+            "RUNTIME-INTEGER-OVERFLOW" => "E:overflow".into(),
             other => panic!("{other}"),
         },
         other => panic!("{other:?}"),
@@ -118,6 +120,7 @@ const COUNTS: [i64; 10] = [
     (1 << 20) + 1,
     MAX,
 ];
+const PROBES: [i64; 8] = [MIN, -1, 0, 1, 2, 4, 5, MAX];
 
 #[test]
 fn the_list_grid_agrees_with_the_python_peer() {
@@ -152,6 +155,30 @@ fn the_list_grid_agrees_with_the_python_peer() {
     assert_eq!(checked, 7 * (1 + 1 + 1 + 7 + 4 * 10) + 10);
 }
 
+#[test]
+fn the_range_grid_agrees_with_the_python_peer() {
+    let mut checked = 0;
+    for row in rows("range.tsv") {
+        let (a, b) = (row[1].parse().unwrap(), row[2].parse().unwrap());
+        let range = Value::range(a, b, row[3] == "...");
+        let key = format!("Range.{}", row[0]);
+        let cases: Vec<Vec<Value>> = if row[0] == "include?" {
+            PROBES
+                .iter()
+                .map(|x| vec![range.clone(), Value::int(*x)])
+                .collect()
+        } else {
+            vec![vec![range]]
+        };
+        assert_eq!(cases.len(), row.len() - 4, "{row:?}");
+        for (args, expected) in cases.iter().zip(&row[4..]) {
+            assert_eq!(&seen(call(&key, args)), expected, "{key} {row:?}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 5 * 5 * 2 * (1 + 1 + 8));
+}
+
 fn fail_at(outcome: Outcome) -> (String, u32) {
     match outcome {
         Outcome::FailAt(code, at) => (code.as_str().to_string(), at),
@@ -160,7 +187,7 @@ fn fail_at(outcome: Outcome) -> (String, u32) {
 }
 
 /// An argument error is reported at the argument: the second one is two spans
-/// on.
+/// on, the range (the first) one span on.
 #[test]
 fn the_errors_are_at_the_span_of_the_argument() {
     let list = items(3);
@@ -183,6 +210,12 @@ fn the_errors_are_at_the_span_of_the_argument() {
         at("List.repeat", &[Value::nil(), Value::int(1 << 21)]),
         (count.into(), 2)
     );
+    let all = Value::range(MIN, MAX, false);
+    assert_eq!(
+        at("Range.size", std::slice::from_ref(&all)),
+        ("RUNTIME-INTEGER-OVERFLOW".into(), 1)
+    );
+    assert_eq!(at("Range.to_a", &[all]), (count.into(), 1));
 }
 
 /// A list is immutable: what an entry took is as it was, and the result of
@@ -238,6 +271,28 @@ fn done_list(outcome: Outcome) -> Value {
     }
 }
 
+/// A range is its ends, so a range of the whole of Int is asked for its size
+/// and its members without a walk.
+#[test]
+fn a_huge_range_costs_nothing() {
+    let huge = Value::range(MIN, MAX - 1, false);
+    let probe = |x: i64| seen(call("Range.include?", &[huge.clone(), Value::int(x)]));
+    assert_eq!(probe(MAX - 1), "true");
+    assert_eq!(probe(MAX), "false");
+    assert_eq!(
+        seen(call("Range.size", std::slice::from_ref(&huge))),
+        "E:overflow"
+    );
+    assert_eq!(seen(call("Range.to_a", &[huge])), "E:count");
+    let edge = Value::range(MAX - 1, MAX, false);
+    assert_eq!(
+        seen(call("Range.to_a", &[edge])),
+        "[9223372036854775806, 9223372036854775807]"
+    );
+    let last = Value::range(MAX, MAX, false);
+    assert_eq!(seen(call("Range.size", &[last])), "1");
+}
+
 #[test]
 fn a_wrong_kind_is_an_internal_error() {
     let rows: Vec<(&str, Vec<Value>)> = vec![
@@ -248,6 +303,12 @@ fn a_wrong_kind_is_an_internal_error() {
         ("List.repeat", vec![Value::int(1), Value::bool(true)]),
         ("List.concat", vec![items(1), Value::int(1)]),
         ("List.concat", vec![Value::int(1), items(1)]),
+        ("Range.size", vec![items(1)]),
+        ("Range.to_a", vec![Value::int(1)]),
+        (
+            "Range.include?",
+            vec![Value::range(0, 1, false), Value::nil()],
+        ),
     ];
     for (key, args) in rows {
         match call(key, &args) {

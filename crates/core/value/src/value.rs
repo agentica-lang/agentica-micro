@@ -17,6 +17,11 @@ pub(crate) enum Repr {
     Void,
     String(Rc<str>),
     List(Rc<List>),
+    Range {
+        start: i64,
+        end: i64,
+        exclusive: bool,
+    },
 }
 
 /// A value of the language. Immutable, and shared by counting: a clone of a
@@ -51,6 +56,42 @@ impl Value {
 
     pub fn list(list: List) -> Self {
         Self(Repr::List(Rc::new(list)))
+    }
+
+    pub fn range(start: i64, end: i64, exclusive: bool) -> Self {
+        Self(Repr::Range {
+            start,
+            end,
+            exclusive,
+        })
+    }
+
+    /// The first and the last included value of a range, `None` when it is
+    /// empty (`agc_range_bounds`). `None` as well for another kind of value;
+    /// use `is_range` to tell them apart.
+    pub fn range_bounds(&self) -> Option<(i64, i64)> {
+        match self.0 {
+            Repr::Range {
+                start,
+                end,
+                exclusive: true,
+            } => (start < end).then(|| (start, end.wrapping_sub(1))),
+            Repr::Range { start, end, .. } => (start <= end).then_some((start, end)),
+            _ => None,
+        }
+    }
+
+    /// The ends of a range as written, whatever its kind and whether it is
+    /// empty; `None` for another kind of value.
+    pub fn range_ends(&self) -> Option<(i64, i64)> {
+        match self.0 {
+            Repr::Range { start, end, .. } => Some((start, end)),
+            _ => None,
+        }
+    }
+
+    pub fn is_range(&self) -> bool {
+        matches!(self.0, Repr::Range { .. })
     }
 
     pub fn as_int(&self) -> Option<i64> {
@@ -97,7 +138,8 @@ impl Value {
     }
 
     /// `EQ` (18.4.3): Int, Float (NaN differs from itself, `0.0` equals
-    /// `-0.0`), Bool, Nil (always equal) and String (same bytes) of one kind.
+    /// `-0.0`), Bool, Nil (always equal), String (same bytes) and Range (both
+    /// ends and the kind) of one kind.
     /// `None` for any other pair, which the interpreter makes an internal
     /// error. A list is one of them: `==` on lists is `Value.equal`.
     pub fn equal(&self, other: &Value) -> Option<bool> {
@@ -107,6 +149,18 @@ impl Value {
             (Repr::Bool(x), Repr::Bool(y)) => Some(x == y),
             (Repr::Nil, Repr::Nil) => Some(true),
             (Repr::String(x), Repr::String(y)) => Some(x == y),
+            (
+                Repr::Range {
+                    start: a,
+                    end: b,
+                    exclusive: c,
+                },
+                Repr::Range {
+                    start: x,
+                    end: y,
+                    exclusive: z,
+                },
+            ) => Some(a == x && b == y && c == z),
             _ => None,
         }
     }
@@ -154,6 +208,11 @@ impl Value {
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
             Repr::List(_) => Err(fmt::Error),
+            Repr::Range {
+                start,
+                end,
+                exclusive,
+            } => write!(out, "{start}{}{end}", if *exclusive { "..." } else { ".." }),
         }
     }
 
@@ -180,7 +239,8 @@ impl Drop for Value {
             | Repr::Bool(_)
             | Repr::Nil
             | Repr::Void
-            | Repr::String(_) => {}
+            | Repr::String(_)
+            | Repr::Range { .. } => {}
         }
     }
 }

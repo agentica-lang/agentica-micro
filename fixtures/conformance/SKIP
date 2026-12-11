@@ -32,7 +32,6 @@ closures	pending: phase 5	opcode CallValue
 constants	pending: phase 5	opcode Closure
 constants-alias	pending: phase 5	opcode Closure
 constants-unreachable	pending: phase 5	builtin Result.ok?/1
-constants-unread	pending: phase 4	opcode List
 default-constants	pending: phase 4	opcode Enum
 default-params	pending: phase 7	builtin Task.spawn/2
 default-params-modules	pending: phase 5	opcode CallValue
@@ -76,10 +75,7 @@ key-not-found	pending: phase 4	opcode Map
 lambdas	pending: phase 5	opcode CallValue
 linked	pending: phase 5	opcode Closure
 list-callbacks	pending: phase 5	opcode Closure
-list-chunks	pending: phase 4	opcode List
 list-library	pending: phase 4	opcode List
-list-set-index	pending: phase 4	opcode List
-list-take-count	pending: phase 4	opcode List
 list-vector	pending: phase 5	opcode Closure
 map-delete-order	pending: phase 8	builtin JSON.encode/1
 map-large	pending: phase 4	opcode List
@@ -94,11 +90,8 @@ pipe-chain	pending: phase 5	opcode CallValue
 prelude-error-callback	pending: phase 5	opcode CallValue
 prelude-error-nested	pending: phase 5	opcode CallValue
 prelude-error-slice	pending: phase 5	builtin __fail_arg/3
-prelude-error-sum	pending: phase 4	opcode List
 prelude-error-tail	pending: phase 5	builtin __fail_arg/3
 range-enumerable	pending: phase 5	opcode CallValue
-range-size-overflow	pending: phase 4	opcode Range
-range-to-a-count	pending: phase 4	opcode Range
 ranges	pending: phase 5	opcode Closure
 result-registers	pending: phase 5	opcode CallValue
 results	pending: phase 5	opcode IsOk
@@ -114,7 +107,7 @@ stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 std-queue	pending: phase 5	builtin Result.unwrap!/1
 string-each-char	pending: phase 5	opcode CallValue
-string-slice-walk	pending: phase 4	opcode List
+string-slice-walk	pending: phase 4	builtin String.split/2
 struct-defaults	pending: phase 4	opcode Enum
 struct-members	pending: phase 5	opcode Closure
 struct-private-fields	pending: phase 8	builtin JSON.encode/1
@@ -143,6 +136,5 @@ test-report-run	pending: phase 8	builtin JSON.null/0
 time	pending: phase 7	builtin Time.now_ms/0
 time-monotonic-ns	pending: phase 7	builtin Time.monotonic_ns/0
 times-callback-error	pending: phase 5	opcode Closure
-type-aliases	pending: phase 4	opcode List
 unwrap-control-error	pending: phase 5	builtin error/1
 unwrap-error	pending: phase 5	builtin ok/1

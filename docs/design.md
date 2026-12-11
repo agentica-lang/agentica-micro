@@ -71,7 +71,7 @@ lines, and that every crate under `crates/` is a member or excluded. CI builds
 ```text
 Clock    now_ns() -> u64                monotonic
 Console  write_stdout / write_stderr -> Result<(), WriteError>
-         read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof | Failed
+         read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof | Failed   never blocks
 Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
 ```
@@ -122,7 +122,8 @@ interpreter and passed in `Env`), as in `vm/input.c`: `IO.gets!`, `IO.read` and
 `IO.eof?` read from it and ask the host for more only when it is empty. A line
 ends at `\n`, `\r` or `\r\n`; invalid UTF-8 becomes one U+FFFD for each
 maximal invalid sequence; a line at the end of input needs no ending; an end of
-input that was seen is seen again by the next reader. When the host says
+input that `IO.eof?` saw, or that ended a line at a `\r`, is seen again by the
+next reader. When the host says
 `Pending`, a builtin returns `Outcome::Wait`: the interpreter keeps the
 instruction, answers `Status::Waiting` with `stdin` set, and runs the same call
 again, which finds the bytes that came in the buffer. `IO.gets` (a `Result`)
