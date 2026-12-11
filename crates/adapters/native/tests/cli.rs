@@ -482,7 +482,7 @@ fn errors_print_and_fail_as_the_c_vm_does() {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(
         stderr,
-        "errors-lib.agc:63:8 error[RUNTIME-UNWRAP-ERROR]\nbad 4 (db.constraint)\n"
+        "errors-lib.agc:68:8 error[RUNTIME-UNWRAP-ERROR]\nbad 4 (db.constraint)\n"
     );
 }
 

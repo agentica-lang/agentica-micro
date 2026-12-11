@@ -58,6 +58,11 @@ def main() -> Void
     error(e) -> puts("#{e.location} #{e.is_a?("argument")} #{e.is_a?("arg")}")
     ok(c) -> puts(c.name)
   end
+  looked = [1, 2].find do |x| x > 5 end
+  case looked
+    error(missing) -> puts("#{missing.message} at #{missing.location}")
+    ok(x) -> puts(x)
+  end
   puts(Big.parse("q\"x").message)
   puts(Big.parse("C4").ok?)
   puts(fail(4).unwrap!)
