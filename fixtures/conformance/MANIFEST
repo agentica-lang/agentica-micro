@@ -1,4 +1,4 @@
-# pin 0.43.0-beta.1 goldens 495
+# pin 0.43.0 goldens 496
 add-overflow	core	-
 address-registry	outside	builtin Channel.address/1
 address-spawn-owning	outside	builtin Address.send/3
@@ -491,6 +491,7 @@ value-equality	refused	LOAD-UNSUPPORTED-UINT64
 written-type-names	refused	LOAD-UNSUPPORTED-UINT64
 written-type-names-files	refused	LOAD-UNSUPPORTED-UINT64
 x25519	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
+young-steppers	outside	builtin String.edit_distance/2
 zlib-bytes	outside	builtin Zlib.deflate.bytes/3
 zlib-gunzip	outside	builtin Path.join/1
 zlib-stream	outside	builtin Bytes.from_list/1

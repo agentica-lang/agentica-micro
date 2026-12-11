@@ -339,10 +339,9 @@ list drops, compares and prints on a small-stack thread.
 
 ## 7. Versions
 
-The format is specified upstream in `docs/vm/18-bytecode-format.md` (PR #2228,
-branch `docs/bytecode-spec`; until it is in the master, `docs/vm/03` §4 and
-`docs/vm/08` §8 hold the same facts). Its §18.1 says when each version changes
-and that a reader accepts a file only when both versions match.
+The format is specified upstream in `docs/vm/18-bytecode-format.md`.
+Its §18.1 says when each version changes and that a reader accepts a file
+only when both versions match.
 
 ## 8. Folder tree
 
