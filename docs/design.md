@@ -40,7 +40,7 @@ repositories or service layers: a VM has no use for them.
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region. | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
-| `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, diag, format |
+| `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
 The cuts, one line each:
 

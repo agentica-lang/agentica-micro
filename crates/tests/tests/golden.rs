@@ -12,22 +12,32 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use micro_testkit::FakeHost;
 use micro_testkit::golden::{self, Golden, Observed};
+use micro_testkit::{FakeHost, StdinEvent};
 use micro_vm::{Exit, Run, Status, TURN_STEPS, Vm};
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/conformance")
 }
 
-fn run(bytes: &[u8], args: &[String], limit: Option<u64>) -> Result<Observed, String> {
+fn run(
+    bytes: &[u8],
+    args: &[String],
+    stdin: Option<&[u8]>,
+    limit: Option<u64>,
+) -> Result<Observed, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("refused: {e}"))?;
     vm.set_args(args)
         .map_err(|d| format!("arguments: {}", d.code))?;
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }
-    let mut host = FakeHost::new();
+    let mut host = match stdin {
+        Some(bytes) if !bytes.is_empty() => {
+            FakeHost::new().with_stdin_script(vec![StdinEvent::Chunk(bytes.to_vec())])
+        }
+        _ => FakeHost::new(),
+    };
     let status = loop {
         match vm.run(&mut host, TURN_STEPS) {
             Status::Yielded => {}
@@ -48,8 +58,14 @@ fn run(bytes: &[u8], args: &[String], limit: Option<u64>) -> Result<Observed, St
     })
 }
 
-fn check(name: &str, bytes: &[u8], args: &[String], golden: &Golden) -> Result<(), String> {
-    let found = run(bytes, args, None).and_then(|seen| golden::check(golden, &seen));
+fn check(
+    name: &str,
+    bytes: &[u8],
+    args: &[String],
+    stdin: Option<&[u8]>,
+    golden: &Golden,
+) -> Result<(), String> {
+    let found = run(bytes, args, stdin, None).and_then(|seen| golden::check(golden, &seen));
     found.map_err(|e| format!("{name}: {e}"))?;
     let limits = if golden::slow_sweep() {
         golden::sweep_limits(golden.steps)
@@ -58,7 +74,7 @@ fn check(name: &str, bytes: &[u8], args: &[String], golden: &Golden) -> Result<(
     };
     let runs = limits
         .into_iter()
-        .map(|limit| run(bytes, args, Some(limit)).map(|seen| (limit, seen)))
+        .map(|limit| run(bytes, args, stdin, Some(limit)).map(|seen| (limit, seen)))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("{name}: {e}"))?;
     golden::check_sweep(golden, &runs).map_err(|e| format!("{name} {e}"))
@@ -68,6 +84,7 @@ struct Entry {
     name: String,
     bytes: Vec<u8>,
     args: Vec<String>,
+    stdin: Option<Vec<u8>>,
     golden: Result<Golden, String>,
 }
 
@@ -92,10 +109,12 @@ fn goldens(dir: &Path) -> Vec<Entry> {
             let args = fs::read_to_string(dir.join(format!("{name}.args")))
                 .map_or_else(|_| Ok(vec![]), |text| golden::parse_args(&text))
                 .unwrap();
+            let stdin = fs::read(dir.join(format!("{name}.stdin"))).ok();
             Entry {
                 name,
                 bytes,
                 args,
+                stdin,
                 golden,
             }
         })
@@ -112,7 +131,9 @@ fn pick(dir: &Path) {
         "MICRO_GOLDEN_DIR must be an absolute path"
     );
     for e in goldens(dir) {
-        let found = e.golden.and_then(|g| check(&e.name, &e.bytes, &e.args, &g));
+        let found = e
+            .golden
+            .and_then(|g| check(&e.name, &e.bytes, &e.args, e.stdin.as_deref(), &g));
         match found {
             Ok(()) => println!("pass {}", e.name),
             Err(why) => println!("FAIL {} {}", e.name, why.lines().next().unwrap_or_default()),
@@ -138,7 +159,7 @@ fn every_committed_golden_passes_in_process() {
             row.split('\t').nth(1) == Some("core"),
             "{name} is not a core golden"
         );
-        for sidecar in ["stdin", "env", "channel"] {
+        for sidecar in ["env", "channel"] {
             assert!(
                 !folder().join(format!("{name}.{sidecar}")).exists(),
                 "{name}: {sidecar}"
@@ -157,11 +178,10 @@ fn every_committed_golden_passes_in_process() {
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(e) = all.get(i) else { break };
-                        let res = e
-                            .golden
-                            .as_ref()
-                            .map_err(Clone::clone)
-                            .and_then(|g| check(&e.name, &e.bytes, &e.args, g));
+                        let res =
+                            e.golden.as_ref().map_err(Clone::clone).and_then(|g| {
+                                check(&e.name, &e.bytes, &e.args, e.stdin.as_deref(), g)
+                            });
                         if let Err(err) = res {
                             failed.push(err);
                         }
