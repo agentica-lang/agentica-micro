@@ -1,22 +1,26 @@
 use alloc::rc::Rc;
 use core::fmt::{self, Write};
+use core::mem;
 
+use crate::drop::drop_list;
 use crate::float_text::write_float;
+use crate::list::List;
 
 #[derive(Debug, Clone)]
-enum Repr {
+pub(crate) enum Repr {
     Int(i64),
     Float(f64),
     Bool(bool),
     Nil,
     Void,
     String(Rc<str>),
+    List(Rc<List>),
 }
 
 /// A value of the language. Immutable, and shared by counting: a clone of a
 /// String is a count.
 #[derive(Debug, Clone)]
-pub struct Value(Repr);
+pub struct Value(pub(crate) Repr);
 
 impl Value {
     pub fn int(n: i64) -> Self {
@@ -43,6 +47,10 @@ impl Value {
         Self(Repr::String(s.into()))
     }
 
+    pub fn list(list: List) -> Self {
+        Self(Repr::List(Rc::new(list)))
+    }
+
     pub fn as_int(&self) -> Option<i64> {
         match self.0 {
             Repr::Int(n) => Some(n),
@@ -67,6 +75,13 @@ impl Value {
     pub fn as_str(&self) -> Option<&str> {
         match &self.0 {
             Repr::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_list(&self) -> Option<&List> {
+        match &self.0 {
+            Repr::List(list) => Some(list),
             _ => None,
         }
     }
@@ -130,6 +145,17 @@ impl Value {
             Repr::Nil => out.write_str("nil"),
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
+            Repr::List(_) => Err(fmt::Error),
+        }
+    }
+}
+
+impl Drop for Value {
+    fn drop(&mut self) {
+        if matches!(&self.0, Repr::List(list) if Rc::strong_count(list) == 1)
+            && let Repr::List(list) = mem::replace(&mut self.0, Repr::Nil)
+        {
+            drop_list(list);
         }
     }
 }

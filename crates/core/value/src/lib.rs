@@ -5,7 +5,10 @@
 
 extern crate alloc;
 
+mod drop;
 mod float_text;
+mod list;
 mod value;
 
+pub use list::{Iter, List};
 pub use value::Value;
