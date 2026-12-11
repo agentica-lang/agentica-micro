@@ -1,4 +1,4 @@
-use micro_builtins::{Builtin, link};
+use micro_builtins::{Builtin, Int, link};
 
 #[test]
 fn a_pair_links_by_key_and_arity() {
@@ -10,6 +10,17 @@ fn a_pair_links_by_key_and_arity() {
         ("IO.flush", 0, Some(Builtin::Flush)),
         ("System.program_name", 0, Some(Builtin::ProgramName)),
         ("System.exit", 1, Some(Builtin::Exit)),
+        ("Int.abs", 1, Some(Builtin::Int(Int::Abs))),
+        ("Int.clamp", 3, Some(Builtin::Int(Int::Clamp))),
+        (
+            "Int.shift_right_unsigned",
+            2,
+            Some(Builtin::Int(Int::ShiftRightUnsigned)),
+        ),
+        ("Int.abs", 2, None),
+        ("Int.times", 2, None),
+        ("Int.upto", 3, None),
+        ("Int.wrapping_add", 2, None),
         ("puts", 0, None),
         ("puts", 2, None),
         ("System.exit", 0, None),

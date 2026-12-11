@@ -57,6 +57,11 @@ Under `fixtures/`, found from the workspace root.
 - **Memory:** the rows listed in `docs/design.md` section 5; the same program
   with a large limit must give the upstream result.
 
+- **Builtins:** a table per module in `core/builtins/tests/` (the edges of the
+  kind: `i64::MIN`, counts of 64 and more) and a grid from a Python peer in
+  `fixtures/builtins/` (`python3 -I int_peer.py` rewrites `int.tsv`): the peer
+  uses Python's big integers, not the arithmetic of the VM. An error row names
+  the code and the offset of its span from the call.
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2

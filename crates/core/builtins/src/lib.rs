@@ -7,11 +7,14 @@
 
 extern crate alloc;
 
+mod int;
 mod stdio;
 
 use micro_diag::Code;
 use micro_ports::Host;
 use micro_value::Value;
+
+pub use int::Int;
 
 /// An entry of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +26,7 @@ pub enum Builtin {
     Flush,
     ProgramName,
     Exit,
+    Int(Int),
 }
 
 /// What an entry gets from the run besides its arguments.
@@ -40,7 +44,14 @@ pub enum Outcome {
     /// A failure at the program span: a wrong argument kind that no checker
     /// made, or a console that cannot be written.
     Fail(Code),
+    /// A failure at the span of the call plus this many: an argument error is
+    /// reported at the argument.
+    FailAt(Code, u32),
 }
+
+/// A wrong argument kind, which no checker lets through: `RUNTIME-INTERNAL`
+/// at span 0.
+const WRONG: Outcome = Outcome::Fail(Code::RuntimeInternal);
 
 /// The entry for a pair of the file, if this VM has it.
 pub fn link(key: &str, arity: u32) -> Option<Builtin> {
@@ -52,13 +63,16 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("IO.flush", 0) => Builtin::Flush,
         ("System.program_name", 0) => Builtin::ProgramName,
         ("System.exit", 1) => Builtin::Exit,
-        _ => return None,
+        _ => return int::link(key, arity).map(Builtin::Int),
     })
 }
 
 impl Builtin {
     /// Runs the entry on its arguments, `args.len()` being its arity.
     pub fn call<H: Host>(self, args: &[Value], host: &mut H, env: &Env<'_>) -> Outcome {
-        stdio::call(self, args, host, env)
+        match self {
+            Builtin::Int(entry) => int::call(entry, args),
+            _ => stdio::call(self, args, host, env),
+        }
     }
 }

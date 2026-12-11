@@ -12,6 +12,7 @@ crates/adapters/  one crate per target: native wasi browser esp32 pico
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
 fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
+                  builtins/ (grids from Python peers),
                   cli/ (files of the command line tests), conformance/ (the
                   manifest and skip list of the goldens, and the ones that
                   pass)

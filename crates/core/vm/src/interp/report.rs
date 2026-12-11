@@ -19,6 +19,8 @@ fn message(code: Code) -> &'static str {
         Code::RuntimeDivisionByZero => "division by zero",
         Code::RuntimeStepLimit => "execution step budget exhausted",
         Code::RuntimeStackOverflow => "call depth limit exceeded",
+        Code::RuntimeInvalidCount => "count must be nonnegative",
+        Code::RuntimeInvalidRange => "min must not be above max",
         Code::RuntimeHeapLimit => "heap limit exceeded",
         Code::RuntimeUnsupportedBuiltin => "builtin is not supported by this VM",
         _ => "internal error",
