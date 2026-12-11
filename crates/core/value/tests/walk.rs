@@ -168,3 +168,105 @@ fn a_chain_that_shares_each_level_is_walked_once_per_level() {
     let nan = shared(64, f64::NAN);
     assert_eq!(nan.deep_equal(&nan), Some(false));
 }
+
+/// The model of `Value.equal`: a NaN is never equal, not even to itself.
+#[derive(Clone)]
+enum Shape {
+    Int(i64),
+    Nan,
+    List(Vec<Shape>),
+}
+
+impl Shape {
+    fn value(&self) -> Value {
+        match self {
+            Shape::Int(n) => Value::int(*n),
+            Shape::Nan => Value::float(f64::NAN),
+            Shape::List(items) => Value::list(items.iter().map(Shape::value).collect()),
+        }
+    }
+
+    fn same(&self, other: &Shape) -> bool {
+        match (self, other) {
+            (Shape::Int(a), Shape::Int(b)) => a == b,
+            (Shape::List(a), Shape::List(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same(y))
+            }
+            _ => false,
+        }
+    }
+}
+
+fn pair_list(items: &[&Value]) -> Value {
+    Value::list(items.iter().map(|v| (*v).clone()).collect())
+}
+
+#[test]
+fn the_skip_of_a_repeated_shared_pair_does_not_change_the_answer() {
+    let (x, y, z) = (ints(1), ints(2), ints(3));
+    let one = Value::int(1);
+    let rows = [
+        (pair_list(&[&x, &x, &y]), pair_list(&[&x, &x, &z]), false),
+        (pair_list(&[&x, &x, &y]), pair_list(&[&x, &x, &y]), true),
+        (
+            pair_list(&[&x, &one, &x]),
+            pair_list(&[&x, &one, &y]),
+            false,
+        ),
+        (pair_list(&[&x, &y, &x]), pair_list(&[&x, &y, &x]), true),
+        (pair_list(&[&x, &y, &x]), pair_list(&[&x, &y, &z]), false),
+    ];
+    for (n, (a, b, same)) in rows.iter().enumerate() {
+        assert_eq!(a.deep_equal(b), Some(*same), "row {n}");
+        assert_eq!(b.deep_equal(a), Some(*same), "row {n} swapped");
+    }
+    // Two separate copies: the pairs differ in address but repeat in order.
+    let copy = |n: i64| {
+        let (s, t) = (ints(n), ints(n + 1));
+        pair_list(&[&s, &Value::int(0), &s, &t, &s, &t])
+    };
+    assert_eq!(copy(1).deep_equal(&copy(1)), Some(true));
+    assert_eq!(copy(1).deep_equal(&copy(2)), Some(false));
+}
+
+fn ints(n: i64) -> Value {
+    Value::list([Value::int(n)].into_iter().collect())
+}
+
+#[test]
+fn random_shared_values_agree_with_the_recursive_model() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut pool: Vec<(Value, Shape)> = vec![
+        (Value::int(0), Shape::Int(0)),
+        (Value::int(1), Shape::Int(1)),
+        (Value::float(f64::NAN), Shape::Nan),
+    ];
+    for _ in 0..300 {
+        let width = rng.below(5);
+        let picks: Vec<usize> = (0..width)
+            .map(|_| usize::try_from(rng.below(pool.len() as u64)).unwrap())
+            .collect();
+        let value = Value::list(picks.iter().map(|&i| pool[i].0.clone()).collect());
+        let shape = Shape::List(picks.iter().map(|&i| pool[i].1.clone()).collect());
+        pool.push((value, shape));
+    }
+    let (mut yes, mut no) = (0, 0);
+    for _ in 0..3000 {
+        let pick = |rng: &mut Rng| usize::try_from(rng.below(pool.len() as u64)).unwrap();
+        let (a, b) = (pick(&mut rng), pick(&mut rng));
+        let (left, right) = (&pool[a], &pool[b]);
+        let want = left.1.same(&right.1);
+        assert_eq!(left.0.deep_equal(&right.0), Some(want), "{a} {b}");
+        // The same shape built again, with nothing shared.
+        assert_eq!(
+            left.0.deep_equal(&left.1.value()),
+            Some(left.1.same(&left.1))
+        );
+        if want {
+            yes += 1;
+        } else {
+            no += 1;
+        }
+    }
+    assert!(yes > 100 && no > 100, "{yes} {no}");
+}

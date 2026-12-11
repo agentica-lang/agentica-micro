@@ -54,12 +54,13 @@ struct Frame<'a> {
 /// `Value.equal`. Kinds differ: false. Floats by IEEE 754, so a list with a
 /// NaN is not equal to itself. A Void is equal to a Void, as in the C VM.
 ///
-/// A pair of shared lists (both with another owner) that was just found equal
-/// is skipped when its parent meets it again as the next item, so `x = [x, x]`
-/// repeated costs one walk per level where the plain walk costs two to the
-/// power of the depth. Only the last equal pair of a frame is remembered, so
-/// the walk allocates nothing beyond its frames, and an unequal pair ends the
-/// walk: the answer is the plain walk's.
+/// A pair of shared lists (both with another owner) is skipped when it is the
+/// last equal shared pair among the earlier items of its parent (`[s, 1, s]`
+/// skips the second `s`, `[s, t, s]` does not), so `x = [x, x]` repeated costs
+/// one walk per level where the plain walk costs two to the power of the
+/// depth. Only that one pair of a frame is remembered, so the walk allocates
+/// nothing beyond its frames, and an unequal pair ends the walk: the answer is
+/// the plain walk's.
 pub(crate) fn deep_equal(a: &Value, b: &Value) -> Option<bool> {
     let mut frames: Vec<Frame<'_>> = Vec::new();
     if !compare(a, b, &mut frames)? {

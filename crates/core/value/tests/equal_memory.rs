@@ -50,7 +50,7 @@ fn equal_of_wide_shared_lists_allocates_only_for_its_depth() {
     PEAK.store(before, Ordering::SeqCst);
     assert_eq!(a.deep_equal(&b), Some(true));
     let extra = PEAK.load(Ordering::SeqCst) - before;
-    // A table of the pairs would take about 40 bytes each.
-    assert!(extra < 4096, "{extra} bytes");
+    // The frames take 448 bytes; a table of the pairs would take about 40 each.
+    assert!(extra < 1024, "{extra} bytes");
     assert_eq!(keep.len(), 400_000);
 }
