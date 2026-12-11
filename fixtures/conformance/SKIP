@@ -42,7 +42,6 @@ enum-derivations	pending: phase 5	opcode Closure
 enums-case	pending: phase 4	opcode Enum
 error-named	pending: phase 5	opcode IsOk
 float-convert	pending: phase 5	opcode IsOk
-fn-alias-block	pending: phase 5	opcode CallValue
 fn-field-call	pending: phase 5	opcode CallValue
 generic-functions	pending: phase 5	opcode CallValue
 generic-structs	pending: phase 8	builtin JSON.encode/1
@@ -84,7 +83,6 @@ one-line-def	pending: phase 5	opcode Closure
 optional-unwrap-none	pending: phase 5	builtin __fail_arg/3
 optionals	pending: phase 5	opcode CallValue
 pipe-chain	pending: phase 5	opcode CallValue
-prelude-error-callback	pending: phase 5	opcode CallValue
 prelude-error-nested	pending: phase 5	opcode CallValue
 prelude-error-slice	pending: phase 5	builtin __fail_arg/3
 prelude-error-tail	pending: phase 5	builtin __fail_arg/3
@@ -103,7 +101,6 @@ stack-trace-import	pending: phase 5	opcode Closure
 stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 std-queue	pending: phase 5	builtin Result.unwrap!/1
-string-each-char	pending: phase 5	opcode CallValue
 struct-defaults	pending: phase 4	opcode Enum
 struct-members	pending: phase 5	opcode Closure
 struct-private-fields	pending: phase 8	builtin JSON.encode/1

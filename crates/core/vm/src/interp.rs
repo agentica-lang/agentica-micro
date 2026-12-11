@@ -11,6 +11,7 @@ use micro_value::{List, Value};
 use crate::run::{Exit, Run, Status, Wait};
 
 mod builtin;
+mod function;
 mod list;
 mod map;
 mod range;
@@ -279,6 +280,8 @@ impl<'a> Vm<'a> {
             }
             Op::Step => return self.step(u32::from(i.a), turn),
             Op::Call => self.call(base, a, bx)?,
+            Op::CallValue => self.call_value(base, a, b)?,
+            Op::Closure => self.closure(base, a, bx)?,
             Op::TailCall => self.tail_call(base, a, bx)?,
             Op::Return => return self.ret(base, a),
             Op::Global => {
