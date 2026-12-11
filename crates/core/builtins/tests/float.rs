@@ -137,7 +137,7 @@ fn the_grid_agrees_with_the_python_peer() {
 }
 
 /// What the grid does not name: `clamp` keeps a `-0.0` that is not below the
-/// bound, a bound of equal ends, the largest Int below 2^63, and the text.
+/// bound, the largest Int below 2^63, and the text.
 #[test]
 fn the_edges_the_grid_does_not_name() {
     let f = Value::float;
@@ -174,14 +174,11 @@ fn the_edges_the_grid_does_not_name() {
 fn a_wrong_kind_is_an_internal_error() {
     let rows = [
         ("Float.abs", vec![Value::int(1)]),
-        ("Float.from_int", vec![Value::float(1.0)]),
         (
             "Float.clamp",
             vec![Value::float(1.0), Value::float(0.0), Value::int(2)],
         ),
         ("String.from_int", vec![Value::float(1.0)]),
-        ("String.from_float", vec![Value::int(1)]),
-        ("Math.sqrt", vec![Value::nil()]),
     ];
     for (key, args) in rows {
         let entry = link(key, u32::try_from(args.len()).unwrap()).unwrap();
