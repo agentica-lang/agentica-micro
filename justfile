@@ -33,6 +33,37 @@ size:
     end=$(date +%s%N)
     echo "start and run: $(( (end - start) / 200000 )) us per run"
 
+# Build the release WASI module and run the conformance suite under wasmtime.
+wasi:
+    #!/usr/bin/env bash
+    set -eu
+    read -r ver _ < .wasmtime-version
+    wasmtime=${WASMTIME:-$(command -v wasmtime || echo "$HOME/.cache/wasmtime-${ver}/wasmtime-${ver}-x86_64-linux/wasmtime")}
+    if [ ! -x "$wasmtime" ] && ! command -v "$wasmtime" >/dev/null 2>&1; then
+        echo "missing wasmtime ${ver}; set WASMTIME or add it to PATH" >&2
+        exit 1
+    fi
+    cargo build --locked --release --target wasm32-wasip1 -p micro-wasi
+    WASMTIME="$wasmtime" cargo test --locked -p micro-wasi --test conformance -- --include-ignored
+
+# One number each for the WASI module: its size, and the time to start it under wasmtime.
+wasi-size:
+    #!/usr/bin/env bash
+    set -eu
+    read -r ver _ < .wasmtime-version
+    wasmtime=${WASMTIME:-$(command -v wasmtime || echo "$HOME/.cache/wasmtime-${ver}/wasmtime-${ver}-x86_64-linux/wasmtime")}
+    if [ ! -x "$wasmtime" ] && ! command -v "$wasmtime" >/dev/null 2>&1; then
+        echo "missing wasmtime ${ver}; set WASMTIME or add it to PATH" >&2
+        exit 1
+    fi
+    cargo build --locked --release --target wasm32-wasip1 -p micro-wasi
+    wasm=target/wasm32-wasip1/release/agentica-micro-wasi.wasm
+    echo "wasi size: $(stat -c %s "$wasm") bytes"
+    start=$(date +%s%N)
+    for _ in $(seq 200); do "$wasmtime" run --dir=. -- "$wasm" run -- fixtures/conformance/system-exit-zero.agcb >/dev/null; done
+    end=$(date +%s%N)
+    echo "wasi start and run: $(( (end - start) / 200000 )) us per run"
+
 # Reruns the Python peers and fails if a grid they write changes. Not part of
 # verify: it needs python3, which the Rust steps do not.
 peers:

@@ -124,6 +124,10 @@ adapter maps the code at the very end. Codes from 1 to 255 stay as they are, and
 any other value becomes 0. The adapter flushes standard output first, and prints
 failures on standard error. A heap failure exits 70. Other failures exit 1.
 
+On WASI preview 1, `proc_exit` accepts exit codes `0..126` only: under
+`wasmtime`, codes `126..255` (including `141` for a broken pipe) trap and end
+with exit status `1`.
+
 A reader found gone at the final flush turns a plain end, or a raw code of 0,
 into exit 141. So `System.exit(-1)` and `System.exit(256)` stay 0, and an
 explicit 1 to 255 still wins. Another write failure at the end is a

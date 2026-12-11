@@ -61,8 +61,10 @@ fn built(n: usize, items: impl Iterator<Item = Value>) -> Outcome {
 
 /// How many items `take` and `drop` move: a count past the end is the end.
 fn clipped(count: i64, len: usize) -> Option<usize> {
-    let count = usize::try_from(count).ok()?;
-    Some(count.min(len))
+    if count < 0 {
+        return None;
+    }
+    Some(usize::try_from(count).map_or(len, |n| n.min(len)))
 }
 
 fn repeat(item: &Value, count: i64) -> Outcome {
@@ -130,5 +132,18 @@ pub(crate) fn call(entry: Lst, args: &[Value]) -> Outcome {
                 Some(k) => items.try_drop(k).map_or(HEAP, list),
             },
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clipped_clamps_nonnegative_counts_to_len() {
+        assert_eq!(clipped(-1, 3), None);
+        assert_eq!(clipped(0, 3), Some(0));
+        assert_eq!(clipped(2, 3), Some(2));
+        assert_eq!(clipped(i64::MAX, 3), Some(3));
     }
 }
