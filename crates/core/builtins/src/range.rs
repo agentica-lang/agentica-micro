@@ -1,5 +1,4 @@
-//! `Range.*` of the profile except `each`, which calls a block, and `first`
-//! and `last`, which answer a `Result` (`vm/builtins.c`). A range is two
+//! `Range.*` of the profile except `each`, which calls a block. A range is two
 //! bounds and a kind; it is never expanded unless `to_a` asks, and then only
 //! up to `MAX_COUNT` values.
 
@@ -14,6 +13,8 @@ pub enum Rng {
     Size,
     ToA,
     Include,
+    First,
+    Last,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Rng> {
@@ -21,6 +22,8 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Rng> {
         ("Range.size", 1) => Rng::Size,
         ("Range.to_a", 1) => Rng::ToA,
         ("Range.include?", 2) => Rng::Include,
+        ("Range.first", 1) => Rng::First,
+        ("Range.last", 1) => Rng::Last,
         _ => return None,
     })
 }
@@ -53,6 +56,13 @@ pub(crate) fn call(entry: Rng, args: &[Value]) -> Outcome {
                     .range_bounds()
                     .is_some_and(|(first, last)| first <= x && x <= last),
             )),
+        },
+        Rng::First | Rng::Last => match range.range_bounds() {
+            Some((first, last)) => {
+                let end = if entry == Rng::First { first } else { last };
+                Outcome::Done(Value::result(true, Value::int(end)))
+            }
+            None => Outcome::ErrorResult("argument", Value::string("the range is empty")),
         },
         Rng::ToA => match size(range).map(usize::try_from) {
             Some(Ok(count)) if count <= MAX_COUNT => {

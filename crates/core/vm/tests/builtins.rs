@@ -263,9 +263,7 @@ fn exit_ends_the_run_with_its_raw_code() {
 
 #[test]
 fn a_pair_that_the_table_lacks_is_refused_at_the_call() {
-    // `puts` with arity 2 (the window has room), a builtin of the profile that
-    // is not here yet, and one that is not in the profile at all
-    for pair in [("puts", 2), ("String.to_float", 1), ("Bytes.new", 1)] {
+    for pair in [("puts", 2), ("Task.sleep", 1), ("Bytes.new", 1)] {
         let arity = pair.1;
         let code = vec![
             op(STEP, 1, 0, 0),

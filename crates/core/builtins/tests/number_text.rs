@@ -123,6 +123,25 @@ fn the_rows_agree_with_the_python_peer() {
                     f[3],
                     "{s:?}"
                 );
+                match run("String.to_float", &[Value::string(s.as_str())]) {
+                    Outcome::Done(value) => {
+                        let (ok, float) = value.as_result().unwrap();
+                        let x = float.as_float().unwrap();
+                        assert!(ok, "{s:?}");
+                        let bits = if x.is_nan() {
+                            assert_eq!(x.to_bits(), 0x7ff8_0000_0000_0000, "{s:?}");
+                            "nan".to_string()
+                        } else {
+                            format!("{:016x}", x.to_bits())
+                        };
+                        assert_eq!(bits, f[3], "{s:?}");
+                    }
+                    Outcome::ErrorResult(kind, _) => {
+                        assert_eq!(kind, "number.parse", "{s:?}");
+                        assert_eq!(f[3], "E:number@0", "{s:?}");
+                    }
+                    other => panic!("{s:?}: {other:?}"),
+                }
                 counts[1] += 1;
             }
             "multiply" => {

@@ -38,6 +38,7 @@ pub enum Str {
     ToInt,
     ToIntBang,
     ToFloat,
+    ToFloatBang,
     Multiply,
     Replace,
     Split,
@@ -65,7 +66,8 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
         ("String.trim", 1) => Str::Trim,
         ("String.to_int", 1) => Str::ToInt,
         ("String.to_int!", 1) => Str::ToIntBang,
-        ("String.to_float!", 1) => Str::ToFloat,
+        ("String.to_float", 1) => Str::ToFloat,
+        ("String.to_float!", 1) => Str::ToFloatBang,
         ("String.multiply", 2) => Str::Multiply,
         ("String.replace", 3) => Str::Replace,
         ("String.split", 2) => Str::Split,
@@ -285,7 +287,8 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
         (Str::Trim, [s]) => text(s.as_str()?.trim_matches(is_blank)),
         (Str::ToInt, [s]) => convert::to_int(s.as_str()?, false),
         (Str::ToIntBang, [s]) => convert::to_int(s.as_str()?, true),
-        (Str::ToFloat, [s]) => convert::to_float(s.as_str()?),
+        (Str::ToFloat, [s]) => convert::to_float(s.as_str()?, false),
+        (Str::ToFloatBang, [s]) => convert::to_float(s.as_str()?, true),
         (Str::Multiply, [s, n]) => convert::multiply(s, s.as_str()?, n.as_int()?),
         (Str::Replace, [s, from, to]) => {
             convert::replace(s, s.as_str()?, from.as_str()?, to.as_str()?)

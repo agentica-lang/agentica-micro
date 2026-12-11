@@ -21,6 +21,7 @@ pub(crate) enum Repr {
     Nil,
     Void,
     String(Rc<str>),
+    Bytes(Rc<Vec<u8>>),
     List(Rc<List>),
     Map(Rc<Map>),
     Set(Rc<Map>),
@@ -71,6 +72,13 @@ impl Value {
 
     pub fn string(s: impl Into<Rc<str>>) -> Self {
         Self(Repr::String(s.into()))
+    }
+
+    pub fn try_bytes(bytes: &[u8]) -> Result<Self, TryReserveError> {
+        let mut data = Vec::new();
+        data.try_reserve_exact(bytes.len())?;
+        data.extend_from_slice(bytes);
+        Ok(Self(Repr::Bytes(Rc::new(data))))
     }
 
     pub fn list(list: List) -> Self {
@@ -250,6 +258,7 @@ impl Value {
     pub fn write_text(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
             Repr::String(s) => out.write_str(s),
+            Repr::Bytes(bytes) => write!(out, "<Bytes {}>", bytes.len()),
             Repr::Struct(_) if self.is_error() => out.write_str(
                 self.error_message()
                     .and_then(Value::as_str)
@@ -287,6 +296,20 @@ impl Value {
             Repr::Nil => out.write_str("nil"),
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
+            Repr::Bytes(bytes) => {
+                const PREVIEW: usize = 32;
+                write!(out, "<Bytes {}", bytes.len())?;
+                if !bytes.is_empty() {
+                    out.write_char(' ')?;
+                    for byte in bytes.iter().take(PREVIEW) {
+                        write!(out, "{byte:02x}")?;
+                    }
+                    if bytes.len() > PREVIEW {
+                        out.write_str("...")?;
+                    }
+                }
+                out.write_char('>')
+            }
             Repr::List(_)
             | Repr::Map(_)
             | Repr::Set(_)
@@ -326,6 +349,7 @@ impl Drop for Value {
             | Repr::Nil
             | Repr::Void
             | Repr::String(_)
+            | Repr::Bytes(_)
             | Repr::Range { .. } => false,
         };
         if alone {

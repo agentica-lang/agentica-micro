@@ -32,5 +32,9 @@ def main() -> Void
   puts(seen.to_a)
   e: List[Int] = []
   puts(Set.new(e))
+  byte_keys: Map[Bytes, Int] = {}
+  bytes = Map.put(byte_keys, "b".bytes, 2).put("a".bytes, 1)
+  puts(bytes.put("b".bytes, 3))
+  puts(Set.new(["b".bytes, "a".bytes, "b".bytes]))
   puts(ages["Zed"])
 end

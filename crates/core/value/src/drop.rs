@@ -130,6 +130,7 @@ fn defer_values(values: &[Value], work: &mut Vec<Pending>) {
             | Repr::Nil
             | Repr::Void
             | Repr::String(_)
+            | Repr::Bytes(_)
             | Repr::Range { .. } => {}
         }
     }

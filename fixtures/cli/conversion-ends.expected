@@ -1,0 +1,29 @@
+ok(0.0)
+ok(-0.0)
+ok(1000.0)
+ok(+inf.0)
+ok(-inf.0)
+ok(+nan.0)
+ok(+inf.0)
+ok(-0.0)
+ok(5e-324)
+number.parse cannot convert "1_0.5" to Float conversion-ends.agc:14:16
+number.parse cannot convert ".5" to Float conversion-ends.agc:14:16
+number.parse cannot convert "5." to Float conversion-ends.agc:14:16
+number.parse cannot convert "nan" to Float conversion-ends.agc:14:16
+number.parse cannot convert "-nan.0" to Float conversion-ends.agc:14:16
+number.parse cannot convert "1e+" to Float conversion-ends.agc:14:16
+number.parse cannot convert "1\"" to Float conversion-ends.agc:14:16
+[ok(1), ok(4)]
+[ok(1), ok(3)]
+[error("the range is empty", kind: "argument"), error("the range is empty", kind: "argument")]
+argument the range is empty conversion-ends.agc:18:13
+argument the range is empty conversion-ends.agc:19:12
+[error("the range is empty", kind: "argument"), error("the range is empty", kind: "argument")]
+argument the range is empty conversion-ends.agc:18:13
+argument the range is empty conversion-ends.agc:19:12
+[ok(-9223372036854775808), ok(9223372036854775807)]
+[false, false, true]
+[true, false]
+<Bytes 2>
+[some(<Bytes 36 6162636465666768696a6b6c6d6e6f707172737475767778797a303132333435...>), some(<Bytes 0>)]

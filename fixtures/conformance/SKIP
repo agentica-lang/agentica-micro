@@ -20,7 +20,6 @@ channel-reader-closed	pending: phase 7	builtin Channel.send/3
 channel-returned-order	pending: phase 7	builtin Task.sleep/1
 channel-task-cancelled	pending: phase 7	builtin Task.sleep/1
 default-params	pending: phase 7	builtin Task.spawn/2
-digit-separators	pending: phase 3	builtin String.to_float/1
 empty-literals	pending: phase 7	builtin Task.spawn/2
 generic-structs	pending: phase 8	builtin JSON.encode/1
 json-builders	pending: phase 8	builtin JSON.null/0
@@ -38,9 +37,6 @@ json-parse-errors	pending: phase 8	builtin JSON.parse/1
 json-round-trip	pending: phase 8	builtin JSON.parse/1
 json-unwrap-error	pending: phase 8	builtin JSON.parse/1
 map-delete-order	pending: phase 8	builtin JSON.encode/1
-optionals	pending: phase 5	builtin Optional.equal/2
-range-enumerable	pending: phase 5	builtin Range.first/1
-ranges	pending: phase 5	builtin Range.last/1
 stack-trace-big	pending: phase 7	builtin Task.spawn/2
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 struct-private-fields	pending: phase 8	builtin JSON.encode/1
