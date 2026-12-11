@@ -52,19 +52,23 @@ impl Memory for QemuHost {
 
 impl Console for QemuHost {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        if self.stdout.try_reserve(bytes.len()).is_err() {
-            return Err(WriteError::Failed);
-        }
-        self.stdout.extend_from_slice(bytes);
-        Ok(())
+        heap::host_io(|| {
+            if self.stdout.try_reserve(bytes.len()).is_err() {
+                return Err(WriteError::Failed);
+            }
+            self.stdout.extend_from_slice(bytes);
+            Ok(())
+        })
     }
 
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        if self.stderr.try_reserve(bytes.len()).is_err() {
-            return Err(WriteError::Failed);
-        }
-        self.stderr.extend_from_slice(bytes);
-        Ok(())
+        heap::host_io(|| {
+            if self.stderr.try_reserve(bytes.len()).is_err() {
+                return Err(WriteError::Failed);
+            }
+            self.stderr.extend_from_slice(bytes);
+            Ok(())
+        })
     }
 
     fn read_stdin(&mut self, _buf: &mut [u8]) -> StdinRead {

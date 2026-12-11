@@ -52,7 +52,7 @@ peers:
 qemu:
     #!/usr/bin/env bash
     set -eu
-    (cd crates/adapters/qemu && cargo build --locked --release)
+    (cd crates/adapters/qemu && cargo fmt -- --check && cargo clippy --locked -- -D warnings && cargo build --locked --release)
     bin=crates/adapters/qemu/target/thumbv6m-none-eabi/release/micro-qemu
     echo "binary size (ELF): $(stat -c %s "$bin") bytes"
     size "$bin"

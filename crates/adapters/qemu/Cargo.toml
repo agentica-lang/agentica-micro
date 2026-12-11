@@ -24,6 +24,8 @@ overflow-checks = true
 debug-assertions = true
 
 [profile.release]
+opt-level = "s"
+codegen-units = 1
 panic = "abort"
 overflow-checks = true
 lto = true

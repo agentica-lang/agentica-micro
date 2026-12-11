@@ -31,16 +31,26 @@ const fn parse_usize(value: Option<&str>, default: usize) -> usize {
 /// `MICRO_QEMU_HEAP_BYTES` for region-boundary testing).
 pub const HEAP_BYTES: usize = parse_usize(option_env!("MICRO_QEMU_HEAP_BYTES"), 512 * 1024);
 
-static mut HEAP_MEM: [MaybeUninit<u8>; HEAP_BYTES] = [MaybeUninit::uninit(); HEAP_BYTES];
+#[repr(align(16))]
+struct HeapMem([MaybeUninit<u8>; HEAP_BYTES]);
+
+static mut HEAP_MEM: HeapMem = HeapMem([MaybeUninit::uninit(); HEAP_BYTES]);
 static INNER: TlsfHeap = TlsfHeap::empty();
 
 #[derive(Clone, Copy)]
 struct Counter {
     live: usize,
-    limit: usize,
+    limit: Option<usize>,
 }
 
-static COUNTER: Mutex<Cell<Counter>> = Mutex::new(Cell::new(Counter { live: 0, limit: 0 }));
+fn ceiling(c: Counter) -> usize {
+    c.limit.map_or(HEAP_BYTES, |limit| limit.min(HEAP_BYTES))
+}
+
+static COUNTER: Mutex<Cell<Counter>> = Mutex::new(Cell::new(Counter {
+    live: 0,
+    limit: None,
+}));
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -48,18 +58,17 @@ static ALLOCATOR: Counting = Counting;
 /// Initializes the static heap region. Must be called once before any allocation.
 pub fn init() {
     // SAFETY: called once at startup before any heap allocation occurs, and
-    // `HEAP_MEM` is a static region of `HEAP_BYTES` bytes.
+    // `HEAP_MEM.0` is a 16-byte-aligned static region of `HEAP_BYTES` bytes.
     unsafe {
-        INNER.init(&raw mut HEAP_MEM as usize, HEAP_BYTES);
+        INNER.init(&raw mut HEAP_MEM.0 as usize, HEAP_BYTES);
     }
 }
 
-/// Returns the bytes remaining in the active heap budget.
+/// Returns the bytes remaining in the active heap budget, clamped to `HEAP_BYTES`.
 pub fn available() -> usize {
     interrupt::free(|cs| {
         let c = COUNTER.borrow(cs).get();
-        let ceiling = if c.limit > 0 { c.limit } else { HEAP_BYTES };
-        ceiling.saturating_sub(c.live)
+        ceiling(c).saturating_sub(c.live)
     })
 }
 
@@ -68,8 +77,15 @@ pub fn live_bytes() -> usize {
     interrupt::free(|cs| COUNTER.borrow(cs).get().live)
 }
 
+/// Temporarily bypasses the per-run cap for host I/O buffers while still
+/// counting their allocations toward `live_bytes()` and `HEAP_BYTES`.
+pub fn host_io<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = RunLimit::new(None);
+    f()
+}
+
 /// Temporarily caps `live_bytes()` to `live + bytes` for a single VM run.
-pub struct RunLimit(usize);
+pub struct RunLimit(Option<usize>);
 
 impl RunLimit {
     pub fn new(limit: Option<usize>) -> Self {
@@ -77,7 +93,7 @@ impl RunLimit {
             let cell = COUNTER.borrow(cs);
             let mut c = cell.get();
             let prev = c.limit;
-            c.limit = limit.map_or(0, |bytes| c.live.saturating_add(bytes));
+            c.limit = limit.map(|bytes| c.live.saturating_add(bytes));
             cell.set(c);
             Self(prev)
         })
@@ -99,11 +115,10 @@ fn reserve(bytes: usize) -> bool {
     interrupt::free(|cs| {
         let cell = COUNTER.borrow(cs);
         let mut c = cell.get();
-        let ceiling = if c.limit > 0 { c.limit } else { HEAP_BYTES };
         let Some(next) = c.live.checked_add(bytes) else {
             return false;
         };
-        if next > ceiling {
+        if next > ceiling(c) {
             return false;
         }
         c.live = next;
@@ -160,6 +175,7 @@ unsafe impl GlobalAlloc for Counting {
         if growth > 0 && !reserve(growth) {
             return ptr::null_mut();
         }
+        // embedded_alloc::TlsfHeap inherits GlobalAlloc::realloc (alloc-copy-dealloc).
         // SAFETY: caller supplies a live pointer, layout, and valid new_size.
         let resized = unsafe { INNER.realloc(ptr, layout, new_size) };
         let freed = if resized.is_null() {
