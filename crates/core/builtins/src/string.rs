@@ -28,6 +28,7 @@ pub enum Str {
     Code,
     FromCode,
     Contains,
+    IndexOf,
     StartsWith,
     EndsWith,
     Upcase,
@@ -54,6 +55,7 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
         ("String.code", 1) => Str::Code,
         ("String.from_code", 1) => Str::FromCode,
         ("String.contains?", 2) => Str::Contains,
+        ("String.index_of.optional", 2) => Str::IndexOf,
         ("String.starts_with?", 2) => Str::StartsWith,
         ("String.ends_with?", 2) => Str::EndsWith,
         ("String.upcase", 1) => Str::Upcase,
@@ -269,6 +271,11 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
         (Str::At, [s, i]) => at(s.as_str()?, i.as_int()?),
         (Str::Slice, [s, start, length]) => slice(s.as_str()?, start.as_int()?, length.as_int()?),
         (Str::Compare, [a, b]) => Outcome::Done(order(a.as_str()?.cmp(b.as_str()?))),
+        (Str::IndexOf, [a, b]) => {
+            let (s, part) = (a.as_str()?, b.as_str()?);
+            let before = s.find(part).and_then(|at| s.get(..at));
+            Outcome::Optional(before.map(|text| count(text.chars().count())))
+        }
         (Str::Contains, [a, b]) => Outcome::Done(Value::bool(a.as_str()?.contains(b.as_str()?))),
         (Str::StartsWith, [a, b]) => {
             Outcome::Done(Value::bool(a.as_str()?.starts_with(b.as_str()?)))
