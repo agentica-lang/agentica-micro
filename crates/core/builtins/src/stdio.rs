@@ -64,10 +64,13 @@ pub(crate) fn call<H: Host>(
     match entry {
         Builtin::Flush => Outcome::Done(Value::void()),
         Builtin::ProgramName => Outcome::Done(Value::string(env.program_name)),
-        _ => match args.first() {
-            Some(arg) => unary(entry, arg, host),
-            None => WRONG,
-        },
+        Builtin::Puts | Builtin::Print | Builtin::Warn | Builtin::Inspect | Builtin::Exit => {
+            match args.first() {
+                Some(arg) => unary(entry, arg, host),
+                None => WRONG,
+            }
+        }
+        Builtin::Int(_) => WRONG,
     }
 }
 

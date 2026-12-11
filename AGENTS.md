@@ -33,6 +33,9 @@ cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value  # n
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
 
+`just peers` reruns the Python peers of `fixtures/builtins/` and fails if a grid
+changes (it needs python3; not part of `just verify`).
+
 `just size` prints the size of the native binary and the time to start it and
 run a small program (CI runs it; no gate).
 

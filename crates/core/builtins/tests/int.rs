@@ -62,8 +62,9 @@ fn ints(key: &str, args: &[i64]) -> Seen {
     call(key, &values)
 }
 
-/// What the grid does not reach: exponents between the grid points, a
-/// Euclid that ends on a power of two, the offsets of the argument errors.
+/// What the grid does not reach: exponents between the grid points, counts
+/// that do not fit 32 bits, a Euclid that ends on a power of two, the offsets
+/// of the argument errors.
 #[test]
 fn the_edges_between_the_grid_points() {
     let rows: Vec<(&str, Vec<i64>, Seen)> = vec![
@@ -89,6 +90,18 @@ fn the_edges_between_the_grid_points() {
         ("Int.shift_right", vec![8, -1], COUNT),
         ("Int.shift_right_unsigned", vec![-8, 1], Seen::Int(MAX - 3)),
         ("Int.shift_right_unsigned", vec![8, MIN], COUNT),
+        ("Int.shift_left", vec![1, 1 << 32], Seen::Int(0)),
+        ("Int.shift_right", vec![-8, 1 << 32], Seen::Int(-1)),
+        ("Int.shift_right", vec![8, 1 << 32], Seen::Int(0)),
+        (
+            "Int.shift_right_unsigned",
+            vec![-8, (1 << 32) + 1],
+            Seen::Int(0),
+        ),
+        ("Int.pow", vec![64, 10], Seen::Int(1 << 60)),
+        ("Int.pow", vec![64, 11], OVERFLOW),
+        ("Int.pow", vec![63, 10], Seen::Int(984_930_291_881_790_849)),
+        ("Int.pow", vec![63, 11], OVERFLOW),
     ];
     for (key, args, expected) in rows {
         assert_eq!(ints(key, &args), expected, "{key} {args:?}");
@@ -122,7 +135,8 @@ fn peer_text(seen: Seen) -> String {
 }
 
 /// `fixtures/builtins/int.tsv` is written by `int_peer.py` from Python integers
-/// and is the model of the whole grid (`MIN`, `-1`, `0`, `63`, `64`, `MAX`) for every entry.
+/// and is the model of the whole grid (`MIN`, `-1`, `0`, `1`, `63`, `64`, `MAX`)
+/// for every entry.
 #[test]
 fn the_grid_agrees_with_the_python_peer() {
     let path =

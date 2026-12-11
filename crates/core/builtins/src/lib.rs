@@ -72,7 +72,13 @@ impl Builtin {
     pub fn call<H: Host>(self, args: &[Value], host: &mut H, env: &Env<'_>) -> Outcome {
         match self {
             Builtin::Int(entry) => int::call(entry, args),
-            _ => stdio::call(self, args, host, env),
+            Builtin::Puts
+            | Builtin::Print
+            | Builtin::Warn
+            | Builtin::Inspect
+            | Builtin::Flush
+            | Builtin::ProgramName
+            | Builtin::Exit => stdio::call(self, args, host, env),
         }
     }
 }

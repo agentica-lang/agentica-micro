@@ -335,6 +335,14 @@ fn an_int_error_is_reported_at_the_call_or_at_its_argument() {
             "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-pow-negative.agc\",\"range\":{\"end\":{\"column\":19,\"line\":3},\"start\":{\"column\":14,\"line\":3}}}\n",
         ),
         (
+            "int-shift-right-negative",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-right-negative.agc\",\"range\":{\"end\":{\"column\":29,\"line\":3},\"start\":{\"column\":27,\"line\":3}}}\n",
+        ),
+        (
+            "int-shift-right-unsigned-negative",
+            "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-right-unsigned-negative.agc\",\"range\":{\"end\":{\"column\":60,\"line\":3},\"start\":{\"column\":36,\"line\":3}}}\n",
+        ),
+        (
             "int-shift-negative",
             "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-negative.agc\",\"range\":{\"end\":{\"column\":26,\"line\":4},\"start\":{\"column\":21,\"line\":4}}}\n",
         ),
