@@ -25,10 +25,10 @@ fn a_file_over_256_mib_is_refused_before_it_is_read() {
 }
 
 // The budget is 4 times the file plus 1 MiB, charged as the C loader charges
-// (cost.rs). Here the file is 146 bytes plus the entries, and the C loader
-// allocates 234 bytes plus 16 per constant, so 12 n + 234 <= 1 MiB + 584 holds
-// up to n = 87,410. The same on every target: no size_of.
-const LAST_THAT_FITS: usize = 87_410;
+// (cost.rs). Here the file is 139 bytes plus the entries, and the C loader
+// allocates 227 bytes plus 16 per constant, so 12 n + 227 <= 1 MiB + 556 holds
+// up to n = 87,408. The same on every target: no size_of.
+const LAST_THAT_FITS: usize = 87_408;
 
 #[test]
 fn void_constants_are_charged_16_bytes_each_at_the_boundary() {
@@ -69,8 +69,8 @@ fn string_payloads_are_charged_although_they_are_borrowed() {
 /// (12 bytes of budget each: 16 charged, 4 gained) and `Bytes` of one byte
 /// (1 each: 25 charged, 24 gained).
 fn constants_leaving(slack: i64, build: &dyn Fn(&[u8]) -> Vec<u8>, charge: usize) -> Vec<u8> {
-    // Header 29, one source 108 and one span 20.
-    const FIXED: i64 = 29 + 108 + 20;
+    // Header 22, one source 108 and one span 20.
+    const FIXED: i64 = 22 + 108 + 20;
     let empty_table = u32_le(0);
     let len = i64::try_from(build(&empty_table).len()).unwrap();
     let before = 4 * len + 1_048_576 - FIXED - i64::try_from(charge).unwrap();

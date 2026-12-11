@@ -99,7 +99,7 @@ fn run(args: &[&str], stdout: impl Into<std::process::Stdio>) -> std::process::O
 const OVERFLOW: &str = "{\"code\":\"RUNTIME-INTEGER-OVERFLOW\",\"file\":\"add-overflow.agc\",\"message\":\"Int result is outside the 64-bit range\",\"range\":{\"end\":{\"column\":16,\"line\":5},\"start\":{\"column\":15,\"line\":5}}}\n";
 const ZERO: &str = "{\"code\":\"RUNTIME-DIVISION-BY-ZERO\",\"file\":\"division-by-zero.agc\",\"message\":\"division by zero\",\"range\":{\"end\":{\"column\":11,\"line\":4},\"start\":{\"column\":10,\"line\":4}}}\n";
 
-/// The `--json` lines of the C VM (0.43.0-beta.1 `agentica run --json`) for
+/// The `--json` lines of the C VM (0.43.0 `agentica run --json`) for
 /// `add-overflow` under `--max-steps 1, 2, 4, 5, 6`: the span of a step limit
 /// moves with the step that stopped the run.
 const LIMITED: [(&str, &str); 5] = [
@@ -316,7 +316,7 @@ fn without_message(line: &str) -> String {
     format!("{}{}", &line[..start], &line[end..])
 }
 
-/// The lines of the C VM (0.43.0-beta.1 `agentica run --json`) for the `Int.*`,
+/// The lines of the C VM (0.43.0 `agentica run --json`) for the `Int.*`,
 /// `Float.*`, `Math.sqrt` and `String.*` goldens: the code, the file and the
 /// range, which for an argument error is the range of the argument (one or two
 /// spans after the call).
@@ -528,7 +528,7 @@ fn an_argument_that_is_not_utf8_has_one_question_mark_per_bad_sequence() {
 
 /// Standard input through the binary, given in pieces with a pause between them
 /// (the VM waits for the thread that reads it), against the lines of the C VM
-/// (0.43.0-beta.1) for the same bytes.
+/// (0.43.0) for the same bytes.
 #[test]
 fn standard_input_is_read_in_pieces_as_the_c_vm_reads_it() {
     use std::io::Write as _;
@@ -769,7 +769,7 @@ fn blocks_run_as_the_c_vm_runs_them() {
 }
 
 /// A case that no arm matches names the value: the line of the C VM
-/// (0.43.0-beta.1 `agentica run --json`) for `fixtures/cli/no-match.hex`.
+/// (0.43.0 `agentica run --json`) for `fixtures/cli/no-match.hex`.
 #[test]
 fn a_case_with_no_arm_names_the_value_in_its_message() {
     let path = fixture("no-match");

@@ -68,8 +68,7 @@ ephemeral runner or an approval gate.
   result from the C VM.
 - One bytecode format and one upstream release, pinned in
   `crates/core/format/src/version.rs` only; any other file is refused. Moving
-  the pin is its own PR. Spec: upstream `docs/vm/18-bytecode-format.md`
-  (PR #2228 until it is in the master).
+  the pin is its own PR. Spec: upstream `docs/vm/18-bytecode-format.md`.
 - Dependencies: `core` and `alloc` first. A crate needs a reason, an exact
   version, a `[workspace.dependencies]` entry and an `EXTERNAL` row in the
   architecture test. The core takes none, and no build script or proc macro; an
