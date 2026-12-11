@@ -1,9 +1,10 @@
 use alloc::string::String;
+use core::fmt::{self, Write};
 
 use micro_ports::{Console, Host, READER_GONE, WriteError};
-use micro_value::Value;
+use micro_value::{DebugError, Value};
 
-use crate::{Builtin, Env, Outcome, WRONG};
+use crate::{Builtin, Env, HEAP, Outcome, WRONG};
 
 #[derive(Clone, Copy)]
 enum Stream {
@@ -31,6 +32,43 @@ fn emit(host: &mut impl Console, stream: Stream, bytes: &[u8]) -> Result<(), Out
     .map_err(stopped)
 }
 
+struct Sink {
+    text: String,
+    full: bool,
+}
+
+impl Write for Sink {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if self.text.try_reserve(s.len()).is_err() {
+            self.full = true;
+            return Err(fmt::Error);
+        }
+        self.text.push_str(s);
+        Ok(())
+    }
+}
+
+fn format_value(value: &Value, debug: bool, newline: bool) -> Result<String, Outcome> {
+    let mut sink = Sink {
+        text: String::new(),
+        full: false,
+    };
+    let written = if debug {
+        value.try_debug(&mut sink)
+    } else {
+        value.try_text(&mut sink)
+    };
+    written.map_err(|err| match err {
+        DebugError::Heap => HEAP,
+        DebugError::Sink if sink.full => HEAP,
+        DebugError::Sink => WRONG,
+    })?;
+    if newline && sink.write_str("\n").is_err() {
+        return Err(HEAP);
+    }
+    Ok(sink.text)
+}
+
 /// The text form of `value`, then a newline when asked. A String goes out as
 /// it is, with no copy. A Void has no text.
 fn write(
@@ -47,11 +85,7 @@ fn write(
             Ok(())
         };
     }
-    let mut line = String::new();
-    value.write_text(&mut line).map_err(|_| WRONG)?;
-    if newline {
-        line.push('\n');
-    }
+    let line = format_value(value, false, newline)?;
     emit(host, stream, line.as_bytes())
 }
 
@@ -98,11 +132,10 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
         Builtin::Print => printed(write(host, Stream::Out, arg, false)),
         Builtin::Warn => printed(write(host, Stream::Err, arg, true)),
         Builtin::Inspect => {
-            let mut line = String::new();
-            if arg.write_debug(&mut line).is_err() {
-                return WRONG;
-            }
-            line.push('\n');
+            let line = match format_value(arg, true, true) {
+                Ok(line) => line,
+                Err(outcome) => return outcome,
+            };
             match emit(host, Stream::Out, line.as_bytes()) {
                 Ok(()) => Outcome::Done(arg.clone()),
                 Err(outcome) => outcome,

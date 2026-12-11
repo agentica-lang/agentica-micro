@@ -109,15 +109,22 @@ pub(crate) fn call(entry: Lst, args: &[Value]) -> Outcome {
                 .map_or(BAD_INDEX, |item| Outcome::Done(item.clone())),
         },
         (Lst::Set, Some(items)) => match (index(), args.get(2)) {
-            (Some(i), Some(item)) => usize::try_from(i)
-                .ok()
-                .and_then(|at| items.set(at, item.clone()))
-                .map_or(BAD_INDEX, list),
+            (Some(i), Some(item)) => match usize::try_from(i) {
+                Ok(at) => match items.try_set(at, item.clone()) {
+                    Ok(Some(updated)) => list(updated),
+                    Ok(None) => BAD_INDEX,
+                    Err(_) => HEAP,
+                },
+                Err(_) => BAD_INDEX,
+            },
             _ => WRONG,
         },
         (Lst::Take, Some(items)) => match index() {
             None => WRONG,
-            Some(n) => clipped(n, items.len()).map_or(BAD_COUNT, |k| list(items.take(k))),
+            Some(n) => match clipped(n, items.len()) {
+                Some(k) => items.try_take(k).map_or(HEAP, list),
+                None => BAD_COUNT,
+            },
         },
         (Lst::Drop, Some(items)) => match index() {
             None => WRONG,
