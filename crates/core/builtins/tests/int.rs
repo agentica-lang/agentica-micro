@@ -4,7 +4,7 @@
 //! at the argument, two spans after the call). Edges: `i64::MIN`, `i64::MAX`,
 //! counts of 64 and more, a count that does not fit 32 bits.
 
-use micro_builtins::{Env, Outcome, link};
+use micro_builtins::{Env, Outcome, Stdin, link};
 use micro_ports::{Clock, Console, StdinRead, WriteError};
 use micro_value::Value;
 
@@ -45,15 +45,18 @@ const RANGE: Seen = Seen::At("RUNTIME-INVALID-RANGE", 0);
 
 fn call(key: &str, args: &[Value]) -> Seen {
     let entry = link(key, u32::try_from(args.len()).unwrap()).unwrap();
-    let env = Env { program_name: "" };
-    match entry.call(args, &mut NoHost, &env) {
+    let mut env = Env {
+        program_name: "",
+        stdin: &mut Stdin::default(),
+    };
+    match entry.call(args, &mut NoHost, &mut env) {
         Outcome::Done(value) => Seen::Int(value.as_int().unwrap()),
         Outcome::FailAt(code, at) => Seen::At(code.as_str(), at),
         Outcome::Fail(code) => {
             assert_eq!(code.as_str(), "RUNTIME-INTERNAL");
             Seen::Wrong
         }
-        Outcome::Exit(_) => panic!("{key} exited"),
+        Outcome::Exit(_) | Outcome::Wait => panic!("{key} exited or waited"),
     }
 }
 

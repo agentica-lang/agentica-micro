@@ -2,13 +2,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
-use micro_builtins::Builtin;
+use micro_builtins::{Builtin, Stdin};
 use micro_diag::{Code, Diagnostic, Span};
 use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
 use micro_ports::Host;
 use micro_value::{List, Value};
 
-use crate::run::{Exit, Run, Status};
+use crate::run::{Exit, Run, Status, Wait};
 
 mod builtin;
 mod list;
@@ -71,6 +71,8 @@ enum Flow {
     Done,
     /// `System.exit`: the whole run ends with this code.
     Exit(i64),
+    /// A call has no input yet: the task waits, and the call runs again.
+    Wait,
 }
 
 struct Turn {
@@ -87,6 +89,7 @@ pub struct Vm<'a> {
     links: Vec<Option<Builtin>>,
     program_name: String,
     args: Value,
+    stdin: Stdin,
     globals: Vec<Value>,
     registers: Vec<Value>,
     frames: Vec<Frame>,
@@ -156,6 +159,7 @@ impl<'a> Vm<'a> {
             links,
             program_name: String::new(),
             args: Value::list(List::new()),
+            stdin: Stdin::default(),
             globals,
             registers: file,
             frames,
@@ -232,6 +236,11 @@ impl<'a> Vm<'a> {
             let (instr, span) = self.fetch().map_err(|f| Diagnostic::new(f.code))?;
             match self.exec(instr, &mut turn, host) {
                 Ok(Flow::Next) => {}
+                Ok(Flow::Wait) => {
+                    let frame = self.frames.last_mut().ok_or(Diagnostic::new(INTERNAL))?;
+                    frame.pc = frame.pc.saturating_sub(1);
+                    return Ok(Flow::Wait);
+                }
                 Ok(flow) => return Ok(flow),
                 Err(f) => {
                     let span = match f.at {
@@ -396,6 +405,12 @@ impl<H: Host> Run<H> for Vm<'_> {
         }
         let exit = match self.turn(host, budget) {
             Ok(Flow::Yield) => return Status::Yielded,
+            Ok(Flow::Wait) => {
+                return Status::Waiting(Wait {
+                    until_ns: None,
+                    stdin: true,
+                });
+            }
             Ok(Flow::Exit(code)) => Exit::Code(code),
             Ok(_) => Exit::Code(0),
             Err(diagnostic) => Exit::Failed(diagnostic),

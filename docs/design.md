@@ -71,7 +71,7 @@ lines, and that every crate under `crates/` is a member or excluded. CI builds
 ```text
 Clock    now_ns() -> u64                monotonic
 Console  write_stdout / write_stderr -> Result<(), WriteError>
-         read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof     never blocks
+         read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof | Failed   never blocks
 Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
 ```
@@ -108,7 +108,26 @@ is found gone at the first full buffer or at the end. A closed descriptor 1
 the C VM exits 1.
 
 `Console` has no flush: `IO.flush` is a no-op and the adapter flushes at the
-end. `read_stdin` returns `Eof` in the native adapter until phase 3.
+end. The native adapter reads stdin with a thread that starts at the first read
+and reads one chunk each time the VM asks, so `read_stdin` never blocks
+(`Pending` when nothing came) and a pipe is not drained for a program that does
+not read it; `wait` blocks on the channel when the VM waits for input. An end
+of input is one answer, not the end of the thread: asked again, it reads again
+(a terminal after ^D). A read error is `Failed`, which is `RUNTIME-INTERNAL`
+at span 0, as in the C VM. A closed descriptor 0 (`prog <&-`) differs: Rust's
+`stdin` reads it as an empty input, where the C VM fails.
+
+Standard input is one buffer in the VM (`Stdin` in `builtins`, held by the
+interpreter and passed in `Env`), as in `vm/input.c`: `IO.gets!`, `IO.read` and
+`IO.eof?` read from it and ask the host for more only when it is empty. A line
+ends at `\n`, `\r` or `\r\n`; invalid UTF-8 becomes one U+FFFD for each
+maximal invalid sequence; a line at the end of input needs no ending; an end of
+input that `IO.eof?` saw, or that ended a line at a `\r`, is seen again by the
+next reader. When the host says
+`Pending`, a builtin returns `Outcome::Wait`: the interpreter keeps the
+instruction, answers `Status::Waiting` with `stdin` set, and runs the same call
+again, which finds the bytes that came in the buffer. `IO.gets` (a `Result`)
+waits for phase 5.
 
 The core has no libm (`core::f64` has `abs` only). `Float.floor`, `ceil`,
 `round` and `Math.sqrt` are written on the bits and are exact; `Math.exp`,

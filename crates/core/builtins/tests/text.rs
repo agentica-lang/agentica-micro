@@ -3,7 +3,7 @@
 //! (written by `text_peer.py` from Python's `str`): the rows that name a text,
 //! and a digest of the result for every assigned code point of each plane.
 
-use micro_builtins::{Env, Outcome, link};
+use micro_builtins::{Env, Outcome, Stdin, link};
 use micro_ports::{Clock, Console, StdinRead, WriteError};
 use micro_value::Value;
 
@@ -31,7 +31,14 @@ impl Console for NoHost {
 
 fn run(op: &str, s: &str) -> String {
     let entry = link(&format!("String.{op}"), 1).unwrap();
-    match entry.call(&[Value::string(s)], &mut NoHost, &Env { program_name: "" }) {
+    match entry.call(
+        &[Value::string(s)],
+        &mut NoHost,
+        &mut Env {
+            program_name: "",
+            stdin: &mut Stdin::default(),
+        },
+    ) {
         Outcome::Done(v) => v.as_str().unwrap().to_string(),
         other => panic!("{op}: {other:?}"),
     }

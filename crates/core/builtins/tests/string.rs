@@ -6,7 +6,7 @@
 //! offsets of the errors are in the command line rows, which hold the lines of
 //! the C VM.
 
-use micro_builtins::{Env, Outcome, link};
+use micro_builtins::{Env, Outcome, Stdin, link};
 use micro_ports::{Clock, Console, StdinRead, WriteError};
 use micro_value::Value;
 
@@ -34,7 +34,14 @@ impl Console for NoHost {
 
 fn run(key: &str, args: &[Value]) -> Outcome {
     let entry = link(key, u32::try_from(args.len()).unwrap()).unwrap();
-    entry.call(args, &mut NoHost, &Env { program_name: "" })
+    entry.call(
+        args,
+        &mut NoHost,
+        &mut Env {
+            program_name: "",
+            stdin: &mut Stdin::default(),
+        },
+    )
 }
 
 fn text(hex: &str) -> String {

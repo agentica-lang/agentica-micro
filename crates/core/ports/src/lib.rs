@@ -30,6 +30,8 @@ pub enum StdinRead {
     /// No data now; more may come. The VM waits instead of blocking.
     Pending,
     Eof,
+    /// The read failed: `RUNTIME-INTERNAL`.
+    Failed,
 }
 
 pub trait Console {
