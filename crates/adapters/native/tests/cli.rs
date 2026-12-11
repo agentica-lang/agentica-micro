@@ -413,6 +413,23 @@ fn lists_print_and_compare_as_the_c_vm_does() {
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }
 
+/// `lists-lib.expected` is what the C VM of the pin prints: the list entries
+/// on shared lists (the originals unchanged), then an index past the end at
+/// the span of the argument.
+#[test]
+fn list_entries_print_as_the_c_vm_does() {
+    let path = program("lists-lib.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let expected = fs::read_to_string(program("lists-lib.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("lists-lib.agc:28:14 error[RUNTIME-INDEX-OUT-OF-RANGE]"));
+}
+
 /// The arguments after the file are the program's, whatever they look like;
 /// `system-args` with its `.args` is the golden of the same rule.
 #[test]

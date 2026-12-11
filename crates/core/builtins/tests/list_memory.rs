@@ -1,0 +1,131 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation
+)]
+//! `List.repeat`, `reverse`, `drop` and `concat` of a million items: the peak
+//! of memory they add is what the result holds (the items, once) and a few per
+//! cent for its nodes, which the result keeps, and under a limit smaller than that they fail with
+//! `RUNTIME-HEAP-LIMIT` instead of aborting. One test in this file, so nothing
+//! else allocates while it runs.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use micro_builtins::{Env, Outcome, Stdin, link};
+use micro_ports::{Clock, Console, StdinRead, WriteError};
+use micro_value::{List, Value};
+
+struct Counting;
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+static LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+// SAFETY: every call goes to `System` with the same arguments; the counters
+// only observe the sizes, and a request over the limit is refused with a null
+// pointer, which is what `alloc` may return.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let live = LIVE.fetch_add(layout.size(), Ordering::SeqCst) + layout.size();
+        if live > LIMIT.load(Ordering::SeqCst) {
+            LIVE.fetch_sub(layout.size(), Ordering::SeqCst);
+            return std::ptr::null_mut();
+        }
+        PEAK.fetch_max(live, Ordering::SeqCst);
+        // SAFETY: the caller's contract for `alloc` is ours.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Ordering::SeqCst);
+        // SAFETY: the caller's contract for `dealloc` is ours.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+struct NoHost;
+
+impl Clock for NoHost {
+    fn now_ns(&self) -> u64 {
+        0
+    }
+}
+
+impl Console for NoHost {
+    fn write_stdout(&mut self, _: &[u8]) -> Result<(), WriteError> {
+        Ok(())
+    }
+
+    fn write_stderr(&mut self, _: &[u8]) -> Result<(), WriteError> {
+        Ok(())
+    }
+
+    fn read_stdin(&mut self, _: &mut [u8]) -> StdinRead {
+        StdinRead::Eof
+    }
+}
+
+const N: usize = 1 << 20;
+
+fn call(key: &str, args: &[Value]) -> Outcome {
+    let entry = link(key, args.len() as u32).unwrap();
+    entry.call(
+        args,
+        &mut NoHost,
+        &mut Env {
+            program_name: "",
+            stdin: &mut Stdin::default(),
+        },
+    )
+}
+
+/// What the call adds at its peak, and its result.
+fn peak_of(key: &str, args: &[Value]) -> (usize, Outcome) {
+    let before = LIVE.load(Ordering::SeqCst);
+    PEAK.store(before, Ordering::SeqCst);
+    let out = call(key, args);
+    (PEAK.load(Ordering::SeqCst) - before, out)
+}
+
+fn is_heap_limit(out: &Outcome) -> bool {
+    matches!(out, Outcome::FailAt(code, _) if code.as_str() == "RUNTIME-HEAP-LIMIT")
+}
+
+#[test]
+fn a_big_list_is_built_once_and_a_limit_is_an_error() {
+    let big = Value::list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap());
+    let one = Value::int(7);
+    let rows: [(&str, Vec<Value>, usize); 4] = [
+        ("List.repeat", vec![one, Value::int(N as i64)], N),
+        ("List.reverse", vec![big.clone()], N),
+        ("List.drop", vec![big.clone(), Value::int(1)], N - 1),
+        ("List.concat", vec![big.clone(), big.clone()], N),
+    ];
+    for (key, args, items) in &rows {
+        let asked = items * std::mem::size_of::<Value>();
+        let before = LIVE.load(Ordering::SeqCst);
+        let (extra, out) = peak_of(key, args);
+        let kept = LIVE.load(Ordering::SeqCst) - before;
+        assert!(matches!(out, Outcome::Done(_)), "{key}");
+        assert!(kept >= asked, "{key} keeps {kept} of {asked}");
+        assert!(kept <= asked + asked / 10, "{key} keeps {kept} of {asked}");
+        assert!(extra <= asked + asked / 10, "{key}: {extra} of {asked}");
+        drop(out);
+        LIMIT.store(
+            LIVE.load(Ordering::SeqCst) + asked + asked / 10,
+            Ordering::SeqCst,
+        );
+        assert!(
+            matches!(call(key, args), Outcome::Done(_)),
+            "{key} fits its size"
+        );
+        LIMIT.store(LIVE.load(Ordering::SeqCst) + asked / 2, Ordering::SeqCst);
+        assert!(is_heap_limit(&call(key, args)), "{key} over the limit");
+        LIMIT.store(usize::MAX, Ordering::SeqCst);
+    }
+}

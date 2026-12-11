@@ -11,6 +11,7 @@ mod convert;
 mod float;
 mod input;
 mod int;
+mod list;
 mod stdio;
 mod string;
 
@@ -21,6 +22,7 @@ use micro_value::Value;
 pub use float::Float;
 pub use input::{Input, Stdin};
 pub use int::Int;
+pub use list::Lst;
 pub use string::Str;
 
 /// An entry of the table.
@@ -41,6 +43,7 @@ pub enum Builtin {
     Float(Float),
     Str(Str),
     Input(Input),
+    List(Lst),
 }
 
 /// What an entry gets from the run besides its arguments.
@@ -92,7 +95,8 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .map(Builtin::Int)
                 .or_else(|| float::link(key, arity).map(Builtin::Float))
                 .or_else(|| string::link(key, arity).map(Builtin::Str))
-                .or_else(|| input::link(key, arity).map(Builtin::Input));
+                .or_else(|| input::link(key, arity).map(Builtin::Input))
+                .or_else(|| list::link(key, arity).map(Builtin::List));
         }
     })
 }
@@ -105,6 +109,7 @@ impl Builtin {
             Builtin::Float(entry) => float::call(entry, args),
             Builtin::Str(entry) => string::call(entry, args),
             Builtin::Input(entry) => input::call(entry, host, env.stdin),
+            Builtin::List(entry) => list::call(entry, args),
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)
