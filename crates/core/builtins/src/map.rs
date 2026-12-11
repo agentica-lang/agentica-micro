@@ -81,6 +81,8 @@ fn listed(map: &Map, values: bool) -> Outcome {
     List::try_build(entries.len(), items).map_or(HEAP, |list| done(Value::list(list)))
 }
 
+/// `n` is the count of keys that come, not of the distinct ones: asking for
+/// room for repeats too is deliberate.
 fn built(n: usize, keys: impl Iterator<Item = Value>) -> Outcome {
     match Map::try_build(n, keys.map(|key| (key, Value::nil()))) {
         Ok(map) => done(Value::set(map)),
@@ -112,11 +114,15 @@ fn union(first: &Value, second: &Value, a: &Map, b: &Map) -> Outcome {
     if a.is_empty() {
         return done(second.clone());
     }
-    let (Ok(left), Ok(right)) = (a.entries(), b.entries()) else {
+    let Ok(keys) = b.entries() else {
         return HEAP;
     };
-    let keys = left.iter().chain(right.iter()).map(|e| e.key().clone());
-    built(left.len().saturating_add(right.len()), keys)
+    let pairs = keys.iter().map(|e| (e.key().clone(), Value::nil()));
+    match a.try_extend(keys.len(), pairs) {
+        Ok(map) => done(Value::set(map)),
+        Err(BuildError::Heap) => HEAP,
+        Err(BuildError::BadKey) => WRONG,
+    }
 }
 
 pub(crate) fn call(entry: Coll, args: &[Value]) -> Outcome {

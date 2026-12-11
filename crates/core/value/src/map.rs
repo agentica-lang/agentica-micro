@@ -130,6 +130,12 @@ fn spliced(slots: &[Slot], at: usize, edit: Edit) -> Box<[Slot]> {
     out.into_boxed_slice()
 }
 
+fn probe(n: usize) -> Result<(), BuildError> {
+    Vec::<Entry>::new()
+        .try_reserve_exact(n.saturating_add(n / 8))
+        .map_err(|_| BuildError::Heap)
+}
+
 fn find<'a>(root: &'a Branch, hash: u64, key: &Value) -> Option<&'a Entry> {
     let mut node = root;
     let mut shift = 0;
@@ -359,10 +365,27 @@ impl Map {
 
     /// The map with `key` added, or this map when the key is in already.
     pub fn add(&self, key: Value, value: Value) -> Result<Map, BadKey> {
-        if self.get(&key)?.is_some() {
+        let hash = key_hash(&key).ok_or(BadKey)?;
+        if self.get_hashed(hash, &key).is_some() {
             return Ok(self.clone());
         }
-        self.put(key, value)
+        Ok(self.put_hashed(hash, key, value))
+    }
+
+    /// This map with each of `pairs` added, in order: a key that is in keeps
+    /// its place and its value. `n` is how many pairs come; the room for them
+    /// is asked of the heap first, once, as in `try_build`.
+    pub fn try_extend(
+        &self,
+        n: usize,
+        pairs: impl Iterator<Item = (Value, Value)>,
+    ) -> Result<Map, BuildError> {
+        probe(n)?;
+        let mut map = self.clone();
+        for (key, value) in pairs {
+            map = map.add(key, value).map_err(|_| BuildError::BadKey)?;
+        }
+        Ok(map)
     }
 
     fn put_hashed(&self, hash: u64, key: Value, value: Value) -> Map {
@@ -400,9 +423,7 @@ impl Map {
         n: usize,
         pairs: impl Iterator<Item = (Value, Value)>,
     ) -> Result<Map, BuildError> {
-        Vec::<Entry>::new()
-            .try_reserve_exact(n.saturating_add(n / 8))
-            .map_err(|_| BuildError::Heap)?;
+        probe(n)?;
         let mut map = Map::new();
         for (key, value) in pairs {
             map = map.put(key, value).map_err(|_| BuildError::BadKey)?;

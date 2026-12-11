@@ -233,6 +233,8 @@ fn a_wrong_kind_is_an_internal_error() {
             vec![list_of(&[Value::int(1), Value::float(1.0)])],
         ),
         ("Set.union", vec![set.clone(), map.clone()]),
+        ("Set.intersection", vec![set.clone(), map.clone()]),
+        ("Set.difference", vec![set.clone(), map.clone()]),
         ("Set.subset?", vec![set.clone(), Value::nil()]),
         ("Set.to_a", vec![map]),
     ];

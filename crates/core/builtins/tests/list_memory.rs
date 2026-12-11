@@ -185,14 +185,39 @@ fn the_keys_of_a_big_map_are_asked_for() {
         }
         LIMIT.store(usize::MAX, Ordering::SeqCst);
     }
-    let pair = [set.clone(), set];
+    let half = ENTRIES as i64 / 2;
+    let mut shifted = Map::new();
+    for n in half..half + ENTRIES as i64 {
+        shifted = shifted.put(Value::int(n), Value::nil()).unwrap();
+    }
+    let pair = [set.clone(), Value::set(shifted)];
+    let one = [
+        set.clone(),
+        Value::set(Map::new().put(Value::int(-1), Value::nil()).unwrap()),
+    ];
+    let (extra, out) = peak_of("Set.union", &one);
+    assert!(extra < 64 * 1024, "a one-element union allocates {extra}");
+    let Outcome::Done(joined) = out else {
+        panic!("union of a big set and one element");
+    };
+    assert_eq!(joined.as_set().map(Map::len), Some(ENTRIES + 1));
+    drop(joined);
     let items = [Value::list(List::from_iter(
         (0..ENTRIES as i64).map(Value::int),
     ))];
-    for (key, args) in [("Set.union", &pair[..]), ("Set.new", &items[..])] {
-        LIMIT.store(LIVE.load(Ordering::SeqCst) + order / 2, Ordering::SeqCst);
-        let refused = is_heap_limit(&call(key, args));
-        LIMIT.store(usize::MAX, Ordering::SeqCst);
-        assert!(refused, "{key}");
+    let rows: [(&str, &[Value]); 5] = [
+        ("Set.union", &pair),
+        ("Set.intersection", &pair),
+        ("Set.difference", &pair),
+        ("Set.new", &items),
+        ("Set.union", &[pair[1].clone(), pair[0].clone()]),
+    ];
+    for (key, args) in rows {
+        for room in [order / 2, 2 * order] {
+            LIMIT.store(LIVE.load(Ordering::SeqCst) + room, Ordering::SeqCst);
+            let refused = is_heap_limit(&call(key, args));
+            LIMIT.store(usize::MAX, Ordering::SeqCst);
+            assert!(refused, "{key} with room for {room}");
+        }
     }
 }
