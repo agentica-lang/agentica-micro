@@ -5,7 +5,7 @@ use core::fmt::{self, Write};
 
 use crate::drop::DropNode;
 use crate::value::{Repr, try_rc};
-use crate::{BuildError, Map, Value};
+use crate::{BuildError, List, Map, Value};
 
 pub enum JsonNode {
     Null,
@@ -53,8 +53,35 @@ impl JsonNode {
         }
     }
 
-    fn into_value(self) -> Result<Value, ParseJsonError> {
+    pub(crate) fn into_value(self) -> Result<Value, TryReserveError> {
         Ok(Value(Repr::Json(try_rc(DropNode::new(self))?)))
+    }
+
+    pub fn variant_index(&self) -> usize {
+        match self {
+            Self::Null => 0,
+            Self::Bool(_) => 1,
+            Self::Int(_) => 2,
+            Self::BigInt(_) => 3,
+            Self::Float { .. } => 4,
+            Self::String(_) => 5,
+            Self::Array(_) => 6,
+            Self::Object(_) => 7,
+        }
+    }
+
+    pub fn try_value(&self) -> Result<Value, TryReserveError> {
+        match self {
+            Self::Null => Ok(Value::nil()),
+            Self::Bool(value) => Ok(Value::bool(*value)),
+            Self::Int(value) => Ok(Value::int(*value)),
+            Self::Float { value, .. } => Ok(Value::float(*value)),
+            Self::String(text) | Self::BigInt(text) => Value::try_string(text),
+            Self::Array(items) => {
+                Value::try_list(List::try_build(items.len(), items.iter().cloned())?)
+            }
+            Self::Object(members) => Value::try_map(members.clone()),
+        }
     }
 }
 

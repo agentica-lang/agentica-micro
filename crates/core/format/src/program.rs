@@ -25,6 +25,7 @@ pub struct Program<'a> {
     pub variants: Vec<Variant<'a>>,
     /// The number of the builtin enum `Optional`, when the file has one.
     pub optional: Option<usize>,
+    pub json_node: Option<usize>,
     /// The number of the builtin record `Error`, when the file has one: a
     /// struct of that name with the six fields and field types of the record
     /// (`agc_error_struct`).
@@ -52,7 +53,7 @@ impl<'a> Program<'a> {
         let mut records = Records::read_structs(&mut r, &structs, types.len())?;
         check_struct_types(&types, &records)?;
         let (enums, variants) = enums::read(&mut r)?;
-        let optional = check_enum_types(&types, &enums, &variants)?;
+        let (optional, json_node) = check_enum_types(&types, &enums, &variants)?;
         let error = error_record(&structs, &types, &records, optional.is_some());
         let updates = updates::read(&mut r, &structs)?;
         let globals = read_globals(&mut r)?;
@@ -92,6 +93,7 @@ impl<'a> Program<'a> {
             enums,
             variants,
             optional,
+            json_node,
             error,
             updates,
             globals,
@@ -174,7 +176,7 @@ fn check_enum_types(
     types: &[Type],
     enums: &[Enum<'_>],
     variants: &[Variant<'_>],
-) -> Result<Option<usize>, LoadError> {
+) -> Result<(Option<usize>, Option<usize>), LoadError> {
     if types
         .iter()
         .any(|&ty| matches!(ty, Type::Enum(i) if i as usize >= enums.len()))
@@ -189,14 +191,14 @@ fn check_enum_types(
             what: Needs::JsonFieldEnum,
         });
     }
-    enums::find_builtin(BuiltinEnum::JsonNode, enums, variants)?;
+    let json_node = enums::find_builtin(BuiltinEnum::JsonNode, enums, variants)?;
     let optional = enums::find_builtin(BuiltinEnum::Optional, enums, variants)?;
     if optional.is_none() && types.iter().any(|ty| matches!(ty, Type::Optional(_))) {
         return Err(LoadError::TypeNeeds {
             what: Needs::OptionalEnum,
         });
     }
-    Ok(optional)
+    Ok((optional, json_node))
 }
 
 /// What a type needs from the optional sections, checked after them: an Enum

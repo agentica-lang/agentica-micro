@@ -1,0 +1,30 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 494,
+  "stdout": [
+    "object z,b,a,",
+    "  array 7",
+    "    int 0",
+    "    float 3.0",
+    "    float 100.0",
+    "    int -1",
+    "    int 9223372036854775806",
+    "    big 9223372036854775808",
+    "    big -123456789012345678901234567890",
+    "  object é,a,Z",
+    "    null",
+    "    bool true",
+    "    bool false",
+    "  string x",
+    "  object ",
+    "object y,x",
+    "  float 1.0",
+    "  array 1",
+    "    int 1",
+    "JSON.Node.Int(5)",
+    "JSON.Node.Null",
+    ""
+  ],
+  "stderr": []
+}

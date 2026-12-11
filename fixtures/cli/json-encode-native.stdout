@@ -1,6 +1,8 @@
 {"z":null,"entry":{"tag":"Empty","values":[]},"mode":"Fast"}
 {"z":0,"a":null,"entry":{"tag":"Full","values":[5,"a"]},"mode":"Slow"}
 {"z":null,"a":9,"entry":{"tag":"Empty","values":[]},"mode":"Fast"}
+{"z":null,"entry":{"tag":"Full","values":[5,"a"]},"mode":"Slow"}
+{"z":null,"a":9,"entry":{"tag":"Empty","values":[]},"mode":"Fast"}
 {"z":[1.0,-0.0],"a":[1e-5]}
 {"x":1,"z":[-0.0]}
 <JSON.Value>

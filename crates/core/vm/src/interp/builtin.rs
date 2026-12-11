@@ -61,6 +61,7 @@ impl Vm<'_> {
                 self.vm_builtin(entry, start, arity)?
             }
             Builtin::Result(res) => return self.result_builtin(res, call),
+            Builtin::JsonNode => self.json_node(start)?,
             _ => return self.other_builtin(host, entry, call, turn),
         };
         *self.register_mut(base, a)? = value;

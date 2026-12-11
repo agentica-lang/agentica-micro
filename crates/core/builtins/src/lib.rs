@@ -31,6 +31,7 @@ pub use float::Float;
 pub use format::Fmt;
 pub use input::{Input, Stdin};
 pub use int::Int;
+pub use json::Json;
 pub use list::Lst;
 pub use map::Coll;
 pub use native::{Machine, Nat, Next};
@@ -59,6 +60,8 @@ pub enum Builtin {
     FailArg,
     JsonParse,
     JsonEncode,
+    Json(Json),
+    JsonNode,
     Int(Int),
     Float(Float),
     Str(Str),
@@ -129,9 +132,11 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("__fail_arg", 3) => Builtin::FailArg,
         ("JSON.parse", 1) => Builtin::JsonParse,
         ("JSON.encode", 1) => Builtin::JsonEncode,
+        ("JSON.node", 1) => Builtin::JsonNode,
         _ => {
             return int::link(key, arity)
                 .map(Builtin::Int)
+                .or_else(|| json::link(key, arity).map(Builtin::Json))
                 .or_else(|| float::link(key, arity).map(Builtin::Float))
                 .or_else(|| string::link(key, arity).map(Builtin::Str))
                 .or_else(|| format::link(key, arity).map(Builtin::Format))
@@ -161,6 +166,8 @@ impl Builtin {
             Builtin::Result(_) => WRONG,
             Builtin::JsonParse => json::parse(args),
             Builtin::JsonEncode => json::encode(args),
+            Builtin::Json(entry) => json::call(entry, args),
+            Builtin::JsonNode => WRONG,
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)
