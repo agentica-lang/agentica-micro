@@ -198,6 +198,8 @@ impl<'a> Vm<'a> {
             native: false,
             tail: false,
         });
+        let stdin = Stdin::default();
+        let stdin_seen = stdin.terminal_count();
         Ok(Self {
             program,
             constants,
@@ -212,11 +214,12 @@ impl<'a> Vm<'a> {
                 List::try_build(0, core::iter::empty()).map_err(|_| LoadError::TooMuchMemory)?,
             )
             .map_err(|_| LoadError::TooMuchMemory)?,
-            stdin: Stdin::default(),
+            stdin,
             globals,
             state: task::State {
                 registers: file,
                 frames,
+                stdin_seen,
                 ..task::State::default()
             },
             scheduler: task::Scheduler::new()?,

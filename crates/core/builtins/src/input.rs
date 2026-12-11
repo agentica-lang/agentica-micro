@@ -71,6 +71,10 @@ impl Stdin {
         Ok(true)
     }
 
+    pub fn terminal_count(&self) -> u64 {
+        self.terminal
+    }
+
     pub fn swap_reader(&mut self, seen: &mut u64) {
         core::mem::swap(&mut self.seen, seen);
     }

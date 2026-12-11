@@ -144,26 +144,32 @@ fn scheduler_rows() {
 }
 
 #[test]
-fn one_eof_wakes_both_parked_readers() {
+fn stdin_eof_rows() {
     let bytes = include_bytes!("../../../../fixtures/tasks/stdin-eof.agcb");
-    let mut vm = Vm::load(bytes).unwrap();
-    let mut host = FakeHost::new().with_stdin_script(vec![
-        StdinEvent::Pending,
-        StdinEvent::Pending,
-        StdinEvent::Pending,
-        StdinEvent::EofOnce,
-        StdinEvent::Pending,
-        StdinEvent::Chunk(b"unexpected\n".to_vec()),
-    ]);
-    assert_eq!(
-        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
-            .wait_for(wait.until_ns)),
-        Ok(Exit::Code(0))
-    );
-    assert_eq!(
-        host.stdout(),
-        b"ready first\nready second\neof first\neof second\n"
-    );
+    for (next_input, expected) in [
+        (StdinEvent::Eof, "eof late\n"),
+        (StdinEvent::Chunk(b"next\n".to_vec()), "line late: next\n"),
+    ] {
+        let mut vm = Vm::load(bytes).unwrap();
+        let mut host = FakeHost::new().with_stdin_script(vec![
+            StdinEvent::Pending,
+            StdinEvent::Pending,
+            StdinEvent::Pending,
+            StdinEvent::EofOnce,
+            StdinEvent::Pending,
+            next_input,
+        ]);
+        assert_eq!(
+            run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+                .wait_for(wait.until_ns)),
+            Ok(Exit::Code(0))
+        );
+        assert_eq!(
+            host.stdout(),
+            format!("ready first\nready second\neof first\neof second\nready late\n{expected}")
+                .as_bytes()
+        );
+    }
 }
 
 #[test]

@@ -12,4 +12,6 @@ def main() -> Void
   second = Task.spawn(&reader, "second")
   Task.await(first)
   Task.await(second)
+  late = Task.spawn(&reader, "late")
+  Task.await(late)
 end

@@ -207,7 +207,8 @@ impl Vm<'_> {
                 };
                 let parent = mem::take(&mut self.state);
                 let result = self.enter(&function, 0, 0, arity.saturating_sub(1), arg.as_slice());
-                let child = mem::replace(&mut self.state, parent);
+                let mut child = mem::replace(&mut self.state, parent);
+                child.stdin_seen = self.stdin.terminal_count();
                 result?;
                 self.scheduler.insert(child)?
             }
