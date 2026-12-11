@@ -31,11 +31,12 @@ pub(super) struct State {
     pub(super) result: Option<Value>,
 }
 
-struct TaskSlot {
+pub(super) struct TaskSlot {
     identity: TaskRef,
     owner: Option<Value>,
     state: State,
     waiters: Vec<TaskKey>,
+    pub(super) channel: super::channel::ChannelWait,
 }
 
 struct Slot {
@@ -167,6 +168,7 @@ impl Scheduler {
                 owner: None,
                 state: State::default(),
                 waiters: Vec::new(),
+                channel: super::channel::ChannelWait::default(),
             }),
         });
         let mut ready = VecDeque::new();
@@ -187,12 +189,34 @@ impl Scheduler {
         })
     }
 
-    fn task(&mut self, key: TaskKey) -> Result<&mut TaskSlot, Code> {
+    pub(super) fn active_key(&self) -> Result<TaskKey, Code> {
+        self.active.ok_or(INTERNAL)
+    }
+
+    pub(super) fn task(&mut self, key: TaskKey) -> Result<&mut TaskSlot, Code> {
         self.slots
             .get_mut(key.index)
             .filter(|slot| slot.generation == key.generation)
             .and_then(|slot| slot.task.as_mut())
             .ok_or(INTERNAL)
+    }
+
+    pub(super) fn is_waiting(&self, key: TaskKey) -> bool {
+        self.slots
+            .get(key.index)
+            .filter(|slot| slot.generation == key.generation)
+            .and_then(|slot| slot.task.as_ref())
+            .is_some_and(|task| task.identity.alive())
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the ready queue reserves one position per task slot"
+    )]
+    pub(super) fn wake(&mut self, key: TaskKey) {
+        if self.is_waiting(key) {
+            self.ready.push_back(key);
+        }
     }
 
     #[allow(
@@ -233,6 +257,7 @@ impl Scheduler {
                 owner: Some(handle.clone()),
                 state,
                 waiters: Vec::new(),
+                channel: super::channel::ChannelWait::default(),
             }),
         };
         if new {
@@ -433,6 +458,7 @@ impl Vm<'_> {
         }
         self.scheduler.active = None;
         self.scheduler.reclaim().map_err(Diagnostic::new)?;
+        self.channels.reclaim().map_err(Diagnostic::new)?;
         self.scheduler.fire_due_timers(host);
         if self.scheduler.ready.is_empty() && matches!(flow, Flow::Wait | Flow::Park | Flow::Sleep)
         {
@@ -446,6 +472,7 @@ impl Vm<'_> {
 
     pub(super) fn stop_tasks(&mut self) {
         self.scheduler.stop();
+        self.channels.stop();
     }
 }
 

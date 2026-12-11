@@ -1,0 +1,20 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 116,
+  "stdout": [
+    "closed? false, empty? false",
+    "closed? true, empty? false",
+    "send after close: channel: closed",
+    "1",
+    "2",
+    "closed? true, empty? false",
+    "3",
+    "closed? true, empty? true",
+    "recv: channel: closed",
+    "send again: channel: closed",
+    "closed? true, empty? true",
+    ""
+  ],
+  "stderr": []
+}

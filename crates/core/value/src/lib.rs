@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod channel;
 mod drop;
 mod float_text;
 mod hash;
@@ -21,6 +22,7 @@ mod task;
 mod value;
 mod walk;
 
+pub use channel::{ChannelKey, ChannelReleases};
 pub use hash::key_hash;
 pub use json::{JsonNode, ParseJsonError};
 pub use json_encode::EncodeJsonError;
