@@ -152,3 +152,19 @@ fn every_code_point_agrees_with_the_pinned_binary() {
     }
     assert_eq!(seen, 0x11_0000 - 0x800);
 }
+
+#[test]
+fn final_sigma_agrees_with_std_for_every_scalar_value() {
+    for cp in 0..=0x10_FFFFu32 {
+        let Some(c) = char::from_u32(cp) else {
+            continue;
+        };
+        for sample in [format!("aΣ{c}"), format!("aΣ{c}a"), format!("{c}Σ")] {
+            assert_eq!(
+                run("downcase", &sample),
+                sample.to_lowercase(),
+                "U+{cp:04X} in {sample:?}"
+            );
+        }
+    }
+}

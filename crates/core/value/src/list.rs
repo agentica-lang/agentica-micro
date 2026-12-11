@@ -82,10 +82,6 @@ fn try_slice<T: Clone>(items: &[T]) -> Result<Rc<[T]>, TryReserveError> {
     Ok(Rc::from(items))
 }
 
-fn with_child(children: &[Node], at: usize, child: Node) -> Rc<[Node]> {
-    infallible(try_with_child(children, at, child))
-}
-
 fn try_with_child(
     children: &[Node],
     at: usize,
@@ -125,41 +121,69 @@ fn insert_leaf(node: &Node, level: u32, index: usize, leaf: Node) -> Result<Node
     Ok(Node::Branch(try_with_child(children, at, child)?))
 }
 
-fn set_in(node: &Node, level: u32, index: usize, value: Value) -> Option<Node> {
+fn try_set_in(
+    node: &Node,
+    level: u32,
+    index: usize,
+    value: Value,
+) -> Result<Option<Node>, TryReserveError> {
     match node {
-        Node::Leaf(items) => Some(Node::Leaf(with_item(items, index & MASK, value)?)),
+        Node::Leaf(items) => Ok(try_with_item(items, index & MASK, value)?.map(Node::Leaf)),
         Node::Branch(children) => {
             let at = slot(index, level);
-            let child = set_in(children.get(at)?, level.saturating_sub(BITS), index, value)?;
-            Some(Node::Branch(with_child(children, at, child)))
+            let Some(child) = children.get(at) else {
+                return Ok(None);
+            };
+            let Some(child) = try_set_in(child, level.saturating_sub(BITS), index, value)? else {
+                return Ok(None);
+            };
+            Ok(Some(Node::Branch(try_with_child(children, at, child)?)))
         }
     }
 }
 
-fn with_item(items: &[Value], at: usize, value: Value) -> Option<Rc<[Value]>> {
-    items.get(at)?;
-    Some(
-        items
-            .iter()
-            .enumerate()
-            .map(|(i, old)| if i == at { value.clone() } else { old.clone() })
-            .collect(),
-    )
+fn try_with_item(
+    items: &[Value],
+    at: usize,
+    value: Value,
+) -> Result<Option<Rc<[Value]>>, TryReserveError> {
+    if items.get(at).is_none() {
+        return Ok(None);
+    }
+    let len = items.len();
+    let chunk: [Value; WIDTH] = core::array::from_fn(|i| {
+        if i == at {
+            value.clone()
+        } else {
+            items.get(i).cloned().unwrap_or_else(Value::nil)
+        }
+    });
+    Ok(Some(try_slice(chunk.get(..len).unwrap_or(&chunk))?))
 }
 
 /// The node with only its first `keep` leaves (`keep` at least 1).
-fn trim(node: &Node, level: u32, keep: usize) -> Node {
+fn try_trim(node: &Node, level: u32, keep: usize) -> Result<Node, TryReserveError> {
     let Node::Branch(children) = node else {
-        return node.clone();
+        return Ok(node.clone());
     };
     let below = level.saturating_sub(BITS);
     let full = keep.wrapping_shr(below);
     let rest = keep & leaves_under(below).wrapping_sub(1);
-    let mut kept: Vec<Node> = children.iter().take(full).cloned().collect();
-    if rest > 0 {
-        kept.extend(children.get(full).map(|child| trim(child, below, rest)));
+    let trimmed = if rest > 0 {
+        children
+            .get(full)
+            .map(|child| try_trim(child, below, rest))
+            .transpose()?
+    } else {
+        None
+    };
+    let head = children.len().min(full);
+    let mut kept: Vec<Node> = reserved(head.saturating_add(usize::from(trimmed.is_some())))?;
+    kept.extend(children.iter().take(full).cloned());
+    if let Some(child) = trimmed {
+        kept.push(child);
     }
-    Node::Branch(Rc::from(kept))
+    Ok(Node::Branch(try_slice(&kept)?))
 }
 
 impl Default for List {
@@ -285,56 +309,74 @@ impl List {
 
     /// The list with item `i` replaced, or `None` when `i` is out of range.
     pub fn set(&self, i: usize, value: Value) -> Option<List> {
+        infallible(self.try_set(i, value))
+    }
+
+    /// The list with item `i` replaced, or `Ok(None)` when `i` is out of range.
+    pub fn try_set(&self, i: usize, value: Value) -> Result<Option<List>, TryReserveError> {
         if i >= self.len {
-            return None;
+            return Ok(None);
         }
         let off = self.tail_off();
         if i >= off {
-            let tail = with_item(&self.tail, i.saturating_sub(off), value)?;
-            return Some(List {
+            let Some(tail) = try_with_item(&self.tail, i.saturating_sub(off), value)? else {
+                return Ok(None);
+            };
+            return Ok(Some(List {
                 tail,
                 root: self.root.clone(),
                 ..*self
-            });
+            }));
         }
-        let root = set_in(self.root.as_ref()?, self.shift, i, value)?;
-        Some(List {
+        let Some(root) = self.root.as_ref() else {
+            return Ok(None);
+        };
+        let Some(root) = try_set_in(root, self.shift, i, value)? else {
+            return Ok(None);
+        };
+        Ok(Some(List {
             root: Some(root),
             tail: self.tail.clone(),
             ..*self
-        })
+        }))
     }
 
     /// The first `n` items (all of them when `n` is past the end).
     pub fn take(&self, n: usize) -> List {
+        infallible(self.try_take(n))
+    }
+
+    /// The first `n` items (all of them when `n` is past the end).
+    pub fn try_take(&self, n: usize) -> Result<List, TryReserveError> {
         if n >= self.len {
-            return self.clone();
+            return Ok(self.clone());
         }
         let kept_tail = tail_len(n);
         let off = n.saturating_sub(kept_tail);
         if off == self.tail_off() {
-            return List {
+            let tail = try_slice(self.tail.get(..kept_tail).unwrap_or(&self.tail))?;
+            return Ok(List {
                 len: n,
-                tail: self.tail.iter().take(kept_tail).cloned().collect(),
+                tail,
                 root: self.root.clone(),
                 shift: self.shift,
-            };
+            });
         }
-        let tail: Rc<[Value]> = self
-            .chunk(off)
-            .map(|leaf| leaf.iter().take(kept_tail).cloned().collect())
-            .unwrap_or_else(|| Rc::from([]));
+        let tail = match self.chunk(off) {
+            Some(leaf) => try_slice(leaf.get(..kept_tail).unwrap_or(leaf))?,
+            None => try_slice(&[])?,
+        };
         let keep = off >> BITS;
         let Some(root) = self.root.as_ref().filter(|_| keep > 0) else {
-            return List {
+            return Ok(List {
                 len: n,
                 shift: 0,
                 root: None,
                 tail,
-            };
+            });
         };
         let shift = shift_for(keep);
-        let mut root = trim(root, self.shift, keep);
+        let mut root = try_trim(root, self.shift, keep)?;
         let mut level = self.shift;
         while level > shift {
             let Node::Branch(children) = &root else { break };
@@ -344,12 +386,12 @@ impl List {
             root = first;
             level = level.saturating_sub(BITS);
         }
-        List {
+        Ok(List {
             len: n,
             shift,
             root: Some(root),
             tail,
-        }
+        })
     }
 
     pub fn iter(&self) -> Iter<'_> {

@@ -84,6 +84,13 @@ impl Value {
         Self(Repr::String(s.into()))
     }
 
+    pub fn try_string(s: &str) -> Result<Self, TryReserveError> {
+        let mut owned = String::new();
+        owned.try_reserve_exact(s.len())?;
+        owned.push_str(s);
+        Self::try_owned_string(owned)
+    }
+
     pub fn try_owned_string(text: String) -> Result<Self, TryReserveError> {
         Ok(Self(Repr::OwnedString(try_rc(text)?)))
     }

@@ -284,3 +284,35 @@ fn list_append_releases_partial_promotion() {
             .all(|(item, n)| item.as_int() == Some(n))
     );
 }
+
+#[test]
+fn list_set_and_take_stop_at_the_reservation_boundary() {
+    let source =
+        Value::list(List::try_build(1057, std::iter::repeat_n(Value::int(0), 1057)).unwrap());
+    for (key, args) in [
+        (
+            "List.set",
+            vec![source.clone(), Value::int(0), Value::int(1)],
+        ),
+        ("List.take", vec![source.clone(), Value::int(33)]),
+    ] {
+        let mut original = String::new();
+        source.write_debug(&mut original).unwrap();
+        let baseline = Counting::live();
+        let (room, result) = peak_of(key, &args);
+        drop(result);
+        assert_eq!(Counting::live(), baseline, "{key}");
+        for short in [room / 2, room - 1] {
+            let result = Counting::with_limit(short, || call(key, &args));
+            assert!(is_heap_limit(&result), "{key} at {short}: {result:?}");
+            assert_eq!(Counting::live(), baseline, "{key}");
+            let mut after = String::new();
+            source.write_debug(&mut after).unwrap();
+            assert_eq!(after, original, "{key}");
+        }
+        let result = Counting::with_limit(room, || call(key, &args));
+        assert!(matches!(result, Outcome::Done(_)), "{key}");
+        drop(result);
+        assert_eq!(Counting::live(), baseline, "{key}");
+    }
+}

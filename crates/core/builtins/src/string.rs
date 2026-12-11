@@ -89,8 +89,8 @@ fn count(n: usize) -> Value {
     Value::int(i64::try_from(n).unwrap_or(i64::MAX))
 }
 
-fn text(s: impl Into<alloc::rc::Rc<str>>) -> Outcome {
-    Outcome::Done(Value::string(s))
+fn text(s: &str) -> Outcome {
+    Value::try_string(s).map_or(HEAP, Outcome::Done)
 }
 
 fn order(o: Ordering) -> Value {
@@ -108,7 +108,7 @@ fn is_blank(c: char) -> bool {
 }
 
 fn char_text(c: char) -> Outcome {
-    text(&*c.encode_utf8(&mut [0; 4]))
+    text(c.encode_utf8(&mut [0; 4]))
 }
 
 /// One walk: the byte offsets of the characters and then the end of the
@@ -170,11 +170,10 @@ fn upcase(s: &str) -> Outcome {
     mapped(s, char::to_uppercase)
 }
 
-/// A capital sigma maps by the characters around it (final sigma), a rule that
-/// only `str::to_lowercase` has; its result is as long as the char-wise one
-/// (sigma and final sigma take two bytes each), which is reserved first. The
-/// copy that `to_lowercase` then makes can still abort: the same class as the
-/// copy of the program text (issue #12).
+/// A capital sigma maps by the characters around it (final sigma). Its
+/// result has the exact same byte length as the char-wise lowercase mapping
+/// (sigma and final sigma take two bytes each), so we reserve `size` once and
+/// write into it directly.
 fn downcase(s: &str) -> Outcome {
     if !s.contains('\u{3a3}') {
         return mapped(s, char::to_lowercase);
@@ -184,10 +183,18 @@ fn downcase(s: &str) -> Outcome {
         .flat_map(char::to_lowercase)
         .map(char::len_utf8)
         .sum();
-    if String::new().try_reserve_exact(size).is_err() {
+    let mut out = String::new();
+    if out.try_reserve_exact(size).is_err() {
         return HEAP;
     }
-    convert::text(s.to_lowercase())
+    for (at, c) in s.char_indices() {
+        if c == '\u{3a3}' && crate::case_ignorable::is_final_sigma(s, at) {
+            out.push('\u{3c2}');
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    convert::text(out)
 }
 
 fn reverse(s: &str) -> Outcome {
@@ -228,6 +235,23 @@ fn list_of(size: usize, items: impl Iterator<Item = Value>) -> Outcome {
         .map_or(HEAP, Outcome::Done)
 }
 
+fn split_into(
+    count: usize,
+    pieces: impl Iterator<Item = Result<Value, alloc::collections::TryReserveError>>,
+) -> Outcome {
+    let mut items = alloc::vec::Vec::new();
+    if items.try_reserve_exact(count).is_err() {
+        return HEAP;
+    }
+    for piece in pieces {
+        let Ok(value) = piece else {
+            return HEAP;
+        };
+        items.push(value);
+    }
+    list_of(items.len(), items.into_iter())
+}
+
 /// The pieces between the matches of `sep`, or each character for an empty
 /// `sep`; a text with no match is the list of itself. The list is sized
 /// first, so a heap that cannot hold it is `RUNTIME-HEAP-LIMIT`.
@@ -235,12 +259,12 @@ fn split(whole: &Value, s: &str, sep: &str) -> Outcome {
     if sep.is_empty() {
         let chars = s
             .chars()
-            .map(|c| Value::string(&*c.encode_utf8(&mut [0; 4])));
-        return list_of(s.chars().count(), chars);
+            .map(|c| Value::try_string(c.encode_utf8(&mut [0; 4])));
+        return split_into(s.chars().count(), chars);
     }
     match s.matches(sep).count() {
         0 => list_of(1, core::iter::once(whole.clone())),
-        found => list_of(found.saturating_add(1), s.split(sep).map(Value::string)),
+        found => split_into(found.saturating_add(1), s.split(sep).map(Value::try_string)),
     }
 }
 

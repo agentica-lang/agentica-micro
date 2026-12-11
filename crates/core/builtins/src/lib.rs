@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+mod case_ignorable;
 mod convert;
 mod float;
 mod format;
