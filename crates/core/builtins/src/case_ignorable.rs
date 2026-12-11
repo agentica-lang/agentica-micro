@@ -1,5 +1,10 @@
 //! Unicode 17.0.0 `Case_Ignorable` ranges and final-sigma context check for
 //! `String.downcase`, matching `str::to_lowercase` without its doubling buffer.
+//!
+//! Extracted from the pinned toolchain's `str::to_lowercase` over every
+//! Unicode scalar value (`U+0000..=U+10FFFF`) and checked against it by
+//! `final_sigma_agrees_with_std_for_every_scalar_value` in `tests/text.rs`.
+//! Inclusive ranges of code points, sorted.
 
 use core::cmp::Ordering;
 
