@@ -267,8 +267,8 @@ reported at the call the user wrote (`interp/place.rs`). `__fail_arg` raises a
 code that `Code` names (the prelude of the pin raises `RUNTIME-INVALID-COUNT`
 and `RUNTIME-UNWRAP-NONE`); a well-formed code that it does not name is
 `RUNTIME-INTERNAL`, where the C VM raises the code as written. A location
-drops the `./` that the front end puts before a user file under `std/`. The text of
-`RUNTIME-UNWRAP-ERROR` is the message of the error, with its kind in
+drops the `./` that the front end puts before a user file under `std/`. The
+text of `RUNTIME-UNWRAP-ERROR` is the message of the error, with its kind in
 parentheses unless it is `error`. No walk of these values recurses: printing,
 equality and the drop of a chain of errors use the explicit stacks of
 `value/walk.rs` and `value/drop.rs`.

@@ -269,7 +269,7 @@ fn fail_arg_raises_a_runtime_code_and_refuses_any_other_text() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures");
     let golden = std::fs::read(root.join("conformance/optional-unwrap-none.agcb")).unwrap();
     let constant = |text: &str| {
-        let mut bytes = (text.len() as u32).to_le_bytes().to_vec();
+        let mut bytes = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
         bytes.extend_from_slice(text.as_bytes());
         bytes
     };
