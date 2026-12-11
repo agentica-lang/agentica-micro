@@ -30,6 +30,13 @@ unreachable = "deny"
 todo = "deny"
 unimplemented = "deny"
 
+# Keep overflow checks and debug assertions on in dev/test while optimizing
+# enough for the test suite to run in seconds.
+[profile.dev]
+opt-level = 1
+overflow-checks = true
+debug-assertions = true
+
 # An overflow is a bug in the VM, not a wrapped number. Boards also set
 # panic = "abort" in their own workspace profile (references/targets.md).
 [profile.release]

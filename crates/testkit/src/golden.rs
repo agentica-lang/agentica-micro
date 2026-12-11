@@ -237,6 +237,43 @@ pub fn sweep_limits(steps: u64) -> Vec<u64> {
     limits
 }
 
+/// Whether `MICRO_SLOW=1` is set to run the full sweep.
+pub fn slow_sweep() -> bool {
+    std::env::var_os("MICRO_SLOW").is_some_and(|v| v == "1")
+}
+
+/// Fast tier of a sweep: `1`, a few log-spaced limits up to `steps`, the two
+/// turn edges (`turn_steps` and `UPSTREAM_TURN_STEPS`), `steps - 1`, `steps`,
+/// the allowance and the last limit. Sorted, with no repeats.
+pub fn fast_limits(steps: u64, turn_steps: u64) -> Vec<u64> {
+    let mut limits = vec![
+        1,
+        steps.saturating_sub(1),
+        steps,
+        steps_allowed(steps),
+        last_limit(steps),
+    ];
+    for edge in [
+        turn_steps,
+        turn_steps.saturating_add(1),
+        UPSTREAM_TURN_STEPS,
+        UPSTREAM_TURN_STEPS.saturating_add(1),
+    ] {
+        if edge < steps {
+            limits.push(edge);
+        }
+    }
+    let mut n = 2_u64;
+    while n < steps {
+        limits.push(n);
+        n = n.saturating_mul(4);
+    }
+    limits.retain(|n| *n >= 1);
+    limits.sort_unstable();
+    limits.dedup();
+    limits
+}
+
 /// A few limits for a runner that starts a process per limit: the first stop,
 /// the middle, the end of the golden, the limit that must finish and the last.
 pub fn end_limits(steps: u64) -> Vec<u64> {
@@ -500,6 +537,17 @@ mod tests {
         assert_eq!(limits.last(), Some(&5000));
         assert!(!limits.contains(&101), "not every limit past 100");
         assert_eq!(sweep_limits(3), [1, 2, 3, 13, 4003]);
+
+        let fast = fast_limits(100_000, UPSTREAM_TURN_STEPS);
+        assert!(fast.windows(2).all(|w| w[0] < w[1]), "sorted, no repeats");
+        assert!(fast.contains(&1));
+        assert!(fast.contains(&UPSTREAM_TURN_STEPS));
+        assert!(fast.contains(&(UPSTREAM_TURN_STEPS + 1)));
+        assert!(fast.contains(&99_999) && fast.contains(&100_000));
+        assert!(fast.contains(&110_000));
+        assert_eq!(fast.last(), Some(&200_100));
+        assert!(fast.len() <= 20, "fast tier stays small: {}", fast.len());
+        assert_eq!(fast_limits(3, UPSTREAM_TURN_STEPS), [1, 2, 3, 13, 4003]);
     }
 
     #[test]
