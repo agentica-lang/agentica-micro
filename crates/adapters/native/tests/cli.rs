@@ -527,7 +527,7 @@ fn maps_and_sets_print_and_compare_as_the_c_vm_does() {
     let expected = fs::read_to_string(program("maps-lib.expected")).unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.starts_with("maps-lib.agc:35:13 error[RUNTIME-KEY-NOT-FOUND]"));
+    assert!(stderr.starts_with("maps-lib.agc:39:13 error[RUNTIME-KEY-NOT-FOUND]"));
 }
 
 /// `errors-lib.expected` is what the C VM of the pin prints: Result values and

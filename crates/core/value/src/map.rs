@@ -2,7 +2,7 @@
 //! entries carry the number they were inserted with. An update copies the path
 //! to the change and shares the rest. The order of the keys is the order of
 //! first insertion: a repeated key keeps its place, a key deleted and put
-//! again goes last. Keys are Ints and Strings.
+//! again goes last. Keys are Ints, Strings and Bytes.
 //!
 //! Recursion here follows the depth of the trie (13 levels at most), never the
 //! nesting of values. The only allocation that grows with the map is the
@@ -14,7 +14,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use crate::hash::key_hash;
-use crate::value::Value;
+use crate::value::{Repr, Value};
 
 const BITS: u32 = 5;
 const MASK: u64 = 31;
@@ -100,9 +100,10 @@ fn position(bitmap: u32, bit: u32) -> usize {
 }
 
 fn same_key(a: &Value, b: &Value) -> bool {
-    match (a.as_int(), b.as_int()) {
-        (Some(x), Some(y)) => x == y,
-        (None, None) => matches!((a.as_str(), b.as_str()), (Some(x), Some(y)) if x == y),
+    match (&a.0, &b.0) {
+        (Repr::Int(x), Repr::Int(y)) => x == y,
+        (Repr::String(x), Repr::String(y)) => x == y,
+        (Repr::Bytes(x), Repr::Bytes(y)) => x == y,
         _ => false,
     }
 }
@@ -346,7 +347,7 @@ impl Map {
         self.len == 0
     }
 
-    /// The value of `key`; `Err` when `key` is no Int or String.
+    /// The value of `key`; `Err` for a key other than Int, String or Bytes.
     pub fn get(&self, key: &Value) -> Result<Option<&Value>, BadKey> {
         Ok(self.get_hashed(key_hash(key).ok_or(BadKey)?, key))
     }

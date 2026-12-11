@@ -287,8 +287,9 @@ budget (section 4).
   first insertion (a repeated key keeps its place, a key deleted and put again
   goes last), found by sorting the numbers (n log n, where the C VM walks a key list in
   n: the table stays a plain trie with no list to compact), so a walk of the
-  keys reserves one pointer per entry first. Keys are Ints and Strings, hashed on `u64` with a
-  fixed key (the C VM draws one per run), so a run is the same on every board.
+  keys reserves one pointer per entry first. Keys are Ints, Strings and Bytes,
+  hashed on `u64` with a fixed key (the C VM draws one per run). Strings and
+  Bytes use distinct SipHash domains.
 - **A function value is a function number and a snapshot of its captures**
   in one vector reserved exactly (`CLOSURE`, 18.4.5). It prints `<Fn>`, has no
   equality, and drops with the iterative drop of lists, so a chain of closures

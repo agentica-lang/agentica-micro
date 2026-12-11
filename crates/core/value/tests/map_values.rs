@@ -6,7 +6,7 @@
 use std::rc::Rc;
 use std::thread;
 
-use micro_value::{Map, Value};
+use micro_value::{Map, Value, key_hash};
 
 fn map(pairs: &[(Value, Value)]) -> Value {
     Value::map(
@@ -74,6 +74,32 @@ fn maps_and_sets_print_in_the_order_of_insertion() {
     }
     let with_void = map(&[(i(1), Value::void())]);
     assert!(with_void.write_debug(&mut String::new()).is_err());
+}
+
+#[test]
+fn string_and_bytes_keys_have_distinct_domains_and_entries() {
+    let string = s("a");
+    let bytes = Value::try_bytes(b"a").unwrap();
+    let fresh_bytes = Value::try_bytes(b"a").unwrap();
+    assert_ne!(key_hash(&string).unwrap(), key_hash(&bytes).unwrap());
+
+    let mixed = map(&[
+        (string.clone(), i(1)),
+        (bytes, i(2)),
+        (fresh_bytes.clone(), i(3)),
+    ]);
+    assert_eq!(text(&mixed), r#"{"a": 1, <Bytes 1 61>: 3}"#);
+    let entries = mixed.as_map().unwrap();
+    assert_eq!(
+        entries.get(&string).unwrap().and_then(Value::as_int),
+        Some(1)
+    );
+    assert_eq!(
+        entries.get(&fresh_bytes).unwrap().and_then(Value::as_int),
+        Some(3)
+    );
+    let deleted = Value::map(entries.delete(&fresh_bytes).unwrap());
+    assert_eq!(text(&deleted), r#"{"a": 1}"#);
 }
 
 #[test]
