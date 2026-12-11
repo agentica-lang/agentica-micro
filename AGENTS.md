@@ -74,8 +74,9 @@ ephemeral runner or an approval gate.
   the pin is its own PR. Spec: upstream `docs/vm/18-bytecode-format.md`.
 - Dependencies: `core` and `alloc` first. A crate needs a reason, an exact
   version, a `[workspace.dependencies]` entry and an `EXTERNAL` row in the
-  architecture test. The core takes none, and no build script or proc macro; an
-  adapter may take its platform's crate. `Cargo.lock` is committed. Ask first.
+  architecture test. The core takes no external crate except the approved
+  `libm` in `micro-builtins`, and no build script or proc macro. An adapter may
+  take its platform's crate. `Cargo.lock` is committed. Ask first.
 
 ## Tests
 

@@ -43,6 +43,7 @@ debug-assertions = true
 overflow-checks = true
 
 [workspace.dependencies]
+libm = { version = "=0.2.16", default-features = false }
 micro-builtins = { path = "crates/core/builtins" }
 micro-diag = { path = "crates/core/diag" }
 micro-format = { path = "crates/core/format" }

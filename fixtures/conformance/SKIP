@@ -46,7 +46,6 @@ json-unwrap-error	pending: phase 8	builtin JSON.parse/1
 lambdas	pending: phase 5	opcode CallValue
 list-vector	pending: phase 5	opcode Closure
 map-delete-order	pending: phase 8	builtin JSON.encode/1
-math-log-negative	pending: phase 3	builtin Math.log10/1
 one-line-def	pending: phase 5	opcode Closure
 optionals	pending: phase 5	opcode CallValue
 pipe-chain	pending: phase 5	opcode CallValue

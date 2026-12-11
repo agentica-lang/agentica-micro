@@ -51,7 +51,9 @@ fn call(key: &str, args: &[Value]) -> Seen {
     };
     match entry.call(args, &mut NoHost, &mut env) {
         Outcome::Done(value) => Seen::Int(value.as_int().unwrap()),
-        Outcome::FailAt(code, at) => Seen::At(code.as_str(), at),
+        Outcome::FailAt(code, at) | Outcome::FailAtWithMessage(code, at, _) => {
+            Seen::At(code.as_str(), at)
+        }
         Outcome::Fail(code) => {
             assert_eq!(code.as_str(), "RUNTIME-INTERNAL");
             Seen::Wrong

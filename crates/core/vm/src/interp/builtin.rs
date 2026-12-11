@@ -121,6 +121,13 @@ impl Vm<'_> {
             Outcome::Exit(code) => Ok(Flow::Exit(code)),
             Outcome::Wait => Ok(Flow::Wait),
             Outcome::Start(machine) => self.start_native(machine, start, turn),
+            Outcome::FailAtWithMessage(code, n, message) => {
+                self.note = Some(message.into());
+                Err(Fault {
+                    code,
+                    at: At::Offset(n),
+                })
+            }
             Outcome::Fail(code) => Err(Fault { code, at: At::Zero }),
             Outcome::FailAt(code, n) => Err(Fault {
                 code,
