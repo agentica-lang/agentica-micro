@@ -167,12 +167,15 @@ pub fn check(golden: &Golden, seen: &Observed) -> Result<(), String> {
     }
 }
 
+/// The turn of upstream's VM, which its last sweep limit allows for twice.
+pub const UPSTREAM_TURN_STEPS: u64 = 2000;
+
 /// The last limit of a sweep, which must finish.
-fn last_limit(steps: u64) -> u64 {
+pub fn last_limit(steps: u64) -> u64 {
     steps
         .saturating_mul(2)
         .saturating_add(100)
-        .max(steps.saturating_add(4000))
+        .max(steps.saturating_add(UPSTREAM_TURN_STEPS.saturating_mul(2)))
 }
 
 /// The limits of a full sweep, as upstream's `sweep_limits` (every limit up to
@@ -219,6 +222,13 @@ pub fn end_limits(steps: u64) -> Vec<u64> {
 /// finishes so must the larger ones, and the last one must.
 pub fn check_sweep(golden: &Golden, runs: &[(u64, Observed)]) -> Result<(), String> {
     let allowed = steps_allowed(golden.steps);
+    if !runs.iter().any(|(limit, _)| *limit == allowed) {
+        return Err(format!("the sweep has no run at the allowance, {allowed}"));
+    }
+    let last = last_limit(golden.steps);
+    if runs.last().map(|(limit, _)| *limit) != Some(last) {
+        return Err(format!("the sweep does not end at the last limit, {last}"));
+    }
     let mut finished = false;
     for (limit, seen) in runs {
         let done = same_outcome(golden, seen);
@@ -337,26 +347,99 @@ mod tests {
         let g = golden(9);
         let done = seen(3, None, "a\tb\n", 9);
         let stop = seen(1, Some("RUNTIME-STEP-LIMIT"), "a", 4);
-        let run = |rows: Vec<Observed>| -> Vec<(u64, Observed)> {
-            rows.into_iter().zip(1u64..).map(|(o, l)| (l, o)).collect()
+        let run = |rows: [&Observed; 4]| -> Vec<(u64, Observed)> {
+            [1, 2, 19, 4009]
+                .into_iter()
+                .zip(rows)
+                .map(|(l, o)| (l, o.clone()))
+                .collect()
         };
-        assert!(check_sweep(&g, &run(vec![stop.clone(), done.clone(), done.clone()])).is_ok());
-        assert!(check_sweep(&g, &run(vec![done.clone(), stop.clone(), done.clone()])).is_err());
+        assert!(check_sweep(&g, &run([&stop, &stop, &done, &done])).is_ok());
         assert!(
-            check_sweep(&g, &run(vec![stop.clone(), stop.clone()])).is_err(),
+            check_sweep(&g, &run([&done, &stop, &done, &done])).is_err(),
+            "not monotonic"
+        );
+        assert!(
+            check_sweep(&g, &run([&stop, &stop, &stop, &done])).is_err(),
+            "stops at the allowance"
+        );
+        assert!(
+            check_sweep(&g, &run([&stop, &stop, &done, &stop])).is_err(),
             "no finish"
         );
         let other = seen(1, Some("RUNTIME-STEP-LIMIT"), "b", 4);
         assert!(
-            check_sweep(&g, &run(vec![other, done.clone()])).is_err(),
+            check_sweep(&g, &run([&other, &stop, &done, &done])).is_err(),
             "not a prefix"
         );
-        let mut stderr = stop;
+        let mut stderr = stop.clone();
         stderr.stderr = "x".to_string();
         assert!(
-            check_sweep(&g, &run(vec![stderr, done])).is_err(),
+            check_sweep(&g, &run([&stderr, &stop, &done, &done])).is_err(),
             "stderr not a prefix"
         );
+        let wrong_code = seen(1, Some("RUNTIME-OTHER"), "a", 4);
+        assert!(
+            check_sweep(&g, &run([&wrong_code, &stop, &done, &done])).is_err(),
+            "other code"
+        );
+        let wrong_exit = seen(2, Some("RUNTIME-STEP-LIMIT"), "a", 4);
+        assert!(
+            check_sweep(&g, &run([&wrong_exit, &stop, &done, &done])).is_err(),
+            "other exit"
+        );
+    }
+
+    #[test]
+    fn a_sweep_has_the_allowance_and_ends_at_the_last_limit() {
+        let g = golden(9);
+        let done = seen(3, None, "a\tb\n", 9);
+        let stop = seen(1, Some("RUNTIME-STEP-LIMIT"), "a", 4);
+        let ok = vec![(1, stop.clone()), (19, done.clone()), (4009, done.clone())];
+        assert_eq!(check_sweep(&g, &ok), Ok(()));
+        assert!(
+            check_sweep(&g, &[(1, stop.clone()), (4009, done.clone())]).is_err(),
+            "no allowance"
+        );
+        assert!(
+            check_sweep(&g, &[(1, stop), (19, done)]).is_err(),
+            "no last limit"
+        );
+    }
+
+    #[test]
+    fn each_field_of_the_outcome_is_checked() {
+        let g = golden(9);
+        assert!(check(&g, &seen(3, None, "a\tb\n", 9)).is_ok());
+        assert!(check(&g, &seen(4, None, "a\tb\n", 9)).is_err(), "exit");
+        assert!(
+            check(&g, &seen(3, Some("RUNTIME-X"), "a\tb\n", 9)).is_err(),
+            "code"
+        );
+        assert!(check(&g, &seen(3, None, "x", 9)).is_err(), "stdout");
+        let stderr = Observed {
+            stderr: "x".to_string(),
+            ..seen(3, None, "a\tb\n", 9)
+        };
+        assert!(check(&g, &stderr).is_err(), "stderr");
+    }
+
+    #[test]
+    fn the_limits_are_those_of_upstream() {
+        assert_eq!(last_limit(5000), 10_100);
+        assert_eq!(last_limit(10), 4010);
+        assert_eq!(end_limits(10), [1, 5, 9, 10, 20, 4010]);
+        assert_eq!(end_limits(1), [1, 11, 4001]);
+        let limits = sweep_limits(1000);
+        assert!(limits.windows(2).all(|w| w[0] < w[1]), "sorted, no repeats");
+        assert!((1..=100).all(|n| limits.contains(&n)));
+        let points = (100..1000).step_by(20);
+        assert!(points.clone().all(|n| limits.contains(&n)));
+        assert!(limits.contains(&999) && limits.contains(&1000));
+        assert!(limits.contains(&1100), "the allowance, 1000 + 1000 / 10");
+        assert_eq!(limits.last(), Some(&5000));
+        assert!(!limits.contains(&101), "not every limit past 100");
+        assert_eq!(sweep_limits(3), [1, 2, 3, 13, 4003]);
     }
 
     #[test]

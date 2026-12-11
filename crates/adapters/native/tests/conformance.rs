@@ -20,7 +20,10 @@ fn run(path: &Path, limit: Option<u64>) -> Observed {
         command.arg("--max-steps").arg(limit.to_string());
     }
     let out = command.arg("--").arg(path).output().unwrap();
-    let exit = out.status.code().unwrap();
+    let exit = out
+        .status
+        .code()
+        .unwrap_or_else(|| panic!("{path:?} ended by a signal: {:?}", out.status));
     let stderr = String::from_utf8(out.stderr).unwrap();
     let (stderr, code) = golden::split_diagnostic(exit, &stderr);
     Observed {
@@ -43,7 +46,8 @@ fn every_committed_golden_passes_through_the_binary() {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let text = fs::read_to_string(path.with_extension("expected")).unwrap();
         let golden: Golden = golden::parse(&text).unwrap();
-        golden::check(&golden, &run(&path, None)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        golden::check(&golden, &run(&path, Some(golden::last_limit(golden.steps))))
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         let runs: Vec<_> = golden::end_limits(golden.steps)
             .into_iter()
             .map(|limit| (limit, run(&path, Some(limit))))
