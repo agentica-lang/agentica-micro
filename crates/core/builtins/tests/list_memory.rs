@@ -91,6 +91,7 @@ fn is_heap_limit(out: &Outcome) -> bool {
 
 #[test]
 fn a_big_list_is_built_once_and_a_limit_is_an_error() {
+    a_huge_range_allocates_nothing();
     let big = Value::list(List::try_build(N, (0..N as i64).map(Value::int)).unwrap());
     let one = Value::int(7);
     let rows: [(&str, Vec<Value>, usize); 4] = [
@@ -120,5 +121,19 @@ fn a_big_list_is_built_once_and_a_limit_is_an_error() {
         LIMIT.store(LIVE.load(Ordering::SeqCst) + asked / 2, Ordering::SeqCst);
         assert!(is_heap_limit(&call(key, args)), "{key} over the limit");
         LIMIT.store(usize::MAX, Ordering::SeqCst);
+    }
+}
+
+/// A range of the whole of Int is two ends: asking its size, a member or its
+/// items allocates nothing, and the items are refused before any is made.
+fn a_huge_range_allocates_nothing() {
+    let huge = Value::range(i64::MIN, i64::MAX - 1, false);
+    for (key, args) in [
+        ("Range.size", vec![huge.clone()]),
+        ("Range.include?", vec![huge.clone(), Value::int(0)]),
+        ("Range.to_a", vec![huge.clone()]),
+    ] {
+        let (extra, _) = peak_of(key, &args);
+        assert_eq!(extra, 0, "{key}");
     }
 }

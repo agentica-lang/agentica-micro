@@ -1,0 +1,67 @@
+//! `Range.*` of the profile except `each`, which calls a block, and `first`
+//! and `last`, which answer a `Result` (`vm/builtins.c`). A range is two
+//! bounds and a kind; it is never expanded unless `to_a` asks, and then only
+//! up to `MAX_COUNT` values.
+
+use micro_diag::Code;
+use micro_value::{List, Value};
+
+use crate::list::MAX_COUNT;
+use crate::{HEAP, Outcome, WRONG};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rng {
+    Size,
+    ToA,
+    Include,
+}
+
+pub(crate) fn link(key: &str, arity: u32) -> Option<Rng> {
+    Some(match (key, arity) {
+        ("Range.size", 1) => Rng::Size,
+        ("Range.to_a", 1) => Rng::ToA,
+        ("Range.include?", 2) => Rng::Include,
+        _ => return None,
+    })
+}
+
+/// How many values the range holds; `None` when that is no Int (the whole
+/// span of Int, or one value short of it).
+fn size(range: &Value) -> Option<u64> {
+    let Some((first, last)) = range.range_bounds() else {
+        return Some(0);
+    };
+    let gap = last.wrapping_sub(first).cast_unsigned();
+    if gap >= i64::MAX.cast_unsigned() {
+        return None;
+    }
+    Some(gap.wrapping_add(1))
+}
+
+pub(crate) fn call(entry: Rng, args: &[Value]) -> Outcome {
+    let Some(range) = args.first().filter(|r| r.is_range()) else {
+        return WRONG;
+    };
+    match entry {
+        Rng::Size => size(range).map_or(Outcome::FailAt(Code::RuntimeIntegerOverflow, 1), |n| {
+            Outcome::Done(Value::int(n.cast_signed()))
+        }),
+        Rng::Include => match args.get(1).and_then(Value::as_int) {
+            None => WRONG,
+            Some(x) => Outcome::Done(Value::bool(
+                range
+                    .range_bounds()
+                    .is_some_and(|(first, last)| first <= x && x <= last),
+            )),
+        },
+        Rng::ToA => match size(range).map(usize::try_from) {
+            Some(Ok(count)) if count <= MAX_COUNT => {
+                let first = range.range_bounds().map_or(0, |(first, _)| first);
+                let at = |k: usize| Value::int(first.wrapping_add(i64::try_from(k).unwrap_or(0)));
+                List::try_build(count, (0..count).map(at))
+                    .map_or(HEAP, |items| Outcome::Done(Value::list(items)))
+            }
+            _ => Outcome::FailAt(Code::RuntimeInvalidCount, 1),
+        },
+    }
+}

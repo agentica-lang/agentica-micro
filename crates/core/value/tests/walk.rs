@@ -270,3 +270,34 @@ fn random_shared_values_agree_with_the_recursive_model() {
     }
     assert!(yes > 100 && no > 100, "{yes} {no}");
 }
+
+/// A range is a scalar: it prints with its kind inside a list, and it equals
+/// another by both ends and the kind (`vm/equal.c`).
+#[test]
+fn a_range_in_a_list_prints_and_compares_by_ends_and_kind() {
+    let list = |r: &[Value]| Value::list(r.iter().cloned().collect());
+    let (a, b, c) = (
+        Value::range(1, 3, false),
+        Value::range(1, 3, true),
+        Value::range(1, 4, true),
+    );
+    let mut text = String::new();
+    list(&[a.clone(), b.clone(), Value::int(1)])
+        .write_debug(&mut text)
+        .unwrap();
+    assert_eq!(text, "[1..3, 1...3, 1]");
+    let rows = [
+        (&a, &Value::range(1, 3, false), true),
+        (&a, &b, false),
+        (&b, &c, false),
+        (&a, &Value::int(1), false),
+    ];
+    for (x, y, expected) in rows {
+        assert_eq!(x.deep_equal(y), Some(expected));
+        assert_eq!(
+            list(std::slice::from_ref(x)).deep_equal(&list(std::slice::from_ref(y))),
+            Some(expected)
+        );
+        assert_eq!(x.same(y), Some(expected));
+    }
+}

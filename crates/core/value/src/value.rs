@@ -17,6 +17,11 @@ pub(crate) enum Repr {
     Void,
     String(Rc<str>),
     List(Rc<List>),
+    Range {
+        start: i64,
+        end: i64,
+        exclusive: bool,
+    },
 }
 
 /// A value of the language. Immutable, and shared by counting: a clone of a
@@ -51,6 +56,33 @@ impl Value {
 
     pub fn list(list: List) -> Self {
         Self(Repr::List(Rc::new(list)))
+    }
+
+    pub fn range(start: i64, end: i64, exclusive: bool) -> Self {
+        Self(Repr::Range {
+            start,
+            end,
+            exclusive,
+        })
+    }
+
+    /// The first and the last included value of a range, `None` when it is
+    /// empty (`agc_range_bounds`). `None` as well for another kind of value;
+    /// use `is_range` to tell them apart.
+    pub fn range_bounds(&self) -> Option<(i64, i64)> {
+        match self.0 {
+            Repr::Range {
+                start,
+                end,
+                exclusive: true,
+            } => (start < end).then(|| (start, end.wrapping_sub(1))),
+            Repr::Range { start, end, .. } => (start <= end).then_some((start, end)),
+            _ => None,
+        }
+    }
+
+    pub fn is_range(&self) -> bool {
+        matches!(self.0, Repr::Range { .. })
     }
 
     pub fn as_int(&self) -> Option<i64> {
@@ -107,6 +139,18 @@ impl Value {
             (Repr::Bool(x), Repr::Bool(y)) => Some(x == y),
             (Repr::Nil, Repr::Nil) => Some(true),
             (Repr::String(x), Repr::String(y)) => Some(x == y),
+            (
+                Repr::Range {
+                    start: a,
+                    end: b,
+                    exclusive: c,
+                },
+                Repr::Range {
+                    start: x,
+                    end: y,
+                    exclusive: z,
+                },
+            ) => Some(a == x && b == y && c == z),
             _ => None,
         }
     }
@@ -154,6 +198,11 @@ impl Value {
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
             Repr::List(_) => Err(fmt::Error),
+            Repr::Range {
+                start,
+                end,
+                exclusive,
+            } => write!(out, "{start}{}{end}", if *exclusive { "..." } else { ".." }),
         }
     }
 
@@ -180,7 +229,8 @@ impl Drop for Value {
             | Repr::Bool(_)
             | Repr::Nil
             | Repr::Void
-            | Repr::String(_) => {}
+            | Repr::String(_)
+            | Repr::Range { .. } => {}
         }
     }
 }

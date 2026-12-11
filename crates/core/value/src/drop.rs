@@ -60,7 +60,8 @@ fn defer_values(values: &[Value], work: &mut Vec<Pending>) {
             | Repr::Bool(_)
             | Repr::Nil
             | Repr::Void
-            | Repr::String(_) => {}
+            | Repr::String(_)
+            | Repr::Range { .. } => {}
         }
     }
 }
