@@ -317,11 +317,11 @@ fn without_message(line: &str) -> String {
 }
 
 /// The lines of the C VM (0.43.0-beta.1 `agentica run --json`) for the `Int.*`,
-/// `Float.*` and `Math.sqrt` goldens: the code, the file and the range, which
-/// for an argument error is the range of the argument (two spans after the
-/// call).
+/// `Float.*`, `Math.sqrt` and `String.*` goldens: the code, the file and the
+/// range, which for an argument error is the range of the argument (one or two
+/// spans after the call).
 #[test]
-fn a_number_error_is_reported_at_the_call_or_at_its_argument() {
+fn a_builtin_error_is_reported_at_the_call_or_at_its_argument() {
     let rows = [
         (
             "int-abs-overflow",
@@ -362,6 +362,22 @@ fn a_number_error_is_reported_at_the_call_or_at_its_argument() {
         (
             "int-shift-negative",
             "{\"code\":\"RUNTIME-INVALID-COUNT\",\"file\":\"int-shift-negative.agc\",\"range\":{\"end\":{\"column\":26,\"line\":4},\"start\":{\"column\":21,\"line\":4}}}\n",
+        ),
+        (
+            "string-at-range",
+            "{\"code\":\"RUNTIME-INDEX-OUT-OF-RANGE\",\"file\":\"string-at-range.agc\",\"range\":{\"end\":{\"column\":26,\"line\":4},\"start\":{\"column\":24,\"line\":4}}}\n",
+        ),
+        (
+            "string-code-length",
+            "{\"code\":\"RUNTIME-INVALID-CHARACTER\",\"file\":\"string-code-length.agc\",\"range\":{\"end\":{\"column\":12,\"line\":3},\"start\":{\"column\":8,\"line\":3}}}\n",
+        ),
+        (
+            "string-from-code-invalid",
+            "{\"code\":\"RUNTIME-INVALID-CHARACTER\",\"file\":\"string-from-code-invalid.agc\",\"range\":{\"end\":{\"column\":30,\"line\":3},\"start\":{\"column\":25,\"line\":3}}}\n",
+        ),
+        (
+            "string-slice-range",
+            "{\"code\":\"RUNTIME-INDEX-OUT-OF-RANGE\",\"file\":\"string-slice-range.agc\",\"range\":{\"end\":{\"column\":24,\"line\":4},\"start\":{\"column\":8,\"line\":4}}}\n",
         ),
     ];
     for (name, expected) in rows {

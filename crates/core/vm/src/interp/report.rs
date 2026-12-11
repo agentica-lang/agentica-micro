@@ -11,8 +11,10 @@ use micro_diag::{Code, Diagnostic, Span};
 
 use super::Vm;
 
-/// The message of a code, as the C VM words it. `RUNTIME-INTERNAL` has many
-/// messages there; this VM has one.
+/// The message of a code, as the C VM words it. `RUNTIME-INTERNAL`,
+/// `RUNTIME-INDEX-OUT-OF-RANGE` and `RUNTIME-INVALID-CHARACTER` have many
+/// messages there (a slice names its bounds, `String.code` its one character);
+/// this VM has one, worded to fit every site.
 fn message(code: Code) -> &'static str {
     match code {
         Code::RuntimeIntegerOverflow => "Int result is outside the 64-bit range",
@@ -20,6 +22,8 @@ fn message(code: Code) -> &'static str {
         Code::RuntimeStepLimit => "execution step budget exhausted",
         Code::RuntimeStackOverflow => "call depth limit exceeded",
         Code::RuntimeInvalidNumber => "number is outside the domain",
+        Code::RuntimeIndexOutOfRange => "index is out of range",
+        Code::RuntimeInvalidCharacter => "invalid character",
         Code::RuntimeInvalidCount => "count must be nonnegative",
         Code::RuntimeInvalidRange => "min must not be above max",
         Code::RuntimeHeapLimit => "heap limit exceeded",

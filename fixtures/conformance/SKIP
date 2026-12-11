@@ -1,4 +1,3 @@
-arithmetic	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
 await-timeout	pending: phase 7	builtin Channel.recv/2
 await-timeout-cancelled	pending: phase 7	builtin Task.sleep/1
 await-timeout-cycle	pending: phase 7	builtin Channel.recv/2
@@ -15,7 +14,6 @@ callback-error	pending: phase 5	opcode Closure
 callback-exit	pending: phase 5	opcode Closure
 callback-overflow	pending: phase 5	opcode Closure
 callback-unwrap	pending: phase 5	opcode Closure
-calls	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
 case-guards	pending: phase 5	opcode IsOk
 case-guards-error	pending: phase 4	opcode Enum
 case-jump-table	pending: phase 5	opcode Closure
@@ -36,7 +34,6 @@ constants-alias	pending: phase 5	opcode Closure
 constants-error	pending: phase 4	opcode List
 constants-unreachable	pending: phase 5	builtin Result.ok?/1
 constants-unread	pending: phase 4	opcode List
-control	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
 default-constants	pending: phase 4	opcode Enum
 default-params	pending: phase 7	builtin Task.spawn/2
 default-params-modules	pending: phase 5	opcode CallValue
@@ -100,7 +97,6 @@ map-library	pending: phase 4	opcode IsVariant
 maps	pending: phase 5	opcode IsOk
 math-helpers	pending: phase 5	builtin __fail_arg/3
 math-log-negative	pending: phase 3	builtin Math.log10/1
-nil-and-bool	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
 one-line-def	pending: phase 5	opcode Closure
 optional-unwrap-none	pending: phase 5	builtin __fail_arg/3
 optionals	pending: phase 5	opcode CallValue
@@ -129,18 +125,13 @@ stack-trace-nested	pending: phase 4	opcode List
 stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 std-queue	pending: phase 5	builtin Result.unwrap!/1
-string-at-range	pending: phase 3	builtin String.at/2
-string-code-length	pending: phase 3	builtin String.code/1
 string-each-char	pending: phase 5	opcode CallValue
-string-from-code-invalid	pending: phase 3	builtin String.from_code/1
 string-inspect	pending: phase 3	known gap: debug text escapes the non-printable characters of Unicode
 string-repeat	pending: phase 3	builtin String.multiply/2
-string-slice-range	pending: phase 3	builtin String.slice/3
 string-slice-walk	pending: phase 4	opcode List
 string-to-float-invalid	pending: phase 3	builtin String.to_float!/1
 string-to-int-invalid	pending: phase 3	builtin String.to_int!/1
 string-to-int-overflow	pending: phase 3	builtin String.to_int!/1
-strings	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
 struct-defaults	pending: phase 4	opcode Enum
 struct-members	pending: phase 5	opcode Closure
 struct-private-fields	pending: phase 8	builtin JSON.encode/1
