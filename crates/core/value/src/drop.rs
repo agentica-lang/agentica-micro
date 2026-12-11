@@ -34,6 +34,7 @@ fn link(value: &mut Repr) -> Option<&mut Repr> {
         Repr::Struct(node) => Rc::get_mut(node).map(|node| &mut node.next),
         Repr::Enum(node) => Rc::get_mut(node).map(|node| &mut node.next),
         Repr::Result(node) => Rc::get_mut(node).map(|node| &mut node.next),
+        Repr::Json(node) => Rc::get_mut(node).map(|node| &mut node.next),
         _ => None,
     }
 }
@@ -77,6 +78,11 @@ pub(crate) fn drop_pending(value: &mut Value) {
             Repr::Enum(node) => {
                 if let Ok(mut node) = Rc::try_unwrap(node) {
                     node.data.payload.iter_mut().for_each(defer);
+                }
+            }
+            Repr::Json(node) => {
+                if let Ok(mut node) = Rc::try_unwrap(node) {
+                    node.data.drain_values(&mut defer);
                 }
             }
             Repr::Result(node) => {

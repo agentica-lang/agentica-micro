@@ -6,6 +6,7 @@ use core::fmt::{self, Write};
 
 use crate::drop::{DropNode, drop_pending};
 use crate::float_text::write_float;
+use crate::json::JsonNode;
 use crate::list::List;
 use crate::map::Map;
 use crate::object::{EnumVal, StructVal};
@@ -70,6 +71,7 @@ pub(crate) enum Repr {
     Struct(Rc<DropNode<StructVal>>),
     Enum(Rc<DropNode<EnumVal>>),
     Result(Rc<DropNode<ResultVal>>),
+    Json(Rc<DropNode<JsonNode>>),
 }
 
 /// A function value: a function of the file and the values it captured, a
@@ -402,6 +404,7 @@ impl Value {
                 exclusive,
             } => write!(out, "{start}{}{end}", if *exclusive { "..." } else { ".." }),
             Repr::Fn(_) => out.write_str("<Fn>"),
+            Repr::Json(_) => out.write_str("<JSON.Value>"),
         }
     }
 
