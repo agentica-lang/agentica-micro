@@ -1,10 +1,12 @@
-//! `agentica-micro run [--max-steps N] [--json] -- prog.agcb ARGS`.
+//! `agentica-micro run [--max-steps N] [--max-heap SIZE] [--json] -- prog.agcb ARGS`.
 //!
 //! The file is loaded and run. The exit codes are those of `vm/launch.c`: 0
 //! for a normal end, 1 for a failure (stdout flushed, then the diagnostic on
 //! stderr), 1 to 255 for `System.exit`, 141 for a reader that left, and 2 as
 //! `agentica run` does for a file that is refused or a bad command line.
 //! `--max-steps` limits the run; the program arguments are for `System.args`.
+
+mod heap;
 
 use std::ffi::OsString;
 use std::fs;
@@ -19,7 +21,8 @@ use std::time::{Duration, Instant};
 use micro_ports::{Clock, Console, Memory, READER_GONE, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
-const USAGE: &str = "usage: agentica-micro run [--max-steps N] [--json] -- FILE.agcb [ARGS]";
+const USAGE: &str =
+    "usage: agentica-micro run [--max-steps N] [--max-heap SIZE] [--json] -- FILE.agcb [ARGS]";
 
 /// Digits only; zero is refused and a value past `i64::MAX` is as large as it.
 fn parse_max_steps(value: &str) -> Result<u64, &'static str> {
@@ -34,19 +37,51 @@ fn parse_max_steps(value: &str) -> Result<u64, &'static str> {
     }
 }
 
+const BAD_HEAP: &str =
+    "--max-heap needs a size in bytes, such as 268435456 or 256M (K, M or G), up to 1024G";
+
+fn parse_max_heap(value: &str) -> Option<usize> {
+    let (digits, scale) = match value.as_bytes().last()? {
+        b'k' | b'K' => (&value[..value.len() - 1], 1 << 10),
+        b'm' | b'M' => (&value[..value.len() - 1], 1 << 20),
+        b'g' | b'G' => (&value[..value.len() - 1], 1 << 30),
+        _ => (value, 1),
+    };
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let bytes = digits.parse::<u64>().ok()?.checked_mul(scale)?;
+    if !(1..=1 << 40).contains(&bytes) {
+        return None;
+    }
+    usize::try_from(bytes).ok()
+}
+
+enum ParseError {
+    Native(String),
+    Heap(String),
+}
+
+impl From<&str> for ParseError {
+    fn from(message: &str) -> Self {
+        Self::Native(message.to_string())
+    }
+}
+
 struct Options {
     file: PathBuf,
     args: Vec<String>,
     json: bool,
     max_steps: Option<u64>,
+    max_heap: Option<usize>,
 }
 
-fn parse(args: &[OsString]) -> Result<Options, String> {
+fn parse(args: &[OsString]) -> Result<Options, ParseError> {
     let mut args = args.iter();
     if args.next().and_then(|a| a.to_str()) != Some("run") {
-        return Err(USAGE.to_string());
+        return Err(USAGE.into());
     }
-    let (mut json, mut max_steps) = (false, None);
+    let (mut json, mut max_steps, mut max_heap) = (false, None, None);
     let mut file = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -61,11 +96,27 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
                     value.ok_or("--max-steps needs a positive integer")?,
                 )?);
             }
+            Some("--max-heap") => {
+                if max_heap.is_some() {
+                    return Err(ParseError::Heap(
+                        "the --max-heap option can only be specified once".into(),
+                    ));
+                }
+                let bytes = args
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .and_then(parse_max_heap)
+                    .ok_or_else(|| ParseError::Heap(BAD_HEAP.into()))?;
+                max_heap = Some(bytes);
+            }
             Some(option @ ("--json" | "--max-steps")) => {
-                return Err(format!("{option} is repeated"));
+                return Err(ParseError::Native(format!("{option} is repeated")));
+            }
+            Some(option) if option.starts_with("--max-heap=") => {
+                return Err(ParseError::Heap(format!("unknown option {option}")));
             }
             Some(option) if option.starts_with('-') => {
-                return Err(format!("unknown option {option}"));
+                return Err(ParseError::Native(format!("unknown option {option}")));
             }
             _ => {
                 file = Some(arg);
@@ -73,13 +124,14 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             }
         }
     }
-    let file = file.map(PathBuf::from).ok_or_else(|| USAGE.to_string())?;
+    let file = file.map(PathBuf::from).ok_or(USAGE)?;
     let args = args.map(|a| decode(a)).collect();
     Ok(Options {
         file,
         args,
         json,
         max_steps,
+        max_heap,
     })
 }
 
@@ -242,25 +294,27 @@ impl Clock for Native {
 
 impl Memory for Native {
     fn available(&self) -> usize {
-        usize::MAX
+        heap::available()
     }
 }
 
 impl Console for Native {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.stdout.write_all(bytes).map_err(|e| classify(&e))?;
-        if self.tty {
-            self.stdout.flush().map_err(|e| classify(&e))?;
-        }
-        Ok(())
+        heap::host_io(|| {
+            self.stdout.write_all(bytes).map_err(|e| classify(&e))?;
+            if self.tty {
+                self.stdout.flush().map_err(|e| classify(&e))?;
+            }
+            Ok(())
+        })
     }
 
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        io::stderr().write_all(bytes).map_err(|e| classify(&e))
+        heap::host_io(|| io::stderr().write_all(bytes).map_err(|e| classify(&e)))
     }
 
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
-        self.input.get_or_insert_with(Input::start).read(buf)
+        heap::host_io(|| self.input.get_or_insert_with(Input::start).read(buf))
     }
 }
 
@@ -288,10 +342,19 @@ fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
 
 fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
+    let mut host = Native {
+        start: Instant::now(),
+        stdout: BufWriter::new(io::stdout()),
+        tty: io::stdout().is_terminal(),
+        input: None,
+    };
+    let program_name = options.file.to_string_lossy();
+    let heap_limit = heap::RunLimit::new(options.max_heap);
     if let Err(d) = vm
-        .set_program_name(&options.file.to_string_lossy())
+        .set_program_name(&program_name)
         .and_then(|()| vm.set_args(&options.args))
     {
+        drop(heap_limit);
         return Ok(report_exit(
             &vm,
             Exit::Failed(d),
@@ -303,18 +366,12 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
-    let mut host = Native {
-        start: Instant::now(),
-        stdout: BufWriter::new(io::stdout()),
-        tty: io::stdout().is_terminal(),
-        input: None,
-    };
     let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
         let limit = wait
             .until_ns
             .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
         match (&mut host.input, wait.stdin) {
-            (Some(input), true) => input.wait(limit),
+            (Some(input), true) => heap::host_io(|| input.wait(limit)),
             _ => {
                 if let Some(limit) = limit {
                     thread::sleep(limit);
@@ -323,6 +380,7 @@ fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
         }
     })
     .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+    drop(heap_limit);
     Ok(report_exit(
         &vm,
         exit,
@@ -354,7 +412,10 @@ fn report_exit(
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let result = parse(&args)
-        .map_err(|e| format!("agentica-micro run: {e}"))
+        .map_err(|error| match error {
+            ParseError::Native(message) => format!("agentica-micro run: {message}"),
+            ParseError::Heap(message) => format!("agentica run: {message}"),
+        })
         .and_then(|options| {
             let bytes = fs::read(&options.file).map_err(|e| {
                 format!(

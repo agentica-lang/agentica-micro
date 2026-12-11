@@ -32,6 +32,11 @@ target/debug/agentica-micro run -- prog.agcb
 `agentica compile prog.agc -o prog.agcb`. A file that loads exits 0 with no
 output. A refusal exits 2.
 
+Pass `--max-heap SIZE` to cap the runtime heap. SIZE is a positive byte
+count with an optional binary K, M or G suffix (case-insensitive), up to
+1024G when the target can represent it. Without the flag there is no cap.
+A run that exhausts this budget exits 70 with `RUNTIME-HEAP-LIMIT`.
+
 ## Check
 
 `just verify` runs the format check, clippy, the tests, the builds for

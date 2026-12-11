@@ -885,46 +885,82 @@ fn a_case_with_no_arm_names_the_value_in_its_message() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn heap_limit_exits_70_with_plain_and_json_diagnostics() {
-    let path = fixture("heap-limit");
-    let bin = env!("CARGO_BIN_EXE_agentica-micro");
-
-    let plain = Command::new("sh")
-        .args([
-            "-c",
-            "ulimit -v 65536 2>/dev/null || exit 125; exec \"$1\" run -- \"$2\"",
-            "sh",
-            bin,
-            path.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    if plain.status.code() == Some(125) {
-        eprintln!("skipping ulimit -v test: ulimit -v unavailable");
-        return;
+    let path = program("heap-growth.agcb");
+    let path = path.to_str().unwrap();
+    let rows = [
+        (
+            vec!["run", "--max-heap", "1M", "--", path],
+            "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n",
+        ),
+        (
+            vec!["run", "--max-heap", "1M", "--json", "--", path],
+            "{\"code\":\"RUNTIME-HEAP-LIMIT\",\"message\":\"the program needs more memory than --max-heap allows\"}\n",
+        ),
+    ];
+    for (args, expected) in rows {
+        let out = run(&args, std::process::Stdio::piped());
+        assert_eq!(out.status.code(), Some(70), "{args:?}");
+        assert_eq!(out.stdout, b"before\n");
+        assert_eq!(out.stderr, expected.as_bytes());
     }
-    let stderr = String::from_utf8_lossy(&plain.stderr);
-    assert_eq!(plain.status.code(), Some(70), "{stderr}");
-    assert_eq!(
-        stderr,
-        "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n"
-    );
+}
 
-    let json = Command::new("sh")
-        .args([
-            "-c",
-            "ulimit -v 65536 2>/dev/null || exit 125; exec \"$1\" run --json -- \"$2\"",
-            "sh",
-            bin,
-            path.to_str().unwrap(),
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(json.status.code(), Some(70));
-    assert_eq!(
-        String::from_utf8_lossy(&json.stderr),
-        "{\"code\":\"RUNTIME-HEAP-LIMIT\",\"message\":\"the program needs more memory than --max-heap allows\"}\n"
-    );
+#[test]
+fn heap_sizes_allow_a_program_under_the_limit_to_run_unchanged() {
+    let path = program("lists-text.agcb");
+    let expected = fs::read(program("lists-text.expected")).unwrap();
+    let mut sizes = vec!["065536", "64k", "1M"];
+    if usize::BITS >= 64 {
+        sizes.extend(["1024G", "1099511627776"]);
+    }
+    for size in sizes {
+        let out = run(
+            &["run", "--max-heap", size, "--", path.to_str().unwrap()],
+            std::process::Stdio::piped(),
+        );
+        assert_eq!(out.status.code(), Some(0), "{size}");
+        assert_eq!(out.stdout, expected, "{size}");
+        assert!(out.stderr.is_empty(), "{size}");
+    }
+}
+
+#[test]
+fn invalid_heap_sizes_match_the_pinned_cli() {
+    let bad_size = "agentica run: --max-heap needs a size in bytes, such as 268435456 or 256M (K, M or G), up to 1024G\n";
+    let repeated = "agentica run: the --max-heap option can only be specified once\n";
+    let mut cases = vec![
+        (vec!["run", "--max-heap"], bad_size),
+        (vec!["run", "--max-heap", "--", "unused.agcb"], bad_size),
+        (vec!["run", "--max-heap", "2M", "--max-heap"], repeated),
+        (
+            vec!["run", "--max-heap=1M", "--", "unused.agcb"],
+            "agentica run: unknown option --max-heap=1M\n",
+        ),
+    ];
+    for size in [
+        "",
+        "abc",
+        "+5",
+        " 5",
+        "1KiB",
+        "1.5M",
+        "0",
+        "0g",
+        "1025G",
+        "1099511627777",
+        "18446744073709551616",
+    ] {
+        cases.push((
+            vec!["run", "--max-heap", size, "--", "unused.agcb"],
+            bad_size,
+        ));
+    }
+    for (args, expected) in cases {
+        let out = run(&args, std::process::Stdio::piped());
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        assert_eq!(out.stderr, expected.as_bytes(), "{args:?}");
+    }
 }
