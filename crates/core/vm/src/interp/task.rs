@@ -281,9 +281,14 @@ impl Scheduler {
         clippy::disallowed_methods,
         reason = "the ready queue reserves one position per task slot"
     )]
-    fn fire_timers(&mut self, now_ns: u64) {
-        while let Some(task) = self.timers.pop_due(now_ns) {
-            self.ready.push_back(task);
+    fn fire_due_timers<H: Host>(&mut self, host: &H) {
+        if let Some(due) = self.timers.next_due() {
+            let now_ns = host.now_ns();
+            if due <= now_ns {
+                while let Some(task) = self.timers.pop_due(now_ns) {
+                    self.ready.push_back(task);
+                }
+            }
         }
     }
 
@@ -364,7 +369,10 @@ impl Vm<'_> {
                 if ms == 0 {
                     return Ok(Flow::YieldTurn);
                 }
-                let deadline_ns = host.now_ns().saturating_add(ms.saturating_mul(1_000_000));
+                let deadline_ns = host
+                    .now_ns()
+                    .saturating_add(ms.saturating_mul(1_000_000))
+                    .min(i64::MAX.unsigned_abs());
                 self.scheduler.timers.arm(active, deadline_ns)?;
                 return Ok(Flow::Sleep);
             }
@@ -382,14 +390,7 @@ impl Vm<'_> {
             if !self.scheduler.stdin.is_empty() && self.stdin.poll(host).map_err(Diagnostic::new)? {
                 self.scheduler.ready.append(&mut self.scheduler.stdin);
             }
-            if self
-                .scheduler
-                .timers
-                .next_due()
-                .is_some_and(|due| due <= host.now_ns())
-            {
-                self.scheduler.fire_timers(host.now_ns());
-            }
+            self.scheduler.fire_due_timers(host);
             let Some(key) = self.scheduler.ready.pop_front() else {
                 return Ok(Status::Waiting(Wait {
                     until_ns: self.scheduler.timers.next_due(),
@@ -432,14 +433,7 @@ impl Vm<'_> {
         }
         self.scheduler.active = None;
         self.scheduler.reclaim().map_err(Diagnostic::new)?;
-        if self
-            .scheduler
-            .timers
-            .next_due()
-            .is_some_and(|due| due <= host.now_ns())
-        {
-            self.scheduler.fire_timers(host.now_ns());
-        }
+        self.scheduler.fire_due_timers(host);
         if self.scheduler.ready.is_empty() && matches!(flow, Flow::Wait | Flow::Park | Flow::Sleep)
         {
             return Ok(Status::Waiting(Wait {

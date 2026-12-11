@@ -487,10 +487,14 @@ fn timer_rows() {
         ))
     );
 
-    // Huge sleep saturates without overflow or panic.
+    // Huge sleep caps the deadline so Time.monotonic_ns and later sleeps still work.
     let huge = file_with(
-        &[("Task.sleep", 1)],
-        &[K::Int(i64::MAX)],
+        &[
+            ("Task.sleep", 1),
+            ("Time.monotonic_ns", 0),
+            ("IO.inspect", 1),
+        ],
+        &[K::Int(i64::MAX), K::Int(10)],
         0,
         &[F {
             params: 0,
@@ -499,6 +503,10 @@ fn timer_rows() {
                 op(STEP, 1, 0, 0),
                 opx(CONST, 0, 0),
                 opx(CALL_BUILTIN, 0, 0),
+                opx(CONST, 0, 1),
+                opx(CALL_BUILTIN, 0, 0),
+                opx(CALL_BUILTIN, 0, 1),
+                opx(CALL_BUILTIN, 0, 2),
                 op(RETURN, 0, 0, 0),
             ],
         }],
@@ -509,7 +517,7 @@ fn timer_rows() {
     assert_eq!(
         vm.run(&mut host, TURN_STEPS),
         Status::Waiting(Wait {
-            until_ns: Some(u64::MAX),
+            until_ns: Some(i64::MAX as u64),
             stdin: false
         })
     );
@@ -518,7 +526,8 @@ fn timer_rows() {
             .wait_for(wait.until_ns)),
         Ok(Exit::Code(0))
     );
-    assert_eq!(host.now_ns(), u64::MAX);
+    assert_eq!(host.now_ns(), i64::MAX as u64);
+    assert_eq!(host.stdout(), format!("{}\n", i64::MAX).as_bytes());
 }
 
 #[test]
@@ -611,4 +620,45 @@ fn time_builtins_and_timer_heap_limit() {
         .unwrap()
     });
     assert!(matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeHeapLimit));
+}
+
+#[test]
+fn repeated_sleeps_return_to_baseline() {
+    const SLEEPS: i64 = 100_000;
+    let bytes = file_with(
+        &[("Task.sleep", 1)],
+        &[K::Int(0), K::Int(1), K::Int(SLEEPS)],
+        0,
+        &[F {
+            params: 0,
+            registers: 3,
+            code: vec![
+                op(STEP, 1, 0, 0),
+                opx(CONST, 0, 0), // i = 0
+                opx(CONST, 1, 2), // limit = 100_000
+                op(STEP, 1, 0, 0),
+                op(LT_I, 2, 0, 1),
+                opx(JUMP_IF_FALSE, 2, 11),
+                opx(CONST, 2, 1),
+                opx(CALL_BUILTIN, 2, 0),
+                opx(CONST, 2, 1),
+                op(ADD_I, 0, 0, 2),
+                opx(JUMP, 0, 3),
+                op(RETURN, 0, 0, 0),
+            ],
+        }],
+        0,
+    );
+    let start = Counting::live();
+    {
+        let mut vm = Vm::load(&bytes).unwrap();
+        let mut host = FakeHost::new().with_max_waits(100_000);
+        assert_eq!(
+            run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+                .wait_for(wait.until_ns)),
+            Ok(Exit::Code(0))
+        );
+        assert_eq!(host.now_ns(), (SLEEPS as u64) * 1_000_000);
+    }
+    assert_eq!(Counting::live(), start);
 }
