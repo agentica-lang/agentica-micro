@@ -81,6 +81,15 @@ impl Value {
         }
     }
 
+    /// The ends of a range as written, whatever its kind and whether it is
+    /// empty; `None` for another kind of value.
+    pub fn range_ends(&self) -> Option<(i64, i64)> {
+        match self.0 {
+            Repr::Range { start, end, .. } => Some((start, end)),
+            _ => None,
+        }
+    }
+
     pub fn is_range(&self) -> bool {
         matches!(self.0, Repr::Range { .. })
     }
@@ -129,7 +138,8 @@ impl Value {
     }
 
     /// `EQ` (18.4.3): Int, Float (NaN differs from itself, `0.0` equals
-    /// `-0.0`), Bool, Nil (always equal) and String (same bytes) of one kind.
+    /// `-0.0`), Bool, Nil (always equal), String (same bytes) and Range (both
+    /// ends and the kind) of one kind.
     /// `None` for any other pair, which the interpreter makes an internal
     /// error. A list is one of them: `==` on lists is `Value.equal`.
     pub fn equal(&self, other: &Value) -> Option<bool> {

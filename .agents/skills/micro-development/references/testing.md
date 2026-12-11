@@ -87,9 +87,9 @@ Under `fixtures/`, found from the workspace root.
   `agentica run --json` printed, with that run named in the row; this holds for
   a failure in one frame only until the `stack` member (phase 5). The plain form
   is pinned by its first line only. `fixtures/cli/flood.agc`,
-  `lists-text.agc`, `lists-lib.agc` and `ranges-lib.agc` are the programs of the rows that are not
-  goldens (compiled by the same recipe; the `.expected` files are what the
-  pinned `agentica run` prints).
+  `lists-text.agc`, `lists-lib.agc` and `ranges-lib.agc` are the programs of
+  the rows that are not goldens (compiled by the same recipe; the `.expected`
+  files are what the pinned `agentica run` prints).
 
 ## Conformance tier
 

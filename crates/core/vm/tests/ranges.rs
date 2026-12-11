@@ -58,15 +58,20 @@ fn the_bounds_of_a_range() {
         (1, 3, false, "[1, 3, true]"),
         (1, 3, true, "[1, 2, true]"),
         (3, 3, false, "[3, 3, true]"),
-        (3, 3, true, "[0, 0, false]"),
-        (3, 1, false, "[0, 0, false]"),
+        (3, 3, true, "[3, 3, false]"),
+        (3, 1, false, "[3, 1, false]"),
         (
             MIN,
             MIN,
             false,
             "[-9223372036854775808, -9223372036854775808, true]",
         ),
-        (MIN, MIN, true, "[0, 0, false]"),
+        (
+            MIN,
+            MIN,
+            true,
+            "[-9223372036854775808, -9223372036854775808, false]",
+        ),
         (
             MIN,
             MAX,
@@ -79,7 +84,7 @@ fn the_bounds_of_a_range() {
             false,
             "[9223372036854775807, 9223372036854775807, true]",
         ),
-        (0, MIN, true, "[0, 0, false]"),
+        (0, MIN, true, "[0, -9223372036854775808, false]"),
     ];
     for (start, end, exclusive, text) in rows {
         let out = with_range(start, end, exclusive, &bounds);
@@ -99,6 +104,38 @@ fn compare(opcode: u16, exclusive: bool, other_exclusive: Option<bool>) -> Strin
         None => opx(CONST, 6, 0),
     };
     with_range(1, 3, exclusive, &[second, op(opcode, 1, 5, 6)])
+}
+
+/// `opcode` on the ranges `1..3` and `2..3`: the same end and kind, not the
+/// same start.
+fn compare_starts(opcode: u16) -> String {
+    let code = vec![
+        op(STEP, 1, 0, 0),
+        opx(CONST, 2, 0),
+        opx(CONST, 3, 1),
+        op(RANGE, 5, 2, 0),
+        opx(CONST, 7, 2),
+        opx(CONST, 8, 1),
+        op(RANGE, 6, 7, 0),
+        op(opcode, 1, 5, 6),
+        op(RETURN, 1, 0, 0),
+    ];
+    let main = F {
+        params: 0,
+        registers: 10,
+        code,
+    };
+    run(
+        &file(&[K::Int(1), K::Int(3), K::Int(2)], 0, &[main], 0),
+        None,
+    )
+}
+
+#[test]
+fn ranges_with_another_start_differ() {
+    for (opcode, expected) in [(EQ, false), (NE, true), (SAME, false)] {
+        assert_eq!(compare_starts(opcode), format!("ok {expected} steps=1"));
+    }
 }
 
 #[test]

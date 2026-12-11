@@ -1,5 +1,6 @@
 //! `RANGE` and `RANGE_BOUNDS`. An operand of the wrong kind is `WRONG_TAG`.
-//! A range is its two ends and its kind, so none of this allocates.
+//! A range is its two ends and its kind, so none of this allocates. An empty
+//! range gives its ends as written and the flag false, as the C VM does.
 
 use micro_format::{Instr, Op};
 use micro_value::Value;
@@ -16,14 +17,11 @@ impl Vm<'_> {
             *self.register_mut(base, a)? = range;
             return Ok(());
         }
-        let bounds = {
+        let (bounds, ends) = {
             let range = self.register(base, b)?;
-            if !range.is_range() {
-                return Err(WRONG_TAG);
-            }
-            range.range_bounds()
+            (range.range_bounds(), range.range_ends().ok_or(WRONG_TAG)?)
         };
-        let (first, last) = bounds.unwrap_or((0, 0));
+        let (first, last) = bounds.unwrap_or(ends);
         for (k, value) in [
             Value::int(first),
             Value::int(last),

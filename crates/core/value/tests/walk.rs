@@ -290,6 +290,7 @@ fn a_range_in_a_list_prints_and_compares_by_ends_and_kind() {
         (&a, &Value::range(1, 3, false), true),
         (&a, &b, false),
         (&b, &c, false),
+        (&a, &Value::range(2, 3, false), false),
         (&a, &Value::int(1), false),
     ];
     for (x, y, expected) in rows {

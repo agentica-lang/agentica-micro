@@ -56,9 +56,8 @@ pub(crate) fn call(entry: Rng, args: &[Value]) -> Outcome {
         },
         Rng::ToA => match size(range).map(usize::try_from) {
             Some(Ok(count)) if count <= MAX_COUNT => {
-                let first = range.range_bounds().map_or(0, |(first, _)| first);
-                let at = |k: usize| Value::int(first.wrapping_add(i64::try_from(k).unwrap_or(0)));
-                List::try_build(count, (0..count).map(at))
+                let (first, last) = range.range_bounds().unwrap_or((0, -1));
+                List::try_build(count, (first..=last).map(Value::int))
                     .map_or(HEAP, |items| Outcome::Done(Value::list(items)))
             }
             _ => Outcome::FailAt(Code::RuntimeInvalidCount, 1),
