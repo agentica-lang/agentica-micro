@@ -213,6 +213,12 @@ budget (section 4).
   with `Option::take` or `mem::take` onto a work list, continuing only for
   children held alone (`Rc::try_unwrap`). If the list cannot grow (only at the
   limit) the rest is forgotten: never recursion, never an abort.
+- **Text and equality are not charged.** The C VM charges them to the turn
+  cost, which only ends a turn: `--max-steps` does not stop them there either.
+  Here the turn cost comes with the scheduler (phase 7), and the size of a text
+  is bounded by the heap limit (#12). Equality skips a pair of shared lists it
+  already found equal, so `x = [x, x]` repeated is linear where the C VM walks
+  every path.
 - **No raw mutable buffer** reaches a program; that would be a language change.
 - **The boundary differs from the C VM's:** it counts its own bytes, this VM
   counts the allocator's. Conformance checks only gross cases (the code, exit

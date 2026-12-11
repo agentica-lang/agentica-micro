@@ -149,3 +149,22 @@ fn a_void_in_a_list_has_no_form_and_no_equality_with_a_value() {
     let other = Value::list([Value::int(1), Value::int(2)].into_iter().collect());
     assert_eq!(with_void.deep_equal(&other), Some(false));
 }
+
+/// `x = [x, x]` repeated: a walk of every path is two to the power of `depth`.
+fn shared(depth: usize, leaf: f64) -> Value {
+    (0..depth).fold(Value::float(leaf), |inner, _| {
+        Value::list([inner.clone(), inner].into_iter().collect())
+    })
+}
+
+#[test]
+fn a_chain_that_shares_each_level_is_walked_once_per_level() {
+    let (a, b) = (shared(64, 1.0), shared(64, 1.0));
+    assert_eq!(a.deep_equal(&a), Some(true));
+    assert_eq!(a.deep_equal(&b), Some(true));
+    assert_eq!(a.deep_equal(&shared(64, 2.0)), Some(false));
+    assert_eq!(a.deep_equal(&shared(63, 1.0)), Some(false));
+    // A NaN leaf is never equal, to another or to itself.
+    let nan = shared(64, f64::NAN);
+    assert_eq!(nan.deep_equal(&nan), Some(false));
+}

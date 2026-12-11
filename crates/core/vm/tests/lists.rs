@@ -1,8 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
 //! `LIST`, `LIST_LEN`, `LIST_GET`, the text of lists and `Value.equal`, on
 //! whole files built by `common`. The expected texts and answers are what the
-//! C VM prints for the same values (`fixtures/cli/lists-text.agc` runs the
-//! same through the binary).
+//! C VM prints for the same values.
 
 mod common;
 
@@ -292,4 +291,49 @@ fn eq_ne_and_same_do_not_take_lists() {
     }
     assert_eq!(binary(SAME, &ints(&[1]), &i(1)), "ok false steps=1");
     assert_eq!(binary(EQ, &ints(&[1]), &i(1)), TAG);
+}
+
+#[test]
+fn a_list_window_past_the_frame_is_refused_at_load() {
+    // LIST R1 = R1..R5 in a frame of 3 registers.
+    let code = vec![op(STEP, 1, 0, 0), op(LIST, 1, 1, 5), op(RETURN, 1, 0, 0)];
+    let main = F {
+        params: 0,
+        registers: 3,
+        code,
+    };
+    let bytes = file(&[], 0, &[main], 0);
+    let code = micro_vm::Vm::load(&bytes).err().map(|e| e.code());
+    assert_eq!(code, Some(micro_vm::Code::LoadInstruction));
+}
+
+/// `x = [x, x]` a hundred times, then `Value.equal(x, x)`: a walk of every
+/// path would take 2^100 steps.
+#[test]
+fn value_equal_of_a_shared_chain_is_linear() {
+    let code = vec![
+        op(STEP, 1, 0, 0),
+        opx(CONST, 1, 0),
+        opx(CONST, 3, 1),
+        opx(CONST, 4, 2),
+        opx(CONST, 5, 0),
+        op(STEP, 1, 0, 0),
+        op(LT_I, 6, 3, 4),
+        opx(JUMP_IF_FALSE, 6, 12),
+        op(MOVE, 2, 1, 0),
+        op(LIST, 1, 1, 2),
+        op(ADD_I, 3, 3, 5),
+        opx(JUMP, 0, 5),
+        op(MOVE, 2, 1, 0),
+        opx(CALL_BUILTIN, 1, 0),
+        op(RETURN, 1, 0, 0),
+    ];
+    let main = F {
+        params: 0,
+        registers: 7,
+        code,
+    };
+    let constants = [K::Int(1), K::Int(0), K::Int(100)];
+    let bytes = file_with(&[("Value.equal", 2)], &constants, 0, &[main], 0);
+    assert_eq!(run(&bytes, None), "ok true steps=102");
 }

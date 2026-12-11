@@ -160,7 +160,7 @@ impl Value {
 
     /// `Value.equal` (`vm/equal.c`): two values of one kind are equal when
     /// their contents are, a list item by item on a work stack. Values of
-    /// different kinds are not equal. `None` for a Void inside a list or
+    /// different kinds are not equal, and a Void equals a Void. `None` only
     /// when the work stack cannot grow.
     pub fn deep_equal(&self, other: &Value) -> Option<bool> {
         walk::deep_equal(self, other)

@@ -18,7 +18,7 @@ impl Vm<'_> {
                 let window = self
                     .registers
                     .get(first..first.saturating_add(usize::from(i.c)))
-                    .ok_or(super::INTERNAL)?;
+                    .ok_or(WRONG_TAG)?;
                 let mut items = Vec::new();
                 items
                     .try_reserve_exact(window.len())
