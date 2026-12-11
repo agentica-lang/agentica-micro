@@ -81,6 +81,29 @@ fn sorted(keys: &[Value]) -> Vec<i64> {
     }
 }
 
+fn sort_direct(keys: &[Value]) -> Vec<Value> {
+    let items: List = keys.iter().cloned().collect();
+    let mut env = Env {
+        program_name: "",
+        stdin: &mut Stdin::default(),
+    };
+    let Outcome::Done(list) =
+        link("List.sort", 1)
+            .unwrap()
+            .call(&[Value::list(items)], &mut NoHost, &mut env)
+    else {
+        panic!("not done");
+    };
+    list.as_list().unwrap().iter().cloned().collect()
+}
+
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a.as_float(), b.as_float()) {
+        (Some(x), Some(y)) => x.to_bits() == y.to_bits(),
+        _ => a.deep_equal(b) == Some(true),
+    }
+}
+
 #[test]
 fn the_orders_agree_with_the_python_peer() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -100,7 +123,53 @@ fn the_orders_agree_with_the_python_peer() {
             .map(|k| k.parse().unwrap())
             .collect();
         assert_eq!(sorted(&keys), want, "{line}");
+        let direct = sort_direct(&keys);
+        let expected: Vec<&Value> = want
+            .iter()
+            .map(|&i| keys.get(usize::try_from(i).unwrap()).unwrap())
+            .collect();
+        assert_eq!(direct.len(), expected.len(), "{line}");
+        for (got, exp) in direct.iter().zip(expected.iter()) {
+            assert!(same_value(got, exp), "{line}: got {got:?}, want {exp:?}");
+        }
         rows += 1;
     }
     assert_eq!(rows, 129);
+}
+
+#[test]
+fn list_sort_edges_and_errors() {
+    let call = |arg: Value| {
+        let mut env = Env {
+            program_name: "",
+            stdin: &mut Stdin::default(),
+        };
+        link("List.sort", 1)
+            .unwrap()
+            .call(&[arg], &mut NoHost, &mut env)
+    };
+    let list = |items: Vec<Value>| Value::list(items.into_iter().collect());
+
+    for single in [vec![], vec![Value::nil()], vec![Value::bool(true)]] {
+        let input = list(single);
+        let Outcome::Done(out) = call(input.clone()) else {
+            panic!("not done");
+        };
+        assert_eq!(out.deep_equal(&input), Some(true));
+    }
+
+    for bad in [
+        Value::int(1),
+        list(vec![Value::int(1), Value::float(1.0)]),
+        list(vec![Value::string("a"), Value::int(1)]),
+        list(vec![Value::float(1.0), Value::string("a")]),
+        list(vec![Value::bool(true), Value::bool(false)]),
+        list(vec![Value::nil(), Value::nil()]),
+        list(vec![list(vec![Value::int(1)]), list(vec![Value::int(2)])]),
+    ] {
+        assert!(
+            matches!(call(bad), Outcome::Fail(code) if code.as_str() == "RUNTIME-INTERNAL"),
+            "expected RUNTIME-INTERNAL"
+        );
+    }
 }

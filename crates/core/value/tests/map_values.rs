@@ -154,6 +154,27 @@ fn a_hundred_thousand_levels_print_compare_and_drop_on_a_small_stack() {
         .unwrap();
 }
 
+#[test]
+fn a_million_deep_map_drops_compares_and_prints_on_a_small_stack() {
+    thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            const DEPTH: usize = 1_000_000;
+            let (a, b) = (deep(DEPTH, nested), deep(DEPTH, nested));
+            assert_eq!(a.deep_equal(&b), Some(true));
+            assert_eq!(a.deep_equal(&deep(DEPTH - 1, nested)), Some(false));
+            let t = text(&a);
+            assert!(t.starts_with("{\"k\": {\"k\": "));
+            assert!(t.ends_with("}}}}"));
+            assert_eq!(t.len(), DEPTH * 7 + 1);
+            drop(a);
+            drop(b);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// A map held by a map held by a list: nothing is leaked or freed twice.
 #[test]
 fn a_drop_frees_what_a_map_held() {

@@ -1,6 +1,6 @@
-//! The sort of `List.sort_by`, as the C VM's `agc_sort_by_keys`: the keys,
-//! one for each item, come first (the callback of the block ran for every
-//! item, in order), then a stable merge sort of the item numbers by key, in
+//! The sort of `List.sort` and `List.sort_by`, as the C VM's `agc_sort_by_keys`:
+//! the keys (the items themselves for `List.sort`, or the callback results for
+//! `List.sort_by`), then a stable merge sort of the item numbers by key, in
 //! rounds, with no recursion. Every vector is reserved before it is filled.
 //! The C VM also charges the turn cost `n * rounds`, which comes with the
 //! scheduler (phase 7).
@@ -11,11 +11,25 @@ use micro_value::{List, Value};
 
 use crate::{HEAP, Outcome, WRONG};
 
+enum Texts<'a> {
+    Slice(&'a [Value]),
+    List(&'a List),
+}
+
+impl Texts<'_> {
+    fn get(&self, i: usize) -> Option<&str> {
+        match self {
+            Self::Slice(keys) => keys.get(i).and_then(Value::as_str),
+            Self::List(list) => list.get(i).and_then(Value::as_str),
+        }
+    }
+}
+
 /// How the keys compare: the integers and floats as a word that orders as the
 /// number does, the texts by their bytes.
 struct Keys<'a> {
     words: Vec<u64>,
-    texts: Option<&'a [Value]>,
+    texts: Option<Texts<'a>>,
 }
 
 fn int_order(n: i64) -> u64 {
@@ -44,15 +58,19 @@ fn reserved<T>(n: usize) -> Result<Vec<T>, Outcome> {
 impl<'a> Keys<'a> {
     /// The keys of one kind, the kind of the first; another kind is a wrong
     /// tag.
-    fn of(keys: &'a [Value]) -> Result<Self, Outcome> {
-        let first = keys.first().ok_or(WRONG)?;
+    fn build(
+        n: usize,
+        first: &Value,
+        mut keys: impl Iterator<Item = &'a Value>,
+        texts: Texts<'a>,
+    ) -> Result<Self, Outcome> {
         if first.as_str().is_some() {
-            if keys.iter().any(|k| k.as_str().is_none()) {
+            if keys.any(|k| k.as_str().is_none()) {
                 return Err(WRONG);
             }
             return Ok(Self {
                 words: Vec::new(),
-                texts: Some(keys),
+                texts: Some(texts),
             });
         }
         let word: fn(&Value) -> Option<u64> = if first.as_float().is_some() {
@@ -60,7 +78,7 @@ impl<'a> Keys<'a> {
         } else {
             |k| k.as_int().map(int_order)
         };
-        let mut words = reserved(keys.len())?;
+        let mut words = reserved(n)?;
         for key in keys {
             words.push(word(key).ok_or(WRONG)?);
         }
@@ -68,11 +86,8 @@ impl<'a> Keys<'a> {
     }
 
     fn less(&self, a: usize, b: usize) -> bool {
-        match self.texts {
-            Some(texts) => matches!(
-                (texts.get(a).and_then(Value::as_str), texts.get(b).and_then(Value::as_str)),
-                (Some(x), Some(y)) if x < y
-            ),
+        match &self.texts {
+            Some(texts) => matches!((texts.get(a), texts.get(b)), (Some(x), Some(y)) if x < y),
             None => matches!((self.words.get(a), self.words.get(b)), (Some(x), Some(y)) if x < y),
         }
     }
@@ -122,6 +137,18 @@ impl<'a> Keys<'a> {
     }
 }
 
+/// The items sorted by themselves (`List.sort`).
+pub(crate) fn sort_list(items: &Value) -> Result<Value, Outcome> {
+    let list = items.as_list().ok_or(WRONG)?;
+    let n = list.len();
+    if n < 2 {
+        return Ok(items.clone());
+    }
+    let first = list.get(0).ok_or(WRONG)?;
+    let keyed = Keys::build(n, first, list.iter(), Texts::List(list))?;
+    finish_sort(items, list, n, keyed)
+}
+
 /// The items sorted by `keys`, which came from the block in item order.
 pub(crate) fn sort_by_keys(items: &Value, keys: &[Value]) -> Result<Value, Outcome> {
     let list = items.as_list().ok_or(WRONG)?;
@@ -129,7 +156,12 @@ pub(crate) fn sort_by_keys(items: &Value, keys: &[Value]) -> Result<Value, Outco
     if n < 2 {
         return Ok(items.clone());
     }
-    let keyed = Keys::of(keys)?;
+    let first = keys.first().ok_or(WRONG)?;
+    let keyed = Keys::build(n, first, keys.iter(), Texts::Slice(keys))?;
+    finish_sort(items, list, n, keyed)
+}
+
+fn finish_sort(items: &Value, list: &List, n: usize, keyed: Keys<'_>) -> Result<Value, Outcome> {
     let direction = keyed.direction(n);
     if direction > 0 {
         return Ok(items.clone());

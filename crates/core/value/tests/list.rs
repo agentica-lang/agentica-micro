@@ -210,6 +210,16 @@ fn deep_nesting_drops_without_recursion() {
 }
 
 #[test]
+fn a_million_deep_list_drops_on_a_small_stack() {
+    thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| drop(nested(1_000_000, 1)))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn a_chain_that_holds_each_level_twice_drops_on_a_small_stack() {
     thread::Builder::new()
         .stack_size(256 * 1024)

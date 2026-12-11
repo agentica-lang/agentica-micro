@@ -115,3 +115,41 @@ fn the_sort_reserves_its_vectors_and_a_full_heap_is_an_error() {
     assert!(matches!(end, Ok(Next::Done(_))));
     assert!(took <= N * 8 + 64, "{took} bytes");
 }
+
+#[test]
+fn list_sort_reserves_its_vectors_and_a_full_heap_is_an_error() {
+    let scrambled: List = (0..N as i64).map(|i| Value::int(scramble(i))).collect();
+    let scrambled_arg = [Value::list(scrambled)];
+    let call = |arg: &[Value; 1], limit: Option<usize>| {
+        let mut env = Env {
+            program_name: "",
+            stdin: &mut Stdin::default(),
+        };
+        let entry = link("List.sort", 1).unwrap();
+        let mut run = || entry.call(arg, &mut NoHost, &mut env);
+        match limit {
+            Some(room) => Counting::with_limit(room, run),
+            None => run(),
+        }
+    };
+
+    let (took, Outcome::Done(sorted_val)) = Counting::peak_of(|| call(&scrambled_arg, None)) else {
+        panic!("not done");
+    };
+    assert_eq!(sorted_val.as_list().unwrap().len(), N);
+    assert!(took <= N * 40, "{took} bytes");
+    drop(sorted_val);
+
+    for room in [0, took / 8, took / 4, took / 2] {
+        match call(&scrambled_arg, Some(room)) {
+            Outcome::FailAt(code, 0) => assert_eq!(code.as_str(), "RUNTIME-HEAP-LIMIT"),
+            other => panic!("{room}: {other:?}"),
+        }
+    }
+
+    let ordered_arg = [Value::list((0..N as i64).map(Value::int).collect())];
+    let (took, Outcome::Done(_)) = Counting::peak_of(|| call(&ordered_arg, None)) else {
+        panic!("not done");
+    };
+    assert!(took <= N * 8 + 64, "{took} bytes");
+}
