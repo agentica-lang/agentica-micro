@@ -1,13 +1,11 @@
 use std::io::{self, ErrorKind};
 use std::num::NonZeroUsize;
 
-use micro_ports::StdinRead;
+use micro_ports::{Host, StdinRead};
 use micro_vm::Wait;
 
 #[cfg(any(target_os = "wasi", test))]
 const EVENTTYPE_FD_READ: u8 = 1;
-#[cfg(any(target_os = "wasi", test))]
-const FD_READWRITE_HANGUP: u16 = 1;
 #[cfg(any(target_os = "wasi", test))]
 const USERDATA_STDIN: u64 = 1;
 #[cfg(any(target_os = "wasi", test))]
@@ -144,6 +142,11 @@ pub(super) fn plan_wait(now_ns: u64, wait: Wait) -> WaitPlan {
     }
 }
 
+pub(super) fn wait_step<H: Host>(host: &mut H, wait: Wait, mut poll: impl FnMut(&mut H, WaitPlan)) {
+    let plan = plan_wait(host.now_ns(), wait);
+    poll(host, plan);
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(any(target_os = "wasi", test)), allow(dead_code))]
 pub(super) enum PollStdin {
@@ -158,13 +161,11 @@ pub(super) fn interpret_stdin_poll(events: &[Event]) -> PollStdin {
         if event.userdata != USERDATA_STDIN {
             continue;
         }
-        if event.error != 0 {
-            return PollStdin::Failed;
-        }
-        if event.fd_readwrite.nbytes > 0 || (event.fd_readwrite.flags & FD_READWRITE_HANGUP) != 0 {
-            return PollStdin::Ready;
-        }
-        return PollStdin::Pending;
+        return if event.error != 0 {
+            PollStdin::Failed
+        } else {
+            PollStdin::Ready
+        };
     }
     PollStdin::Pending
 }
@@ -180,7 +181,9 @@ pub(super) fn read_stdin_with(
         PollStdin::Ready => match read(buf) {
             Ok(0) => StdinRead::Eof,
             Ok(n) => NonZeroUsize::new(n).map_or(StdinRead::Pending, StdinRead::Bytes),
-            Err(e) if e.kind() == ErrorKind::Interrupted => StdinRead::Pending,
+            Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) => {
+                StdinRead::Pending
+            }
             Err(_) => StdinRead::Failed,
         },
     }
@@ -199,9 +202,11 @@ unsafe extern "C" {
 
 #[cfg(target_os = "wasi")]
 fn call_poll_oneoff(subs: &[Subscription], events: &mut [Event]) -> Result<usize, u16> {
+    assert!(events.len() >= subs.len());
     let mut nevents = 0usize;
     // SAFETY: `subs` and `events` are valid slices of `Subscription` and `Event`
-    // matching the `wasi_snapshot_preview1` ABI, and `nevents` is a valid out-pointer.
+    // matching the `wasi_snapshot_preview1` ABI, `events.len() >= subs.len()`,
+    // and `nevents` is a valid out-pointer.
     let errno =
         unsafe { poll_oneoff(subs.as_ptr(), events.as_mut_ptr(), subs.len(), &mut nevents) };
     if errno == 0 {
@@ -260,7 +265,12 @@ pub(super) fn wait_until(_plan: WaitPlan) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use micro_ports::Clock;
+    use micro_testkit::{FakeHost, StdinEvent};
+    use micro_vm::{Exit, TURN_STEPS, Vm, run_to_end};
     use std::mem::{align_of, offset_of, size_of};
+
+    const FD_READWRITE_HANGUP: u16 = 1;
 
     #[test]
     fn wasi_abi_layout_matches_preview1() {
@@ -350,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn interpret_stdin_poll_handles_ready_hangup_error_and_timeout() {
+    fn interpret_stdin_poll_handles_ready_eof_hangup_error_and_timeout() {
         let timer = Event {
             userdata: USERDATA_TIMER,
             ..Event::zeroed()
@@ -367,6 +377,17 @@ mod tests {
             ..Event::zeroed()
         };
         assert_eq!(interpret_stdin_poll(&[timer, data]), PollStdin::Ready);
+
+        let regular_eof = Event {
+            userdata: USERDATA_STDIN,
+            kind: EVENTTYPE_FD_READ,
+            fd_readwrite: EventFdReadwrite {
+                nbytes: 0,
+                flags: 0,
+            },
+            ..Event::zeroed()
+        };
+        assert_eq!(interpret_stdin_poll(&[regular_eof]), PollStdin::Ready);
 
         let hangup = Event {
             userdata: USERDATA_STDIN,
@@ -400,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn read_stdin_with_maps_ready_eof_interrupted_and_error() {
+    fn read_stdin_with_maps_ready_eof_pending_and_error() {
         let mut buf = [0u8; 16];
         let res = read_stdin_with(
             || PollStdin::Ready,
@@ -428,6 +449,14 @@ mod tests {
         assert_eq!(
             read_stdin_with(
                 || PollStdin::Ready,
+                |_| Err(io::Error::from(ErrorKind::WouldBlock)),
+                &mut buf
+            ),
+            StdinRead::Pending
+        );
+        assert_eq!(
+            read_stdin_with(
+                || PollStdin::Ready,
                 |_| Err(io::Error::from(ErrorKind::BrokenPipe)),
                 &mut buf
             ),
@@ -436,6 +465,42 @@ mod tests {
         assert_eq!(
             read_stdin_with(|| PollStdin::Failed, |_| Ok(1), &mut buf),
             StdinRead::Failed
+        );
+    }
+
+    #[test]
+    fn wait_step_drives_run_to_end_over_fake_host() {
+        let bytes = include_bytes!("../../../../fixtures/cli/stdin-one-line.agcb");
+        let mut vm = Vm::load(bytes).unwrap();
+        let mut host = FakeHost::new().with_stdin_script(vec![
+            StdinEvent::Pending,
+            StdinEvent::Chunk(b"hello\n".to_vec()),
+        ]);
+        let mut plans = Vec::new();
+        let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            wait_step(host, wait, |host, plan| {
+                plans.push(plan);
+                if let WaitPlan::Poll {
+                    timeout_ns: Some(dt),
+                    ..
+                } = plan
+                {
+                    let target = host.now_ns().saturating_add(dt);
+                    host.wait_for(Some(target));
+                } else {
+                    host.wait_for(None);
+                }
+            });
+        })
+        .unwrap();
+        assert_eq!(exit, Exit::Code(0));
+        assert_eq!(host.stdout(), b"hello\n");
+        assert_eq!(
+            plans,
+            vec![WaitPlan::Poll {
+                timeout_ns: None,
+                stdin: true,
+            }]
         );
     }
 }

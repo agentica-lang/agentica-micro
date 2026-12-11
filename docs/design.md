@@ -58,7 +58,7 @@ them.
 | `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks, JSON values and their parser. | diag |
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
-| `adapters/*` | One host per target: entry point, wait, memory region. | vm, ports |
+| `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native` and `wasi`). | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -504,7 +504,7 @@ when both versions match.
 
 ```text
 crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
-crates/adapters/{native,wasi,browser,esp32,pico}/
+crates/adapters/{hosted,native,wasi,browser,esp32,pico}/
 crates/{testkit,tests}/
 fixtures/format/<area>/<case>.hex + .expect      hand built
 fixtures/conformance/MANIFEST, PROFILE, SKIP; <name>.agcb + .agc + .expected

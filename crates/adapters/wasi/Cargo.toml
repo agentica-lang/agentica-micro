@@ -11,6 +11,7 @@ name = "agentica-micro-wasi"
 path = "src/main.rs"
 
 [dependencies]
+micro-hosted.workspace = true
 micro-ports.workspace = true
 micro-vm.workspace = true
 
