@@ -13,6 +13,7 @@ belongs in the core or a port.
 | `browser` | `wasm32-unknown-unknown` | JS event loop: one turn, then `setTimeout` | same |
 | `esp32` | Xtensa (the `esp` toolchain) or RISC-V | light sleep until the deadline or a pin | static array under a global allocator |
 | `pico` | `thumbv6m-none-eabi` (RP2040), `thumbv8m.main-none-eabihf` (RP2350) | `wfe` until the deadline | same |
+| `qemu` (local emulation) | `thumbv6m-none-eabi` on `mps2-an385` (Cortex-M3) | semihosting clock / virtual advance | static array under counting `TlsfHeap` |
 
 An adapter: reserves the region and installs the counting allocator that answers
 `Memory::available()` (the one place `unsafe` is allowed); builds a `Host`; gets
@@ -32,3 +33,18 @@ flashing here.
 Every PR: `micro-vm` and `micro-value` build for `wasm32-wasip1` and for
 `thumbv6m-none-eabi` (no `std`: it proves the core is `no_std`). A core crate
 that `micro-vm` does not use yet is added to this list with its first code.
+
+## Local QEMU emulation
+
+`just qemu` builds `crates/adapters/qemu/` (`thumbv6m-none-eabi`) and runs it
+under `qemu-system-arm -cpu cortex-m3 -machine mps2-an385` with semihosting
+(local only, never in CI). `mps2-an385` provides 4 MiB Flash and 4 MiB SRAM,
+which fits the VM, embedded `.agcb` fixtures, and the static heap region.
+
+Measures printed by `just qemu`:
+- binary size (ELF bytes and `size` sections: `.text`, `.data`, `.bss`)
+- `heap_left_after_load` (bytes remaining after `Vm::load` per sample)
+- `emulated_steps_per_sec` (steps/s under QEMU emulation, clearly emulated)
+
+`MICRO_QEMU_HEAP_BYTES` overrides the static heap region size at compile time
+(default `524288`) to test heap-limit boundaries.
