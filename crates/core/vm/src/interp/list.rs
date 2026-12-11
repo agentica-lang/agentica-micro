@@ -2,8 +2,6 @@
 //! `WRONG_TAG`; an index outside the list is `RUNTIME-INDEX-OUT-OF-RANGE` at
 //! the instruction's span.
 
-use alloc::vec::Vec;
-
 use micro_diag::Code;
 use micro_format::{Instr, Op};
 use micro_value::{List, Value};
@@ -19,12 +17,9 @@ impl Vm<'_> {
                     .registers
                     .get(first..first.saturating_add(usize::from(i.c)))
                     .ok_or(WRONG_TAG)?;
-                let mut items = Vec::new();
-                items
-                    .try_reserve_exact(window.len())
+                let items = List::try_build(window.len(), window.iter().cloned())
                     .map_err(|_| Code::RuntimeHeapLimit)?;
-                items.extend_from_slice(window);
-                Value::list(List::from(items))
+                Value::list(items)
             }
             Op::ListLen => {
                 let list = self.register(base, usize::from(i.b))?.as_list();

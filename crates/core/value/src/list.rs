@@ -10,6 +10,7 @@
 //! was built. Recursion here follows the depth of the trie (13 levels at most),
 //! never the nesting of values.
 
+use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::iter;
@@ -191,6 +192,13 @@ impl List {
                 shift: self.shift,
             };
         }
+        self.promote(Rc::from([value]))
+    }
+
+    /// The list whose full tail has become a leaf and whose new tail is
+    /// `tail`, 1 to 32 items.
+    fn promote(&self, tail: Rc<[Value]>) -> List {
+        let len = self.len.saturating_add(tail.len());
         let leaf = Node::Leaf(self.tail.clone());
         let (root, shift) = match &self.root {
             None => (Node::Branch(Rc::from([leaf])), BITS),
@@ -210,7 +218,41 @@ impl List {
             len,
             shift,
             root: Some(root),
-            tail: Rc::from([value]),
+            tail,
+        }
+    }
+
+    /// The items of `self` and then those of `other`; the result shares the
+    /// trie of `self`. When `other` has more than one leaf, the room for its
+    /// items is asked first, once, and then it is added a leaf at a time
+    /// (`agc_list_concat`), so no flat copy of the items is made.
+    pub fn concat(&self, other: &List) -> Result<List, TryReserveError> {
+        if other.is_empty() {
+            return Ok(self.clone());
+        }
+        if self.is_empty() {
+            return Ok(other.clone());
+        }
+        if other.len() <= WIDTH {
+            return Ok(other
+                .iter()
+                .fold(self.clone(), |all, v| all.push(v.clone())));
+        }
+        probe(other.len())?;
+        let mut items = other.iter().cloned();
+        let mut out = self.clone();
+        while out.tail.len() < WIDTH {
+            let Some(item) = items.next() else {
+                return Ok(out);
+            };
+            out = out.push(item);
+        }
+        loop {
+            let tail: Rc<[Value]> = items.by_ref().take(WIDTH).collect();
+            if tail.is_empty() {
+                return Ok(out);
+            }
+            out = out.promote(tail);
         }
     }
 
@@ -300,40 +342,76 @@ impl List {
     }
 }
 
-impl From<Vec<Value>> for List {
-    /// Builds the canonical shape in one pass.
-    fn from(items: Vec<Value>) -> Self {
-        let len = items.len();
-        let off = len.saturating_sub(tail_len(len));
-        let mut items = items.into_iter();
-        let mut level: Vec<Node> = (0..off >> BITS)
-            .map(|_| Node::Leaf(items.by_ref().take(WIDTH).collect()))
-            .collect();
+/// Asks for the room of `n` items, and gives it back at once: the one question
+/// to the heap before a build of `n` items, which then makes its nodes.
+///
+/// The leaves, the branches and the counts of the nodes weigh a few per cent
+/// on the items, so the question is for `n + n / 16` of them.
+fn probe(n: usize) -> Result<(), TryReserveError> {
+    Vec::<Value>::new().try_reserve_exact(n.saturating_add(n / 16))
+}
+
+fn reserved<T>(n: usize) -> Result<Vec<T>, TryReserveError> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n)?;
+    Ok(v)
+}
+
+impl List {
+    /// The list of the first `n` items of `items`, which must give that many,
+    /// built in one pass in the canonical shape: leaves of 32 straight from
+    /// the iterator, then the branch levels, the vector of each level
+    /// reserved. The heap is asked for `n` items first, so a list that cannot
+    /// fit is an `Err` before anything is built. No flat vector of the items
+    /// is made.
+    pub fn try_build(
+        n: usize,
+        items: impl Iterator<Item = Value>,
+    ) -> Result<List, TryReserveError> {
+        probe(n)?;
+        let off = n.saturating_sub(tail_len(n));
+        let mut items = items.take(n);
+        let mut level: Vec<Node> = reserved(off >> BITS)?;
+        for _ in 0..off >> BITS {
+            let leaf: Rc<[Value]> = items.by_ref().take(WIDTH).collect();
+            debug_assert_eq!(leaf.len(), WIDTH, "try_build: the iterator is short");
+            level.push(Node::Leaf(leaf));
+        }
         let tail: Rc<[Value]> = items.collect();
+        debug_assert_eq!(tail.len(), tail_len(n), "try_build: the iterator is short");
         if level.is_empty() {
-            return Self {
-                len,
+            return Ok(Self {
+                len: n,
                 shift: 0,
                 root: None,
                 tail,
-            };
+            });
         }
         let mut shift: u32 = 0;
-        loop {
-            level = level
-                .chunks(WIDTH)
-                .map(|kids| Node::Branch(Rc::from(kids)))
-                .collect();
+        while level.len() > 1 || shift == 0 {
+            let mut up = reserved(level.len().div_ceil(WIDTH))?;
+            up.extend(level.chunks(WIDTH).map(|kids| Node::Branch(Rc::from(kids))));
+            level = up;
             shift = shift.saturating_add(BITS);
-            if level.len() == 1 {
-                break;
-            }
         }
-        Self {
-            len,
+        Ok(Self {
+            len: n,
             shift,
             root: level.pop(),
             tail,
+        })
+    }
+}
+
+impl From<Vec<Value>> for List {
+    /// For tests and for lists that the program text bounds; an amount of data
+    /// that a program chooses is `try_build`. A heap that cannot hold it
+    /// aborts, as any allocation of the crate does.
+    fn from(items: Vec<Value>) -> Self {
+        let n = items.len();
+        match List::try_build(n, items.into_iter()) {
+            Ok(list) => list,
+            Err(_) => alloc::alloc::handle_alloc_error(core::alloc::Layout::new::<Value>()),
         }
     }
 }
@@ -423,5 +501,49 @@ mod tests {
             assert_eq!(outline(&bulk), outline(&pushes), "push {n}");
             assert_eq!(outline(&bulk), outline(&taken), "take {n}");
         }
+    }
+
+    /// A concat has the shape of the list built by pushing every item, for
+    /// every fill of the tail of the first and the second past one leaf or not.
+    #[test]
+    fn concat_has_the_canonical_shape_and_leaves_both_lists_alone() {
+        let build = |from: i64, n: usize| -> List {
+            (0..n).fold(List::new(), |l, k| {
+                l.push(Value::int(from + i64::try_from(k).unwrap()))
+            })
+        };
+        let lens = [0, 1, 31, 32, 33, 64, 65, 1024, 1056, 1057, 2049];
+        for &a in &lens {
+            for &b in &lens {
+                let (x, y) = (build(0, a), build(10_000, b));
+                let joined = x.concat(&y).unwrap();
+                let model = build(0, a)
+                    .iter()
+                    .chain(y.iter())
+                    .cloned()
+                    .fold(List::new(), |l, v| l.push(v));
+                assert_eq!(outline(&joined), outline(&model), "{a} + {b}");
+                assert!(
+                    joined
+                        .iter()
+                        .zip(model.iter())
+                        .all(|(p, q)| p.equal(q) == Some(true))
+                );
+                assert_eq!(outline(&x), outline(&build(0, a)), "first {a}");
+                assert_eq!(outline(&y), outline(&build(10_000, b)), "second {b}");
+            }
+        }
+        let big = build(0, 33_824);
+        let joined = big.concat(&build(0, 33)).unwrap();
+        assert_eq!(joined.len(), 33_857);
+        assert_eq!(joined.get(33_856).and_then(Value::as_int), Some(32));
+    }
+
+    /// An iterator shorter than `n` would break the shape; a debug build says so.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "the iterator is short")]
+    fn a_short_iterator_is_caught() {
+        let _ = List::try_build(33, (0..32).map(Value::int));
     }
 }

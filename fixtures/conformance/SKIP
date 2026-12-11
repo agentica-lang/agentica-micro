@@ -76,13 +76,9 @@ json-unwrap-error	pending: phase 8	builtin JSON.parse/1
 key-not-found	pending: phase 4	opcode Map
 lambdas	pending: phase 5	opcode CallValue
 linked	pending: phase 5	opcode Closure
-list-at-index	pending: phase 4	opcode List
 list-callbacks	pending: phase 5	opcode Closure
 list-chunks	pending: phase 4	opcode List
-list-drop-count	pending: phase 4	opcode List
 list-library	pending: phase 4	opcode List
-list-repeat-count	pending: phase 4	builtin List.repeat/2
-list-repeat-negative	pending: phase 4	opcode List
 list-set-index	pending: phase 4	opcode List
 list-take-count	pending: phase 4	opcode List
 list-vector	pending: phase 5	opcode Closure

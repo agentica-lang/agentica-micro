@@ -176,15 +176,12 @@ impl<'a> Vm<'a> {
     }
 
     /// What `System.args` gives: the program's arguments, in order. The
-    /// vector is reserved (`RUNTIME-HEAP-LIMIT`); the strings and the nodes of
-    /// the list are not, as in `CONCAT`.
+    /// list is asked of the heap first (`RUNTIME-HEAP-LIMIT`); the strings are
+    /// not, as in `CONCAT`.
     pub fn set_args<S: AsRef<str>>(&mut self, args: &[S]) -> Result<(), Diagnostic> {
-        let mut items = Vec::new();
-        items
-            .try_reserve_exact(args.len())
+        let items = List::try_build(args.len(), args.iter().map(|a| Value::string(a.as_ref())))
             .map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
-        items.extend(args.iter().map(|a| Value::string(a.as_ref())));
-        self.args = Value::list(List::from(items));
+        self.args = Value::list(items);
         Ok(())
     }
 
