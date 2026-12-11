@@ -4,8 +4,10 @@ rounded) and `str`, after the grammar of the C VM checked with a regular
 expression over ASCII only. A text is the hex of its UTF-8 bytes (`-` when
 empty); an Int is decimal; a Float is its 16 hex digits of bits (`nan` for a
 NaN); `E:number` is RUNTIME-INVALID-NUMBER, `E:overflow`
-RUNTIME-INTEGER-OVERFLOW, `E:count` RUNTIME-INVALID-COUNT. `python3
-number_text_peer.py` rewrites the file."""
+RUNTIME-INTEGER-OVERFLOW, `E:count` RUNTIME-INVALID-COUNT, each with `@` and the
+offset of its span from the call (the C VM's, see `error_lines.rs`). The
+grammar regular expressions are transcribed from C: Python is independent for
+the values only. `python3 number_text_peer.py` rewrites the file."""
 import math, os, re, struct
 
 MIN, MAX = -2**63, 2**63 - 1
@@ -15,23 +17,23 @@ def hx(s): return s.encode().hex() or "-"
 def hexf(x): return "nan" if math.isnan(x) else "%016x" % struct.unpack("<Q", struct.pack("<d", x))[0]
 
 def to_int(s):
-    if not re.fullmatch(r"[+-]?[0-9]+", s, re.A): return "E:number"
+    if not re.fullmatch(r"[+-]?[0-9]+", s, re.A): return "E:number@0"
     n = int(s)
-    return str(n) if MIN <= n <= MAX else "E:overflow"
+    return str(n) if MIN <= n <= MAX else "E:overflow@0"
 
 SPECIAL = {"+inf.0": math.inf, "-inf.0": -math.inf, "+nan.0": math.nan}
 
 def to_float(s):
     if s in SPECIAL: return hexf(SPECIAL[s])
-    if not re.fullmatch(r"[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?", s, re.A): return "E:number"
+    if not re.fullmatch(r"[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?", s, re.A): return "E:number@0"
     x = float(s)
     if x == 0 and re.fullmatch(r"[+-]?[0-9]+", s): x = 0.0
     return hexf(x)
 
 def multiply(s, n):
-    if n < 0: return "E:count"
+    if n < 0: return "E:count@2"
     if n == 0 or not s: return "-"
-    if n > LIMIT // len(s.encode()): return "E:count"
+    if n > LIMIT // len(s.encode()): return "E:count@2"
     size = len(s.encode()) * n
     return hx(s * n) if size <= 40 else "len:%d" % size
 

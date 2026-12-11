@@ -64,6 +64,9 @@ pub enum Outcome {
 /// at span 0.
 const WRONG: Outcome = Outcome::Fail(Code::RuntimeInternal);
 
+/// A result that the heap cannot hold: `RUNTIME-HEAP-LIMIT` at the call.
+const HEAP: Outcome = Outcome::FailAt(Code::RuntimeHeapLimit, 0);
+
 /// The entry for a pair of the file, if this VM has it.
 pub fn link(key: &str, arity: u32) -> Option<Builtin> {
     Some(match (key, arity) {

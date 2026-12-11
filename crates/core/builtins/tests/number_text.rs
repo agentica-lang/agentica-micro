@@ -30,6 +30,9 @@ impl Console for NoHost {
     }
 }
 
+/// A count whose result is too long to build in every run.
+const BIG: i64 = 1 << 20;
+
 fn run(key: &str, args: &[Value]) -> Outcome {
     let entry = link(key, u32::try_from(args.len()).unwrap()).unwrap();
     entry.call(args, &mut NoHost, &Env { program_name: "" })
@@ -64,13 +67,15 @@ fn seen(key: &str, args: &[Value]) -> String {
             (_, _, Some(s)) => hex(s),
             _ => panic!("{key}: {value:?}"),
         },
-        Outcome::FailAt(code, _) => match code.as_str() {
-            "RUNTIME-INVALID-NUMBER" => "E:number",
-            "RUNTIME-INTEGER-OVERFLOW" => "E:overflow",
-            "RUNTIME-INVALID-COUNT" => "E:count",
-            other => panic!("{other}"),
+        Outcome::FailAt(code, offset) => {
+            let name = match code.as_str() {
+                "RUNTIME-INVALID-NUMBER" => "E:number",
+                "RUNTIME-INTEGER-OVERFLOW" => "E:overflow",
+                "RUNTIME-INVALID-COUNT" => "E:count",
+                other => panic!("{other}"),
+            };
+            format!("{name}@{offset}")
         }
-        .to_string(),
         other => panic!("{key}: {other:?}"),
     }
 }
@@ -105,7 +110,9 @@ fn the_rows_agree_with_the_python_peer() {
             "multiply" => {
                 let n: i64 = f[2].parse().unwrap();
                 let args = [Value::string(s.as_str()), Value::int(n)];
-                if let Some(size) = f[3].strip_prefix("len:") {
+                if f[3].starts_with("len:") && n > BIG {
+                    // The 256 MiB boundary is in `the_longest_repeat_is_built`.
+                } else if let Some(size) = f[3].strip_prefix("len:") {
                     let Outcome::Done(out) = run("String.multiply", &args) else {
                         panic!("{s:?} * {n}")
                     };
@@ -161,4 +168,34 @@ fn a_wrong_kind_is_an_internal_error() {
             other => panic!("{key}: {other:?}"),
         }
     }
+}
+
+/// The result at the limit of `multiply` (256 MiB, a peak of about 512 MiB while
+/// it is made): the rows of the table that name a size over `BIG`.
+#[test]
+#[ignore = "512 MiB peak"]
+fn the_longest_repeat_is_built() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fixtures/builtins/number_text.tsv");
+    let file = std::fs::read_to_string(path).unwrap();
+    let mut built = 0;
+    for line in file.lines().filter(|l| l.starts_with("multiply\t")) {
+        let f: Vec<&str> = line.split('\t').collect();
+        let n: i64 = f[2].parse().unwrap();
+        let Some(size) = f[3].strip_prefix("len:").filter(|_| n > BIG) else {
+            continue;
+        };
+        let s = text(f[1]);
+        let Outcome::Done(out) = run(
+            "String.multiply",
+            &[Value::string(s.as_str()), Value::int(n)],
+        ) else {
+            panic!("{s:?} * {n}")
+        };
+        let out = out.as_str().unwrap();
+        assert_eq!(out.len().to_string(), size);
+        assert!(out.starts_with(&s) && out.ends_with(&s));
+        built += 1;
+    }
+    assert_eq!(built, 1);
 }

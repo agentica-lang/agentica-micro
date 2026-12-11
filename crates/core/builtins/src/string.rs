@@ -13,7 +13,7 @@ use core::cmp::Ordering;
 use micro_diag::Code;
 use micro_value::Value;
 
-use crate::{Outcome, WRONG, convert};
+use crate::{HEAP, Outcome, WRONG, convert};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Str {
@@ -71,7 +71,6 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
 const BAD_INDEX: Outcome = Outcome::FailAt(Code::RuntimeIndexOutOfRange, 2);
 const BAD_SLICE: Outcome = Outcome::FailAt(Code::RuntimeIndexOutOfRange, 0);
 const BAD_CHARACTER: Outcome = Outcome::FailAt(Code::RuntimeInvalidCharacter, 1);
-const HEAP: Outcome = Outcome::FailAt(Code::RuntimeHeapLimit, 0);
 
 fn count(n: usize) -> Value {
     Value::int(i64::try_from(n).unwrap_or(i64::MAX))
@@ -212,7 +211,7 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
         (Str::Trim, [s]) => text(s.as_str()?.trim_matches(is_blank)),
         (Str::ToInt, [s]) => convert::to_int(s.as_str()?),
         (Str::ToFloat, [s]) => convert::to_float(s.as_str()?),
-        (Str::Multiply, [s, n]) => convert::multiply(s.as_str()?, n.as_int()?),
+        (Str::Multiply, [s, n]) => convert::multiply(s, s.as_str()?, n.as_int()?),
         (Str::Replace, [s, from, to]) => {
             convert::replace(s, s.as_str()?, from.as_str()?, to.as_str()?)
         }

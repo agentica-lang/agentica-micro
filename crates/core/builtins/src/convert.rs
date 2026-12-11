@@ -9,13 +9,12 @@ use alloc::vec::Vec;
 use micro_diag::Code;
 use micro_value::Value;
 
-use crate::{Outcome, WRONG};
+use crate::{HEAP, Outcome, WRONG};
 
 const BAD_NUMBER: Outcome = Outcome::FailAt(Code::RuntimeInvalidNumber, 0);
 const OVERFLOW: Outcome = Outcome::FailAt(Code::RuntimeIntegerOverflow, 0);
 /// The count is the second argument, two spans after the call.
 const BAD_COUNT: Outcome = Outcome::FailAt(Code::RuntimeInvalidCount, 2);
-const HEAP: Outcome = Outcome::FailAt(Code::RuntimeHeapLimit, 0);
 
 /// The longest result of `multiply`.
 const REPEAT_MAX_BYTES: usize = 256 * 1024 * 1024;
@@ -75,12 +74,15 @@ pub(crate) fn to_float(s: &str) -> Outcome {
     Outcome::Done(Value::float(if integer && x == 0.0 { 0.0 } else { x }))
 }
 
-pub(crate) fn multiply(s: &str, count: i64) -> Outcome {
+pub(crate) fn multiply(whole: &Value, s: &str, count: i64) -> Outcome {
     if count < 0 {
         return BAD_COUNT;
     }
     if count == 0 || s.is_empty() {
         return text(String::new());
+    }
+    if count == 1 {
+        return Outcome::Done(whole.clone());
     }
     let Ok(count) = usize::try_from(count) else {
         return BAD_COUNT;
