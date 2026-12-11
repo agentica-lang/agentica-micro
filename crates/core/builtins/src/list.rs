@@ -88,11 +88,7 @@ pub(crate) fn call(entry: Lst, args: &[Value]) -> Outcome {
             Outcome::Done(Value::int(i64::try_from(items.len()).unwrap_or(i64::MAX)))
         }
         (Lst::Reverse, Some(items)) if items.len() < 2 => Outcome::Done(first.clone()),
-        (Lst::Reverse, Some(items)) => {
-            let last = items.len().saturating_sub(1);
-            let backwards = (0..items.len()).filter_map(|k| items.get(last.saturating_sub(k)));
-            built(items.len(), backwards.cloned())
-        }
+        (Lst::Reverse, Some(items)) => items.try_reverse().map_or(HEAP, list),
         (Lst::Sort, Some(_)) => crate::sort::sort_list(first).map_or_else(|err| err, Outcome::Done),
         (Lst::Append, Some(items)) => second.map_or(WRONG, |item| {
             items.try_push(item.clone()).map_or(HEAP, list)
@@ -131,7 +127,7 @@ pub(crate) fn call(entry: Lst, args: &[Value]) -> Outcome {
             Some(n) => match clipped(n, items.len()) {
                 None => BAD_COUNT,
                 Some(0) => Outcome::Done(first.clone()),
-                Some(k) => built(items.len().saturating_sub(k), items.iter().skip(k).cloned()),
+                Some(k) => items.try_drop(k).map_or(HEAP, list),
             },
         },
     }

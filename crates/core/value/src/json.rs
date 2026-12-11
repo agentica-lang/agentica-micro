@@ -33,13 +33,18 @@ impl JsonNode {
         }
     }
 
-    pub(crate) fn scalar_equal(&self, other: &Self) -> bool {
+    pub(crate) fn scalar_equal(&self, other: &Self, units: &mut usize) -> bool {
         use JsonNode::{BigInt, Bool, Float, Int, Null, String};
 
         match (self, other) {
             (Null, Null) => true,
             (Bool(a), Bool(b)) => a == b,
-            (String(a), String(b)) | (BigInt(a), BigInt(b)) => a == b,
+            (String(a), String(b)) | (BigInt(a), BigInt(b)) => {
+                if a.len() == b.len() && !core::ptr::eq(a, b) {
+                    *units = units.saturating_add(a.len() / 64);
+                }
+                a == b
+            }
             (Int(a), Int(b)) => a == b,
             (Float { value: a, .. }, Float { value: b, .. }) => a == b,
             (Int(int), BigInt(big)) | (BigInt(big), Int(int)) => big.parse::<i64>() == Ok(*int),
@@ -47,7 +52,7 @@ impl JsonNode {
                 int_float_equal(*int, *value)
             }
             (BigInt(big), Float { value, .. }) | (Float { value, .. }, BigInt(big)) => {
-                big_float_equal(big, *value)
+                big_float_equal(big, *value, units)
             }
             _ => false,
         }
@@ -95,10 +100,26 @@ fn int_float_equal(int: i64, float: f64) -> bool {
     (-INT_LIMIT..INT_LIMIT).contains(&float) && float % 1.0 == 0.0 && float as i64 == int
 }
 
-fn big_float_equal(big: &str, float: f64) -> bool {
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a finite Float of magnitude at least 2^63 has a decimal exponent in 18..=308"
+)]
+fn big_float_equal(big: &str, float: f64, units: &mut usize) -> bool {
     if float.abs() < INT_LIMIT || float % 1.0 != 0.0 {
         return false;
     }
+    let exponent = u32::try_from((float.to_bits() >> 52) & 0x7ff)
+        .unwrap_or(0)
+        .saturating_sub(1022);
+    let digits = big.strip_prefix('-').unwrap_or(big).len();
+    let min = (f64::from(exponent.saturating_sub(1)) * core::f64::consts::LOG10_2) as usize;
+    let max = (f64::from(exponent) * core::f64::consts::LOG10_2) as usize;
+    if !(min.saturating_add(1)..=max.saturating_add(1)).contains(&digits) {
+        return false;
+    }
+    let shifts = usize::try_from(exponent.saturating_sub(53) / 32).unwrap_or(usize::MAX);
+    *units = units.saturating_add(shifts.saturating_add(1));
     let mut remaining = DecimalMatch(big);
     write!(remaining, "{float:.0}").is_ok() && remaining.0.is_empty()
 }

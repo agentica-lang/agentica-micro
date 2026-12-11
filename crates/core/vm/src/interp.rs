@@ -105,6 +105,18 @@ struct Turn {
     used: u32,
 }
 
+impl Turn {
+    fn charge(&mut self, units: usize) {
+        self.used = self
+            .used
+            .saturating_add(u32::try_from(units).unwrap_or(u32::MAX));
+    }
+
+    fn exhausted(&self) -> bool {
+        self.used >= self.budget
+    }
+}
+
 /// One task over a checked program. It borrows the file's bytes.
 pub struct Vm<'a> {
     program: Program<'a>,
@@ -309,6 +321,7 @@ impl<'a> Vm<'a> {
             let (instr, span) = self.fetch().map_err(|f| Diagnostic::new(f.code))?;
             self.state.span = span;
             match self.exec(instr, turn, host) {
+                Ok(Flow::Next) if turn.used != 0 && turn.exhausted() => return Ok(Flow::Yield),
                 Ok(Flow::Next) => {}
                 Ok(flow @ (Flow::Wait | Flow::Park)) => {
                     let frame = self
@@ -386,19 +399,29 @@ impl<'a> Vm<'a> {
                 }
             }
             Op::CallBuiltin => return self.call_builtin(host, base, a, bx, turn),
-            Op::Concat | Op::ToText | Op::Inspect => self.text(i, base)?,
+            Op::Concat | Op::ToText | Op::Inspect => turn.charge(self.text(i, base)?),
             Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
-            Op::Map | Op::MapGet => self.map(i, base)?,
+            Op::Map | Op::MapGet => turn.charge(self.map(i, base)?),
             Op::Range | Op::RangeBounds => self.range(i, base)?,
             Op::Try | Op::IsOk | Op::ResultValue => return self.result_op(i, base, turn, host),
             Op::Struct
-            | Op::StructWith
             | Op::Field
             | Op::Enum
             | Op::IsVariant
             | Op::Payload
             | Op::JumpVariant
             | Op::NoMatch => self.object(i, base)?,
+            Op::StructWith => {
+                let (_, fields) = self.register(base, b)?.as_struct().ok_or(WRONG_TAG)?;
+                turn.charge(fields.len() / 4);
+                self.object(i, base)?;
+            }
+            Op::Eq | Op::Ne | Op::Same => {
+                let left = self.register(base, b)?;
+                let right = self.register(base, usize::from(i.c))?;
+                turn.charge(left.equality_units(right));
+                return self.scalar(i, base);
+            }
             _ => return self.scalar(i, base),
         }
         Ok(Flow::Next)
@@ -428,7 +451,7 @@ impl<'a> Vm<'a> {
         if host.available() < HEAP_MARGIN {
             return Err(Code::RuntimeHeapLimit.into());
         }
-        Ok(if turn.used >= turn.budget {
+        Ok(if turn.exhausted() {
             Flow::Yield
         } else {
             Flow::Next

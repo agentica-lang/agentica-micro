@@ -4,6 +4,7 @@ use core::fmt::Write;
 use micro_builtins::{Builtin, Env, Outcome, Res};
 use micro_diag::Code;
 use micro_ports::Host;
+use micro_value::JsonNode;
 
 use super::{At, Fault, Flow, INTERNAL, Turn, Vm, object::Sink};
 
@@ -59,10 +60,18 @@ impl Vm<'_> {
         let value = match entry {
             Builtin::Task(task) => return self.task_builtin(task, start, arity),
             Builtin::EnumName | Builtin::EnumParse | Builtin::FailArg => {
-                self.vm_builtin(entry, start, arity)?
+                self.vm_builtin(entry, start, arity, turn)?
             }
             Builtin::Result(res) => return self.result_builtin(res, call),
-            Builtin::JsonNode => self.json_node(start)?,
+            Builtin::JsonNode => {
+                if let Some(JsonNode::Object(map)) = self.register(0, start)?.as_json() {
+                    turn.charge(map.len());
+                    for entry in map.walk() {
+                        turn.charge(entry.key().byte_units());
+                    }
+                }
+                self.json_node(start)?
+            }
             _ => return self.other_builtin(host, entry, call, turn),
         };
         *self.register_mut(base, a)? = value;
@@ -125,14 +134,16 @@ impl Vm<'_> {
             program_name: &self.program_name,
             stdin: &mut self.stdin,
         };
+        let mut units = 0;
         let outcome = if matches!(entry, Builtin::Input(_)) {
             env.stdin.swap_reader(&mut self.state.stdin_seen);
-            let outcome = entry.call(args, host, &mut env);
+            let outcome = entry.call_metered(args, host, &mut env, &mut units);
             env.stdin.swap_reader(&mut self.state.stdin_seen);
             outcome
         } else {
-            entry.call(args, host, &mut env)
+            entry.call_metered(args, host, &mut env, &mut units)
         };
+        turn.charge(units);
         match outcome {
             Outcome::Done(value) => {
                 *self.register_mut(base, a)? = value;

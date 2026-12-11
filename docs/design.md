@@ -217,8 +217,11 @@ size their result (a List or a text) first, like the other builtins.
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` runs at most one
 turn. The scheduler uses one FIFO. New, yielded, and woken tasks join at the
-back. Each turn allows 2,000 steps. A merged `STEP` charges its full count
-before yielding, and a smaller caller budget can split a turn into slices.
+back. Each turn has 2,000 units. A merged `STEP` charges its full count
+before yielding. Variable work in an opcode or builtin charges turn units
+without spending `--max-steps`. A task yields after the instruction or
+native callback boundary that spends its turn. A smaller caller budget can
+split a turn into slices.
 
 ```text
 Status::Yielded            the turn or slice ended; call run again
@@ -288,8 +291,7 @@ result. A failure of the machine is reported at the span of the `CALL_BUILTIN`,
 whatever instruction runs when it happens.
 
 The counting loops (`Int.times`, `upto`, `downto`, `Range.each`) charge one step
-for each call. The list builtins charge none, as the C VM does. (The C VM
-charges a turn cost for each callback. That comes with the scheduler, phase 7.)
+for each call. List builtins charge one turn unit per callback.
 The counts are program values of 64 bits. So a loop up to `Int.MAX` runs on a
 board as it does on the host.
 
@@ -301,8 +303,8 @@ numbers by key. It uses the stable merge sort of the C VM: an iterative one, in
 rounds. Keys are of one kind, from the first: Int, Float (with `-0` equal to
 `0`, and every `NaN` last), or String (by bytes). The vectors are reserved
 before the sort. A list already in order, or each key below the one before,
-skips the sort. The C VM also charges the turn cost `n * rounds` for the sort.
-That comes with the scheduler (phase 7).
+skips the sort. The sort charges `n * rounds` turn units even when it skips
+the merge.
 
 Nothing recurses. So a block that maps again uses the frame stack. A task can
 wait inside a block (phase 7).
@@ -428,12 +430,11 @@ values). This section covers the run. The loader has its own budget (section 4).
   children. So shared values are visited only when their last owner drops. The
   list and map trie walks are bounded by their index and hash widths. Value
   nesting needs no extra heap or stack.
-- **Text and equality are not charged.** The C VM charges them to the turn cost.
-  That cost only ends a turn. `--max-steps` does not stop them there either.
-  Here the turn cost comes with the scheduler (phase 7). The size of a text is
-  bounded by the heap limit (#12). Equality skips a repeated sibling pair of
-  shared lists. So `x = [x, x]` repeated is linear, where the C VM walks every
-  path. Equality keeps no table, so no general bound is promised.
+- **Text and equality charge turn units.** The charge leaves `--max-steps`
+  untouched. The heap limit bounds the size of a text. Equality reuses the
+  result and cost of a repeated sibling pair of shared lists. So
+  `x = [x, x]` repeated takes one walk per level. Equality keeps no table,
+  so no general bound is promised.
 - **No raw mutable buffer** reaches a program. That would be a language change.
 - **The boundary differs from the C VM's.** The C VM counts its own bytes. This
   VM counts the bytes that the allocator reports. Conformance tests (which

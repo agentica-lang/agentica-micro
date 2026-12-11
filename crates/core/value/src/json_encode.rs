@@ -44,8 +44,13 @@ impl Write for Buffer {
 
 impl Value {
     pub fn encode_json(&self) -> Result<Value, EncodeJsonError> {
+        self.encode_json_metered(&mut 0)
+    }
+
+    pub fn encode_json_metered(&self, units: &mut usize) -> Result<Value, EncodeJsonError> {
         let mut out = Buffer(String::new());
-        write_json(self, &mut out).map_err(|error| if error == Sink { Heap } else { error })?;
+        write_json(self, &mut out, units)
+            .map_err(|error| if error == Sink { Heap } else { error })?;
         Ok(Value::try_owned_string(out.0)?)
     }
 }
@@ -53,7 +58,7 @@ impl Value {
 pub(crate) enum Children<'a> {
     List(Iter<'a>),
     Slice(slice::Iter<'a, Value>),
-    Map(IntoIter<&'a Entry>),
+    Map(IntoIter<&'a Entry>, bool),
     Fields(Zip<slice::Iter<'a, String>, slice::Iter<'a, Value>>),
 }
 
@@ -72,13 +77,16 @@ impl<'a> Child<'a> {
 }
 
 impl<'a> Children<'a> {
-    pub(crate) fn next(&mut self) -> Result<Option<Child<'a>>, EncodeJsonError> {
+    pub(crate) fn next(&mut self, units: &mut usize) -> Result<Option<Child<'a>>, EncodeJsonError> {
         match self {
             Self::List(items) => Ok(items.next().map(Child::item)),
             Self::Slice(items) => Ok(items.next().map(Child::item)),
-            Self::Map(entries) => entries
+            Self::Map(entries, native) => entries
                 .next()
                 .map(|entry| {
+                    if *native {
+                        *units = units.saturating_add(entry.key().byte_units());
+                    }
                     Ok(Child {
                         key: Some(entry.key().as_str().ok_or(Invalid)?),
                         value: Some(entry.value()),
@@ -127,7 +135,11 @@ impl<'a> Frame<'a> {
     clippy::disallowed_methods,
     reason = "reserve before growing the work stack"
 )]
-pub(crate) fn write_json(root: &Value, out: &mut impl Write) -> Result<(), EncodeJsonError> {
+pub(crate) fn write_json(
+    root: &Value,
+    out: &mut impl Write,
+    units: &mut usize,
+) -> Result<(), EncodeJsonError> {
     let mut stack: Vec<Frame<'_>> = Vec::new();
     let mut value = Some(root);
     loop {
@@ -139,7 +151,7 @@ pub(crate) fn write_json(root: &Value, out: &mut impl Write) -> Result<(), Encod
             let Some(top) = stack.last_mut() else {
                 return Ok(());
             };
-            if let Some(child) = top.children.next()? {
+            if let Some(child) = top.children.next(units)? {
                 if !top.first {
                     out.write_char(',')?;
                 }
@@ -192,7 +204,7 @@ fn item<'a>(
         Repr::Map(map) => {
             out.write_char('{')?;
             return Ok(Some(Frame::new(
-                Children::Map(map.entries()?.into_iter()),
+                Children::Map(map.entries()?.into_iter(), true),
                 "}",
             )));
         }
@@ -232,7 +244,7 @@ fn json_item<'a>(
         JsonNode::Object(map) => {
             out.write_char('{')?;
             return Ok(Some(Frame::new(
-                Children::Map(map.entries()?.into_iter()),
+                Children::Map(map.entries()?.into_iter(), false),
                 "}",
             )));
         }

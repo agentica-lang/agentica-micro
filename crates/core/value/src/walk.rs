@@ -9,8 +9,8 @@ use core::fmt::{self, Write};
 use core::slice;
 
 use crate::json::JsonNode;
-use crate::list::Iter;
-use crate::map::{Entry, Map, Walk};
+use crate::list::{Iter, List};
+use crate::map::{Entry, Map};
 use crate::result::{LOCATION, Shown, printed};
 use crate::value::{Repr, Value};
 
@@ -151,7 +151,11 @@ fn compound(v: &Value) -> bool {
 /// `[a, b, [c], []]`, `{k: v}`, `Set[a, b]`, `Point(x: 1, y: 2)` and
 /// `Shape.Circle(3)`, `ok(1)` and `error("m")`: the items with `, ` between, a nested one opened in
 /// place, a map in the order of insertion.
-pub(crate) fn write_compound(root: &Value, out: &mut impl Write) -> Result<(), DebugError> {
+pub(crate) fn write_compound(
+    root: &Value,
+    out: &mut impl Write,
+    units: &mut usize,
+) -> Result<(), DebugError> {
     let mut stack = Vec::new();
     open(root, out, &mut stack)?;
     while let Some(top) = stack.last_mut() {
@@ -165,6 +169,7 @@ pub(crate) fn write_compound(root: &Value, out: &mut impl Write) -> Result<(), D
         }
         match label {
             Some(Label::Key(key)) => {
+                *units = units.saturating_add(key.byte_units());
                 key.write_scalar(out)?;
                 out.write_str(": ")?;
             }
@@ -196,9 +201,9 @@ fn push<T>(stack: &mut Vec<T>, item: T) -> Option<()> {
 /// What a frame is walking: two lists at once, or the entries of a map with
 /// the entry of each key in the other.
 enum Cursor<'a> {
-    Lists(Iter<'a>, Iter<'a>),
+    Lists(Iter<'a>, Iter<'a>, bool),
     Items(slice::Iter<'a, Value>, slice::Iter<'a, Value>),
-    Maps(Walk<'a>, &'a Map),
+    Maps(vec::IntoIter<&'a Entry>, &'a Map, bool),
 }
 
 enum Step<'a> {
@@ -209,25 +214,39 @@ enum Step<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn next(&mut self) -> Step<'a> {
+    fn next(&mut self, units: &mut usize) -> Step<'a> {
         match self {
-            Cursor::Lists(left, right) => match (left.next(), right.next()) {
-                (Some(x), Some(y)) => Step::Pair(x, y),
-                _ => Step::Done,
-            },
-            Cursor::Items(left, right) => match (left.next(), right.next()) {
-                (Some(x), Some(y)) => Step::Pair(x, y),
-                _ => Step::Done,
-            },
-            Cursor::Maps(walk, other) => match walk.next() {
-                None => Step::Done,
-                Some(e) => match other.get(e.key()) {
-                    Ok(Some(y)) => Step::Pair(e.value(), y),
-                    _ => Step::Differ,
-                },
-            },
+            Cursor::Lists(left, right, skip_scalars) => next_pair(left, right, *skip_scalars),
+            Cursor::Items(left, right) => next_pair(left, right, true),
+            Cursor::Maps(walk, other, json) => {
+                match if *json { walk.next() } else { walk.next_back() } {
+                    None => Step::Done,
+                    Some(e) => {
+                        let cost = if *json {
+                            e.key().byte_units()
+                        } else {
+                            other.key_match_units(e.key())
+                        };
+                        *units = units.saturating_add(cost);
+                        match other.get(e.key()) {
+                            Ok(Some(y)) => Step::Pair(e.value(), y),
+                            _ => Step::Differ,
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+fn next_pair<'a>(
+    left: &mut impl Iterator<Item = &'a Value>,
+    right: &mut impl Iterator<Item = &'a Value>,
+    skip_scalars: bool,
+) -> Step<'a> {
+    left.zip(right)
+        .find(|(a, _)| !skip_scalars || !scalar(a))
+        .map_or(Step::Done, |(x, y)| Step::Pair(x, y))
 }
 
 /// Two lists or two maps being compared. `shared` is the identity of the pair
@@ -236,7 +255,8 @@ impl<'a> Cursor<'a> {
 struct Frame<'a> {
     cursor: Cursor<'a>,
     shared: Option<(usize, usize)>,
-    last: Option<(usize, usize)>,
+    last: Option<((usize, usize), usize)>,
+    start: usize,
 }
 
 /// `Value.equal`. Kinds differ: false. Floats by IEEE 754, so a list with a
@@ -251,21 +271,23 @@ struct Frame<'a> {
 /// depth. Only that one pair of a frame is remembered, so the walk allocates
 /// nothing beyond its frames, and an unequal pair ends the walk: the answer is
 /// the plain walk's.
-pub(crate) fn deep_equal(a: &Value, b: &Value) -> Option<bool> {
+pub(crate) fn deep_equal(a: &Value, b: &Value, units: &mut usize) -> Option<bool> {
     let mut frames: Vec<Frame<'_>> = Vec::new();
-    if !compare(a, b, &mut frames)? {
+    if !compare(a, b, &mut frames, units)? {
         return Some(false);
     }
     while let Some(frame) = frames.last_mut() {
-        match frame.cursor.next() {
+        match frame.cursor.next(units) {
             Step::Pair(x, y) => {
-                if !compare(x, y, &mut frames)? {
+                if !compare(x, y, &mut frames, units)? {
                     return Some(false);
                 }
             }
             Step::Differ => return Some(false),
             Step::Done => {
-                let done = frames.pop().and_then(|f| f.shared);
+                let done = frames
+                    .pop()
+                    .and_then(|f| f.shared.map(|pair| (pair, units.saturating_sub(f.start))));
                 if let (Some(parent), Some(pair)) = (frames.last_mut(), done) {
                     parent.last = Some(pair);
                 }
@@ -281,8 +303,12 @@ fn queue<'a>(
     frames: &mut Vec<Frame<'a>>,
     cursor: Cursor<'a>,
     shared: Option<(usize, usize)>,
+    units: &mut usize,
 ) -> Option<bool> {
-    if shared.is_some() && frames.last().and_then(|f| f.last) == shared {
+    if let Some((pair, saved)) = frames.last().and_then(|f| f.last)
+        && shared == Some(pair)
+    {
+        *units = units.saturating_add(saved);
         return Some(true);
     }
     push(
@@ -291,6 +317,7 @@ fn queue<'a>(
             cursor,
             shared,
             last: None,
+            start: *units,
         },
     )?;
     Some(true)
@@ -301,33 +328,117 @@ fn shared_pair<T: ?Sized>(x: &Rc<T>, y: &Rc<T>) -> Option<(usize, usize)> {
         .then(|| (Rc::as_ptr(x).addr(), Rc::as_ptr(y).addr()))
 }
 
+fn scalar(value: &Value) -> bool {
+    matches!(
+        &value.0,
+        Repr::Void
+            | Repr::Nil
+            | Repr::Bool(_)
+            | Repr::Int(_)
+            | Repr::Float(_)
+            | Repr::String(_)
+            | Repr::OwnedString(_)
+            | Repr::Bytes(_)
+            | Repr::Range { .. }
+    )
+}
+
+fn same_kind(a: &Value, b: &Value) -> bool {
+    match (&a.0, &b.0) {
+        (Repr::String(_) | Repr::OwnedString(_), Repr::String(_) | Repr::OwnedString(_)) => true,
+        (x, y) => core::mem::discriminant(x) == core::mem::discriminant(y),
+    }
+}
+
+fn compare_group<'a>(
+    left: impl Iterator<Item = &'a Value> + Clone,
+    right: impl Iterator<Item = &'a Value> + Clone,
+    frames: &mut Vec<Frame<'a>>,
+    units: &mut usize,
+) -> Option<bool> {
+    for (a, b) in left.clone().zip(right.clone()).filter(|(a, _)| scalar(a)) {
+        if !same_kind(a, b) || !compare(a, b, frames, units)? {
+            return Some(false);
+        }
+    }
+    Some(left.zip(right).all(|(a, b)| scalar(a) || same_kind(a, b)))
+}
+
 /// One pair: scalars and sets are decided here, two lists or two maps of one
 /// size are queued.
-fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Option<bool> {
+fn compare<'a>(
+    a: &'a Value,
+    b: &'a Value,
+    frames: &mut Vec<Frame<'a>>,
+    units: &mut usize,
+) -> Option<bool> {
+    if same_kind(a, b) {
+        *units = units.saturating_add(1).saturating_add(a.equality_units(b));
+    }
     match (&a.0, &b.0) {
         (Repr::Json(x), Repr::Json(y)) => match (&x.data, &y.data) {
-            (JsonNode::Array(a), JsonNode::Array(b)) if a.len() == b.len() => {
-                queue(frames, Cursor::Items(a.iter(), b.iter()), shared_pair(x, y))
-            }
-            (JsonNode::Object(a), JsonNode::Object(b)) if a.len() == b.len() => {
-                queue(frames, Cursor::Maps(a.walk(), b), shared_pair(x, y))
-            }
-            (a, b) => Some(a.scalar_equal(b)),
+            (JsonNode::Array(a), JsonNode::Array(b)) if a.len() == b.len() => queue(
+                frames,
+                Cursor::Items(a.iter(), b.iter()),
+                shared_pair(x, y),
+                units,
+            ),
+            (JsonNode::Object(a), JsonNode::Object(b)) if a.len() == b.len() => queue(
+                frames,
+                Cursor::Maps(a.entries().ok()?.into_iter(), b, true),
+                shared_pair(x, y),
+                units,
+            ),
+            (a, b) => Some(a.scalar_equal(b, units)),
         },
         (Repr::List(x), Repr::List(y)) => {
             if x.len() != y.len() {
                 return Some(false);
             }
-            queue(frames, Cursor::Lists(x.iter(), y.iter()), shared_pair(x, y))
+            if x.packed_ints() && y.packed_ints() {
+                if Rc::ptr_eq(x, y) {
+                    return Some(true);
+                }
+                let mismatch = x
+                    .iter()
+                    .zip(y.iter())
+                    .position(|(a, b)| a.as_int() != b.as_int());
+                *units = units.saturating_add(
+                    mismatch.map_or(x.len(), |index| List::int_chunk_end(index, x.len())),
+                );
+                return Some(mismatch.is_none());
+            }
+            let short = x.len() <= 3;
+            if short && !compare_group(x.iter(), y.iter(), frames, units)? {
+                return Some(false);
+            }
+            queue(
+                frames,
+                Cursor::Lists(x.iter(), y.iter(), short),
+                shared_pair(x, y),
+                units,
+            )
         }
         (Repr::Map(x), Repr::Map(y)) => {
             if x.len() != y.len() {
                 return Some(false);
             }
-            queue(frames, Cursor::Maps(x.walk(), y), shared_pair(x, y))
+            queue(
+                frames,
+                Cursor::Maps(x.entries().ok()?.into_iter(), y, false),
+                shared_pair(x, y),
+                units,
+            )
         }
         (Repr::Set(x), Repr::Set(y)) => {
-            Some(x.len() == y.len() && x.walk().all(|e| matches!(y.get(e.key()), Ok(Some(_)))))
+            if Rc::ptr_eq(x, y) {
+                return Some(true);
+            }
+            if x.len() != y.len() {
+                return Some(false);
+            }
+            *units = units.saturating_add(x.len());
+            Some(x.subset_metered(y, units))
         }
         (Repr::Struct(x), Repr::Struct(y)) => {
             if x.ty.index() != y.ty.index() || x.fields.len() != y.fields.len() {
@@ -339,25 +450,37 @@ fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Optio
             } else {
                 x.fields.len()
             };
-            let cursor = Cursor::Items(x.fields.get(..n)?.iter(), y.fields.get(..n)?.iter());
-            queue(frames, cursor, shared_pair(x, y))
+            let left = x.fields.get(..n)?.iter();
+            let right = y.fields.get(..n)?.iter();
+            if !compare_group(left.clone(), right.clone(), frames, units)? {
+                return Some(false);
+            }
+            let cursor = Cursor::Items(left, right);
+            queue(frames, cursor, shared_pair(x, y), units)
         }
         (Repr::Result(x), Repr::Result(y)) => {
             if x.ok != y.ok {
                 return Some(false);
             }
-            let cursor = Cursor::Items(
-                slice::from_ref(&x.value).iter(),
-                slice::from_ref(&y.value).iter(),
-            );
-            queue(frames, cursor, shared_pair(x, y))
+            let left = slice::from_ref(&x.value).iter();
+            let right = slice::from_ref(&y.value).iter();
+            if !compare_group(left.clone(), right.clone(), frames, units)? {
+                return Some(false);
+            }
+            let cursor = Cursor::Items(left, right);
+            queue(frames, cursor, shared_pair(x, y), units)
         }
         (Repr::Enum(x), Repr::Enum(y)) => {
             if x.ty.index() != y.ty.index() || x.payload.len() != y.payload.len() {
                 return Some(false);
             }
-            let cursor = Cursor::Items(x.payload.iter(), y.payload.iter());
-            queue(frames, cursor, shared_pair(x, y))
+            let left = x.payload.iter();
+            let right = y.payload.iter();
+            if !compare_group(left.clone(), right.clone(), frames, units)? {
+                return Some(false);
+            }
+            let cursor = Cursor::Items(left, right);
+            queue(frames, cursor, shared_pair(x, y), units)
         }
         (Repr::Bytes(x), Repr::Bytes(y)) => Some(x == y),
         (Repr::Void, Repr::Void) => Some(true),

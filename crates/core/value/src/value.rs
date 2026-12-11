@@ -333,16 +333,61 @@ impl Value {
         }
     }
 
+    pub fn byte_units(&self) -> usize {
+        match &self.0 {
+            Repr::String(s) => s.len() / 64,
+            Repr::OwnedString(s) => s.len() / 64,
+            Repr::Bytes(b) => b.len() / 64,
+            _ => 0,
+        }
+    }
+
+    pub fn equality_units(&self, other: &Self) -> usize {
+        match (&self.0, &other.0) {
+            (Repr::String(a), Repr::String(b)) if Rc::ptr_eq(a, b) => 0,
+            (Repr::OwnedString(a), Repr::OwnedString(b)) if Rc::ptr_eq(a, b) => 0,
+            (Repr::Bytes(a), Repr::Bytes(b)) if Rc::ptr_eq(a, b) => 0,
+            (Repr::Bytes(a), Repr::Bytes(b)) if a.len() == b.len() => self.byte_units(),
+            _ => match (self.as_str(), other.as_str()) {
+                (Some(a), Some(b)) if a.len() == b.len() => self.byte_units(),
+                _ => 0,
+            },
+        }
+    }
+
+    pub fn text_units(&self, debug: bool, written: usize) -> usize {
+        match &self.0 {
+            Repr::String(_) | Repr::OwnedString(_) if debug => self.byte_units(),
+            Repr::Struct(_) if !debug && self.is_error() => 0,
+            Repr::List(_)
+            | Repr::Map(_)
+            | Repr::Set(_)
+            | Repr::Struct(_)
+            | Repr::Enum(_)
+            | Repr::Result(_) => written / 64,
+            Repr::Json(_) if !debug => written / 64,
+            _ => 0,
+        }
+    }
+
     pub fn write_text(&self, out: &mut impl Write) -> fmt::Result {
         self.try_text(out).map_err(|_| fmt::Error)
     }
 
     pub fn try_text(&self, out: &mut impl Write) -> Result<(), DebugError> {
+        self.try_text_metered(out, &mut 0)
+    }
+
+    pub fn try_text_metered(
+        &self,
+        out: &mut impl Write,
+        units: &mut usize,
+    ) -> Result<(), DebugError> {
         match &self.0 {
             Repr::String(s) => out.write_str(s)?,
             Repr::OwnedString(s) => out.write_str(s)?,
             Repr::Bytes(bytes) => write!(out, "<Bytes {}>", bytes.len())?,
-            Repr::Json(_) => write_json(self, out).map_err(|error| match error {
+            Repr::Json(_) => write_json(self, out, units).map_err(|error| match error {
                 EncodeJsonError::Heap => DebugError::Heap,
                 _ => DebugError::Sink,
             })?,
@@ -351,7 +396,7 @@ impl Value {
                     .and_then(Value::as_str)
                     .ok_or(DebugError::Sink)?,
             )?,
-            _ => return self.try_debug(out),
+            _ => return self.try_debug_metered(out, units),
         }
         Ok(())
     }
@@ -364,13 +409,21 @@ impl Value {
     /// `write_debug` that tells the heap from the sink: a failure of the
     /// walk's own memory is `DebugError::Heap`.
     pub fn try_debug(&self, out: &mut impl Write) -> Result<(), DebugError> {
+        self.try_debug_metered(out, &mut 0)
+    }
+
+    pub fn try_debug_metered(
+        &self,
+        out: &mut impl Write,
+        units: &mut usize,
+    ) -> Result<(), DebugError> {
         match &self.0 {
             Repr::List(_)
             | Repr::Map(_)
             | Repr::Set(_)
             | Repr::Struct(_)
             | Repr::Enum(_)
-            | Repr::Result(_) => walk::write_compound(self, out),
+            | Repr::Result(_) => walk::write_compound(self, out, units),
             _ => Ok(self.write_scalar(out)?),
         }
     }
@@ -421,7 +474,11 @@ impl Value {
     /// different kinds are not equal, and a Void equals a Void. `None` only
     /// when the work stack cannot grow.
     pub fn deep_equal(&self, other: &Value) -> Option<bool> {
-        walk::deep_equal(self, other)
+        self.deep_equal_metered(other, &mut 0)
+    }
+
+    pub fn deep_equal_metered(&self, other: &Self, units: &mut usize) -> Option<bool> {
+        walk::deep_equal(self, other, units)
     }
 }
 

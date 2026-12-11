@@ -25,11 +25,11 @@ pub(crate) fn parse(args: &[Value]) -> Outcome {
     Value::try_string(message).map_or(HEAP, |message| Outcome::ErrorResult("json.parse", message))
 }
 
-pub(crate) fn encode(args: &[Value]) -> Outcome {
+pub(crate) fn encode(args: &[Value], units: &mut usize) -> Outcome {
     let [value] = args else {
         return WRONG;
     };
-    built(value.encode_json())
+    built(value.encode_json_metered(units))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -64,10 +64,10 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Json> {
     })
 }
 
-pub(crate) fn call(entry: Json, args: &[Value]) -> Outcome {
+pub(crate) fn call_metered(entry: Json, args: &[Value], cost: &mut usize) -> Outcome {
     match (entry, args) {
         (Json::Null, []) => built(Value::nil().json_from()),
-        (Json::From, [value]) => built(value.json_from()),
+        (Json::From, [value]) => built(value.json_from_metered(cost)),
         (_, [value, rest @ ..]) => value
             .as_json()
             .map_or(WRONG, |node| access(entry, node, rest)),

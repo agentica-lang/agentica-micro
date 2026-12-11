@@ -12,7 +12,8 @@ use micro_value::{BuildError, Map, Value};
 use super::{Fault, Vm, WRONG_TAG, object::Sink};
 
 impl Vm<'_> {
-    pub(super) fn map(&mut self, i: Instr, base: usize) -> Result<(), Fault> {
+    pub(super) fn map(&mut self, i: Instr, base: usize) -> Result<usize, Fault> {
+        let mut units = 0usize;
         let value = if i.op == Op::Map {
             let first = base.saturating_add(usize::from(i.b));
             let count = usize::from(i.c);
@@ -21,15 +22,16 @@ impl Vm<'_> {
                 .registers
                 .get(first..first.saturating_add(count.saturating_mul(2)))
                 .ok_or(WRONG_TAG)?;
-            let pairs = window
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|[key, value]| (key.clone(), value.clone()));
-            let map = Map::try_build(pairs).map_err(|e| match e {
-                BuildError::Heap => Fault::from(Code::RuntimeHeapLimit),
-                BuildError::BadKey => WRONG_TAG,
-            })?;
+            let mut map = Map::new();
+            for [key, value] in window.as_chunks::<2>().0 {
+                units = units.saturating_add(map.key_units(key));
+                map = map
+                    .try_put(key.clone(), value.clone())
+                    .map_err(|e| match e {
+                        BuildError::Heap => Fault::from(Code::RuntimeHeapLimit),
+                        BuildError::BadKey => WRONG_TAG,
+                    })?;
+            }
             Value::try_map(map).map_err(|_| Code::RuntimeHeapLimit)?
         } else {
             let map = self
@@ -53,9 +55,10 @@ impl Vm<'_> {
                 self.note = Some(sink.text.into());
                 return Err(Code::RuntimeKeyNotFound.into());
             };
+            units = map.key_units(key);
             value.clone()
         };
         *self.register_mut(base, usize::from(i.a))? = value;
-        Ok(())
+        Ok(units)
     }
 }
