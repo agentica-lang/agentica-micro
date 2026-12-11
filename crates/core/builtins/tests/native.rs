@@ -346,3 +346,21 @@ fn keys_of_two_kinds_or_of_no_order_are_a_wrong_tag() {
     assert!(!sort(vec![Value::bool(true), Value::bool(false)]));
     assert!(sort(vec![Value::int(2), Value::int(1)]));
 }
+
+#[test]
+fn a_call_with_the_wrong_number_of_arguments_is_a_wrong_tag() {
+    let mut env = Env {
+        program_name: "",
+        stdin: &mut Stdin::default(),
+    };
+    for (key, arity) in [("List.reduce", 3), ("Int.upto", 3), ("Int.downto", 3)] {
+        let outcome =
+            link(key, arity)
+                .unwrap()
+                .call(&[ints(&[1]), function()], &mut NoHost, &mut env);
+        assert!(
+            matches!(outcome, Outcome::Fail(code) if code.as_str() == "RUNTIME-INTERNAL"),
+            "{key}"
+        );
+    }
+}

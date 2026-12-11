@@ -1,5 +1,5 @@
-//! Native frames (18.4.5): `List.map`, `filter`, `each` and `Int.times` call a
-//! function value for each item. The builtin gives a `Machine`; its frame sits
+//! Native frames (18.4.5): the native builtins (`Nat`) call a function value
+//! for each item or number. The builtin gives a `Machine`; its frame sits
 //! on the frame stack and the machine on `natives`, the callback is an
 //! ordinary frame above it, and the return of the callback resumes the
 //! machine. Nothing recurses: a callback that maps again stacks one more

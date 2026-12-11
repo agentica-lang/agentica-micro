@@ -94,6 +94,7 @@ impl Machine {
         let (subject, function, init) = match (kind, args) {
             (Nat::Reduce, [list, init, function]) => (list, function, init.clone()),
             (Nat::Upto | Nat::Downto, [from, to, function]) => (from, function, to.clone()),
+            (Nat::Reduce | Nat::Upto | Nat::Downto, _) => return Err(WRONG),
             (_, [subject, function]) => (subject, function, Value::nil()),
             _ => return Err(WRONG),
         };
