@@ -9,6 +9,7 @@ mod drop;
 mod float_text;
 mod list;
 mod value;
+mod walk;
 
 pub use list::{Iter, List};
 pub use value::Value;

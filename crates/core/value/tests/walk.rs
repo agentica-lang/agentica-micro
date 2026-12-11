@@ -1,0 +1,151 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
+)]
+//! The debug form and `deep_equal` of nested lists against a recursive model
+//! on random trees, and on values a hundred thousand deep on a small stack.
+
+use std::thread;
+
+use micro_value::{List, Value};
+
+#[derive(Clone, PartialEq, Debug)]
+enum Tree {
+    Int(i64),
+    Str(String),
+    List(Vec<Tree>),
+}
+
+impl Tree {
+    fn value(&self) -> Value {
+        match self {
+            Tree::Int(n) => Value::int(*n),
+            Tree::Str(s) => Value::string(s.as_str()),
+            Tree::List(items) => Value::list(items.iter().map(Tree::value).collect()),
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Tree::Int(n) => n.to_string(),
+            Tree::Str(s) => format!("\"{s}\""),
+            Tree::List(items) => {
+                let parts: Vec<String> = items.iter().map(Tree::text).collect();
+                format!("[{}]", parts.join(", "))
+            }
+        }
+    }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+}
+
+fn tree(rng: &mut Rng, depth: u32) -> Tree {
+    match rng.below(if depth == 0 { 2 } else { 4 }) {
+        0 => Tree::Int(i64::try_from(rng.below(3)).unwrap()),
+        1 => Tree::Str(["a", "", "bc"][usize::try_from(rng.below(3)).unwrap()].to_string()),
+        _ => {
+            let width = rng.below(7);
+            Tree::List((0..width).map(|_| tree(rng, depth - 1)).collect())
+        }
+    }
+}
+
+/// A copy with one leaf changed, or the same tree.
+fn tweak(rng: &mut Rng, t: &Tree) -> Tree {
+    match t {
+        Tree::Int(n) if rng.below(2) == 0 => Tree::Int(n + 1),
+        Tree::List(items) if !items.is_empty() => {
+            let mut items = items.clone();
+            let at = usize::try_from(rng.below(items.len() as u64)).unwrap();
+            items[at] = tweak(rng, &items[at]);
+            if rng.below(20) == 0 {
+                items.pop();
+            }
+            Tree::List(items)
+        }
+        _ => t.clone(),
+    }
+}
+
+#[test]
+fn text_and_equality_agree_with_a_recursive_model() {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let (mut equal, mut different) = (0, 0);
+    for _ in 0..400 {
+        let a = tree(&mut rng, 5);
+        let b = tweak(&mut rng, &a);
+        let (x, y) = (a.value(), b.value());
+        let mut text = String::new();
+        x.write_debug(&mut text).unwrap();
+        assert_eq!(text, a.text());
+        let answer = x.deep_equal(&y).unwrap();
+        assert_eq!(answer, a == b);
+        assert_eq!(y.deep_equal(&x).unwrap(), answer);
+        if answer {
+            equal += 1;
+        } else {
+            different += 1;
+        }
+    }
+    assert!(equal > 50 && different > 50, "{equal} {different}");
+}
+
+#[test]
+fn lists_of_more_than_one_leaf_compare_and_print() {
+    let big = |last: i64| {
+        let items: Vec<Value> = (0..2000)
+            .map(Value::int)
+            .chain([Value::int(last)])
+            .collect();
+        Value::list(List::from(items))
+    };
+    assert_eq!(big(1).deep_equal(&big(1)), Some(true));
+    assert_eq!(big(1).deep_equal(&big(2)), Some(false));
+    let mut text = String::new();
+    big(7).write_debug(&mut text).unwrap();
+    assert!(text.starts_with("[0, 1, 2, ") && text.ends_with(", 1999, 7]"));
+}
+
+fn deep(depth: usize) -> Value {
+    (0..depth).fold(Value::int(0), |inner, _| {
+        Value::list([inner].into_iter().collect())
+    })
+}
+
+#[test]
+fn a_hundred_thousand_levels_print_and_compare_on_a_small_stack() {
+    thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let (a, b) = (deep(100_000), deep(100_000));
+            assert_eq!(a.deep_equal(&b), Some(true));
+            assert_eq!(a.deep_equal(&deep(99_999)), Some(false));
+            let mut text = String::new();
+            a.write_debug(&mut text).unwrap();
+            assert_eq!(text.len(), 100_000 * 2 + 1);
+            assert!(text.starts_with("[[[[") && text.contains("[0]") && text.ends_with("]]]]"));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn a_void_in_a_list_has_no_form_and_no_equality_with_a_value() {
+    let with_void = Value::list([Value::int(1), Value::void()].into_iter().collect());
+    assert!(with_void.write_debug(&mut String::new()).is_err());
+    let same = Value::list([Value::int(1), Value::void()].into_iter().collect());
+    assert_eq!(with_void.deep_equal(&same), Some(true));
+    let other = Value::list([Value::int(1), Value::int(2)].into_iter().collect());
+    assert_eq!(with_void.deep_equal(&other), Some(false));
+}

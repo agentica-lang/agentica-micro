@@ -89,7 +89,8 @@ member comes with phase 5. The plain form (`Vm::diagnostic_text`) is the first
 line, `file:line:column error[CODE]`, and the message; the C VM adds a source
 excerpt with a caret, and this VM does not. A code has one message here, where
 the C VM words each site (`RUNTIME-INTERNAL`, `RUNTIME-INVALID-COUNT` for `pow`
-and for a shift), so a row of a builtin error compares the line without its
+and for a shift, `RUNTIME-INDEX-OUT-OF-RANGE` of `LIST_GET` with the index and
+the length), so a row of a builtin error compares the line without its
 `message`. An argument error is at the span of the argument, as in the C VM.
 `RUNTIME-UNSUPPORTED-BUILTIN` does not name the key and arity, and the shape of
 `RUNTIME-HEAP-LIMIT` and its exit code 70 come with the memory phase (#12).
