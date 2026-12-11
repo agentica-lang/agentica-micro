@@ -118,7 +118,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("IO.flush", 0) => Builtin::Flush,
         ("System.program_name", 0) => Builtin::ProgramName,
         ("System.exit", 1) => Builtin::Exit,
-        ("Value.equal", 2) => Builtin::ValueEqual,
+        ("Value.equal" | "Optional.equal", 2) => Builtin::ValueEqual,
         ("System.args", 0) => Builtin::Args,
         ("Enum.name", 1) => Builtin::EnumName,
         ("Enum.parse", 3) => Builtin::EnumParse,

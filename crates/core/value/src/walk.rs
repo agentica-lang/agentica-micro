@@ -345,6 +345,7 @@ fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Optio
             let cursor = Cursor::Items(x.payload.iter(), y.payload.iter());
             queue(frames, cursor, shared_pair(x, y))
         }
+        (Repr::Bytes(x), Repr::Bytes(y)) => Some(x == y),
         (Repr::Void, Repr::Void) => Some(true),
         (Repr::Fn(_), Repr::Fn(_)) => None,
         (

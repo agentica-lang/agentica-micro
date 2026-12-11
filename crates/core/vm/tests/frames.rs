@@ -200,11 +200,11 @@ fn a_turn_ends_at_a_step_when_its_budget_is_spent() {
 }
 
 #[test]
-fn a_constant_that_is_not_there_yet_is_an_internal_error() {
+fn a_bytes_constant_preserves_non_utf8_bytes() {
     let bytes = vec![op(STEP, 1, 0, 0), opx(CONST, 0, 0), op(RETURN, 0, 0, 0)];
     assert_eq!(
-        run(&main_only(&[K::Bytes(b"ab")], 1, bytes), None),
-        "err RUNTIME-INTERNAL span=1 steps=1"
+        run(&main_only(&[K::Bytes(b"a\xff")], 1, bytes), None),
+        "ok <Bytes 2 61ff> steps=1"
     );
 }
 

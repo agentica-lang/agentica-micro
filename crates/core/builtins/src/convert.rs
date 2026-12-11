@@ -11,7 +11,6 @@ use micro_value::{Value, write_quoted};
 
 use crate::{HEAP, Outcome, WRONG};
 
-const BAD_NUMBER: Outcome = Outcome::FailAt(Code::RuntimeInvalidNumber, 0);
 const REPEAT_TOO_LONG: Outcome = Outcome::FailAtWithMessage(
     Code::RuntimeInvalidCount,
     2,
@@ -92,20 +91,27 @@ fn float_grammar(s: &str) -> Option<bool> {
     ok.then_some(fraction.is_none() && exponent.is_none())
 }
 
-pub(crate) fn to_float(s: &str) -> Outcome {
-    match s {
-        "+inf.0" => return Outcome::Done(Value::float(f64::INFINITY)),
-        "-inf.0" => return Outcome::Done(Value::float(f64::NEG_INFINITY)),
-        "+nan.0" => return Outcome::Done(Value::float(f64::NAN)),
-        _ => {}
-    }
-    let Some(integer) = float_grammar(s) else {
-        return invalid_number(s, " to Float", true);
+pub(crate) fn to_float(s: &str, bang: bool) -> Outcome {
+    let x = match s {
+        "+inf.0" => f64::INFINITY,
+        "-inf.0" => f64::NEG_INFINITY,
+        "+nan.0" => f64::NAN,
+        _ => {
+            let Some(integer) = float_grammar(s) else {
+                return invalid_number(s, " to Float", bang);
+            };
+            let Ok(x) = s.parse::<f64>() else {
+                return invalid_number(s, " to Float", bang);
+            };
+            if integer && x == 0.0 { 0.0 } else { x }
+        }
     };
-    let Ok(x) = s.parse::<f64>() else {
-        return BAD_NUMBER;
-    };
-    Outcome::Done(Value::float(if integer && x == 0.0 { 0.0 } else { x }))
+    let value = Value::float(x);
+    Outcome::Done(if bang {
+        value
+    } else {
+        Value::result(true, value)
+    })
 }
 
 pub(crate) fn multiply(whole: &Value, s: &str, count: i64) -> Outcome {

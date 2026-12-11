@@ -103,8 +103,7 @@ struct Turn {
 /// One task over a checked program. It borrows the file's bytes.
 pub struct Vm<'a> {
     program: Program<'a>,
-    /// `None` for a constant this VM cannot make yet (Bytes).
-    constants: Vec<Option<Value>>,
+    constants: Vec<Value>,
     /// One entry per pair of the Builtins section; `None` is a refusal.
     links: Vec<Option<Builtin>>,
     structs: Vec<Rc<StructType>>,
@@ -142,13 +141,13 @@ impl<'a> Vm<'a> {
         reserve(&mut constants, program.constants.len())?;
         for constant in &program.constants {
             constants.push(match constant {
-                Constant::Void => Some(Value::void()),
-                Constant::Nil => Some(Value::nil()),
-                Constant::Bool(b) => Some(Value::bool(*b)),
-                Constant::Int(n) => Some(Value::int(*n)),
-                Constant::Float(x) => Some(Value::float(*x)),
-                Constant::String(s) => Some(Value::string(*s)),
-                Constant::Bytes(_) => None,
+                Constant::Void => Value::void(),
+                Constant::Nil => Value::nil(),
+                Constant::Bool(b) => Value::bool(*b),
+                Constant::Int(n) => Value::int(*n),
+                Constant::Float(x) => Value::float(*x),
+                Constant::String(s) => Value::string(*s),
+                Constant::Bytes(b) => Value::try_bytes(b).map_err(|_| LoadError::TooMuchMemory)?,
             });
         }
         let mut links = Vec::new();
@@ -322,7 +321,7 @@ impl<'a> Vm<'a> {
                 *self.register_mut(base, a)? = value;
             }
             Op::Const => {
-                let value = self.constants.get(bx).cloned().flatten().ok_or(INTERNAL)?;
+                let value = self.constants.get(bx).cloned().ok_or(INTERNAL)?;
                 *self.register_mut(base, a)? = value;
             }
             Op::Step => return self.step(u32::from(i.a), turn),
