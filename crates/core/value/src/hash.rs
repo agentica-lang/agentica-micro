@@ -9,7 +9,7 @@ use crate::value::Value;
 const KEY: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
 
 /// The domain of a String key, the tag in the C VM.
-const STRING_DOMAIN: u64 = 6;
+const STRING_DOMAIN: u64 = 5;
 
 fn int_hash(n: i64) -> u64 {
     let mut x = n.cast_unsigned() ^ KEY[0];

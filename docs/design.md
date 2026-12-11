@@ -232,8 +232,9 @@ budget (section 4).
   node held alone is an optimization only. The `Map` is a 32-way hash trie
   whose entries carry their insertion number; its keys come in the order of
   first insertion (a repeated key keeps its place, a key deleted and put again
-  goes last), found by sorting the numbers, so a walk of the keys reserves one
-  pointer per entry first. Keys are Ints and Strings, hashed on `u64` with a
+  goes last), found by sorting the numbers (n log n, where the C VM walks a key list in
+  n: the table stays a plain trie with no list to compact), so a walk of the
+  keys reserves one pointer per entry first. Keys are Ints and Strings, hashed on `u64` with a
   fixed key (the C VM draws one per run), so a run is the same on every board.
 - **Mutable runtime resources are not values.** Channels, tasks and ATS tables
   live in a resource table in `vm`. An id is an index plus a generation, so a

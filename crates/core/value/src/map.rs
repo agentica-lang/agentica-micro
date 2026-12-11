@@ -20,6 +20,7 @@ const BITS: u32 = 5;
 const MASK: u64 = 31;
 /// Branches on a path: shifts 0, 5, ..., 60 of a 64-bit hash.
 const MAX_DEPTH: usize = 13;
+const _: () = assert!(MAX_DEPTH * BITS as usize >= 64 && (MAX_DEPTH - 1) * (BITS as usize) < 64);
 
 /// A key with its value, the hash of the key and the number it came in with.
 #[derive(Debug, Clone)]
@@ -177,20 +178,23 @@ fn put_in(node: &Branch, shift: u32, put: &Put<'_>) -> (Branch, bool) {
     let (keep, below) = (node.bitmap, shift.saturating_add(BITS));
     match slot {
         Slot::Leaf(es) if es.first().is_some_and(|e| e.hash == put.hash) => {
-            let mut all = Vec::with_capacity(es.len().saturating_add(1));
-            all.extend(es.iter().cloned());
-            let same = all.iter_mut().find(|e| same_key(&e.key, put.key));
-            let added = same.is_none();
-            match same {
-                Some(old) => old.value = put.value.clone(),
-                None => all.extend(Some(Entry {
-                    hash: put.hash,
-                    seq: put.seq,
-                    key: put.key.clone(),
-                    value: put.value.clone(),
-                })),
-            }
-            edit(Edit::Replace(Slot::Leaf(Rc::from(all))), keep, added)
+            let at = es.iter().position(|e| same_key(&e.key, put.key));
+            let entry = |old: Option<&Entry>| Entry {
+                hash: put.hash,
+                seq: old.map_or(put.seq, |e| e.seq),
+                key: old.map_or_else(|| put.key.clone(), |e| e.key.clone()),
+                value: put.value.clone(),
+            };
+            let all: Rc<[Entry]> = match at {
+                Some(k) => es
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| if i == k { entry(Some(e)) } else { e.clone() })
+                    .collect(),
+                None => es.iter().cloned().chain(Some(entry(None))).collect(),
+            };
+            let added = at.is_none();
+            edit(Edit::Replace(Slot::Leaf(all)), keep, added)
         }
         Slot::Leaf(es) => {
             let hash = es.first().map_or(0, |e| e.hash);
@@ -402,6 +406,7 @@ impl Map {
         for entry in self.walk() {
             out.push(entry);
         }
+        debug_assert_eq!(out.len(), self.len);
         out.sort_unstable_by_key(|e| e.seq);
         Ok(out)
     }
@@ -493,5 +498,28 @@ mod tests {
             [Slot::Leaf(_)]
         ));
         assert_eq!(order(&folded), vec![2]);
+    }
+
+    /// An Int key and a String key that share a whole hash are two entries.
+    #[test]
+    fn an_int_and_a_string_with_the_same_hash_are_two_keys() {
+        let (one, text) = (Value::int(1), Value::string("1"));
+        let map = Map::new()
+            .put_hashed(7, one.clone(), Value::int(10))
+            .put_hashed(7, text.clone(), Value::int(20));
+        assert_eq!(map.len(), 2);
+        assert_eq!(map.get_hashed(7, &one).and_then(Value::as_int), Some(10));
+        assert_eq!(map.get_hashed(7, &text).and_then(Value::as_int), Some(20));
+        let kinds: Vec<bool> = map
+            .entries()
+            .unwrap()
+            .iter()
+            .map(|e| e.key().as_int().is_some())
+            .collect();
+        assert_eq!(kinds, vec![true, false]);
+        let rest = map.delete_hashed(7, &one);
+        assert_eq!(rest.len(), 1);
+        assert!(rest.get_hashed(7, &one).is_none());
+        assert_eq!(rest.get_hashed(7, &text).and_then(Value::as_int), Some(20));
     }
 }

@@ -10,7 +10,7 @@ import os
 
 M64 = 2**64 - 1
 KEY = (0x0123456789ABCDEF, 0xFEDCBA9876543210)
-STRING_DOMAIN = 6
+STRING_DOMAIN = 5
 
 
 def int_hash(n):
