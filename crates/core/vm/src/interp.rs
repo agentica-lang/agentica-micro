@@ -13,6 +13,7 @@ use crate::run::{Exit, Run, Status, Wait};
 mod builtin;
 mod function;
 mod list;
+mod map;
 mod range;
 mod report;
 mod scalar;
@@ -309,6 +310,7 @@ impl<'a> Vm<'a> {
             Op::CallBuiltin => return self.call_builtin(host, base, a, bx),
             Op::Concat | Op::ToText | Op::Inspect => self.text(i, base)?,
             Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
+            Op::Map | Op::MapGet => self.map(i, base)?,
             Op::Range | Op::RangeBounds => self.range(i, base)?,
             _ => return self.scalar(i, base),
         }

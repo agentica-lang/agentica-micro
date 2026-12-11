@@ -7,27 +7,28 @@ use alloc::vec::Vec;
 use core::mem;
 
 use crate::list::{List, Node};
+use crate::map::{Branch, Entry, Map, Part};
 use crate::value::{Closure, Repr, Value};
 
 enum Pending {
     List(Rc<List>),
     Fn(Rc<Closure>),
     Node(Node),
+    Map(Rc<Map>),
+    Branch(Rc<Branch>),
+    Leaf(Rc<[Entry]>),
 }
 
-/// A list held alone, with its trie and everything below it.
-pub(crate) fn drop_list(list: Rc<List>) {
+/// A list, a map or a set held alone, with its trie and everything below it.
+pub(crate) fn drop_pending(held: Repr) {
+    let first = match held {
+        Repr::List(list) => Pending::List(list),
+        Repr::Map(map) | Repr::Set(map) => Pending::Map(map),
+        Repr::Fn(f) => Pending::Fn(f),
+        _ => return,
+    };
     let mut work: Vec<Pending> = Vec::new();
-    let mut next = Some(Pending::List(list));
-    while let Some(item) = next.take().or_else(|| work.pop()) {
-        release(item, &mut work);
-    }
-}
-
-/// A function value held alone, with the values it captured.
-pub(crate) fn drop_fn(f: Rc<Closure>) {
-    let mut work: Vec<Pending> = Vec::new();
-    let mut next = Some(Pending::Fn(f));
+    let mut next = Some(first);
     while let Some(item) = next.take().or_else(|| work.pop()) {
         release(item, &mut work);
     }
@@ -51,6 +52,31 @@ fn release(item: Pending, work: &mut Vec<Pending>) {
                 defer_values(&f.captures, work);
             }
         }
+        Pending::Map(mut map) => {
+            if let Some(root) = Rc::get_mut(&mut map).and_then(|m| m.root()) {
+                defer(Pending::Branch(root), work);
+            }
+        }
+        Pending::Branch(mut branch) => {
+            if Rc::get_mut(&mut branch).is_some() {
+                for part in branch.parts() {
+                    defer(
+                        match part {
+                            Part::Branch(b) => Pending::Branch(b),
+                            Part::Leaf(es) => Pending::Leaf(es),
+                        },
+                        work,
+                    );
+                }
+            }
+        }
+        Pending::Leaf(mut entries) => {
+            if Rc::get_mut(&mut entries).is_some() {
+                for entry in entries.iter() {
+                    defer_values(core::slice::from_ref(entry.value()), work);
+                }
+            }
+        }
         Pending::Node(Node::Leaf(mut items)) => {
             if Rc::get_mut(&mut items).is_some() {
                 defer_values(&items, work);
@@ -71,6 +97,7 @@ fn defer_values(values: &[Value], work: &mut Vec<Pending>) {
         match &value.0 {
             Repr::List(list) => defer(Pending::List(list.clone()), work),
             Repr::Fn(f) => defer(Pending::Fn(f.clone()), work),
+            Repr::Map(map) | Repr::Set(map) => defer(Pending::Map(map.clone()), work),
             Repr::Int(_)
             | Repr::Float(_)
             | Repr::Bool(_)

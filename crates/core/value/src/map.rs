@@ -49,9 +49,33 @@ enum Slot {
 }
 
 #[derive(Debug)]
-struct Branch {
+pub(crate) struct Branch {
     bitmap: u32,
     slots: Box<[Slot]>,
+}
+
+/// What a branch holds, for a drop that walks it without recursion.
+pub(crate) enum Part {
+    Branch(Rc<Branch>),
+    Leaf(Rc<[Entry]>),
+}
+
+impl Branch {
+    pub(crate) fn parts(&self) -> impl Iterator<Item = Part> + '_ {
+        self.slots.iter().map(|slot| match slot {
+            Slot::Branch(b) => Part::Branch(b.clone()),
+            Slot::Leaf(es) => Part::Leaf(es.clone()),
+        })
+    }
+}
+
+/// Why a map could not be built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildError {
+    /// A key that is neither an Int nor a String.
+    BadKey,
+    /// The heap cannot hold the entries.
+    Heap,
 }
 
 /// A key that is neither an Int nor a String.
@@ -358,6 +382,28 @@ impl Map {
             },
             root: Some(Rc::new(root)),
         }
+    }
+
+    /// The map of `pairs` put in order, so a repeated key keeps its first
+    /// place and takes the last value. The room for the entries and for the
+    /// nodes around them (an eighth more) is asked of the heap first, once.
+    pub fn try_build<I>(pairs: I) -> Result<Map, BuildError>
+    where
+        I: ExactSizeIterator<Item = (Value, Value)>,
+    {
+        let n = pairs.len();
+        Vec::<Entry>::new()
+            .try_reserve_exact(n.saturating_add(n / 8))
+            .map_err(|_| BuildError::Heap)?;
+        let mut map = Map::new();
+        for (key, value) in pairs {
+            map = map.put(key, value).map_err(|_| BuildError::BadKey)?;
+        }
+        Ok(map)
+    }
+
+    pub(crate) fn root(&self) -> Option<Rc<Branch>> {
+        self.root.clone()
     }
 
     /// The map without `key`; the same map when it is not in.

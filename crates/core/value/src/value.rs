@@ -4,9 +4,10 @@ use alloc::vec::Vec;
 use core::fmt::{self, Write};
 use core::mem;
 
-use crate::drop::{drop_fn, drop_list};
+use crate::drop::drop_pending;
 use crate::float_text::write_float;
 use crate::list::List;
+use crate::map::Map;
 use crate::quote::write_quoted;
 use crate::walk;
 
@@ -19,6 +20,8 @@ pub(crate) enum Repr {
     Void,
     String(Rc<str>),
     List(Rc<List>),
+    Map(Rc<Map>),
+    Set(Rc<Map>),
     Range {
         start: i64,
         end: i64,
@@ -67,6 +70,29 @@ impl Value {
 
     pub fn list(list: List) -> Self {
         Self(Repr::List(Rc::new(list)))
+    }
+
+    pub fn map(map: Map) -> Self {
+        Self(Repr::Map(Rc::new(map)))
+    }
+
+    /// A Set is a `Map` whose values are all nil, under its own kind.
+    pub fn set(set: Map) -> Self {
+        Self(Repr::Set(Rc::new(set)))
+    }
+
+    pub fn as_map(&self) -> Option<&Map> {
+        match &self.0 {
+            Repr::Map(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    pub fn as_set(&self) -> Option<&Map> {
+        match &self.0 {
+            Repr::Set(set) => Some(set),
+            _ => None,
+        }
     }
 
     pub fn range(start: i64, end: i64, exclusive: bool) -> Self {
@@ -226,7 +252,7 @@ impl Value {
     /// The debug form (2.4). A String is quoted with the escapes of 2.3.
     pub fn write_debug(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
-            Repr::List(list) => walk::write_list(list, out),
+            Repr::List(_) | Repr::Map(_) | Repr::Set(_) => walk::write_compound(self, out),
             _ => self.write_scalar(out),
         }
     }
@@ -240,7 +266,7 @@ impl Value {
             Repr::Nil => out.write_str("nil"),
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
-            Repr::List(_) => Err(fmt::Error),
+            Repr::List(_) | Repr::Map(_) | Repr::Set(_) => Err(fmt::Error),
             Repr::Range {
                 start,
                 end,
@@ -261,26 +287,20 @@ impl Value {
 
 impl Drop for Value {
     fn drop(&mut self) {
-        match &self.0 {
-            Repr::List(list) if Rc::strong_count(list) == 1 => {
-                if let Repr::List(list) = mem::replace(&mut self.0, Repr::Nil) {
-                    drop_list(list);
-                }
-            }
-            Repr::Fn(f) if Rc::strong_count(f) == 1 && !f.captures.is_empty() => {
-                if let Repr::Fn(f) = mem::replace(&mut self.0, Repr::Nil) {
-                    drop_fn(f);
-                }
-            }
-            Repr::List(_)
-            | Repr::Fn(_)
-            | Repr::Int(_)
+        let alone = match &self.0 {
+            Repr::List(list) => Rc::strong_count(list) == 1,
+            Repr::Map(map) | Repr::Set(map) => Rc::strong_count(map) == 1,
+            Repr::Fn(f) => Rc::strong_count(f) == 1 && !f.captures.is_empty(),
+            Repr::Int(_)
             | Repr::Float(_)
             | Repr::Bool(_)
             | Repr::Nil
             | Repr::Void
             | Repr::String(_)
-            | Repr::Range { .. } => {}
+            | Repr::Range { .. } => false,
+        };
+        if alone {
+            drop_pending(mem::replace(&mut self.0, Repr::Nil));
         }
     }
 }

@@ -7,12 +7,14 @@
 //! take one pointer each and are reserved before they are taken (a heap that
 //! cannot hold them is an `Err`, not an abort), and a put or a delete copies
 //! a path and nothing that grows with the map. One test in this file, so
-//! nothing else allocates while it runs.
+//! nothing else allocates while it runs. The map of a `MAP` instruction is
+//! asked of the heap first, once: under a small limit `Map::try_build` is an
+//! `Err` and what it took is given back.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use micro_value::{Map, Value};
+use micro_value::{BuildError, Map, Value};
 
 struct Counting;
 
@@ -57,6 +59,7 @@ fn peak_of<T>(f: impl FnOnce() -> T) -> (usize, T) {
 
 #[test]
 fn the_entries_are_asked_for_and_an_update_copies_a_path() {
+    a_map_built_from_pairs_is_asked_for_first();
     let mut map = Map::new();
     for n in 0..N as i64 {
         map = map.put(Value::int(n), Value::int(n)).unwrap();
@@ -84,4 +87,18 @@ fn the_entries_are_asked_for_and_an_update_copies_a_path() {
         (N, N + 1, N - 1)
     );
     assert_eq!(map.len(), N);
+}
+
+fn a_map_built_from_pairs_is_asked_for_first() {
+    let pairs = || (0..30_000i32).map(|n| (Value::int(n.into()), Value::int(n.into())));
+    let before = LIVE.load(Ordering::SeqCst);
+    LIMIT.store(before + 1_000_000, Ordering::SeqCst);
+    let refused = Map::try_build(pairs());
+    LIMIT.store(usize::MAX, Ordering::SeqCst);
+    assert_eq!(refused.err(), Some(BuildError::Heap));
+    assert_eq!(LIVE.load(Ordering::SeqCst), before);
+    let built = Map::try_build(pairs()).unwrap();
+    assert_eq!(built.len(), 30_000);
+    let bad = [(Value::float(1.0), Value::nil())].into_iter();
+    assert_eq!(Map::try_build(bad).err(), Some(BuildError::BadKey));
 }

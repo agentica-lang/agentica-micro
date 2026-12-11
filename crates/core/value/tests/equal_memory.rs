@@ -50,7 +50,8 @@ fn equal_of_wide_shared_lists_allocates_only_for_its_depth() {
     PEAK.store(before, Ordering::SeqCst);
     assert_eq!(a.deep_equal(&b), Some(true));
     let extra = PEAK.load(Ordering::SeqCst) - before;
-    // The frames take 448 bytes; a table of the pairs would take about 40 each.
-    assert!(extra < 1024, "{extra} bytes");
+    // The frames take 1,152 bytes (a frame of maps is the larger, 270); a
+    // table of the pairs would take about 40 each, 8 MB for these lists.
+    assert!(extra < 2048, "{extra} bytes");
     assert_eq!(keep.len(), 400_000);
 }
