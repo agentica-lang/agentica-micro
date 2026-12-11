@@ -93,12 +93,12 @@ fn a_map_built_from_pairs_is_asked_for_first() {
     let pairs = || (0..30_000i32).map(|n| (Value::int(n.into()), Value::int(n.into())));
     let before = LIVE.load(Ordering::SeqCst);
     LIMIT.store(before + 1_000_000, Ordering::SeqCst);
-    let refused = Map::try_build(pairs());
+    let refused = Map::try_build(30_000, pairs());
     LIMIT.store(usize::MAX, Ordering::SeqCst);
     assert_eq!(refused.err(), Some(BuildError::Heap));
     assert_eq!(LIVE.load(Ordering::SeqCst), before);
-    let built = Map::try_build(pairs()).unwrap();
+    let built = Map::try_build(30_000, pairs()).unwrap();
     assert_eq!(built.len(), 30_000);
     let bad = [(Value::float(1.0), Value::nil())].into_iter();
-    assert_eq!(Map::try_build(bad).err(), Some(BuildError::BadKey));
+    assert_eq!(Map::try_build(1, bad).err(), Some(BuildError::BadKey));
 }

@@ -130,6 +130,12 @@ fn spliced(slots: &[Slot], at: usize, edit: Edit) -> Box<[Slot]> {
     out.into_boxed_slice()
 }
 
+fn probe(n: usize) -> Result<(), BuildError> {
+    Vec::<Entry>::new()
+        .try_reserve_exact(n.saturating_add(n / 8))
+        .map_err(|_| BuildError::Heap)
+}
+
 fn find<'a>(root: &'a Branch, hash: u64, key: &Value) -> Option<&'a Entry> {
     let mut node = root;
     let mut shift = 0;
@@ -357,6 +363,32 @@ impl Map {
         Ok(self.put_hashed(hash, key, value))
     }
 
+    /// The map with `key` added, or this map when the key is in already.
+    pub fn add(&self, key: Value, value: Value) -> Result<Map, BadKey> {
+        let hash = key_hash(&key).ok_or(BadKey)?;
+        if self.get_hashed(hash, &key).is_some() {
+            return Ok(self.clone());
+        }
+        Ok(self.put_hashed(hash, key, value))
+    }
+
+    /// This map with each of `pairs` added, in order: a key that is in keeps
+    /// its place and its value. `n` is how many pairs come, those whose key is
+    /// in already too (an over-ask); the room for them is asked of the heap
+    /// first, once, as in `try_build`.
+    pub fn try_extend(
+        &self,
+        n: usize,
+        pairs: impl Iterator<Item = (Value, Value)>,
+    ) -> Result<Map, BuildError> {
+        probe(n)?;
+        let mut map = self.clone();
+        for (key, value) in pairs {
+            map = map.add(key, value).map_err(|_| BuildError::BadKey)?;
+        }
+        Ok(map)
+    }
+
     fn put_hashed(&self, hash: u64, key: Value, value: Value) -> Map {
         let put = Put {
             hash,
@@ -385,16 +417,14 @@ impl Map {
     }
 
     /// The map of `pairs` put in order, so a repeated key keeps its first
-    /// place and takes the last value. The room for the entries and for the
-    /// nodes around them (an eighth more) is asked of the heap first, once.
-    pub fn try_build<I>(pairs: I) -> Result<Map, BuildError>
-    where
-        I: ExactSizeIterator<Item = (Value, Value)>,
-    {
-        let n = pairs.len();
-        Vec::<Entry>::new()
-            .try_reserve_exact(n.saturating_add(n / 8))
-            .map_err(|_| BuildError::Heap)?;
+    /// place and takes the last value. `n` is how many pairs come; the room
+    /// for the entries and for the nodes around them (an eighth more) is
+    /// asked of the heap first, once.
+    pub fn try_build(
+        n: usize,
+        pairs: impl Iterator<Item = (Value, Value)>,
+    ) -> Result<Map, BuildError> {
+        probe(n)?;
         let mut map = Map::new();
         for (key, value) in pairs {
             map = map.put(key, value).map_err(|_| BuildError::BadKey)?;
@@ -463,6 +493,23 @@ impl Map {
 mod tests {
     use super::*;
     use alloc::vec;
+
+    #[test]
+    fn add_leaves_a_member_alone() {
+        let first = Map::new().add(Value::int(1), Value::int(10)).unwrap();
+        let again = first.add(Value::int(1), Value::int(20)).unwrap();
+        assert_eq!(
+            again.get(&Value::int(1)).unwrap().and_then(Value::as_int),
+            Some(10)
+        );
+        assert_eq!(again.len(), 1);
+        let (a, b) = (first.root(), again.root());
+        assert!(matches!((a, b), (Some(a), Some(b)) if Rc::ptr_eq(&a, &b)));
+        assert_eq!(
+            first.add(Value::float(1.0), Value::nil()).err(),
+            Some(BadKey)
+        );
+    }
 
     /// A hash that sends keys to chosen slots: the key `n` is the hash `n`
     /// times a stride, so small keys share long prefixes of the hash.

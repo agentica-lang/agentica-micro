@@ -1,0 +1,28 @@
+{"Ana": 31, "Bo": 4, "Cy": 27}
+{"Ana": 31, "Bo": 5, "Cy": 27, "Di": 40}
+{"Bo": 5, "Cy": 27, "Di": 40, "Ana": 32}
+true
+4
+["Ana", "Bo", "Cy", "Di"]
+[31, 5, 27, 40]
+[true, false]
+[-1, 27]
+true
+true
+{1: {"a": 1}, 2: {"k": 2, "j": 3}}
+true
+{"x": {1: [1, 2]}, "y": {}}
+71
+Set[3, 1, 2]
+3
+[true, false, false]
+Set[3, 1, 2, 9]
+Set[1, 2]
+Set[3, 1, 2, 7, 0]
+Set[3, 1]
+Set[2]
+[true, false]
+true
+false
+[3, 1, 2]
+Set[]
