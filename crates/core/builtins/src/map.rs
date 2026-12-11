@@ -15,6 +15,7 @@ pub enum Coll {
     Keys,
     Values,
     Get,
+    GetOptional,
     Delete,
     SetNew,
     SetAdd,
@@ -37,6 +38,7 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Coll> {
         ("Map.keys", 1) => Coll::Keys,
         ("Map.values", 1) => Coll::Values,
         ("Map.get", 3) => Coll::Get,
+        ("Map.get.optional", 2) => Coll::GetOptional,
         ("Map.delete", 2) => Coll::Delete,
         ("Set.new", 1) => Coll::SetNew,
         ("Set.add", 2) => Coll::SetAdd,
@@ -143,6 +145,10 @@ pub(crate) fn call(entry: Coll, args: &[Value]) -> Outcome {
         (Coll::Get, _, Some(k), Some(default)) => map.map_or(WRONG, |m| {
             m.get(k)
                 .map_or(WRONG, |found| done(found.unwrap_or(default).clone()))
+        }),
+        (Coll::GetOptional, _, Some(k), _) => map.map_or(WRONG, |m| {
+            m.get(k)
+                .map_or(WRONG, |found| Outcome::Optional(found.cloned()))
         }),
         (Coll::Delete, _, Some(k), _) => map.map_or(WRONG, |m| checked(m.delete(k), Value::map)),
         (Coll::SetNew, ..) => first

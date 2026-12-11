@@ -113,6 +113,11 @@ impl Vm<'_> {
                 *self.register_mut(base, a)? = value;
                 Ok(Flow::Next)
             }
+            Outcome::Optional(item) => {
+                let value = self.optional(item)?;
+                *self.register_mut(base, a)? = value;
+                Ok(Flow::Next)
+            }
             Outcome::Exit(code) => Ok(Flow::Exit(code)),
             Outcome::Wait => Ok(Flow::Wait),
             Outcome::Start(machine) => self.start_native(machine, start, turn),

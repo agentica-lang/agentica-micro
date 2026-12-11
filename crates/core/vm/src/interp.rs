@@ -110,6 +110,8 @@ pub struct Vm<'a> {
     variants: Vec<object::Variant>,
     /// What makes an `Error`, when the program has the record.
     error_kit: Option<ErrorKit>,
+    /// The number of the first variant of the file's `Optional`.
+    optional: Option<usize>,
     /// The words of a failure that carries the value in its message.
     note: Option<String>,
     program_name: String,
@@ -158,6 +160,10 @@ impl<'a> Vm<'a> {
         );
         let (structs, variants) = object::tables(&program)?;
         let error_kit = object::error_kit(&program, &structs, &variants);
+        let optional = program
+            .optional
+            .and_then(|n| program.enums.get(n))
+            .and_then(|e| usize::try_from(e.first_variant).ok());
         let slots = usize::try_from(program.globals).map_err(|_| LoadError::TooMuchMemory)?;
         let mut globals = Vec::new();
         reserve(&mut globals, slots)?;
@@ -192,6 +198,7 @@ impl<'a> Vm<'a> {
             structs,
             variants,
             error_kit,
+            optional,
             note: None,
             program_name: String::new(),
             args: Value::list(List::new()),

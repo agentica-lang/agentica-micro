@@ -187,6 +187,27 @@ impl Vm<'_> {
         Ok(())
     }
 
+    /// `some(item)` or `none` of the file's `Optional`; a file that has none
+    /// is `RUNTIME-INTERNAL` at the span of the call, as in C.
+    pub(super) fn optional(&self, item: Option<Value>) -> Result<Value, Fault> {
+        let missing = Fault {
+            code: INTERNAL,
+            at: At::Offset(0),
+        };
+        let number = self.optional.ok_or(missing)?;
+        let (none, some) = (
+            self.variants.get(number),
+            self.variants.get(number.saturating_add(1)),
+        );
+        match (item, none.zip(some)) {
+            (None, Some((none, _))) => none.shared.clone().ok_or(INTERNAL.into()),
+            (Some(value), Some((_, some))) => {
+                Value::try_variant(&some.ty, core::iter::once(value)).map_err(failed)
+            }
+            _ => Err(INTERNAL.into()),
+        }
+    }
+
     /// The `n` registers from `first` of this frame.
     fn window(&self, base: usize, first: usize, n: usize) -> Result<&[Value], Fault> {
         let from = base.saturating_add(first);

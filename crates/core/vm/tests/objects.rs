@@ -29,6 +29,7 @@ const SHAPES: Shapes = Shapes {
     structs: STRUCTS,
     enums: ENUMS,
     updates: UPDATES,
+    builtins: &[],
 };
 
 /// Constants 1, 2 and 9 are in R3, R4 and R6; `code` follows and must leave
@@ -239,4 +240,49 @@ fn a_void_has_no_text_and_a_string_is_escaped_in_the_message() {
         json.contains("\"message\":\"no case arm matches Shape.Circle(\\\"a\\\\\\\"b\\\")\""),
         "{json}"
     );
+}
+
+/// `Map.get.optional(map, key)` with the map of the constants 1 and 2 (key
+/// 1 holds 2) and the key in R7, on a file whose enums are `enums`.
+fn get_optional(
+    enums: &'static [(&'static str, &'static [(&'static str, u32)])],
+    key: i64,
+) -> String {
+    let shapes = Shapes {
+        enums,
+        builtins: &[("Map.get.optional", 2)],
+        ..Shapes::default()
+    };
+    let constants = [K::Int(1), K::Int(2), K::Int(key)];
+    let main = F {
+        params: 0,
+        registers: 16,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CONST, 3, 0),
+            opx(CONST, 4, 1),
+            op(MAP, 6, 3, 1),
+            opx(CONST, 7, 2),
+            op(CALL_BUILTIN, 6, 0, 0),
+            op(RETURN, 6, 0, 0),
+        ],
+    };
+    run(&file_shapes(&shapes, &constants, &[main]), None)
+}
+
+#[test]
+fn an_optional_builtin_makes_the_optional_of_the_file() {
+    assert_eq!(get_optional(ENUMS, 1), "ok some(2) steps=1");
+    assert_eq!(get_optional(ENUMS, 9), "ok none steps=1");
+    let renamed: &[(&str, &[(&str, u32)])] = &[("Maybe", &[("None", 0), ("Some", 1)])];
+    assert_eq!(
+        get_optional(renamed, 1),
+        "err RUNTIME-INTERNAL span=5 steps=1"
+    );
+    let reordered: &[(&str, &[(&str, u32)])] = &[("Optional", &[("Some", 1), ("None", 0)])];
+    assert_eq!(
+        get_optional(reordered, 1),
+        "err RUNTIME-INTERNAL span=5 steps=1"
+    );
+    assert_eq!(get_optional(&[], 9), "err RUNTIME-INTERNAL span=5 steps=1");
 }

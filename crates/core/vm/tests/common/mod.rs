@@ -188,11 +188,12 @@ pub struct Shapes<'a> {
     pub structs: &'a [(&'a str, &'a [&'a str])],
     pub enums: &'a [(&'a str, &'a [(&'a str, u32)])],
     pub updates: &'a [(u32, &'a [u32])],
+    pub builtins: &'a [(&'a str, u32)],
 }
 
 /// A file whose functions and constants are given, over `shapes`.
 pub fn file_shapes(shapes: &Shapes, constants: &[K], functions: &[F]) -> Vec<u8> {
-    assemble(shapes, &[], constants, 0, functions, &[], 0)
+    assemble(shapes, shapes.builtins, constants, 0, functions, &[], 0)
 }
 
 fn assemble(
