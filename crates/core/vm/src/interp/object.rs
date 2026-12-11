@@ -1,0 +1,220 @@
+//! `STRUCT`, `FIELD`, `STRUCT_WITH`, `ENUM`, `IS_VARIANT`, `PAYLOAD`,
+//! `JUMP_VARIANT` and `NO_MATCH`, and the types they build values of. The
+//! loader bounds a `FIELD` or `PAYLOAD` only by the largest count in the file,
+//! so a field or a payload that the value does not have is `RUNTIME-INTERNAL`
+//! at span 0, as an operand of the wrong kind is.
+
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::{self, Write};
+
+use micro_diag::Code;
+use micro_format::{IndexKind, Instr, LoadError, Op, Program};
+use micro_value::{DebugError, ObjectError, StructType, Value, VariantType};
+
+use super::{At, Fault, INTERNAL, Vm, WRONG_TAG};
+
+/// A variant of the file, with the one value that every use of it gets when
+/// it holds nothing.
+pub(super) struct Variant {
+    ty: Rc<VariantType>,
+    shared: Option<Value>,
+}
+
+/// The builtin records and enums that a std module re-exports print under the
+/// name a program writes (`vm/text.c`, `written_names`).
+fn written(name: &str) -> &str {
+    match name {
+        "HttpWire.ClientOptions" => "HTTP.ClientOptions",
+        "HttpWire.Header" => "HTTP.Header",
+        "HttpWire.Request" => "HTTP.Request",
+        "HttpWire.Response" => "HTTP.Response",
+        "HttpWire.ServerOptions" => "HTTP.ServerOptions",
+        "LogRegistry.Event" => "Logger.Event",
+        "LogRegistry.Level" => "Logger.Level",
+        other => other,
+    }
+}
+
+fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
+    v.try_reserve_exact(n).map_err(|_| LoadError::TooMuchMemory)
+}
+
+/// The struct types and the variants of the file, in the order of its tables.
+pub(super) fn tables(
+    program: &Program<'_>,
+) -> Result<(Vec<Rc<StructType>>, Vec<Variant>), LoadError> {
+    let mut structs = Vec::new();
+    reserve(&mut structs, program.structs.len())?;
+    for (index, s) in program.structs.iter().enumerate() {
+        let index = u32::try_from(index).map_err(|_| LoadError::TooMuchMemory)?;
+        let fields = s.fields.iter().copied();
+        structs.push(StructType::new(index, written(s.name), fields));
+    }
+    let mut owners: Vec<Rc<str>> = Vec::new();
+    reserve(&mut owners, program.enums.len())?;
+    owners.extend(program.enums.iter().map(|e| Rc::from(written(e.name))));
+    let mut variants = Vec::new();
+    reserve(&mut variants, program.variants.len())?;
+    for (index, v) in program.variants.iter().enumerate() {
+        let index = u32::try_from(index).map_err(|_| LoadError::TooMuchMemory)?;
+        let owner = usize::try_from(v.owner).map_err(|_| LoadError::TooMuchMemory)?;
+        let name = owners.get(owner).ok_or(LoadError::IndexOutOfRange {
+            what: IndexKind::Enum,
+        })?;
+        let name = name.clone();
+        let arity = usize::try_from(v.arity).map_err(|_| LoadError::TooMuchMemory)?;
+        let optional = program.optional == Some(owner);
+        let ty = VariantType::new(index, name, v.name, arity, optional);
+        let shared = if arity == 0 {
+            let none = Value::try_variant(&ty, core::iter::empty());
+            Some(none.map_err(|_| LoadError::TooMuchMemory)?)
+        } else {
+            None
+        };
+        variants.push(Variant { ty, shared });
+    }
+    Ok((structs, variants))
+}
+
+fn failed(e: ObjectError) -> Fault {
+    match e {
+        ObjectError::Heap => Code::RuntimeHeapLimit.into(),
+        ObjectError::Shape => WRONG_TAG,
+    }
+}
+
+/// A text that grows as the heap allows: a failure to grow is an error of the
+/// sink, and `full` says that it was the heap.
+struct Sink {
+    text: String,
+    full: bool,
+}
+
+impl Write for Sink {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if self.text.try_reserve(s.len()).is_err() {
+            self.full = true;
+            return Err(fmt::Error);
+        }
+        self.text.push_str(s);
+        Ok(())
+    }
+}
+
+impl Vm<'_> {
+    pub(super) fn object(&mut self, i: Instr, base: usize) -> Result<(), Fault> {
+        let (a, b) = (usize::from(i.a), usize::from(i.b));
+        let c = usize::from(i.c);
+        let value = match i.op {
+            Op::Struct => {
+                let ty = self.structs.get(c).ok_or(INTERNAL)?;
+                let count = self.program.structs.get(c).ok_or(INTERNAL)?.fields.len();
+                let items = self.window(base, b, count)?.iter().cloned();
+                Value::try_struct(ty, items).map_err(failed)?
+            }
+            Op::Enum => {
+                let slot = self.variants.get(c).ok_or(INTERNAL)?;
+                match &slot.shared {
+                    Some(shared) => shared.clone(),
+                    None => {
+                        let arity = self.program.variants.get(c).ok_or(INTERNAL)?.arity;
+                        let arity = usize::try_from(arity).map_err(|_| INTERNAL)?;
+                        let items = self.window(base, b, arity)?.iter().cloned();
+                        Value::try_variant(&slot.ty, items).map_err(failed)?
+                    }
+                }
+            }
+            Op::StructWith => {
+                let update = self.program.updates.get(c).ok_or(INTERNAL)?;
+                let ty = usize::try_from(update.struct_index).map_err(|_| INTERNAL)?;
+                let ty = self.structs.get(ty).ok_or(INTERNAL)?;
+                let old = self.register(base, b)?;
+                let values = self.window(base, b.saturating_add(1), update.fields.len())?;
+                let at = update
+                    .fields
+                    .iter()
+                    .map(|f| usize::try_from(*f).unwrap_or(usize::MAX));
+                old.try_with(ty, at.zip(values.iter().cloned()))
+                    .map_err(failed)?
+            }
+            Op::Field => {
+                let (_, fields) = self.register(base, b)?.as_struct().ok_or(WRONG_TAG)?;
+                fields.get(c).ok_or(WRONG_TAG)?.clone()
+            }
+            Op::Payload => {
+                let (_, payload) = self.register(base, b)?.as_variant().ok_or(WRONG_TAG)?;
+                payload.get(c).ok_or(WRONG_TAG)?.clone()
+            }
+            Op::IsVariant => {
+                let (ty, _) = self.register(base, b)?.as_variant().ok_or(WRONG_TAG)?;
+                Value::bool(usize::try_from(ty.index()) == Ok(c))
+            }
+            Op::JumpVariant => return self.jump_variant(base, i),
+            _ => return self.no_match(base, a),
+        };
+        *self.register_mut(base, a)? = value;
+        Ok(())
+    }
+
+    /// The `n` registers from `first` of this frame.
+    fn window(&self, base: usize, first: usize, n: usize) -> Result<&[Value], Fault> {
+        let from = base.saturating_add(first);
+        self.registers
+            .get(from..from.saturating_add(n))
+            .ok_or(WRONG_TAG)
+    }
+
+    /// The variant of `R[a]` taken from `b` picks one of the `c` jumps after
+    /// this instruction; a variant outside them skips the jumps.
+    fn jump_variant(&mut self, base: usize, i: Instr) -> Result<(), Fault> {
+        let (ty, _) = self
+            .register(base, usize::from(i.a))?
+            .as_variant()
+            .ok_or(WRONG_TAG)?;
+        let table = self.top()?.pc;
+        let count = usize::from(i.c);
+        let pick = usize::try_from(ty.index())
+            .ok()
+            .and_then(|v| v.checked_sub(usize::from(i.b)))
+            .filter(|k| *k < count);
+        let target = match pick {
+            None => table.saturating_add(count),
+            Some(k) => {
+                let function = self.program.functions.get(self.top()?.function);
+                let jump = function
+                    .and_then(|f| f.instruction(table.saturating_add(k)))
+                    .filter(|j| j.op == Op::Jump)
+                    .ok_or(INTERNAL)?;
+                usize::try_from(jump.bx()).map_err(|_| INTERNAL)?
+            }
+        };
+        self.jump(target)?;
+        Ok(())
+    }
+
+    /// `RUNTIME-CASE-NO-MATCH` at the instruction's span, worded with the
+    /// debug form of the value, as `agc_no_match` does.
+    fn no_match(&mut self, base: usize, a: usize) -> Result<(), Fault> {
+        let value = self.register(base, a)?;
+        let mut sink = Sink {
+            text: String::new(),
+            full: false,
+        };
+        sink.write_str("no case arm matches ")
+            .map_err(|_| INTERNAL)?;
+        if let Err(e) = value.try_debug(&mut sink) {
+            return Err(if sink.full || e == DebugError::Heap {
+                Code::RuntimeHeapLimit.into()
+            } else {
+                WRONG_TAG
+            });
+        }
+        self.note = Some(sink.text);
+        Err(Fault {
+            code: Code::RuntimeCaseNoMatch,
+            at: At::Offset(0),
+        })
+    }
+}

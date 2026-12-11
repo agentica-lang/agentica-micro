@@ -200,16 +200,7 @@ fn a_turn_ends_at_a_step_when_its_budget_is_spent() {
 }
 
 #[test]
-fn what_is_not_there_yet_is_an_internal_error() {
-    let no_match = vec![
-        op(STEP, 1, 0, 0),
-        op(NO_MATCH, 0, 0, 0),
-        op(RETURN, 0, 0, 0),
-    ];
-    assert_eq!(
-        run(&main_only(&[], 1, no_match), None),
-        "err RUNTIME-INTERNAL span=1 steps=1"
-    );
+fn a_constant_that_is_not_there_yet_is_an_internal_error() {
     let bytes = vec![op(STEP, 1, 0, 0), opx(CONST, 0, 0), op(RETURN, 0, 0, 0)];
     assert_eq!(
         run(&main_only(&[K::Bytes(b"ab")], 1, bytes), None),

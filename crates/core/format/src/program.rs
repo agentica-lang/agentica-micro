@@ -23,6 +23,8 @@ pub struct Program<'a> {
     pub types: Vec<Type>,
     pub enums: Vec<Enum<'a>>,
     pub variants: Vec<Variant<'a>>,
+    /// The number of the builtin enum `Optional`, when the file has one.
+    pub optional: Option<usize>,
     pub updates: Vec<Update>,
     /// The number of Globals slots; the slots are not in the file.
     pub globals: u32,
@@ -46,7 +48,7 @@ impl<'a> Program<'a> {
         let mut records = Records::read_structs(&mut r, &structs, types.len())?;
         check_struct_types(&types, &records)?;
         let (enums, variants) = enums::read(&mut r)?;
-        check_enum_types(&types, &enums, &variants)?;
+        let optional = check_enum_types(&types, &enums, &variants)?;
         let updates = updates::read(&mut r, &structs)?;
         let globals = read_globals(&mut r)?;
         let builtins = builtins::read(&mut r)?;
@@ -84,6 +86,7 @@ impl<'a> Program<'a> {
             types,
             enums,
             variants,
+            optional,
             updates,
             globals,
             builtins,
@@ -126,7 +129,7 @@ fn check_enum_types(
     types: &[Type],
     enums: &[Enum<'_>],
     variants: &[Variant<'_>],
-) -> Result<(), LoadError> {
+) -> Result<Option<usize>, LoadError> {
     if types
         .iter()
         .any(|&ty| matches!(ty, Type::Enum(i) if i as usize >= enums.len()))
@@ -136,19 +139,19 @@ fn check_enum_types(
         });
     }
     let json_field = enums::find_builtin(BuiltinEnum::JsonField, enums, variants)?;
-    if !json_field && types.iter().any(|ty| matches!(ty, Type::JsonField(_))) {
+    if json_field.is_none() && types.iter().any(|ty| matches!(ty, Type::JsonField(_))) {
         return Err(LoadError::TypeNeeds {
             what: Needs::JsonFieldEnum,
         });
     }
     enums::find_builtin(BuiltinEnum::JsonNode, enums, variants)?;
     let optional = enums::find_builtin(BuiltinEnum::Optional, enums, variants)?;
-    if !optional && types.iter().any(|ty| matches!(ty, Type::Optional(_))) {
+    if optional.is_none() && types.iter().any(|ty| matches!(ty, Type::Optional(_))) {
         return Err(LoadError::TypeNeeds {
             what: Needs::OptionalEnum,
         });
     }
-    Ok(())
+    Ok(optional)
 }
 
 /// What a type needs from the optional sections, checked after them: an Enum

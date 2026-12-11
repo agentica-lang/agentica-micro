@@ -12,6 +12,21 @@ use crate::list::Iter;
 use crate::map::{Entry, Map, Walk};
 use crate::value::{Repr, Value};
 
+/// Why a debug form could not be written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DebugError {
+    /// The heap cannot hold a frame of the walk or the order of a map.
+    Heap,
+    /// The sink failed, or the value has no text (a Void).
+    Sink,
+}
+
+impl From<fmt::Error> for DebugError {
+    fn from(_: fmt::Error) -> Self {
+        Self::Sink
+    }
+}
+
 /// The items of an open list, map, set, struct or enum value.
 enum Items<'a> {
     List(Iter<'a>),
@@ -53,7 +68,11 @@ struct Open<'a> {
 /// Writes the opening of a list, a map, a set, a struct or an enum value and
 /// queues its items; a value with no items is written whole. `Err` when the
 /// heap cannot hold the frame or the order of a map.
-fn open<'a>(v: &'a Value, out: &mut impl Write, stack: &mut Vec<Open<'a>>) -> fmt::Result {
+fn open<'a>(
+    v: &'a Value,
+    out: &mut impl Write,
+    stack: &mut Vec<Open<'a>>,
+) -> Result<(), DebugError> {
     let (items, text, close) = match &v.0 {
         Repr::List(list) => (Items::List(list.iter()), "[", ']'),
         Repr::Map(map) => (Items::Pairs(ordered(map)?), "{", '}'),
@@ -79,7 +98,7 @@ fn open<'a>(v: &'a Value, out: &mut impl Write, stack: &mut Vec<Open<'a>>) -> fm
             let shown = if hidden { nothing } else { &e.payload };
             (Items::Payload(shown.iter()), "(", ')')
         }
-        _ => return Err(fmt::Error),
+        _ => return Err(DebugError::Sink),
     };
     out.write_str(text)?;
     push(
@@ -90,11 +109,11 @@ fn open<'a>(v: &'a Value, out: &mut impl Write, stack: &mut Vec<Open<'a>>) -> fm
             close,
         },
     )
-    .ok_or(fmt::Error)
+    .ok_or(DebugError::Heap)
 }
 
-fn ordered(map: &Map) -> Result<vec::IntoIter<&Entry>, fmt::Error> {
-    Ok(map.entries().map_err(|_| fmt::Error)?.into_iter())
+fn ordered(map: &Map) -> Result<vec::IntoIter<&Entry>, DebugError> {
+    Ok(map.entries().map_err(|_| DebugError::Heap)?.into_iter())
 }
 
 fn compound(v: &Value) -> bool {
@@ -107,7 +126,7 @@ fn compound(v: &Value) -> bool {
 /// `[a, b, [c], []]`, `{k: v}`, `Set[a, b]`, `Point(x: 1, y: 2)` and
 /// `Shape.Circle(3)`: the items with `, ` between, a nested one opened in
 /// place, a map in the order of insertion.
-pub(crate) fn write_compound(root: &Value, out: &mut impl Write) -> fmt::Result {
+pub(crate) fn write_compound(root: &Value, out: &mut impl Write) -> Result<(), DebugError> {
     let mut stack = Vec::new();
     open(root, out, &mut stack)?;
     while let Some(top) = stack.last_mut() {
