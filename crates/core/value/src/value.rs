@@ -5,6 +5,7 @@ use core::mem;
 use crate::drop::drop_list;
 use crate::float_text::write_float;
 use crate::list::List;
+use crate::quote::write_quoted;
 use crate::walk;
 
 #[derive(Debug, Clone)]
@@ -135,9 +136,7 @@ impl Value {
         }
     }
 
-    /// The debug form (2.4). A String is quoted with the escapes of 2.3; a
-    /// character outside ASCII prints raw (the table of those that need an
-    /// escape comes with the first golden that has one).
+    /// The debug form (2.4). A String is quoted with the escapes of 2.3.
     pub fn write_debug(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
             Repr::List(list) => walk::write_list(list, out),
@@ -184,25 +183,4 @@ impl Drop for Value {
             | Repr::String(_) => {}
         }
     }
-}
-
-fn write_quoted(out: &mut impl Write, s: &str) -> fmt::Result {
-    out.write_char('"')?;
-    for c in s.chars() {
-        match c {
-            '"' => out.write_str("\\\"")?,
-            '\\' => out.write_str("\\\\")?,
-            '\x07' => out.write_str("\\a")?,
-            '\x08' => out.write_str("\\b")?,
-            '\t' => out.write_str("\\t")?,
-            '\n' => out.write_str("\\n")?,
-            '\x0b' => out.write_str("\\v")?,
-            '\x0c' => out.write_str("\\f")?,
-            '\r' => out.write_str("\\r")?,
-            '\x1b' => out.write_str("\\e")?,
-            c if c.is_ascii_control() => write!(out, "\\u{:04X}", u32::from(c))?,
-            c => out.write_char(c)?,
-        }
-    }
-    out.write_char('"')
 }
