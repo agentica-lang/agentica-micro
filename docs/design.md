@@ -116,6 +116,12 @@ The core has no libm (`core::f64` has `abs` only). `Float.floor`, `ceil`,
 VM calls, is not reproduced to the last bit by another libm, and the `libm`
 crate is a dependency to approve (AGENTS.md: ask first).
 
+A String is valid UTF-8 (the loader refuses the rest) and is indexed by
+character: `length`, `at`, `slice`, `code` and `reverse` walk the text, and
+`bytesize` is its byte count. `compare` orders by bytes, which is the order of
+the code points, not of UTF-16 units. A negative index or length is an error,
+not a count from the end.
+
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
 `Run` trait with its first interpreter step) runs until the turn budget ends,

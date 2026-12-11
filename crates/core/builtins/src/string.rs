@@ -1,8 +1,13 @@
-//! `String.*` of the profile (§18.5.1). `from_int` and `from_float` give the
-//! text form that `puts` and `#{}` print.
+//! `String.*` of the profile (§18.5.1), with the errors of `vm/strings.c`.
+//! A String counts and indexes by character (`length`, `at`, `slice`,
+//! `code`, `reverse`); `bytesize` counts its UTF-8 bytes, and `compare` orders
+//! by them, which is the order of the code points. `from_int` and `from_float`
+//! give the text form that `puts` and `#{}` print.
 
 use alloc::string::String;
+use core::cmp::Ordering;
 
+use micro_diag::Code;
 use micro_value::Value;
 
 use crate::{Outcome, WRONG};
@@ -11,27 +16,152 @@ use crate::{Outcome, WRONG};
 pub enum Str {
     FromInt,
     FromFloat,
+    Length,
+    Bytesize,
+    Slice,
+    At,
+    Compare,
+    Reverse,
+    Code,
+    FromCode,
+    Contains,
+    StartsWith,
+    EndsWith,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
     Some(match (key, arity) {
         ("String.from_int", 1) => Str::FromInt,
         ("String.from_float", 1) => Str::FromFloat,
+        ("String.length", 1) => Str::Length,
+        ("String.bytesize", 1) => Str::Bytesize,
+        ("String.slice", 3) => Str::Slice,
+        ("String.at", 2) => Str::At,
+        ("String.compare", 2) => Str::Compare,
+        ("String.reverse", 1) => Str::Reverse,
+        ("String.code", 1) => Str::Code,
+        ("String.from_code", 1) => Str::FromCode,
+        ("String.contains?", 2) => Str::Contains,
+        ("String.starts_with?", 2) => Str::StartsWith,
+        ("String.ends_with?", 2) => Str::EndsWith,
+        _ => return None,
+    })
+}
+
+/// An argument error is reported at the span of the argument, which follows
+/// the span of the call: the second argument is two on, a lone one is one on.
+/// A slice is reported at the call.
+const BAD_INDEX: Outcome = Outcome::FailAt(Code::RuntimeIndexOutOfRange, 2);
+const BAD_SLICE: Outcome = Outcome::FailAt(Code::RuntimeIndexOutOfRange, 0);
+const BAD_CHARACTER: Outcome = Outcome::FailAt(Code::RuntimeInvalidCharacter, 1);
+const HEAP: Outcome = Outcome::FailAt(Code::RuntimeHeapLimit, 0);
+
+fn count(n: usize) -> Value {
+    Value::int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+fn text(s: impl Into<alloc::rc::Rc<str>>) -> Outcome {
+    Outcome::Done(Value::string(s))
+}
+
+fn order(o: Ordering) -> Value {
+    Value::int(match o {
+        Ordering::Less => -1,
+        Ordering::Equal => 0,
+        Ordering::Greater => 1,
+    })
+}
+
+fn char_text(c: char) -> Outcome {
+    text(&*c.encode_utf8(&mut [0; 4]))
+}
+
+/// One walk: the byte offsets of the characters and then the end of the
+/// string, so the offset of character `start` and of `start + length` are two
+/// `nth` calls, and a slice past the end runs the iterator out.
+fn slice(s: &str, start: i64, length: i64) -> Outcome {
+    let (Ok(start), Ok(length)) = (usize::try_from(start), usize::try_from(length)) else {
+        return BAD_SLICE;
+    };
+    let mut offsets = s
+        .char_indices()
+        .map(|(at, _)| at)
+        .chain(core::iter::once(s.len()));
+    let Some(from) = offsets.nth(start) else {
+        return BAD_SLICE;
+    };
+    let to = match length.checked_sub(1) {
+        None => from,
+        Some(more) => match offsets.nth(more) {
+            Some(to) => to,
+            None => return BAD_SLICE,
+        },
+    };
+    s.get(from..to).map_or(WRONG, text)
+}
+
+fn at(s: &str, index: i64) -> Outcome {
+    usize::try_from(index)
+        .ok()
+        .and_then(|n| s.chars().nth(n))
+        .map_or(BAD_INDEX, char_text)
+}
+
+fn reverse(s: &str) -> Outcome {
+    let mut out = String::new();
+    if out.try_reserve_exact(s.len()).is_err() {
+        return HEAP;
+    }
+    out.extend(s.chars().rev());
+    text(out)
+}
+
+fn code(s: &str) -> Outcome {
+    let mut chars = s.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Outcome::Done(Value::int(i64::from(u32::from(c)))),
+        _ => BAD_CHARACTER,
+    }
+}
+
+fn from_code(n: i64) -> Outcome {
+    u32::try_from(n)
+        .ok()
+        .and_then(char::from_u32)
+        .map_or(BAD_CHARACTER, char_text)
+}
+
+fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
+    Some(match (entry, args) {
+        (Str::FromInt, [n]) => {
+            n.as_int()?;
+            let mut out = String::new();
+            n.write_text(&mut out).ok()?;
+            text(out)
+        }
+        (Str::FromFloat, [x]) => {
+            x.as_float()?;
+            let mut out = String::new();
+            x.write_text(&mut out).ok()?;
+            text(out)
+        }
+        (Str::Length, [s]) => Outcome::Done(count(s.as_str()?.chars().count())),
+        (Str::Bytesize, [s]) => Outcome::Done(count(s.as_str()?.len())),
+        (Str::Reverse, [s]) => reverse(s.as_str()?),
+        (Str::Code, [s]) => code(s.as_str()?),
+        (Str::FromCode, [n]) => from_code(n.as_int()?),
+        (Str::At, [s, i]) => at(s.as_str()?, i.as_int()?),
+        (Str::Slice, [s, start, length]) => slice(s.as_str()?, start.as_int()?, length.as_int()?),
+        (Str::Compare, [a, b]) => Outcome::Done(order(a.as_str()?.cmp(b.as_str()?))),
+        (Str::Contains, [a, b]) => Outcome::Done(Value::bool(a.as_str()?.contains(b.as_str()?))),
+        (Str::StartsWith, [a, b]) => {
+            Outcome::Done(Value::bool(a.as_str()?.starts_with(b.as_str()?)))
+        }
+        (Str::EndsWith, [a, b]) => Outcome::Done(Value::bool(a.as_str()?.ends_with(b.as_str()?))),
         _ => return None,
     })
 }
 
 pub(crate) fn call(entry: Str, args: &[Value]) -> Outcome {
-    let Some(arg) = args.first() else {
-        return WRONG;
-    };
-    let right_kind = match entry {
-        Str::FromInt => arg.as_int().is_some(),
-        Str::FromFloat => arg.as_float().is_some(),
-    };
-    let mut text = String::new();
-    if !right_kind || arg.write_text(&mut text).is_err() {
-        return WRONG;
-    }
-    Outcome::Done(Value::string(text))
+    run(entry, args).unwrap_or(WRONG)
 }
