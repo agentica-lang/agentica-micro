@@ -16,6 +16,8 @@ use micro_value::{TaskKey, TaskRef, TaskReleases, Value};
 use super::{At, Fault, Flow, Frame, INTERNAL, TURN_STEPS, Turn, Vm, WRONG_TAG, native};
 use crate::run::{Exit, Status, Wait};
 
+const NS_PER_MS: u64 = 1_000_000;
+
 const MAIN: TaskKey = TaskKey {
     index: 0,
     generation: 0,
@@ -38,11 +40,94 @@ enum Parked {
     Sleep,
 }
 
+#[derive(Clone, Copy)]
+struct WaitLinks {
+    previous: Option<TaskKey>,
+    next: Option<TaskKey>,
+}
+
+#[derive(Default)]
+pub(super) struct WaitQueue {
+    head: Option<TaskKey>,
+    tail: Option<TaskKey>,
+}
+
+impl WaitQueue {
+    pub(super) fn push_back(
+        &mut self,
+        scheduler: &mut Scheduler,
+        key: TaskKey,
+    ) -> Result<(), Code> {
+        let task = scheduler.task(key)?;
+        if task.wait_links.is_some() {
+            return Err(INTERNAL);
+        }
+        task.wait_links = Some(WaitLinks {
+            previous: self.tail,
+            next: None,
+        });
+        if let Some(tail) = self.tail {
+            scheduler
+                .task(tail)?
+                .wait_links
+                .as_mut()
+                .ok_or(INTERNAL)?
+                .next = Some(key);
+        } else {
+            self.head = Some(key);
+        }
+        self.tail = Some(key);
+        Ok(())
+    }
+
+    pub(super) fn remove(&mut self, scheduler: &mut Scheduler, key: TaskKey) -> Result<(), Code> {
+        let WaitLinks { previous, next } =
+            scheduler.task(key)?.wait_links.take().ok_or(INTERNAL)?;
+        if let Some(previous) = previous {
+            scheduler
+                .task(previous)?
+                .wait_links
+                .as_mut()
+                .ok_or(INTERNAL)?
+                .next = next;
+        } else {
+            self.head = next;
+        }
+        if let Some(next) = next {
+            scheduler
+                .task(next)?
+                .wait_links
+                .as_mut()
+                .ok_or(INTERNAL)?
+                .previous = previous;
+        } else {
+            self.tail = previous;
+        }
+        Ok(())
+    }
+
+    pub(super) fn pop_front(&mut self, scheduler: &mut Scheduler) -> Result<Option<TaskKey>, Code> {
+        if let Some(key) = self.head {
+            self.remove(scheduler, key)?;
+            return Ok(Some(key));
+        }
+        Ok(None)
+    }
+
+    pub(super) fn wake_all(&mut self, scheduler: &mut Scheduler) -> Result<(), Code> {
+        while let Some(key) = self.pop_front(scheduler)? {
+            scheduler.wake(key);
+        }
+        Ok(())
+    }
+}
+
 pub(super) struct TaskSlot {
     identity: TaskRef,
     owner: Option<Value>,
     state: State,
-    waiters: Vec<TaskKey>,
+    waiters: WaitQueue,
+    wait_links: Option<WaitLinks>,
     parked: Option<Parked>,
     timer_index: Option<usize>,
     await_timed_out: bool,
@@ -56,14 +141,14 @@ struct Slot {
 
 #[derive(Clone, Copy)]
 struct Timer {
-    deadline_ns: u64,
+    deadline_ms: u64,
     seq: u64,
     task: TaskKey,
 }
 
 impl Timer {
     fn before(self, other: Self) -> bool {
-        (self.deadline_ns, self.seq) < (other.deadline_ns, other.seq)
+        (self.deadline_ms, self.seq) < (other.deadline_ms, other.seq)
     }
 }
 
@@ -74,15 +159,19 @@ struct Timers {
 }
 
 impl Timers {
-    fn next_due(&self) -> Option<u64> {
-        self.heap.first().map(|timer| timer.deadline_ns)
+    fn next_due_ms(&self) -> Option<u64> {
+        self.heap.first().map(|timer| timer.deadline_ms)
+    }
+
+    fn next_due_ns(&self) -> Option<u64> {
+        self.next_due_ms().map(|ms| ms.saturating_mul(NS_PER_MS))
     }
 
     #[allow(
         clippy::disallowed_methods,
         reason = "timer slot is reserved before push"
     )]
-    fn arm(&mut self, slots: &mut [Slot], task: TaskKey, deadline_ns: u64) -> Result<(), Code> {
+    fn arm(&mut self, slots: &mut [Slot], task: TaskKey, deadline_ms: u64) -> Result<(), Code> {
         self.seq = self.seq.checked_add(1).ok_or(INTERNAL)?;
         self.heap
             .try_reserve(1)
@@ -90,7 +179,7 @@ impl Timers {
         let index = self.heap.len();
         Self::set_index(slots, task, Some(index));
         self.heap.push(Timer {
-            deadline_ns,
+            deadline_ms,
             seq: self.seq,
             task,
         });
@@ -98,9 +187,9 @@ impl Timers {
         Ok(())
     }
 
-    fn pop_due(&mut self, slots: &mut [Slot], now_ns: u64) -> Option<TaskKey> {
+    fn pop_due(&mut self, slots: &mut [Slot], now_ms: u64) -> Option<TaskKey> {
         let first = self.heap.first()?;
-        if first.deadline_ns > now_ns {
+        if first.deadline_ms > now_ms {
             return None;
         }
         Some(self.remove(slots, 0))
@@ -209,7 +298,8 @@ impl Scheduler {
                 identity,
                 owner: None,
                 state: State::default(),
-                waiters: Vec::new(),
+                waiters: WaitQueue::default(),
+                wait_links: None,
                 parked: None,
                 timer_index: None,
                 await_timed_out: false,
@@ -243,14 +333,6 @@ impl Scheduler {
         slot_task(&mut self.slots, key).ok_or(INTERNAL)
     }
 
-    pub(super) fn is_waiting(&self, key: TaskKey) -> bool {
-        self.slots
-            .get(key.index)
-            .filter(|slot| slot.generation == key.generation)
-            .and_then(|slot| slot.task.as_ref())
-            .is_some_and(|task| task.parked.is_some())
-    }
-
     #[allow(
         clippy::disallowed_methods,
         reason = "the ready queue reserves one position per task slot"
@@ -273,15 +355,21 @@ impl Scheduler {
         self.ready.push_back(key);
     }
 
-    fn arm_timer(&mut self, key: TaskKey, deadline_ns: u64) -> Result<(), Code> {
-        self.timers.arm(&mut self.slots, key, deadline_ns)
+    fn arm_timer(&mut self, key: TaskKey, deadline_ms: u64) -> Result<(), Code> {
+        self.timers.arm(
+            &mut self.slots,
+            key,
+            deadline_ms.min(i64::MAX.unsigned_abs() / NS_PER_MS),
+        )
     }
 
-    fn start_pending_channel_timer(&mut self, host: &impl Host) -> Result<(), Code> {
-        if let Some((key, timeout_ms)) = self.pending_channel_timer.take() {
-            self.arm_timer(key, timeout_deadline(host.now_ns(), timeout_ms, false))?;
-        }
-        Ok(())
+    fn start_pending_channel_timer(&mut self, host: &impl Host) -> Result<Option<u64>, Code> {
+        let Some((key, timeout_ms)) = self.pending_channel_timer.take() else {
+            return Ok(None);
+        };
+        let now_ms = timer_now_ms(host);
+        self.arm_timer(key, timer_deadline(now_ms, timeout_ms))?;
+        Ok(Some(now_ms))
     }
 
     pub(super) fn park_channel(&mut self, host: &impl Host, timeout_ms: u64) -> Result<(), Code> {
@@ -349,7 +437,8 @@ impl Scheduler {
                 identity,
                 owner: Some(handle.clone()),
                 state,
-                waiters: Vec::new(),
+                waiters: WaitQueue::default(),
+                wait_links: None,
                 parked: None,
                 timer_index: None,
                 await_timed_out: false,
@@ -383,19 +472,23 @@ impl Scheduler {
         Ok(())
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the ready queue reserves one position per task slot"
-    )]
+    fn with_await_waiters(
+        &mut self,
+        target: TaskKey,
+        action: impl FnOnce(&mut WaitQueue, &mut Self) -> Result<(), Code>,
+    ) -> Result<(), Code> {
+        let mut waiters = mem::take(&mut self.task(target)?.waiters);
+        let result = action(&mut waiters, self);
+        self.task(target)?.waiters = waiters;
+        result
+    }
+
     fn complete(&mut self, key: TaskKey, result: Value) -> Result<(), Code> {
         let task = self.task(key)?;
         task.identity.settle();
         task.state.result = (result.task_key() != Some(key)).then_some(result);
         task.owner = None;
-        let waiters = mem::take(&mut task.waiters);
-        for waiter in waiters {
-            self.wake(waiter);
-        }
+        mem::take(&mut task.waiters).wake_all(self)?;
         self.pending = self.pending.saturating_sub(1);
         Ok(())
     }
@@ -411,14 +504,12 @@ impl Scheduler {
     }
 }
 
-fn timeout_deadline(now_ns: u64, ms: u64, await_timeout: bool) -> u64 {
-    let deadline_ms = (now_ns / 1_000_000).saturating_add(ms).saturating_add(1);
-    let deadline_ms = if await_timeout {
-        deadline_ms | 1
-    } else {
-        deadline_ms
-    };
-    deadline_ms.saturating_mul(1_000_000)
+fn timer_now_ms(host: &impl Host) -> u64 {
+    host.now_ns() / NS_PER_MS
+}
+
+fn timer_deadline(now_ms: u64, duration_ms: u64) -> u64 {
+    now_ms.saturating_add(duration_ms).saturating_add(1)
 }
 
 impl Vm<'_> {
@@ -426,32 +517,37 @@ impl Vm<'_> {
         clippy::disallowed_methods,
         reason = "the ready queue reserves one position per task slot"
     )]
-    fn fire_due_timers<H: Host>(&mut self, host: &H) -> Result<(), Code> {
-        let Some(due) = self.scheduler.timers.next_due() else {
+    fn fire_due_timers<H: Host>(&mut self, host: &H, sampled_ms: Option<u64>) -> Result<(), Code> {
+        let Some(due) = self.scheduler.timers.next_due_ms() else {
             return Ok(());
         };
-        let now_ns = host.now_ns();
-        if due > now_ns {
+        let now_ms = sampled_ms.unwrap_or_else(|| timer_now_ms(host));
+        if due > now_ms {
             return Ok(());
         }
         while let Some(key) = self
             .scheduler
             .timers
-            .pop_due(&mut self.scheduler.slots, now_ns)
+            .pop_due(&mut self.scheduler.slots, now_ms)
         {
             let task = self.scheduler.task(key)?;
             match task.parked.take().ok_or(INTERNAL)? {
                 Parked::Sleep => {}
-                Parked::Channel => self.channels.remove_waiter(key, &task.channel)?,
+                Parked::Channel => {
+                    let channel = task.channel.channel.ok_or(INTERNAL)?;
+                    let sending = task.channel.sending;
+                    self.channels
+                        .remove_waiter(&mut self.scheduler, channel, sending, key)?;
+                }
                 Parked::Await {
                     target,
                     timed: true,
                 } => {
                     task.await_timed_out = true;
                     self.scheduler
-                        .task(target)?
-                        .waiters
-                        .retain(|waiter| *waiter != key);
+                        .with_await_waiters(target, |waiters, scheduler| {
+                            waiters.remove(scheduler, key)
+                        })?;
                 }
                 Parked::Await { timed: false, .. } => return Err(INTERNAL),
             }
@@ -507,12 +603,12 @@ impl Vm<'_> {
             }
             if timed {
                 self.scheduler
-                    .arm_timer(caller, timeout_deadline(host.now_ns(), timeout, true))?;
+                    .arm_timer(caller, timer_deadline(timer_now_ms(host), timeout) | 1)?;
             }
-            let waiters = &mut self.scheduler.task(target)?.waiters;
-            waiters.try_reserve(1).map_err(|_| Code::RuntimeHeapLimit)?;
-            #[allow(clippy::disallowed_methods, reason = "the waiter slot was reserved")]
-            waiters.push(caller);
+            self.scheduler
+                .with_await_waiters(target, |waiters, scheduler| {
+                    waiters.push_back(scheduler, caller)
+                })?;
             self.scheduler.task(caller)?.parked = Some(Parked::Await { target, timed });
             return Ok(Flow::Park);
         };
@@ -570,11 +666,8 @@ impl Vm<'_> {
                 if ms == 0 {
                     return Ok(Flow::YieldTurn);
                 }
-                let deadline_ns = host
-                    .now_ns()
-                    .saturating_add(ms.saturating_mul(1_000_000))
-                    .min(i64::MAX.unsigned_abs());
-                self.scheduler.arm_timer(active, deadline_ns)?;
+                self.scheduler
+                    .arm_timer(active, timer_deadline(timer_now_ms(host), ms))?;
                 self.scheduler.task(active)?.parked = Some(Parked::Sleep);
                 return Ok(Flow::Sleep);
             }
@@ -592,13 +685,15 @@ impl Vm<'_> {
             if !self.scheduler.stdin.is_empty() && self.stdin.poll(host).map_err(Diagnostic::new)? {
                 self.scheduler.ready.append(&mut self.scheduler.stdin);
             }
-            self.fire_due_timers(host).map_err(Diagnostic::new)?;
+            if self.scheduler.ready.is_empty() {
+                self.fire_due_timers(host, None).map_err(Diagnostic::new)?;
+            }
             let Some(key) = self.scheduler.ready.pop_front() else {
                 self.scheduler
                     .start_pending_channel_timer(host)
                     .map_err(Diagnostic::new)?;
                 return Ok(Status::Waiting(Wait {
-                    until_ns: self.scheduler.timers.next_due(),
+                    until_ns: self.scheduler.timers.next_due_ns(),
                     stdin: !self.scheduler.stdin.is_empty(),
                 }));
             };
@@ -639,23 +734,26 @@ impl Vm<'_> {
         self.scheduler.active = None;
         self.scheduler.reclaim().map_err(Diagnostic::new)?;
         self.channels.reclaim().map_err(Diagnostic::new)?;
-        if self
+        let sampled_ms = if self
             .scheduler
             .pending_channel_timer
             .is_some_and(|(task, _)| task != key)
         {
             self.scheduler
                 .start_pending_channel_timer(host)
-                .map_err(Diagnostic::new)?;
-        }
-        self.fire_due_timers(host).map_err(Diagnostic::new)?;
+                .map_err(Diagnostic::new)?
+        } else {
+            None
+        };
+        self.fire_due_timers(host, sampled_ms)
+            .map_err(Diagnostic::new)?;
         if self.scheduler.ready.is_empty() && matches!(flow, Flow::Wait | Flow::Park | Flow::Sleep)
         {
             self.scheduler
                 .start_pending_channel_timer(host)
                 .map_err(Diagnostic::new)?;
             return Ok(Status::Waiting(Wait {
-                until_ns: self.scheduler.timers.next_due(),
+                until_ns: self.scheduler.timers.next_due_ns(),
                 stdin: !self.scheduler.stdin.is_empty(),
             }));
         }

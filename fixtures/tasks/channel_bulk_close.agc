@@ -22,6 +22,6 @@ def main() -> Void
     sum += Task.await(task)
   end
 
-  Task.sleep(1)
+  Task.sleep(3600005)
   puts(sum)
 end

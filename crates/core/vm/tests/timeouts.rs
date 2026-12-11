@@ -14,13 +14,19 @@ fn wait_results_match_c_vm() {
             include_bytes!("../../../../fixtures/tasks/channel_timeouts.agcb").as_slice(),
             "channel.timeout\n42\nchannel.timeout\n1\n3\n",
             5,
-            1_180_000_000,
+            1_183_000_000,
         ),
         (
             include_bytes!("../../../../fixtures/conformance/channel-full-empty.agcb").as_slice(),
             "empty recv: channel: timed out\nsend a: ok\nsend b: ok\nsend c: channel: timed out\nfalse\na\nsend c again: ok\nb\nc\nempty recv: channel: timed out\nfalse\n<Channel>\n",
             0,
             0,
+        ),
+        (
+            include_bytes!("../../../../fixtures/tasks/unlink_waiters.agcb").as_slice(),
+            "send 2: channel.timeout\nawait 2: timed out\n0\nsent 1\n1\nsent 3\n3\nawait 1: 42\nawait 3: 42\n",
+            3,
+            41_000_000,
         ),
     ] {
         let mut vm = Vm::load(bytes).unwrap();
@@ -130,6 +136,84 @@ fn channel_timeout_starts_after_the_peer_turn() {
 }
 
 #[test]
+fn ready_writer_runs_before_polling_an_expired_reader() {
+    let bytes = include_bytes!("../../../../fixtures/tasks/channel_recv_start.agcb");
+    let mut vm = Vm::load(bytes).unwrap();
+    let mut host = FakeHost::new().with_max_waits(1);
+    for _ in 0..3 {
+        assert_eq!(vm.run(&mut host, TURN_STEPS), Status::Yielded);
+    }
+    host.wait_for(Some(10_000_000));
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+            .wait_for(wait.until_ns)),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(
+        host.stdout(),
+        b"poll: error(\"channel: timed out\", kind: \"channel.timeout\")\n67108864\nreader: ok(42)\n"
+    );
+}
+
+#[test]
+fn equal_sleep_and_await_deadlines_fire_in_insertion_order() {
+    let bytes = include_bytes!("../../../../fixtures/tasks/timer_order.agcb");
+    let mut vm = Vm::load(bytes).unwrap();
+    let mut host = FakeHost::new().with_max_waits(1);
+    assert_eq!(vm.run(&mut host, TURN_STEPS), Status::Yielded);
+    let Status::Waiting(wait) = vm.run(&mut host, TURN_STEPS) else {
+        panic!("expected both tasks to wait");
+    };
+    assert_eq!(wait.until_ns, Some(3_000_000));
+    host.wait_for(wait.until_ns);
+    assert_eq!(
+        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+            .wait_for(wait.until_ns)),
+        Ok(Exit::Code(0))
+    );
+    assert_eq!(host.stdout(), b"Await.TimedOut\n42\n");
+}
+
+#[test]
+#[ignore = "release timing check"]
+fn shared_deadline_expires_receivers_in_fifo_order() {
+    use std::time::{Duration, Instant};
+
+    let bytes = include_bytes!("../../../../fixtures/tasks/channel_batch_expiry.agcb");
+    let mut vm = Vm::load(bytes).unwrap();
+    let mut host = FakeHost::new().with_max_waits(2);
+    let mut waits = 0;
+    let mut expiry_time = Duration::ZERO;
+    loop {
+        match vm.run(&mut host, TURN_STEPS) {
+            Status::Yielded => {}
+            Status::Waiting(wait) => {
+                waits += 1;
+                host.wait_for(wait.until_ns);
+                if waits == 1 {
+                    assert_eq!(wait.until_ns, Some(101_000_000));
+                    let start = Instant::now();
+                    assert_eq!(vm.run(&mut host, TURN_STEPS), Status::Yielded);
+                    expiry_time = start.elapsed();
+                }
+            }
+            Status::Finished(exit) => {
+                assert_eq!(exit, Exit::Code(0));
+                break;
+            }
+        }
+    }
+    let mut rows = std::str::from_utf8(host.stdout()).unwrap().lines();
+    for expected in 0..32_768 {
+        assert_eq!(rows.next().unwrap().parse::<usize>().unwrap(), expected);
+    }
+    assert_eq!(rows.next(), Some("0"));
+    assert_eq!(rows.next(), None);
+    eprintln!("32,768 receivers expired in {expiry_time:?}");
+    assert!(expiry_time < Duration::from_millis(50));
+}
+
+#[test]
 fn successful_timed_awaits_release_the_timer_slots() {
     let bytes = include_bytes!("../../../../fixtures/tasks/early_await_million.agcb");
     let baseline = Counting::live();
@@ -157,5 +241,5 @@ fn bulk_channel_close_disarms_all_readers() {
         Ok(Exit::Code(0))
     );
     assert_eq!(host.stdout(), b"4096\n");
-    assert_eq!(host.now_ns(), 1_000_000);
+    assert_eq!(host.now_ns(), 3_600_006_000_000);
 }

@@ -323,7 +323,7 @@ fn timer_rows() {
         Ok(Exit::Code(0))
     );
     assert_eq!(host.stdout(), b"1\n2\n");
-    assert_eq!(host.now_ns(), 10_000_000);
+    assert_eq!(host.now_ns(), 11_000_000);
 
     // Different deadlines: Waiting reports the earliest deadline; tasks wake in deadline order.
     let main = F {
@@ -376,11 +376,11 @@ fn timer_rows() {
         waits,
         vec![
             Wait {
-                until_ns: Some(10_000_000),
+                until_ns: Some(11_000_000),
                 stdin: false
             },
             Wait {
-                until_ns: Some(30_000_000),
+                until_ns: Some(31_000_000),
                 stdin: false
             },
         ]
@@ -524,7 +524,7 @@ fn timer_rows() {
     assert_eq!(
         vm.run(&mut host, TURN_STEPS),
         Status::Waiting(Wait {
-            until_ns: Some(i64::MAX as u64),
+            until_ns: Some(9_223_372_036_854_000_000),
             stdin: false
         })
     );
@@ -533,8 +533,8 @@ fn timer_rows() {
             .wait_for(wait.until_ns)),
         Ok(Exit::Code(0))
     );
-    assert_eq!(host.now_ns(), i64::MAX as u64);
-    assert_eq!(host.stdout(), format!("{}\n", i64::MAX).as_bytes());
+    assert_eq!(host.now_ns(), 9_223_372_036_854_000_000);
+    assert_eq!(host.stdout(), b"9223372036854000000\n");
 }
 
 #[test]
@@ -574,7 +574,7 @@ fn time_builtins_and_timer_heap_limit() {
             .wait_for(wait.until_ns)),
         Ok(Exit::Code(0))
     );
-    assert_eq!(host.stdout(), b"1700000000123\n25\n25000000\n");
+    assert_eq!(host.stdout(), b"1700000000123\n26\n26000000\n");
 
     // Unavailable wall clock returns RUNTIME-INTERNAL.
     let mut vm = Vm::load(&time_bytes).unwrap();
@@ -665,7 +665,7 @@ fn repeated_sleeps_return_to_baseline() {
                 .wait_for(wait.until_ns)),
             Ok(Exit::Code(0))
         );
-        assert_eq!(host.now_ns(), (SLEEPS as u64) * 1_000_000);
+        assert_eq!(host.now_ns(), (SLEEPS as u64) * 2_000_000);
     }
     assert_eq!(Counting::live(), start);
 }
