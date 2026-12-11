@@ -131,3 +131,62 @@ fn the_frame_limit_is_reached_at_the_call_value() {
         format!("err RUNTIME-STACK-OVERFLOW span=2 steps={MAX_FRAMES}")
     );
 }
+
+#[test]
+fn a_call_value_returns_to_a_frame_that_reaches_higher() {
+    // main holds 42 in R3, above the extent of the callee's frame: the return
+    // must cut the registers back to where they were, not to the callee's base.
+    let main = F {
+        params: 0,
+        registers: 4,
+        code: vec![
+            op(STEP, 1, 0, 0),
+            opx(CONST, 3, 0),
+            opx(CLOSURE, 0, 1),
+            op(CALL_VALUE, 0, 0, 0),
+            op(RETURN, 3, 0, 0),
+        ],
+    };
+    let unit = F {
+        params: 0,
+        registers: 1,
+        code: vec![op(STEP, 1, 0, 0), op(RETURN, 0, 0, 0)],
+    };
+    let bytes = file(&[K::Int(42)], 0, &[main, unit], 0);
+    assert_eq!(run(&bytes, None), "ok 42 steps=2");
+}
+
+#[test]
+fn a_function_value_has_no_equality_and_is_not_the_same_as_another_kind() {
+    let compare = |op_code: u16, other: bool| {
+        let main = F {
+            params: 0,
+            registers: 3,
+            code: vec![
+                op(STEP, 1, 0, 0),
+                opx(CLOSURE, 0, 1),
+                if other {
+                    opx(CONST, 1, 0)
+                } else {
+                    op(MOVE, 1, 0, 0)
+                },
+                op(op_code, 2, 0, 1),
+                op(RETURN, 2, 0, 0),
+            ],
+        };
+        let unit = F {
+            params: 0,
+            registers: 1,
+            code: vec![op(STEP, 1, 0, 0), op(RETURN, 0, 0, 0)],
+        };
+        run(&file(&[K::Int(1)], 0, &[main, unit], 0), None)
+    };
+    for op_code in [EQ, NE, SAME] {
+        assert_eq!(
+            compare(op_code, false),
+            "err RUNTIME-INTERNAL span=0 steps=1",
+            "{op_code}"
+        );
+    }
+    assert_eq!(compare(SAME, true), "ok false steps=1");
+}
