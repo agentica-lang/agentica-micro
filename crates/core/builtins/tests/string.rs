@@ -135,6 +135,12 @@ fn the_grid_agrees_with_the_python_peer() {
     for line in lines.filter(|l| !l.starts_with('#')) {
         let f: Vec<&str> = line.split('\t').collect();
         let (op, first, second, results) = (f[0], f[1], f[2], &f[3..]);
+        if op == "splitx" {
+            let args = [Value::string(text(first)), Value::string(text(second))];
+            assert_eq!(seen("String.split", &args), results[0], "{line}");
+            rows += 1;
+            continue;
+        }
         let key = format!("String.{op}");
         let a = if op == "join" {
             parse_list(first)
@@ -174,7 +180,7 @@ fn the_grid_agrees_with_the_python_peer() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 4 + 1 + 4 * 11 + 11 + 11 * 9 + 11 + 6);
+    assert_eq!(rows, 4 + 1 + 4 * 11 + 11 + 11 * 9 + 11 + 6 + 5);
 }
 
 #[test]

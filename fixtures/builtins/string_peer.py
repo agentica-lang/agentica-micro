@@ -57,6 +57,9 @@ for name, f in [("compare", compare), ("contains?", lambda a, b_: b(b_ in a)),
         lines.append(row(name, hx(first), "-", *(f(first, second) for second in TEXTS)))
 for first in TEXTS:
     lines.append(row("split", hx(first), "-", *(split(first, sep) for sep in TEXTS)))
+REPEATS = [("a,,b", ","), (",a,", ","), ("aaa", "aa"), ("\u00e9\u00e9\u00e9", "\u00e9"), ("x\U0001F600\U0001F600y", "\U0001F600")]
+for text, sep in REPEATS:
+    lines.append(row("splitx", hx(text), hx(sep), split(text, sep)))
 for items in LISTS:
     lines.append(row("join", lst(items), "-", *(hx(sep.join(items)) for sep in TEXTS)))
 for first in TEXTS:
