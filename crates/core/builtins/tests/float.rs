@@ -227,6 +227,24 @@ fn math_exact_cases_agree_with_the_c_vm() {
 
 #[test]
 fn math_peer_cases_are_within_one_ulp() {
+    fn ordered(bits: u64) -> u64 {
+        if bits >> 63 != 0 {
+            bits.wrapping_neg()
+        } else {
+            bits ^ (1 << 63)
+        }
+    }
+
+    let ulp_distance = |left, right| ordered(left).abs_diff(ordered(right));
+    let smallest = f64::from_bits(1);
+    assert_eq!(
+        (
+            ulp_distance(0.0_f64.to_bits(), (-0.0_f64).to_bits()),
+            ulp_distance(smallest.to_bits(), (-smallest).to_bits()),
+        ),
+        (0, 2),
+    );
+
     let rows = include_str!("../../../../fixtures/builtins/math-peer.tsv");
     for line in rows.lines() {
         let [op, bits, expected] = line.split('\t').collect::<Vec<_>>().try_into().unwrap();
@@ -234,6 +252,9 @@ fn math_peer_cases_are_within_one_ulp() {
         let actual = call(&key, &[float(bits)]);
         let actual = u64::from_str_radix(&actual, 16).unwrap();
         let expected = u64::from_str_radix(expected, 16).unwrap();
-        assert!(actual.abs_diff(expected) <= 1, "{line}: got {actual:016x}");
+        assert!(
+            ulp_distance(actual, expected) <= 1,
+            "{line}: got {actual:016x}"
+        );
     }
 }
