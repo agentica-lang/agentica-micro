@@ -60,8 +60,11 @@ Under `fixtures/`, found from the workspace root.
 - **Scheduler and timers:** `run_to_end(&mut vm, &mut host, budget, |host, w|
   host.wait_for(w.until_ns))`. An hour of sleep ends in microseconds and the
   clock reads exactly an hour; a park with no timer or input is `Err(Stuck)`.
-- **Memory:** the rows listed in `docs/design.md` section 5; the same program
-  with a large limit must give the upstream result.
+- **Memory:** install `Counting` with `#[global_allocator]` and use
+  `Counting::with_limit` to cap additional bytes on the calling thread.
+  `FakeHost` reports the remaining bytes through `Memory::available()`,
+  including bytes returned by drops. See `docs/design.md` section 5 for VM
+  limit rows. The same program with a large limit must give the upstream result.
 
 - **Builtins:** a table per module in `core/builtins/tests/` (the edges of the
   kind: `i64::MIN`, counts of 64 and more) and a grid from a Python peer in

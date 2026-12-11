@@ -74,9 +74,12 @@ lines, and that every crate under `crates/` is a member or excluded. CI builds
 Clock    now_ns() -> u64                monotonic
 Console  write_stdout / write_stderr -> Result<(), WriteError>
          read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof | Failed   never blocks
-Memory   available() -> usize           bytes left in the region (section 5)
+Memory   available() -> usize           bytes left in the region
 Files    where the target has a disk (issue #1)
 ```
+
+`Host` combines `Clock`, `Console` and `Memory`. An unknown or unlimited
+heap reports `usize::MAX`, as the native adapter does.
 
 A write fails with `Gone` (the reader is gone) or `Failed`. The core ends the
 run at the first `Gone`, quietly, with exit 141; an adapter's final flush must
@@ -166,7 +169,7 @@ buffer, which rounds from the exact binary value as C's `%.*f`; the zero flag
 does not apply to NaN, `Inf` and `-Inf`. `String.split` and `join` size their
 List or text first, like the rest.
 
-`Memory` and `Files` are added with their first user. The core never waits, so
+`Files` is added with its first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
 `Run` trait with its first interpreter step) runs until the turn budget ends,
 the program ends, or every task is parked:
@@ -335,9 +338,10 @@ budget (section 4).
   counts the allocator's. Conformance checks only gross cases (the code, exit
   70, stdout a prefix of the unlimited run's); the exact byte is tested here.
 
-Tests: `testkit` has a counting allocator (live and total bytes, limit,
-`available()`), installed with `#[global_allocator]`; `FakeHost` reports
-`Memory` from it. Rows: growth and doubling loops end with the limit and exit
+Tests install the `testkit` counting allocator with `#[global_allocator]`.
+It tracks live and peak bytes and the limit on the calling thread. `FakeHost`
+reports the limit minus live bytes, floored at zero, or `usize::MAX` when
+unlimited. Rows: growth and doubling loops end with the limit and exit
 code, output before it intact; the exact size runs, one byte less fails; live
 bytes return to the start after the error; n and 2n pushes allocate under 2.5
 times (a flat vector gives about 4), the same for `Map.put`; a million channels

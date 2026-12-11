@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use micro_ports::{Clock, Console, READER_GONE, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, READER_GONE, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
 const USAGE: &str = "usage: agentica-micro run [--max-steps N] [--json] -- FILE.agcb [ARGS]";
@@ -237,6 +237,12 @@ impl Input {
 impl Clock for Native {
     fn now_ns(&self) -> u64 {
         u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+}
+
+impl Memory for Native {
+    fn available(&self) -> usize {
+        usize::MAX
     }
 }
 

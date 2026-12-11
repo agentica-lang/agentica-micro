@@ -324,7 +324,10 @@ impl<'a> Vm<'a> {
                 let value = self.constants.get(bx).cloned().ok_or(INTERNAL)?;
                 *self.register_mut(base, a)? = value;
             }
-            Op::Step => return self.step(u32::from(i.a), turn),
+            Op::Step => {
+                let _available = host.available();
+                return self.step(u32::from(i.a), turn);
+            }
             Op::Call => self.call(base, a, bx)?,
             Op::CallValue => self.call_value(base, a, b)?,
             Op::Closure => self.closure(base, a, bx)?,
