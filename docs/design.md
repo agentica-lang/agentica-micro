@@ -131,6 +131,17 @@ prints raw the graphic characters of Unicode 17 (6 KiB of ranges, generated
 from the C VM's table by `print_ranges.py`) and escapes the rest as `\uXXXX`
 or `\UXXXXXXXX`; a joiner prints raw after a raw character that is not blank.
 
+`to_int!` reads `[+-]digits` and `to_float!` `[+-]digits[.digits][e[+-]digits]`
+(or the three texts a Float prints for infinity and NaN), ASCII only, with no
+space or underscore; a text of an Int outside the range is
+`RUNTIME-INTEGER-OVERFLOW`, any other bad text `RUNTIME-INVALID-NUMBER`, both
+at the call. A Float is read with `str::parse`, which rounds correctly as the C
+VM does. `multiply` refuses a result over 256 MiB (`RUNTIME-INVALID-COUNT` at
+the count) and `replace` replaces non-overlapping matches, an empty pattern
+matching before every character and at the end. A result is sized first and
+reserved with `try_reserve_exact`: a heap that cannot hold it is
+`RUNTIME-HEAP-LIMIT`.
+
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
 `Run` trait with its first interpreter step) runs until the turn budget ends,

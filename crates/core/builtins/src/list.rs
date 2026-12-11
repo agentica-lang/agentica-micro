@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use micro_diag::Code;
 use micro_value::{List, Value};
 
-use crate::{Outcome, WRONG};
+use crate::{HEAP, Outcome, WRONG};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lst {
@@ -44,7 +44,6 @@ const MAX_COUNT: usize = 1 << 20;
 /// the span of the call: the second argument is two on.
 const BAD_INDEX: Outcome = Outcome::FailAt(Code::RuntimeIndexOutOfRange, 2);
 const BAD_COUNT: Outcome = Outcome::FailAt(Code::RuntimeInvalidCount, 2);
-const HEAP: Outcome = Outcome::FailAt(Code::RuntimeHeapLimit, 0);
 
 fn list(items: List) -> Outcome {
     Outcome::Done(Value::list(items))

@@ -72,6 +72,10 @@ Under `fixtures/`, found from the workspace root.
   toolchain move: run `fixtures/builtins/all-code-points.agc` with the pinned
   `agentica run`, then `MICRO_ALL_CODE_POINTS=THE_OUTPUT cargo test -p
   micro-builtins --test text -- --ignored`.
+  `number_text.tsv` (`number_text_peer.py`) does the same for `to_int!`,
+  `to_float!` (Python's correctly rounded `float`), `multiply` and `replace`,
+  against Python only: there is no pinned-binary step. Its error rows carry the
+  offset of the span (`E:count@2`); the 256 MiB repeat is an `--ignored` test.
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2
