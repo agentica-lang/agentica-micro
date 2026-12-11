@@ -1,8 +1,13 @@
 # agentica-micro
 
-A small Rust VM for Agentica bytecode (`.agcb`). It runs on WASI, in the
-browser, on ESP32 and Raspberry Pi Pico boards, and as a light native Linux
-CLI.
+An experimental, small second VM for Agentica bytecode (`.agcb`), written in Rust
+and aimed at WASI and microcontrollers. Phases 1 to 6 are complete and cover
+the core language, data values, diagnostics and the memory limit. Tasks and
+channels are next.
+See [issue #1][#1] for the roadmap.
+
+Its targets include the browser, ESP32 and Raspberry Pi Pico. It also has a
+native Linux CLI.
 
 It does not compile. The official `agentica` compiler of the pinned release
 makes the `.agcb` files, and this VM loads and runs them. It trusts that
@@ -14,8 +19,8 @@ refused (`crates/core/format/src/version.rs`).
 
 ## Status
 
-- Phase 1 is done ([#7]): the VM loads and checks a `.agcb` file.
-- Running programs is phase 2 ([#8]), still open.
+- Phases 1 to 6 are done, starting with bytecode loading ([#7]).
+- Tasks and channels are phase 7.
 - The goal is [#1]. The plan and its owner decisions are in [#6]; phases 2
   to 10 are [#8] to [#16], in that order.
 

@@ -45,9 +45,7 @@ run a small program (CI runs it; no gate).
 `just` is needed for `just verify` and for the pre-commit hook, which runs it.
 Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
-CI runs the recipes of the justfile (the runners have `just` 1.21.0: keep the
-recipes within it). Before the repository goes public, PR jobs need an
-ephemeral runner or an approval gate.
+CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
 
 ## Rules
 
