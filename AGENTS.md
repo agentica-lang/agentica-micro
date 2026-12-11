@@ -8,7 +8,7 @@ Architecture: `docs/design.md`.
 
 ```text
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
-crates/adapters/  one crate per target: native wasi browser esp32 pico
+crates/adapters/  hosted (shared std), plus one crate per target: native wasi browser esp32 pico
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
 fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),

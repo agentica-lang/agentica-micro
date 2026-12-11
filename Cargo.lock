@@ -32,9 +32,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "micro-hosted"
+version = "0.0.0"
+dependencies = [
+ "micro-ports",
+ "micro-testkit",
+ "micro-vm",
+]
+
+[[package]]
 name = "micro-native"
 version = "0.0.0"
 dependencies = [
+ "micro-hosted",
  "micro-ports",
  "micro-testkit",
  "micro-vm",
@@ -77,4 +87,14 @@ dependencies = [
  "micro-ports",
  "micro-testkit",
  "micro-value",
+]
+
+[[package]]
+name = "micro-wasi"
+version = "0.0.0"
+dependencies = [
+ "micro-hosted",
+ "micro-ports",
+ "micro-testkit",
+ "micro-vm",
 ]

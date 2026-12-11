@@ -7,7 +7,9 @@ members = [
     "crates/core/ports",
     "crates/core/value",
     "crates/core/vm",
+    "crates/adapters/hosted",
     "crates/adapters/native",
+    "crates/adapters/wasi",
     "crates/testkit",
     "crates/tests",
 ]
@@ -51,6 +53,7 @@ libm = { version = "=0.2.16", default-features = false }
 micro-builtins = { path = "crates/core/builtins" }
 micro-diag = { path = "crates/core/diag" }
 micro-format = { path = "crates/core/format" }
+micro-hosted = { path = "crates/adapters/hosted" }
 micro-ports = { path = "crates/core/ports" }
 micro-value = { path = "crates/core/value" }
 micro-vm = { path = "crates/core/vm" }

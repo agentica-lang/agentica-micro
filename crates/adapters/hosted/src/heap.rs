@@ -4,23 +4,20 @@ use std::num::NonZeroUsize;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-#[cfg_attr(not(test), global_allocator)]
-static ALLOCATOR: Counting = Counting;
-
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
     static LIMIT: Cell<usize> = const { Cell::new(0) };
 }
 
-pub(super) fn host_io<T>(f: impl FnOnce() -> T) -> T {
+pub fn host_io<T>(f: impl FnOnce() -> T) -> T {
     let _limit = RunLimit(LIMIT.replace(0));
     f()
 }
 
-pub(super) struct RunLimit(usize);
+pub struct RunLimit(usize);
 
 impl RunLimit {
-    pub(super) fn new(limit: Option<NonZeroUsize>) -> Self {
+    pub fn new(limit: Option<NonZeroUsize>) -> Self {
         let ceiling = limit.map_or(0, |bytes| LIVE.load(Relaxed).saturating_add(bytes.get()));
         Self(LIMIT.replace(ceiling))
     }
@@ -32,7 +29,7 @@ impl Drop for RunLimit {
     }
 }
 
-pub(super) fn available() -> usize {
+pub fn available() -> usize {
     let limit = LIMIT.get();
     if limit == 0 {
         usize::MAX
@@ -50,7 +47,8 @@ fn reserve(bytes: usize) -> bool {
     .is_ok()
 }
 
-struct Counting;
+/// Counting wrapper over the system allocator.
+pub struct Counting;
 
 // SAFETY: successful operations preserve System's pointer and layout contracts.
 unsafe impl GlobalAlloc for Counting {
@@ -108,6 +106,7 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    static ALLOCATOR: Counting = Counting;
     static ALLOCATOR_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
