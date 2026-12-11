@@ -1,0 +1,22 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 206,
+  "stdout": [
+    "ok(\"value of a\")",
+    "error(\"empty key\")",
+    "note: copied a",
+    "ok()",
+    "[\"value of a\", \"value of b\"]",
+    "3",
+    "true",
+    "C",
+    "[11]",
+    "item 1",
+    "item 2",
+    "3",
+    "hook 3",
+    ""
+  ],
+  "stderr": []
+}

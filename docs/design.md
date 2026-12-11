@@ -249,6 +249,26 @@ the scheduler (phase 7). Nothing
 recurses, so a block that maps again uses the frame stack and a task can wait
 inside a block (phase 7).
 
+A `Result` is a value of its own (`ok`, `error`, `Result.*`, and the
+instructions `IS_OK`, `RESULT_VALUE` and `TRY`). `TRY a b` puts the value of an
+ok into `R[a]`; on an error it returns `R[b]` from the frame as `RETURN` does,
+and in the entry function (one frame) it is `RUNTIME-INTERNAL` at its span.
+`error(text)` makes the program's `Error` record, which the loader finds by its
+name, six fields and field types (`Program.error`): kind `error`, no code, no
+details, no cause, and the location `file:line:column` of the first frame that
+is neither native nor a prelude function (at most 16 are passed over, else the
+location is empty). An `Error` is kept as it is, given a location only if it
+has none. An `Error` prints as `error("message", kind: ..., code: ...)` (what
+is still the default is left out), a failed Result that holds one prints as the
+`Error` alone, its text is the message, and `==` leaves the location out.
+`Enum.parse` and `__fail_arg` need the program's tables and the stack, so the
+interpreter answers them (`interp/enums.rs`); a failure in a prelude function is
+reported at the call the user wrote (`interp/place.rs`). The text of
+`RUNTIME-UNWRAP-ERROR` is the message of the error, with its kind in
+parentheses unless it is `error`. No walk of these values recurses: printing,
+equality and the drop of a chain of errors use the explicit stacks of
+`value/walk.rs` and `value/drop.rs`.
+
 ## 5. Memory
 
 There is no tracing collector. This section is the run; the loader has its own

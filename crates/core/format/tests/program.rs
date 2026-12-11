@@ -299,3 +299,26 @@ fn types_nest_at_most_1024_deep() {
         Some(LoadError::TypeDepth)
     );
 }
+
+/// Every program the front end compiles carries the builtin `Error` record,
+/// found by its name, its six fields and their types; a struct that only has
+/// the name is not it.
+#[test]
+fn the_error_record_is_the_struct_of_that_name_with_its_fields() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures");
+    let bytes = std::fs::read(root.join("conformance/error-named.agcb")).unwrap();
+    let program = Program::parse(&bytes).unwrap();
+    let at = program.error.unwrap();
+    assert_eq!(program.structs[at].name, "Error");
+    assert!(program.optional.is_some());
+
+    let bytes = std::fs::read(root.join("conformance/struct-members.agcb")).unwrap();
+    let program = Program::parse(&bytes).unwrap();
+    let at = program.error.unwrap();
+    assert_eq!(program.structs[at].fields.len(), 6);
+
+    let rows = hex_cases("format/structs", &macros());
+    for case in rows.iter().filter(|c| c.expect.starts_with("ok")) {
+        assert_eq!(Program::parse(&case.bytes).unwrap().error, None);
+    }
+}

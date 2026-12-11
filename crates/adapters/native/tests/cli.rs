@@ -464,6 +464,28 @@ fn maps_and_sets_print_and_compare_as_the_c_vm_does() {
     assert!(stderr.starts_with("maps-lib.agc:35:13 error[RUNTIME-KEY-NOT-FOUND]"));
 }
 
+/// `errors-lib.expected` is what the C VM of the pin prints: Result values and
+/// the program's `Error` records in their `error(...)` form, `Enum.parse`
+/// errors of kind `argument`, the place of the call that made an error (a
+/// prelude function's call is the user's), and the text of an unwrap of an
+/// error with a kind in the message and at the call span.
+#[test]
+fn errors_print_and_fail_as_the_c_vm_does() {
+    let path = program("errors-lib.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let expected = fs::read_to_string(program("errors-lib.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(
+        stderr,
+        "errors-lib.agc:63:8 error[RUNTIME-UNWRAP-ERROR]\nbad 4 (db.constraint)\n"
+    );
+}
+
 /// The arguments after the file are the program's, whatever they look like;
 /// `system-args` with its `.args` is the golden of the same rule.
 #[test]

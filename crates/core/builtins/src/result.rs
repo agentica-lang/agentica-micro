@@ -17,6 +17,7 @@ pub struct ErrorKit {
     ty: Rc<StructType>,
     none: Value,
     kind: Value,
+    argument: Value,
     details: Value,
 }
 
@@ -28,25 +29,25 @@ impl ErrorKit {
             ty,
             none,
             kind: Value::string("error"),
+            argument: Value::string("argument"),
             details: Value::map(Map::new()),
         }
     }
 
-    /// An `Error` of `kind` (`error` when `None`), `message`, no code, no
-    /// details, no cause, made at `place`.
-    pub fn make(
-        &self,
-        kind: Option<&Value>,
-        message: Value,
-        place: &str,
-    ) -> Result<Value, Outcome> {
+    /// An `Error` of kind `argument` (a bad argument of a builtin), made at
+    /// `place`.
+    pub fn argument(&self, message: Value, place: &str) -> Result<Value, Outcome> {
+        self.build(&self.argument, message, place)
+    }
+
+    fn build(&self, kind: &Value, message: Value, place: &str) -> Result<Value, Outcome> {
         let fields = [
-            kind.unwrap_or(&self.kind).clone(),
+            kind.clone(),
             message,
             self.none.clone(),
             self.details.clone(),
             self.none.clone(),
-            Value::string(place),
+            located(place)?,
         ];
         Value::try_struct(&self.ty, fields.into_iter()).map_err(|_| HEAP)
     }
@@ -54,9 +55,17 @@ impl ErrorKit {
     /// The same `Error` placed at `place`.
     fn placed(&self, error: &Value, place: &str) -> Result<Value, Outcome> {
         error
-            .try_with(&self.ty, [(5, Value::string(place))].into_iter())
+            .try_with(&self.ty, [(5, located(place)?)].into_iter())
             .map_err(|_| HEAP)
     }
+}
+
+/// The location field: the place, whose copy is asked of the heap first.
+fn located(place: &str) -> Result<Value, Outcome> {
+    String::new()
+        .try_reserve_exact(place.len())
+        .map_err(|_| HEAP)?;
+    Ok(Value::string(place))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,7 +172,7 @@ fn made(value: &Value, kit: Option<&ErrorKit>, place: &str) -> Result<Value, Out
         }
     } else {
         value.as_str().ok_or(WRONG)?;
-        kit.make(None, value.clone(), place)?
+        kit.build(&kit.kind, value.clone(), place)?
     };
     Ok(Value::result(false, error))
 }

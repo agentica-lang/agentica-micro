@@ -111,9 +111,7 @@ impl Vm<'_> {
         let listed = names.by_ref().take(MAX_LISTED_NAMES);
         let wrote = (|| {
             sink.write_str("unknown name ")?;
-            Value::string(text)
-                .write_debug(&mut sink)
-                .map_err(|_| core::fmt::Error)?;
+            micro_value::write_quoted(&mut sink, text)?;
             write!(sink, " for {shown}; valid names: ")?;
             for (k, v) in listed.enumerate() {
                 if k > 0 {
@@ -130,15 +128,14 @@ impl Vm<'_> {
             sink.write_str(", ...")
                 .map_err(|_| Code::RuntimeHeapLimit)?;
         }
+        if String::new().try_reserve_exact(sink.text.len()).is_err() {
+            return Err(Code::RuntimeHeapLimit.into());
+        }
         let message = Value::string(sink.text);
         let error = match &self.error_kit {
             None => message,
             Some(kit) => kit
-                .make(
-                    Some(&Value::string("argument")),
-                    message,
-                    &self.call_place()?,
-                )
+                .argument(message, &self.call_place()?)
                 .map_err(|_| Code::RuntimeHeapLimit)?,
         };
         Ok(Value::result(false, error))
