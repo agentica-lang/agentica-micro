@@ -120,6 +120,8 @@ pub(crate) fn call<H: Host>(
         | Builtin::Result(_)
         | Builtin::JsonParse
         | Builtin::JsonEncode
+        | Builtin::Json(_)
+        | Builtin::JsonNode
         | Builtin::ValueEqual => WRONG,
     }
 }
@@ -165,6 +167,8 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
         | Builtin::Native(_)
         | Builtin::JsonParse
         | Builtin::JsonEncode
+        | Builtin::Json(_)
+        | Builtin::JsonNode
         | Builtin::Result(_) => WRONG,
     }
 }

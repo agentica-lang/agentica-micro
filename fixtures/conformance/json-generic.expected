@@ -1,0 +1,18 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 100,
+  "stdout": [
+    "{\"name\":\"ada\",\"tags\":[\"x\",\"y\"],\"age\":null}",
+    "{\"value\":{\"name\":\"ada\",\"tags\":[\"x\",\"y\"],\"age\":null}}",
+    "true",
+    "[1,2,3]",
+    "{\"value\":[1,2,3]}",
+    "true",
+    "{\"k\":{\"name\":\"ada\",\"tags\":[\"x\",\"y\"],\"age\":null}}",
+    "{\"value\":{\"k\":{\"name\":\"ada\",\"tags\":[\"x\",\"y\"],\"age\":null}}}",
+    "true",
+    ""
+  ],
+  "stderr": []
+}

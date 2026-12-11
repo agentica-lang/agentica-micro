@@ -10,6 +10,7 @@ mod float_text;
 mod hash;
 mod json;
 mod json_encode;
+mod json_from;
 mod list;
 mod map;
 mod object;

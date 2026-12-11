@@ -1,0 +1,24 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 20064,
+  "stdout": [
+    "PARSE-GHERKIN-TABLE sample.feature:5:1-6",
+    "PARSE-GHERKIN-TABLE sample.feature:4:1-16",
+    "PARSE-GHERKIN-TABLE sample.feature:6:1-16",
+    "PARSE-GHERKIN-ARGUMENT sample.feature:3:1-4",
+    "PARSE-GHERKIN-ARGUMENT sample.feature:4:1-4",
+    "PARSE-GHERKIN-TABLE sample.feature:5:1-2",
+    "PARSE-GHERKIN-EXAMPLES sample.feature:2:1-20",
+    "PARSE-GHERKIN-ARGUMENT sample.feature:4:1-4",
+    "PARSE-GHERKIN-TABLE sample.feature:4:1-9",
+    "PARSE-GHERKIN-TABLE sample.feature:5:1-4",
+    "PARSE-GHERKIN-ARGUMENT sample.feature:4:1-8",
+    "PARSE-GHERKIN-ARGUMENT sample.feature:7:1-1",
+    "PARSE-GHERKIN-EXAMPLES sample.feature:4:1-10",
+    "PARSE-GHERKIN-EXAMPLES sample.feature:4:1-10",
+    "PARSE-GHERKIN-EXAMPLES sample.feature:4:1-10",
+    ""
+  ],
+  "stderr": []
+}

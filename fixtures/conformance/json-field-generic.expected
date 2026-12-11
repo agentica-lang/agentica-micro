@@ -1,0 +1,21 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 101,
+  "stdout": [
+    "{\"tag\":\"a\"}",
+    "{\"tag\":\"a\"}",
+    "true",
+    "{\"value\":null,\"tag\":\"n\"}",
+    "{\"value\":null,\"tag\":\"n\"}",
+    "true",
+    "{\"value\":7,\"tag\":\"v\"}",
+    "{\"value\":7,\"tag\":\"v\"}",
+    "true",
+    "{\"value\":{\"tag\":\"in\"},\"tag\":\"out\"}",
+    "{\"inner\":{\"value\":null,\"tag\":\"o\"}}",
+    "{\"inner\":{\"value\":null,\"tag\":\"o\"}}",
+    ""
+  ],
+  "stderr": []
+}

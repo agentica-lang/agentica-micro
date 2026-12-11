@@ -50,16 +50,16 @@ impl Value {
     }
 }
 
-enum Children<'a> {
+pub(crate) enum Children<'a> {
     List(Iter<'a>),
     Slice(slice::Iter<'a, Value>),
     Map(IntoIter<&'a Entry>),
     Fields(Zip<slice::Iter<'a, String>, slice::Iter<'a, Value>>),
 }
 
-struct Child<'a> {
-    key: Option<&'a str>,
-    value: Option<&'a Value>,
+pub(crate) struct Child<'a> {
+    pub(crate) key: Option<&'a str>,
+    pub(crate) value: Option<&'a Value>,
 }
 
 impl<'a> Child<'a> {
@@ -72,7 +72,7 @@ impl<'a> Child<'a> {
 }
 
 impl<'a> Children<'a> {
-    fn next(&mut self) -> Result<Option<Child<'a>>, EncodeJsonError> {
+    pub(crate) fn next(&mut self) -> Result<Option<Child<'a>>, EncodeJsonError> {
         match self {
             Self::List(items) => Ok(items.next().map(Child::item)),
             Self::Slice(items) => Ok(items.next().map(Child::item)),
@@ -157,17 +157,21 @@ pub(crate) fn write_json(root: &Value, out: &mut impl Write) -> Result<(), Encod
     }
 }
 
-fn item<'a>(
-    mut value: Option<&'a Value>,
-    out: &mut impl Write,
-) -> Result<Option<Frame<'a>>, EncodeJsonError> {
+pub(crate) fn unwrap_optional(mut value: Option<&Value>) -> Option<&Value> {
     while let Some(Repr::Enum(e)) = value.map(|item| &item.0) {
         if !e.ty.is_optional() {
             break;
         }
         value = e.payload.first();
     }
-    let Some(value) = value else {
+    value
+}
+
+fn item<'a>(
+    value: Option<&'a Value>,
+    out: &mut impl Write,
+) -> Result<Option<Frame<'a>>, EncodeJsonError> {
+    let Some(value) = unwrap_optional(value) else {
         out.write_str("null")?;
         return Ok(None);
     };

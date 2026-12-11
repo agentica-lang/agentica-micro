@@ -10,9 +10,9 @@ use micro_value::{JsonNode, List, Map, Value};
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
-fn parse(text: &str) -> Outcome {
-    link("JSON.parse", 1).unwrap().call(
-        &[Value::try_string(text).unwrap()],
+fn call(key: &str, args: &[Value]) -> Outcome {
+    link(key, u32::try_from(args.len()).unwrap()).unwrap().call(
+        args,
         &mut FakeHost::default(),
         &mut Env {
             program_name: "",
@@ -21,17 +21,12 @@ fn parse(text: &str) -> Outcome {
     )
 }
 
+fn parse(text: &str) -> Outcome {
+    call("JSON.parse", &[Value::try_string(text).unwrap()])
+}
+
 fn try_encode(value: &Value) -> Outcome {
-    let mut host = FakeHost::default();
-    let mut stdin = Stdin::default();
-    link("JSON.encode", 1).unwrap().call(
-        std::slice::from_ref(value),
-        &mut host,
-        &mut Env {
-            program_name: "",
-            stdin: &mut stdin,
-        },
-    )
+    call("JSON.encode", std::slice::from_ref(value))
 }
 
 fn encode(value: &Value) -> Value {
@@ -272,5 +267,131 @@ fn failed_encode_frees_all_temporary_allocations() {
         matches!(outcome, Outcome::FailAt(Code::RuntimeJsonEncode, 0)),
         "expected non-finite error, got {outcome:?}"
     );
+    assert_eq!(Counting::live(), baseline);
+}
+
+fn done(outcome: Outcome) -> Value {
+    match outcome {
+        Outcome::Done(value) => value,
+        other => panic!("expected a value, got {other:?}"),
+    }
+}
+
+fn ok(outcome: Outcome) -> Value {
+    let value = done(outcome);
+    let (ok, payload) = value.as_result().unwrap();
+    assert!(ok);
+    payload.clone()
+}
+
+fn singleton(value: Value) -> Value {
+    Value::try_list(List::try_build(1, [value].into_iter()).unwrap()).unwrap()
+}
+
+#[test]
+fn builders_round_trip_through_encoding_and_accessors() {
+    let nil = done(call("JSON.null", &[]));
+    let native = Value::try_string("é").unwrap();
+    let array = done(call(
+        "JSON.array",
+        &[singleton(done(call("JSON.from", &[native])))],
+    ));
+    let key = Value::try_string("z").unwrap();
+    let map =
+        Map::try_build([(key.clone(), array), (Value::try_string("a").unwrap(), nil)].into_iter())
+            .unwrap();
+    let built = done(call("JSON.object", &[Value::try_map(map).unwrap()]));
+    let text = encode(&built);
+    assert_eq!(text.as_str(), Some(r#"{"z":["é"],"a":null}"#));
+    let reparsed = parsed(text.as_str().unwrap());
+    assert_eq!(reparsed.deep_equal(&built), Some(true));
+    let items = ok(call("JSON.get", &[reparsed, key]));
+    let item = ok(call("JSON.at", &[items, Value::int(0)]));
+    assert_eq!(ok(call("JSON.string", &[item])).as_str(), Some("é"));
+}
+
+#[test]
+fn a_hundred_thousand_native_levels_convert_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let native = (0..100_000).fold(Value::int(7), |value, _| singleton(value));
+            let mut json = done(call("JSON.from", &[native]));
+            for _ in 0..100_000 {
+                json = ok(call("JSON.at", &[json, Value::int(0)]));
+            }
+            assert_eq!(ok(call("JSON.int", &[json])).as_int(), Some(7));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn failed_builder_and_accessor_allocations_free_everything() {
+    let key = Value::try_string("name").unwrap();
+    let leaf = Value::try_string("é").unwrap();
+    let native =
+        Value::try_map(Map::new().try_put(key, singleton(singleton(leaf))).unwrap()).unwrap();
+    let json = parsed(r#"["a","b","c"]"#);
+    let bad_key = Value::try_string("missing\nkey").unwrap();
+    let object = parsed("{}");
+
+    let non_finite = Value::try_list(
+        List::try_build(2, [Value::int(1), Value::float(f64::INFINITY)].into_iter()).unwrap(),
+    )
+    .unwrap();
+    let baseline = Counting::live();
+    assert!(matches!(
+        call("JSON.from", std::slice::from_ref(&non_finite)),
+        Outcome::FailAt(Code::RuntimeJsonEncode, 0)
+    ));
+    assert_eq!(Counting::live(), baseline);
+
+    for (name, args) in [
+        ("JSON.from", &[native][..]),
+        ("JSON.list", &[json][..]),
+        ("JSON.get", &[object, bad_key][..]),
+    ] {
+        let baseline = Counting::live();
+        let mut succeeded = false;
+        for limit in 0..4096 {
+            let outcome = Counting::with_limit(limit, || call(name, args));
+            let exhausted = matches!(outcome, Outcome::FailAt(Code::RuntimeHeapLimit, 0));
+            if !exhausted {
+                assert!(
+                    matches!(
+                        outcome,
+                        Outcome::Done(_) | Outcome::ErrorResult("json.decode", _)
+                    ),
+                    "{name}: {outcome:?}"
+                );
+            }
+            drop(outcome);
+            assert_eq!(Counting::live(), baseline, "{name} at {limit}");
+            if !exhausted {
+                assert_ne!(limit, 0, "{name}");
+                succeeded = true;
+                break;
+            }
+        }
+        assert!(succeeded, "{name}");
+    }
+}
+
+#[test]
+fn a_long_plain_missing_key_reserves_only_the_quoted_message() {
+    let key = "a".repeat(64 * 1024);
+    let args = [parsed("{}"), Value::try_string(&key).unwrap()];
+    let baseline = Counting::live();
+    let outcome = Counting::with_limit(key.len().saturating_add(1024), || call("JSON.get", &args));
+    let Outcome::ErrorResult("json.decode", message) = outcome else {
+        panic!("expected a missing-key error, got {outcome:?}");
+    };
+    assert_eq!(
+        message.as_str().unwrap(),
+        format!("missing JSON key \"{key}\"")
+    );
+    drop(message);
     assert_eq!(Counting::live(), baseline);
 }

@@ -12,7 +12,7 @@ use core::fmt::{self, Write};
 use micro_builtins::ErrorKit;
 use micro_diag::Code;
 use micro_format::{IndexKind, Instr, LoadError, Op, Program};
-use micro_value::{DebugError, ObjectError, StructType, Value, VariantType};
+use micro_value::{DebugError, JsonNode, ObjectError, StructType, Value, VariantType};
 
 use super::{At, Fault, INTERNAL, Vm, WRONG_TAG};
 
@@ -210,6 +210,35 @@ impl Vm<'_> {
         };
         *self.register_mut(base, a)? = value;
         Ok(())
+    }
+
+    pub(super) fn json_node(&mut self, register: usize) -> Result<Value, Fault> {
+        let first = self
+            .program
+            .json_node
+            .and_then(|index| self.program.enums.get(index))
+            .and_then(|owner| usize::try_from(owner.first_variant).ok());
+        let Some(first) = first else {
+            self.note = Some("invalid bytecode: the JSON.Node enum is missing".into());
+            return Err(INTERNAL.into());
+        };
+        let node = self
+            .registers
+            .get(register)
+            .and_then(Value::as_json)
+            .ok_or(Fault {
+                code: INTERNAL,
+                at: At::Zero,
+            })?;
+        let variant = self
+            .variants
+            .get(first.saturating_add(node.variant_index()))
+            .ok_or(INTERNAL)?;
+        if matches!(node, JsonNode::Null) {
+            return variant.shared.clone().ok_or(INTERNAL.into());
+        }
+        let payload = node.try_value().map_err(|_| Code::RuntimeHeapLimit)?;
+        Value::try_variant(&variant.ty, core::iter::once(payload)).map_err(failed)
     }
 
     /// `some(item)` or `none` of the file's `Optional`; a file that has none
