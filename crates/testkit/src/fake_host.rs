@@ -11,6 +11,7 @@ pub enum StdinEvent {
     /// One read finds no data.
     Pending,
     Eof,
+    EofOnce,
 }
 
 /// An in-memory host. Time moves only when a test moves it, so no test sleeps.
@@ -133,6 +134,10 @@ impl Console for FakeHost {
         loop {
             match self.stdin.front_mut() {
                 None | Some(StdinEvent::Eof) => return StdinRead::Eof,
+                Some(StdinEvent::EofOnce) => {
+                    self.stdin.pop_front();
+                    return StdinRead::Eof;
+                }
                 Some(StdinEvent::Pending) => {
                     self.stdin.pop_front();
                     return StdinRead::Pending;

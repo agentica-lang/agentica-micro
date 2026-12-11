@@ -50,6 +50,7 @@ pub enum Builtin {
     ProgramName,
     Exit,
     ValueEqual,
+    Task(Task),
     /// `System.args`: the program's arguments are the interpreter's state, so
     /// it answers this entry itself.
     Args,
@@ -72,6 +73,16 @@ pub enum Builtin {
     Range(Rng),
     Native(Nat),
     Result(Res),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Task {
+    Spawn,
+    Await,
+    Current,
+    Id,
+    Alive,
+    PendingCount,
 }
 
 /// What an entry gets from the run besides its arguments.
@@ -133,6 +144,12 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("JSON.parse", 1) => Builtin::JsonParse,
         ("JSON.encode", 1) => Builtin::JsonEncode,
         ("JSON.node", 1) => Builtin::JsonNode,
+        ("Task.spawn", 1 | 2) => Builtin::Task(Task::Spawn),
+        ("Task.await", 1) => Builtin::Task(Task::Await),
+        ("Task.current", 0) => Builtin::Task(Task::Current),
+        ("Task.id", 1) => Builtin::Task(Task::Id),
+        ("Task.alive?", 1) => Builtin::Task(Task::Alive),
+        ("Task.pending_count", 0) => Builtin::Task(Task::PendingCount),
         _ => {
             return int::link(key, arity)
                 .map(Builtin::Int)
@@ -163,7 +180,7 @@ impl Builtin {
             Builtin::Coll(entry) => map::call(entry, args),
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
-            Builtin::Result(_) => WRONG,
+            Builtin::Result(_) | Builtin::Task(_) => WRONG,
             Builtin::JsonParse => json::parse(args),
             Builtin::JsonEncode => json::encode(args),
             Builtin::Json(entry) => json::call(entry, args),

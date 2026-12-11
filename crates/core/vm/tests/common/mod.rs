@@ -206,7 +206,11 @@ fn assemble(
     captures: &[u32],
     entry: usize,
 ) -> Vec<u8> {
-    let spans = functions.iter().map(|f| f.code.len()).fold(16, usize::max);
+    let spans = functions
+        .iter()
+        .flat_map(|f| f.code.iter().enumerate())
+        .map(|(pc, &[op, a, _, _])| pc.saturating_add(if op == STEP { usize::from(a) } else { 1 }))
+        .fold(16, usize::max);
     let mut out = [
         MAGIC.to_vec(),
         FORMAT_VERSION.to_le_bytes().to_vec(),

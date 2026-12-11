@@ -57,6 +57,7 @@ impl Vm<'_> {
             arity,
         };
         let value = match entry {
+            Builtin::Task(task) => return self.task_builtin(task, start, arity),
             Builtin::EnumName | Builtin::EnumParse | Builtin::FailArg => {
                 self.vm_builtin(entry, start, arity)?
             }
@@ -83,6 +84,7 @@ impl Vm<'_> {
             String::new()
         };
         let args = self
+            .state
             .registers
             .get(start..start.saturating_add(arity))
             .ok_or(INTERNAL)?;
@@ -115,6 +117,7 @@ impl Vm<'_> {
             arity,
         } = call;
         let args = self
+            .state
             .registers
             .get(start..start.saturating_add(arity))
             .ok_or(INTERNAL)?;
@@ -122,7 +125,15 @@ impl Vm<'_> {
             program_name: &self.program_name,
             stdin: &mut self.stdin,
         };
-        match entry.call(args, host, &mut env) {
+        let outcome = if matches!(entry, Builtin::Input(_)) {
+            env.stdin.swap_reader(&mut self.state.stdin_seen);
+            let outcome = entry.call(args, host, &mut env);
+            env.stdin.swap_reader(&mut self.state.stdin_seen);
+            outcome
+        } else {
+            entry.call(args, host, &mut env)
+        };
+        match outcome {
             Outcome::Done(value) => {
                 *self.register_mut(base, a)? = value;
                 Ok(Flow::Next)

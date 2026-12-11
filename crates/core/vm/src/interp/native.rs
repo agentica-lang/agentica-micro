@@ -44,12 +44,13 @@ impl Vm<'_> {
     /// The span of the call that started the native frame `frame`.
     pub(super) fn native_span(&self, frame: usize) -> Option<u32> {
         let before = self
+            .state
             .frames
             .get(..frame)?
             .iter()
             .filter(|f| f.native)
             .count();
-        self.natives.get(before).map(|a| a.span)
+        self.state.natives.get(before).map(|a| a.span)
     }
 
     /// Pushes the native frame of `machine`, whose window starts at the
@@ -65,22 +66,24 @@ impl Vm<'_> {
         turn: &mut Turn,
         host: &mut impl micro_ports::Host,
     ) -> Result<Flow, Fault> {
-        self.natives
+        self.state
+            .natives
             .try_reserve(1)
             .map_err(|_| Code::RuntimeHeapLimit)?;
-        self.frames
+        self.state
+            .frames
             .try_reserve(1)
             .map_err(|_| Code::RuntimeHeapLimit)?;
-        self.natives.push(Active {
+        self.state.natives.push(Active {
             machine,
-            span: self.span,
+            span: self.state.span,
         });
-        self.frames.push(Frame {
+        self.state.frames.push(Frame {
             function: 0,
             pc: 0,
             base: window,
             result: window,
-            floor: self.registers.len(),
+            floor: self.state.registers.len(),
             native: true,
             tail: false,
         });
@@ -97,14 +100,14 @@ impl Vm<'_> {
         taking: bool,
         host: &mut impl micro_ports::Host,
     ) -> Result<Flow, Fault> {
-        let frame = *self.frames.last().ok_or(INTERNAL)?;
+        let frame = *self.state.frames.last().ok_or(INTERNAL)?;
         let last = if taking {
-            let slot = self.registers.get_mut(frame.base).ok_or(INTERNAL)?;
+            let slot = self.state.registers.get_mut(frame.base).ok_or(INTERNAL)?;
             Some(core::mem::replace(slot, micro_value::Value::nil()))
         } else {
             None
         };
-        let active = self.natives.last_mut().ok_or(INTERNAL)?;
+        let active = self.state.natives.last_mut().ok_or(INTERNAL)?;
         let span = active.span;
         let next = active
             .machine
@@ -112,10 +115,10 @@ impl Vm<'_> {
             .map_err(|outcome| from_outcome(span, outcome))?;
         match next {
             Next::Done(value) => {
-                self.natives.pop();
-                self.frames.pop();
-                *self.registers.get_mut(frame.base).ok_or(INTERNAL)? = value;
-                self.registers.truncate(frame.floor);
+                self.state.natives.pop();
+                self.state.frames.pop();
+                *self.state.registers.get_mut(frame.base).ok_or(INTERNAL)? = value;
+                self.state.registers.truncate(frame.floor);
                 Ok(Flow::Next)
             }
             Next::Call {

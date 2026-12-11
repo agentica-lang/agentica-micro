@@ -17,6 +17,7 @@ impl Vm<'_> {
             Op::List => {
                 let first = base.saturating_add(usize::from(i.b));
                 let window = self
+                    .state
                     .registers
                     .get(first..first.saturating_add(usize::from(i.c)))
                     .ok_or(WRONG_TAG)?;

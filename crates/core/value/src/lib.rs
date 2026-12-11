@@ -17,6 +17,7 @@ mod object;
 mod print_ranges;
 mod quote;
 mod result;
+mod task;
 mod value;
 mod walk;
 
@@ -28,5 +29,6 @@ pub use map::{BadKey, BuildError, Entry, Map, Walk};
 pub use object::{ObjectError, StructType, VariantType};
 pub use quote::write_quoted;
 pub use result::write_halt_text;
+pub use task::{TaskKey, TaskRef, TaskReleases};
 pub use value::Value;
 pub use walk::DebugError;

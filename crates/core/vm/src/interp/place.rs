@@ -43,6 +43,7 @@ impl Vm<'_> {
     pub(super) fn call_place(&self) -> Result<String, Fault> {
         let mut text = String::new();
         let frame = self
+            .state
             .frames
             .iter()
             .rev()
@@ -74,13 +75,13 @@ impl Vm<'_> {
     /// A frame of a run of prelude frames: a prelude function, or a native
     /// frame that a prelude function called.
     fn in_prelude_run(&self, at: usize) -> bool {
-        let Some(frame) = self.frames.get(at) else {
+        let Some(frame) = self.state.frames.get(at) else {
             return false;
         };
         if !frame.native {
             return self.is_prelude(frame);
         }
-        let below = at.checked_sub(1).and_then(|i| self.frames.get(i));
+        let below = at.checked_sub(1).and_then(|i| self.state.frames.get(i));
         below.is_some_and(|f| !f.native && self.is_prelude(f))
     }
 
@@ -89,7 +90,7 @@ impl Vm<'_> {
     /// when it is not negative and the call is a `CALL` of the function with
     /// argument spans.
     pub(super) fn reported(&self, span: u32, argument: i64) -> u32 {
-        let Some(top) = self.frames.len().checked_sub(1) else {
+        let Some(top) = self.state.frames.len().checked_sub(1) else {
             return span;
         };
         if !self.in_prelude_run(top) {
@@ -102,7 +103,7 @@ impl Vm<'_> {
         let Some(below) = outer.checked_sub(1) else {
             return span;
         };
-        let Some(caller) = self.frames.get(below) else {
+        let Some(caller) = self.state.frames.get(below) else {
             return span;
         };
         if caller.native {
@@ -113,7 +114,7 @@ impl Vm<'_> {
         };
         let function = self.program.functions.get(caller.function);
         let instruction = function.and_then(|f| f.instruction(caller.pc.checked_sub(1)?));
-        let callee = self.frames.get(outer);
+        let callee = self.state.frames.get(outer);
         let by_argument = argument >= 0
             && matches!((instruction, callee), (Some(i), Some(c))
             if !c.tail

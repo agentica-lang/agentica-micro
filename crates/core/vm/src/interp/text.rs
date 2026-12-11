@@ -84,7 +84,7 @@ mod tests {
                 Value::try_list(List::try_build(10, core::iter::repeat_n(item, 10)).unwrap())
                     .unwrap();
             let mut vm = Vm::load(bytes).unwrap();
-            vm.registers = alloc::vec![Value::nil(), source.clone()];
+            vm.state.registers = alloc::vec![Value::nil(), source.clone()];
             let instruction = Instr {
                 op,
                 a: 0,

@@ -73,6 +73,8 @@ pub(crate) enum Repr {
     Enum(Rc<DropNode<EnumVal>>),
     Result(Rc<DropNode<ResultVal>>),
     Json(Rc<DropNode<JsonNode>>),
+    Task(Rc<crate::task::Token>),
+    TaskRef(crate::task::TaskRef),
 }
 
 /// A function value: a function of the file and the values it captured, a
@@ -409,6 +411,7 @@ impl Value {
                 exclusive,
             } => write!(out, "{start}{}{end}", if *exclusive { "..." } else { ".." }),
             Repr::Fn(_) => out.write_str("<Fn>"),
+            Repr::Task(_) | Repr::TaskRef(_) => out.write_str("<Task>"),
             Repr::Json(_) => out.write_str("<JSON.Value>"),
         }
     }

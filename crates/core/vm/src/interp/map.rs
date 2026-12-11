@@ -17,6 +17,7 @@ impl Vm<'_> {
             let first = base.saturating_add(usize::from(i.b));
             let count = usize::from(i.c);
             let window = self
+                .state
                 .registers
                 .get(first..first.saturating_add(count.saturating_mul(2)))
                 .ok_or(WRONG_TAG)?;
