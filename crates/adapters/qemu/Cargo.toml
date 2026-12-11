@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "micro-qemu"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "=0.7.7"
+cortex-m-semihosting = "=0.6.0"
+embedded-alloc = { version = "=0.7.0", default-features = false, features = ["tlsf"] }
+micro-ports = { path = "../../core/ports" }
+micro-vm = { path = "../../core/vm" }
+
+[profile.dev]
+opt-level = 1
+panic = "abort"
+overflow-checks = true
+debug-assertions = true
+
+[profile.release]
+panic = "abort"
+overflow-checks = true
+lto = true

@@ -48,4 +48,14 @@ peers:
     python3 -I fixtures/builtins/sort_peer.py
     git diff --exit-code -- fixtures/builtins
 
+# Build and run the Cortex-M (thumbv6m-none-eabi) sample suite under QEMU (local only).
+qemu:
+    #!/usr/bin/env bash
+    set -eu
+    (cd crates/adapters/qemu && cargo build --locked --release)
+    bin=crates/adapters/qemu/target/thumbv6m-none-eabi/release/micro-qemu
+    echo "binary size (ELF): $(stat -c %s "$bin") bytes"
+    size "$bin"
+    qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin"
+
 verify: fmt-check lint test targets doc
