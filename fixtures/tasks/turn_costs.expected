@@ -32,6 +32,9 @@ other_ran
 json_encode
 other_ran
 json_from
+[<JSON.Value>]
+nested_json
+other_ran
 other_ran
 callback
 constant

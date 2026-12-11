@@ -221,7 +221,9 @@ back. Each turn has 2,000 units. A merged `STEP` charges its full count
 before yielding. Variable work in an opcode or builtin charges turn units
 without spending `--max-steps`. A task yields after the instruction or
 native callback boundary that spends its turn. A smaller caller budget can
-split a turn into slices.
+split a turn into slices. Stdout has no backpressure: C parks a task when its
+64 KiB stdout buffer fills, so a task printing over 64 KiB in one turn can
+interleave differently.
 
 ```text
 Status::Yielded            the turn or slice ended; call run again

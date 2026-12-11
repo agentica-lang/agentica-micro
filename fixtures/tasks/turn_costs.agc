@@ -1,4 +1,4 @@
-def work(kind: String, text: String, twin: String, items: List[Int], encoded: String, array_text: String) -> Void
+def work(kind: String, text: String, twin: String, items: List[Int], encoded: String, array_text: String, big_json: JSON.Value) -> Void
   case kind
     "sort_by" ->
       _sorted = List.repeat(1, 400).sort_by { |item| item }
@@ -40,6 +40,8 @@ def work(kind: String, text: String, twin: String, items: List[Int], encoded: St
       _json = JSON.encode(text_list(text))
     "json_from" ->
       _json = JSON.from(List.repeat(1, 1_100))
+    "nested_json" ->
+      puts([big_json])
     "callback" ->
       List.repeat(1, 1_001).each { |_item| }
     _ ->
@@ -59,14 +61,15 @@ def main() -> Void
   items = List.repeat(1, 600)
   encoded = " " * 128_000 + "[]"
   array_text = "[" + ("1," * 2_000) + "0]"
+  big_json = JSON.from(List.repeat(1, 35_000))
   kinds = [
     "sort_by", "sort", "list_builder", "list_concat", "string_builder", "string_search", "concat", "inspect",
     "equality", "map", "map_values", "to_text", "deep_equality", "json_parse", "json_parse_array", "json_encode",
-    "json_from", "callback", "constant",
+    "json_from", "nested_json", "callback", "constant",
   ]
   for kind in kinds
     worker = Task.spawn do
-      work(kind, text, twin, items, encoded, array_text)
+      work(kind, text, twin, items, encoded, array_text, big_json)
     end
     other = Task.spawn do
       puts("other_ran")

@@ -244,7 +244,7 @@ fn cyclic_task_results_under_a_heap_limit() {
 
 #[test]
 fn turn_costs_match_the_pinned_scheduler() {
-    const STEPS: u64 = 1494;
+    const STEPS: u64 = 1552;
     let bytes = include_bytes!("../../../../fixtures/tasks/turn_costs.agcb");
     let expected = include_str!("../../../../fixtures/tasks/turn_costs.expected");
     for budget in [TURN_STEPS, 31] {
