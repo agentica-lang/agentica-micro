@@ -4,7 +4,7 @@
 
 use micro_diag::Code;
 use micro_format::{Instr, Op};
-use micro_value::{Map, Value};
+use micro_value::{BuildError, Map, Value};
 
 use super::{Fault, Vm, WRONG_TAG};
 
@@ -17,10 +17,15 @@ impl Vm<'_> {
                 .registers
                 .get(first..first.saturating_add(count.saturating_mul(2)))
                 .ok_or(WRONG_TAG)?;
-            let mut map = Map::new();
-            for [key, value] in window.as_chunks::<2>().0 {
-                map = map.put(key.clone(), value.clone()).map_err(|_| WRONG_TAG)?;
-            }
+            let pairs = window
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[key, value]| (key.clone(), value.clone()));
+            let map = Map::try_build(pairs).map_err(|e| match e {
+                BuildError::Heap => Fault::from(Code::RuntimeHeapLimit),
+                BuildError::BadKey => WRONG_TAG,
+            })?;
             Value::map(map)
         } else {
             let map = self

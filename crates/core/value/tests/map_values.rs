@@ -20,7 +20,7 @@ fn set(items: &[Value]) -> Value {
     Value::set(
         items
             .iter()
-            .fold(Map::new(), |m, k| m.add(k.clone(), Value::nil()).unwrap()),
+            .fold(Map::new(), |m, k| m.put(k.clone(), Value::nil()).unwrap()),
     )
 }
 
@@ -192,4 +192,20 @@ fn a_chain_of_maps_that_shares_each_level_is_walked_once_per_level() {
     assert_eq!(a.deep_equal(&shared(64, 2.0)), Some(false));
     let nan = shared(64, f64::NAN);
     assert_eq!(nan.deep_equal(&nan), Some(false));
+}
+
+/// The map form of `[s, t, s]`: the pair of the second `s` is not the pair of
+/// the first one, so it is walked, and it differs only deep inside.
+#[test]
+fn a_shared_pair_that_differs_deep_inside_is_not_skipped() {
+    let deep = |n: i64| list(&[list(&[list(&[i(n)])])]);
+    let (s, t, other) = (deep(1), deep(5), deep(2));
+    let left = map(&[(i(1), s.clone()), (i(2), t.clone()), (i(3), s.clone())]);
+    let same = map(&[(i(1), s.clone()), (i(2), t.clone()), (i(3), s.clone())]);
+    let differs = map(&[(i(1), s.clone()), (i(2), t.clone()), (i(3), other.clone())]);
+    let first_differs = map(&[(i(1), other.clone()), (i(2), t.clone()), (i(3), s.clone())]);
+    assert_eq!(left.deep_equal(&same), Some(true));
+    assert_eq!(left.deep_equal(&differs), Some(false));
+    assert_eq!(differs.deep_equal(&left), Some(false));
+    assert_eq!(left.deep_equal(&first_differs), Some(false));
 }

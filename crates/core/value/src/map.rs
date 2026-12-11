@@ -69,6 +69,15 @@ impl Branch {
     }
 }
 
+/// Why a map could not be built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildError {
+    /// A key that is neither an Int nor a String.
+    BadKey,
+    /// The heap cannot hold the entries.
+    Heap,
+}
+
 /// A key that is neither an Int nor a String.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BadKey;
@@ -375,13 +384,22 @@ impl Map {
         }
     }
 
-    /// The map with `key` in it: the same map when it is, so a repeated key
-    /// allocates nothing and keeps its place and its value.
-    pub fn add(&self, key: Value, value: Value) -> Result<Map, BadKey> {
-        if self.get(&key)?.is_some() {
-            return Ok(self.clone());
+    /// The map of `pairs` put in order, so a repeated key keeps its first
+    /// place and takes the last value. The room for the entries and for the
+    /// nodes around them (an eighth more) is asked of the heap first, once.
+    pub fn try_build<I>(pairs: I) -> Result<Map, BuildError>
+    where
+        I: ExactSizeIterator<Item = (Value, Value)>,
+    {
+        let n = pairs.len();
+        Vec::<Entry>::new()
+            .try_reserve_exact(n.saturating_add(n / 8))
+            .map_err(|_| BuildError::Heap)?;
+        let mut map = Map::new();
+        for (key, value) in pairs {
+            map = map.put(key, value).map_err(|_| BuildError::BadKey)?;
         }
-        self.put(key, value)
+        Ok(map)
     }
 
     pub(crate) fn root(&self) -> Option<Rc<Branch>> {

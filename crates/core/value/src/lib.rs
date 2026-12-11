@@ -17,5 +17,5 @@ mod walk;
 
 pub use hash::key_hash;
 pub use list::{Iter, List};
-pub use map::{BadKey, Entry, Map, Walk};
+pub use map::{BadKey, BuildError, Entry, Map, Walk};
 pub use value::Value;
