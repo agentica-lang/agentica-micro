@@ -79,6 +79,7 @@ linked	pending: phase 5	opcode Closure
 list-callbacks	pending: phase 5	opcode Closure
 list-chunks	pending: phase 4	opcode List
 list-library	pending: phase 4	opcode List
+list-set-index	pending: phase 4	opcode List
 list-take-count	pending: phase 4	opcode List
 list-vector	pending: phase 5	opcode Closure
 map-delete-order	pending: phase 8	builtin JSON.encode/1
