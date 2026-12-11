@@ -95,14 +95,17 @@ impl Vm<'_> {
             return span;
         }
         let mut outer = top;
-        while outer > 0 && self.in_prelude_run(outer - 1) {
-            outer -= 1;
+        while let Some(below) = outer.checked_sub(1).filter(|&i| self.in_prelude_run(i)) {
+            outer = below;
         }
-        let Some(caller) = outer.checked_sub(1).and_then(|i| self.frames.get(i)) else {
+        let Some(below) = outer.checked_sub(1) else {
+            return span;
+        };
+        let Some(caller) = self.frames.get(below) else {
             return span;
         };
         if caller.native {
-            return self.native_span(outer - 1).unwrap_or(span);
+            return self.native_span(below).unwrap_or(span);
         }
         let Some(call) = self.call_span(caller) else {
             return span;

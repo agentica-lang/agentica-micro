@@ -81,7 +81,7 @@ fn an_error_shares_its_message_and_a_full_heap_is_an_error() {
     let held = made.as_result().unwrap().1.error_message().unwrap();
     assert!(same_text(held, &message));
 
-    let Outcome::Done(text) = Res::Message.call(&[made.clone()], Some(&kit), "") else {
+    let Outcome::Done(text) = Res::Message.call(std::slice::from_ref(&made), Some(&kit), "") else {
         panic!("message of an error");
     };
     assert!(same_text(&text, &message));

@@ -210,7 +210,7 @@ fn a_chain_of_two_hundred_thousand_results_drops_compares_and_prints_flat() {
             assert_eq!(a.deep_equal(&a.clone()), Some(true));
             let shown = debug(&a);
             assert!(shown.starts_with("error(ok(") || shown.starts_with("ok(error("));
-            assert_eq!(shown.len() > DEPTH, true);
+            assert!(shown.len() > DEPTH);
             assert_eq!(Rc::strong_count(&probe), 2);
             drop(b);
             assert_eq!(Rc::strong_count(&probe), 1);

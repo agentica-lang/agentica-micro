@@ -129,7 +129,7 @@ fn check_struct_types(types: &[Type], records: &Records<'_>) -> Result<(), LoadE
 }
 
 /// The fields of the builtin `Error`, in order, and the type of each: String,
-/// String, Optional[Int], Map[String, String], Optional[Error] and String.
+/// String, `Optional[Int]`, `Map[String, String]`, `Optional[Error]` and String.
 const ERROR_FIELDS: [&str; 6] = ["kind", "message", "code", "details", "cause", "location"];
 
 /// The struct that is the builtin `Error`: the first of that name and fields,
