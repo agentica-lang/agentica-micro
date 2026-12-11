@@ -10,7 +10,7 @@
 use std::rc::Rc;
 use std::thread;
 
-use micro_value::{List, StructType, UpdateError, Value, VariantType};
+use micro_value::{List, ObjectError, StructType, Value, VariantType};
 
 fn debug(v: &Value) -> String {
     let mut out = String::new();
@@ -26,9 +26,9 @@ fn make(ty: &Rc<StructType>, fields: Vec<Value>) -> Value {
     Value::try_struct(ty, fields.into_iter()).unwrap()
 }
 
-fn variant(index: u32, name: &str, optional: bool) -> Rc<VariantType> {
+fn variant(index: u32, name: &str, arity: usize, optional: bool) -> Rc<VariantType> {
     let owner = if optional { "Optional" } else { "Shape" };
-    VariantType::new(index, Rc::from(owner), name, optional)
+    VariantType::new(index, Rc::from(owner), name, arity, optional)
 }
 
 fn built(ty: &Rc<VariantType>, payload: Vec<Value>) -> Value {
@@ -41,16 +41,17 @@ fn structs_and_enums_print_as_the_c_vm_does() {
     assert_eq!(debug(&p), "Point(x: 1, y: \"a\")");
     let unit = make(&StructType::new(1, "Unit", [].into_iter()), vec![]);
     assert_eq!(debug(&unit), "Unit()");
-    let circle = variant(0, "Circle", false);
-    let empty = variant(1, "Empty", false);
+    let circle = variant(0, "Circle", 1, false);
+    let empty = variant(1, "Empty", 0, false);
     assert_eq!(
         debug(&built(&circle, vec![Value::float(2.5)])),
         "Shape.Circle(2.5)"
     );
     assert_eq!(debug(&built(&empty, vec![])), "Shape.Empty");
-    assert_eq!(debug(&built(&empty, vec![Value::void()])), "Shape.Empty()");
-    let none = variant(2, "None", true);
-    let some = variant(3, "Some", true);
+    let quiet = variant(4, "Quiet", 1, false);
+    assert_eq!(debug(&built(&quiet, vec![Value::void()])), "Shape.Quiet()");
+    let none = variant(2, "None", 0, true);
+    let some = variant(3, "Some", 1, true);
     assert_eq!(debug(&built(&none, vec![])), "none");
     assert_eq!(debug(&built(&some, vec![Value::int(3)])), "some(3)");
     let nested = Value::list(List::from(vec![
@@ -74,8 +75,8 @@ fn equal_means_one_type_and_equal_items() {
     assert_eq!(a.deep_equal(&b), Some(true));
     assert_eq!(a.deep_equal(&c), Some(false));
     assert_eq!(a.deep_equal(&other), Some(false));
-    let circle = variant(0, "Circle", false);
-    let square = variant(1, "Square", false);
+    let circle = variant(0, "Circle", 1, false);
+    let square = variant(1, "Square", 1, false);
     let (x, y) = (
         built(&circle, vec![a.clone()]),
         built(&circle, vec![b.clone()]),
@@ -84,9 +85,13 @@ fn equal_means_one_type_and_equal_items() {
     assert_eq!(x.deep_equal(&built(&circle, vec![c])), Some(false));
     assert_eq!(x.deep_equal(&built(&square, vec![a.clone()])), Some(false));
     assert_eq!(x.deep_equal(&a), Some(false));
-    let (n, m) = (built(&square, vec![]), built(&square, vec![]));
+    let nullary = variant(2, "Other", 0, false);
+    let (n, m) = (built(&nullary, vec![]), built(&nullary, vec![]));
     assert_eq!(n.deep_equal(&m), Some(true));
-    assert_eq!(n.deep_equal(&built(&circle, vec![])), Some(false));
+    assert_eq!(
+        n.deep_equal(&built(&variant(3, "Else", 0, false), vec![])),
+        Some(false)
+    );
     assert_eq!(a.equal(&b), None);
     assert_eq!(a.same(&Value::int(1)), Some(false));
     assert_eq!(a.same(&b), None);
@@ -96,26 +101,40 @@ fn equal_means_one_type_and_equal_items() {
 fn an_update_copies_one_struct_and_leaves_the_old_one() {
     let ty = point(0);
     let a = make(&ty, vec![Value::int(1), Value::int(2)]);
-    let b = a.try_with([(1, Value::int(9))].into_iter()).unwrap();
+    let b = a.try_with(&ty, [(1, Value::int(9))].into_iter()).unwrap();
     assert_eq!(debug(&a), "Point(x: 1, y: 2)");
     assert_eq!(debug(&b), "Point(x: 1, y: 9)");
-    assert_eq!(b.as_struct().map(|(t, _)| t.index()), Some(0));
+    let wrong = |value: &Value, ty: &StructType, at: usize| {
+        value.try_with(ty, [(at, Value::nil())].into_iter()).err()
+    };
+    assert_eq!(wrong(&a, &ty, 2), Some(ObjectError::Shape));
+    assert_eq!(wrong(&a, &point(1), 0), Some(ObjectError::Shape));
+    let three = StructType::new(0, "Point", ["x", "y", "z"].into_iter());
+    assert_eq!(wrong(&a, &three, 0), Some(ObjectError::Shape));
+    assert_eq!(wrong(&Value::int(1), &ty, 0), Some(ObjectError::Shape));
+}
+
+#[test]
+fn a_count_that_is_not_the_types_is_refused() {
+    let ty = point(0);
+    let few = Value::try_struct(&ty, [Value::int(1)].into_iter()).err();
+    let many = Value::try_struct(&ty, (1..=3).map(Value::int)).err();
     assert_eq!(
-        a.try_with([(2, Value::nil())].into_iter()).err(),
-        Some(UpdateError::Wrong)
+        (few, many),
+        (Some(ObjectError::Shape), Some(ObjectError::Shape))
     );
-    assert_eq!(
-        Value::int(1).try_with([].into_iter()).err(),
-        Some(UpdateError::Wrong)
-    );
+    let circle = variant(0, "Circle", 1, false);
+    let refused = |items: Vec<Value>| Value::try_variant(&circle, items.into_iter()).err();
+    assert_eq!(refused(vec![]), Some(ObjectError::Shape));
+    assert_eq!(refused(vec![Value::nil(); 2]), Some(ObjectError::Shape));
 }
 
 /// A chain of `depth` levels, each a struct or an enum value holding the one
-/// below, built the same way every time.
-fn chain(depth: usize) -> Value {
+/// below, with `leaf` at the bottom.
+fn chain(depth: usize, leaf: Value) -> Value {
     let ty = StructType::new(0, "Cell", ["next"].into_iter());
-    let more = variant(0, "More", false);
-    (0..depth).fold(Value::int(0), |inner, k| {
+    let more = variant(0, "More", 1, false);
+    (0..depth).fold(leaf, |inner, k| {
         if k % 2 == 0 {
             make(&ty, vec![inner])
         } else {
@@ -130,19 +149,32 @@ fn a_chain_two_hundred_thousand_deep_drops_compares_and_prints_flat() {
         .stack_size(256 * 1024)
         .spawn(|| {
             const DEPTH: usize = 200_000;
-            let (a, b) = (chain(DEPTH), chain(DEPTH));
-            assert_eq!(a.deep_equal(&b), Some(true));
-            let other = chain(DEPTH + 1);
+            let probe: Rc<str> = Rc::from("probe");
+            let (a, b) = (
+                chain(DEPTH, Value::int(0)),
+                chain(DEPTH, Value::string(probe.clone())),
+            );
+            let other = chain(DEPTH, Value::int(1));
             assert_eq!(a.deep_equal(&other), Some(false));
+            assert_eq!(a.deep_equal(&a.clone()), Some(true));
             let text = debug(&a);
             assert!(text.starts_with("Shape.More(Cell(next: Shape.More("));
             assert!(text.ends_with(&format!("0{}", ")".repeat(DEPTH))));
             assert_eq!(text.matches('(').count(), DEPTH);
-            drop((a, b, other));
+            drop((a, other));
+            assert_eq!(Rc::strong_count(&probe), 2);
+            drop(b);
+            assert_eq!(Rc::strong_count(&probe), 1);
         })
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn a_nan_field_is_not_equal_to_itself() {
+    let a = make(&point(0), vec![Value::float(f64::NAN), Value::int(1)]);
+    assert_eq!(a.deep_equal(&a.clone()), Some(false));
 }
 
 #[test]

@@ -3,7 +3,6 @@
 //! value needs no program, and a nullary variant is one value made once.
 
 use alloc::boxed::Box;
-use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
@@ -31,32 +30,35 @@ impl StructType {
         self.index
     }
 
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
-    pub fn fields(&self) -> &[Box<str>] {
+    pub(crate) fn fields(&self) -> &[Box<str>] {
         &self.fields
     }
 }
 
 /// A variant of an enum of the program: its number among all the variants of
-/// the file, the name of its enum and its own. `optional` marks the builtin
+/// the file, the name of its enum and its own, and how many items it holds.
+/// `optional` marks the builtin
 /// `Optional`, whose variants print as `none` and `some(x)`.
 #[derive(Debug)]
 pub struct VariantType {
     index: u32,
     owner: Rc<str>,
     name: Box<str>,
+    arity: usize,
     optional: bool,
 }
 
 impl VariantType {
-    pub fn new(index: u32, owner: Rc<str>, name: &str, optional: bool) -> Rc<Self> {
+    pub fn new(index: u32, owner: Rc<str>, name: &str, arity: usize, optional: bool) -> Rc<Self> {
         Rc::new(Self {
             index,
             owner,
             name: name.into(),
+            arity,
             optional,
         })
     }
@@ -65,15 +67,15 @@ impl VariantType {
         self.index
     }
 
-    pub fn owner(&self) -> &str {
+    pub(crate) fn owner(&self) -> &str {
         &self.owner
     }
 
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
-    pub fn is_optional(&self) -> bool {
+    pub(crate) fn is_optional(&self) -> bool {
         self.optional
     }
 }
@@ -90,43 +92,49 @@ pub(crate) struct EnumVal {
     pub(crate) payload: Box<[Value]>,
 }
 
-/// Why a value could not be made from another.
+/// Why a value could not be made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateError {
-    /// The heap cannot hold the copy.
+pub enum ObjectError {
+    /// The heap cannot hold it.
     Heap,
-    /// The value is not a struct, or a field is not one of its own.
-    Wrong,
+    /// It does not fit its type: a count of items that is not the type's, a
+    /// value that is not a struct, or a struct of another type.
+    Shape,
 }
 
-/// The items, taken into one allocation that is asked of the heap first.
-fn reserved(items: impl ExactSizeIterator<Item = Value>) -> Result<Box<[Value]>, TryReserveError> {
+/// The `n` items, taken into one allocation that is asked of the heap first.
+fn reserved(n: usize, mut items: impl Iterator<Item = Value>) -> Result<Box<[Value]>, ObjectError> {
     let mut held = Vec::new();
-    held.try_reserve_exact(items.len())?;
-    held.extend(items);
+    held.try_reserve_exact(n).map_err(|_| ObjectError::Heap)?;
+    held.extend(items.by_ref().take(n));
+    if held.len() != n || items.next().is_some() {
+        return Err(ObjectError::Shape);
+    }
     Ok(held.into_boxed_slice())
 }
 
 impl Value {
-    /// A struct of `ty` holding `fields`, which are asked of the heap first.
+    /// A struct of `ty` holding `fields`, which are as many as the type has
+    /// and are asked of the heap first.
     pub fn try_struct(
         ty: &Rc<StructType>,
-        fields: impl ExactSizeIterator<Item = Value>,
-    ) -> Result<Self, TryReserveError> {
+        fields: impl Iterator<Item = Value>,
+    ) -> Result<Self, ObjectError> {
         Ok(Self(Repr::Struct(Rc::new(StructVal {
             ty: ty.clone(),
-            fields: reserved(fields)?,
+            fields: reserved(ty.fields.len(), fields)?,
         }))))
     }
 
-    /// A variant of `ty` holding `payload`, which is asked of the heap first.
+    /// A variant of `ty` holding `payload`, which are as many as the variant
+    /// has and are asked of the heap first.
     pub fn try_variant(
         ty: &Rc<VariantType>,
-        payload: impl ExactSizeIterator<Item = Value>,
-    ) -> Result<Self, TryReserveError> {
+        payload: impl Iterator<Item = Value>,
+    ) -> Result<Self, ObjectError> {
         Ok(Self(Repr::Enum(Rc::new(EnumVal {
             ty: ty.clone(),
-            payload: reserved(payload)?,
+            payload: reserved(ty.arity, payload)?,
         }))))
     }
 
@@ -146,22 +154,27 @@ impl Value {
         }
     }
 
-    /// This struct with the fields of `updates` (a field number and its new
-    /// value) replaced: one copy of the fields, nothing below them.
+    /// This struct, which must be of `ty`, with the fields of `updates` (a
+    /// field number and its new value) replaced: one copy of the fields,
+    /// nothing below them.
     pub fn try_with(
         &self,
+        ty: &StructType,
         updates: impl Iterator<Item = (usize, Value)>,
-    ) -> Result<Self, UpdateError> {
+    ) -> Result<Self, ObjectError> {
         let Repr::Struct(old) = &self.0 else {
-            return Err(UpdateError::Wrong);
+            return Err(ObjectError::Shape);
         };
+        if old.ty.index() != ty.index() || old.fields.len() != ty.fields.len() {
+            return Err(ObjectError::Shape);
+        }
         let mut fields = Vec::new();
         fields
             .try_reserve_exact(old.fields.len())
-            .map_err(|_| UpdateError::Heap)?;
+            .map_err(|_| ObjectError::Heap)?;
         fields.extend(old.fields.iter().cloned());
         for (at, value) in updates {
-            *fields.get_mut(at).ok_or(UpdateError::Wrong)? = value;
+            *fields.get_mut(at).ok_or(ObjectError::Shape)? = value;
         }
         Ok(Self(Repr::Struct(Rc::new(StructVal {
             ty: old.ty.clone(),

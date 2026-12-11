@@ -8,7 +8,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use micro_value::{StructType, UpdateError, Value, VariantType};
+use micro_value::{ObjectError, StructType, Value, VariantType};
 
 struct Counting;
 
@@ -61,20 +61,23 @@ fn a_struct_is_asked_for_and_an_update_copies_its_fields_once() {
         peak_of(|| Value::try_struct(&ty, (0..FIELDS).map(|_| held.clone())).unwrap());
     assert!(extra >= asked && extra <= asked + 128, "{extra} of {asked}");
 
-    let (extra, updated) = peak_of(|| wide.try_with([(7, Value::int(0))].into_iter()).unwrap());
+    let (extra, updated) = peak_of(|| {
+        wide.try_with(&ty, [(7, Value::int(0))].into_iter())
+            .unwrap()
+    });
     assert!(extra >= asked && extra <= asked + 128, "{extra} of {asked}");
     drop(updated);
 
     LIMIT.store(LIVE.load(Ordering::SeqCst) + asked / 2, Ordering::SeqCst);
     let before = LIVE.load(Ordering::SeqCst);
-    let refused = wide.try_with([].into_iter()).err();
+    let refused = wide.try_with(&ty, [].into_iter()).err();
     let made = Value::try_struct(&ty, (0..FIELDS).map(|_| held.clone())).err();
     LIMIT.store(usize::MAX, Ordering::SeqCst);
-    assert_eq!(refused, Some(UpdateError::Heap));
-    assert!(made.is_some());
+    assert_eq!(refused, Some(ObjectError::Heap));
+    assert_eq!(made, Some(ObjectError::Heap));
     assert_eq!(LIVE.load(Ordering::SeqCst), before);
 
-    let nullary = VariantType::new(0, Rc::from("Color"), "Red", false);
+    let nullary = VariantType::new(0, Rc::from("Color"), "Red", 0, false);
     let red = Value::try_variant(&nullary, [].into_iter()).unwrap();
     let (extra, ()) = peak_of(|| {
         for _ in 0..1_000 {
