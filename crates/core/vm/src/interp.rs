@@ -11,6 +11,7 @@ use micro_value::Value;
 use crate::run::{Exit, Run, Status};
 
 mod builtin;
+mod list;
 mod report;
 mod scalar;
 mod text;
@@ -282,6 +283,7 @@ impl<'a> Vm<'a> {
             }
             Op::CallBuiltin => return self.call_builtin(host, base, a, bx),
             Op::Concat | Op::ToText | Op::Inspect => self.text(i, base)?,
+            Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
             _ => return self.scalar(i, base),
         }
         Ok(Flow::Next)

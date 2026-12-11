@@ -10,6 +10,7 @@ fn a_pair_links_by_key_and_arity() {
         ("IO.flush", 0, Some(Builtin::Flush)),
         ("System.program_name", 0, Some(Builtin::ProgramName)),
         ("System.exit", 1, Some(Builtin::Exit)),
+        ("Value.equal", 2, Some(Builtin::ValueEqual)),
         ("Int.abs", 1, Some(Builtin::Int(Int::Abs))),
         ("Int.clamp", 3, Some(Builtin::Int(Int::Clamp))),
         (
@@ -26,6 +27,7 @@ fn a_pair_links_by_key_and_arity() {
         ("System.exit", 0, None),
         ("IO.puts", 1, None),
         ("System.args", 0, None),
+        ("Value.equal", 1, None),
     ];
     for (key, arity, expected) in rows {
         assert_eq!(link(key, arity), expected, "{key}/{arity}");
