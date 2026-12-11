@@ -34,13 +34,6 @@ impl Counting {
         LIVE.with(Cell::get)
     }
 
-    pub fn available() -> usize {
-        match LIMIT.with(Cell::get) {
-            usize::MAX => usize::MAX,
-            limit => limit.saturating_sub(Self::live()),
-        }
-    }
-
     /// Sets the allocation limit for the current thread.
     pub fn set_limit(limit: usize) {
         LIMIT.with(|l| l.set(limit));
@@ -74,19 +67,23 @@ impl Counting {
 // thread's limit is refused with a null pointer, which `alloc` may return.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let live = LIVE.try_with(Cell::get).unwrap_or(0);
-        let limit = LIMIT.try_with(Cell::get).unwrap_or(usize::MAX);
-        let next = live.saturating_add(layout.size());
-        if next > limit {
+        let allowed = LIVE
+            .try_with(|live| {
+                let next = live.get().saturating_add(layout.size());
+                let limit = LIMIT.try_with(Cell::get).unwrap_or(usize::MAX);
+                if next > limit {
+                    return false;
+                }
+                live.set(next);
+                let _ = PEAK.try_with(|peak| peak.set(peak.get().max(next)));
+                true
+            })
+            .unwrap_or(true);
+        if !allowed {
             return std::ptr::null_mut();
         }
         // SAFETY: the caller's contract for `alloc` is ours.
-        let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() {
-            let _ = LIVE.try_with(|live| live.set(next));
-            let _ = PEAK.try_with(|peak| peak.set(peak.get().max(next)));
-        }
-        ptr
+        unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {

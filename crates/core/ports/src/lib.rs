@@ -42,10 +42,6 @@ pub trait Console {
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead;
 }
 
-pub trait Memory {
-    fn available(&self) -> usize;
-}
+pub trait Host: Clock + Console {}
 
-pub trait Host: Clock + Console + Memory {}
-
-impl<T: Clock + Console + Memory> Host for T {}
+impl<T: Clock + Console> Host for T {}
