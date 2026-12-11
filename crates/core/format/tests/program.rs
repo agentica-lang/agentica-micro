@@ -324,7 +324,8 @@ fn the_error_record_is_the_struct_of_that_name_with_its_fields() {
 }
 
 /// A struct named `Error` with the six field names but a wrong type for one
-/// field is not the builtin record: here `code` and `cause` swap their types.
+/// field is not the builtin record: `cause` takes the type of `code`, and the
+/// other way round.
 #[test]
 fn a_struct_named_error_with_a_wrong_field_type_is_not_the_record() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures");
@@ -333,18 +334,20 @@ fn a_struct_named_error_with_a_wrong_field_type_is_not_the_record() {
     assert!(original.error.is_some());
     let shape = |p: &Program| format!("{:?}", p.structs);
     let needle = [&5_u32.to_le_bytes()[..], b"Error"].concat();
-    let swapped: Vec<Vec<u8>> = (0..bytes.len() - needle.len())
-        .filter(|&i| bytes[i..i + needle.len()] == needle[..])
-        .filter_map(|i| {
-            let types = i + needle.len();
-            let mut patched = bytes.clone();
-            for k in 0..4 {
-                patched.swap(types + 8 + k, types + 16 + k);
-            }
-            Program::parse(&patched)
-                .is_ok_and(|p| p.error.is_none() && shape(&p) == shape(&original))
-                .then_some(patched)
-        })
-        .collect();
-    assert_eq!(swapped.len(), 1);
+    for (to, from) in [(16, 8), (8, 16)] {
+        let wrong: Vec<Vec<u8>> = (0..bytes.len() - needle.len())
+            .filter(|&i| bytes[i..i + needle.len()] == needle[..])
+            .filter_map(|i| {
+                let types = i + needle.len();
+                let mut patched = bytes.clone();
+                for k in 0..4 {
+                    patched[types + to + k] = bytes[types + from + k];
+                }
+                Program::parse(&patched)
+                    .is_ok_and(|p| p.error.is_none() && shape(&p) == shape(&original))
+                    .then_some(patched)
+            })
+            .collect();
+        assert_eq!(wrong.len(), 1, "{to}");
+    }
 }
