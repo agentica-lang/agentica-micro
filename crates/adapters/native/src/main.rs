@@ -14,22 +14,12 @@ use std::thread;
 use std::time::Duration;
 
 use micro_hosted::heap;
-use micro_hosted::{StdClock, StdConsole, cli, run_with};
-use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
+use micro_hosted::{HostedHost, StdinReader, cli, run_with};
+use micro_ports::{Clock, StdinRead};
 
 #[cfg(not(test))]
 #[global_allocator]
 static ALLOCATOR: heap::Counting = heap::Counting;
-
-/// Standard output is buffered as the C VM's is, so a reader that leaves is
-/// found when the buffer fills or at the end, not at the first line; a
-/// terminal gets every write at once. A closed descriptor 1 (`prog >&-`) is
-/// not seen: Rust reopens it on `/dev/null` before `main`.
-struct Native {
-    clock: StdClock,
-    console: StdConsole,
-    input: Option<Input>,
-}
 
 /// Standard input, read by a thread that reads one chunk each time the VM
 /// asks, so the VM never blocks on it and nothing is taken from a pipe that
@@ -138,52 +128,25 @@ impl Input {
     }
 }
 
-impl Clock for Native {
-    fn now_ns(&self) -> u64 {
-        self.clock.now_ns()
-    }
+struct NativeInput(Option<Input>);
 
-    fn wall_ms(&self) -> Option<i64> {
-        self.clock.wall_ms()
-    }
-}
-
-impl Memory for Native {
-    fn available(&self) -> usize {
-        heap::available()
-    }
-}
-
-impl Console for Native {
-    fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.console.write_stdout(bytes)
-    }
-
-    fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.console.write_stderr(bytes)
-    }
-
+impl StdinReader for NativeInput {
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
-        heap::host_io(|| self.input.get_or_insert_with(Input::start).read(buf))
+        self.0.get_or_insert_with(Input::start).read(buf)
     }
 }
 
 fn main() -> ExitCode {
     cli::run_cli(|options, bytes| {
-        let host = Native {
-            clock: StdClock::new(),
-            console: StdConsole::new(),
-            input: None,
-        };
         run_with(
             options,
             bytes,
-            host,
+            HostedHost::new(NativeInput(None)),
             |host, wait| {
                 let limit = wait
                     .until_ns
                     .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
-                match (&mut host.input, wait.stdin) {
+                match (&mut host.reader.0, wait.stdin) {
                     (Some(input), true) => heap::host_io(|| input.wait(limit)),
                     _ => {
                         if let Some(limit) = limit {
@@ -192,7 +155,7 @@ fn main() -> ExitCode {
                     }
                 }
             },
-            |host| host.console.flush(),
+            HostedHost::flush,
         )
     })
 }

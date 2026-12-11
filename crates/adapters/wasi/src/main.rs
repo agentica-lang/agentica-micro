@@ -5,66 +5,31 @@
 
 mod poll;
 
-use std::io::{self, Read};
 use std::process::ExitCode;
 
-use micro_hosted::heap;
-use micro_hosted::{StdClock, StdConsole, cli, run_with};
-use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
+use micro_hosted::{HostedHost, StdinReader, cli, run_with};
+use micro_ports::StdinRead;
 
 #[cfg(not(test))]
 #[global_allocator]
-static ALLOCATOR: heap::Counting = heap::Counting;
+static ALLOCATOR: micro_hosted::heap::Counting = micro_hosted::heap::Counting;
 
-struct WasiHost {
-    clock: StdClock,
-    console: StdConsole,
-}
+struct WasiStdin;
 
-impl Clock for WasiHost {
-    fn now_ns(&self) -> u64 {
-        self.clock.now_ns()
-    }
-
-    fn wall_ms(&self) -> Option<i64> {
-        self.clock.wall_ms()
-    }
-}
-
-impl Memory for WasiHost {
-    fn available(&self) -> usize {
-        heap::available()
-    }
-}
-
-impl Console for WasiHost {
-    fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.console.write_stdout(bytes)
-    }
-
-    fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.console.write_stderr(bytes)
-    }
-
+impl StdinReader for WasiStdin {
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
-        heap::host_io(|| {
-            poll::read_stdin_with(poll::poll_stdin_now, |b| io::stdin().lock().read(b), buf)
-        })
+        poll::read_stdin_now(buf)
     }
 }
 
 fn main() -> ExitCode {
     cli::run_cli(|options, bytes| {
-        let host = WasiHost {
-            clock: StdClock::new(),
-            console: StdConsole::new(),
-        };
         run_with(
             options,
             bytes,
-            host,
+            HostedHost::new(WasiStdin),
             |host, wait| poll::wait_step(host, wait, |_, plan| poll::wait_until(plan)),
-            |host| host.console.flush(),
+            HostedHost::flush,
         )
     })
 }

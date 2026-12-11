@@ -6,7 +6,7 @@ pub mod heap;
 use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use micro_ports::{Clock, Host, READER_GONE, WriteError};
+use micro_ports::{Clock, Console, Host, Memory, READER_GONE, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, Wait, run_to_end};
 
 use cli::Options;
@@ -85,6 +85,62 @@ impl StdConsole {
 impl Default for StdConsole {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+pub trait StdinReader {
+    fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead;
+}
+
+/// Hosted `Host` implementation sharing `StdClock`, `heap::available`, and
+/// `StdConsole` across `std` adapters (`native` and `wasi`).
+pub struct HostedHost<R> {
+    clock: StdClock,
+    console: StdConsole,
+    pub reader: R,
+}
+
+impl<R> HostedHost<R> {
+    pub fn new(reader: R) -> Self {
+        Self {
+            clock: StdClock::new(),
+            console: StdConsole::new(),
+            reader,
+        }
+    }
+
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.console.flush()
+    }
+}
+
+impl<R> Clock for HostedHost<R> {
+    fn now_ns(&self) -> u64 {
+        self.clock.now_ns()
+    }
+
+    fn wall_ms(&self) -> Option<i64> {
+        self.clock.wall_ms()
+    }
+}
+
+impl<R> Memory for HostedHost<R> {
+    fn available(&self) -> usize {
+        heap::available()
+    }
+}
+
+impl<R: StdinReader> Console for HostedHost<R> {
+    fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        self.console.write_stdout(bytes)
+    }
+
+    fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        self.console.write_stderr(bytes)
+    }
+
+    fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
+        heap::host_io(|| self.reader.read_stdin(buf))
     }
 }
 

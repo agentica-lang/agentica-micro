@@ -1,4 +1,3 @@
-use std::io::{self, ErrorKind};
 use std::num::NonZeroUsize;
 
 use micro_ports::{Host, StdinRead};
@@ -17,7 +16,16 @@ const CLOCKID_MONOTONIC: u32 = 1;
 #[cfg(target_os = "wasi")]
 const EVENTTYPE_CLOCK: u8 = 0;
 #[cfg(target_os = "wasi")]
+const ERRNO_AGAIN: u16 = 6;
+#[cfg(target_os = "wasi")]
 const ERRNO_INTR: u16 = 27;
+
+#[cfg(any(target_os = "wasi", test))]
+#[repr(C)]
+struct IoVecMut {
+    buf: *mut u8,
+    buf_len: usize,
+}
 
 #[cfg(any(target_os = "wasi", test))]
 #[repr(C)]
@@ -155,6 +163,14 @@ pub(super) enum PollStdin {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(any(target_os = "wasi", test)), allow(dead_code))]
+pub(super) enum FdRead {
+    Bytes(usize),
+    Pending,
+    Failed,
+}
+
 #[cfg(any(target_os = "wasi", test))]
 pub(super) fn interpret_stdin_poll(events: &[Event]) -> PollStdin {
     for event in events {
@@ -172,19 +188,17 @@ pub(super) fn interpret_stdin_poll(events: &[Event]) -> PollStdin {
 
 pub(super) fn read_stdin_with(
     poll: impl FnOnce() -> PollStdin,
-    read: impl FnOnce(&mut [u8]) -> io::Result<usize>,
+    read: impl FnOnce(&mut [u8]) -> FdRead,
     buf: &mut [u8],
 ) -> StdinRead {
     match poll() {
         PollStdin::Pending => StdinRead::Pending,
         PollStdin::Failed => StdinRead::Failed,
         PollStdin::Ready => match read(buf) {
-            Ok(0) => StdinRead::Eof,
-            Ok(n) => NonZeroUsize::new(n).map_or(StdinRead::Pending, StdinRead::Bytes),
-            Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::WouldBlock) => {
-                StdinRead::Pending
-            }
-            Err(_) => StdinRead::Failed,
+            FdRead::Bytes(0) => StdinRead::Eof,
+            FdRead::Bytes(n) => NonZeroUsize::new(n).map_or(StdinRead::Pending, StdinRead::Bytes),
+            FdRead::Pending => StdinRead::Pending,
+            FdRead::Failed => StdinRead::Failed,
         },
     }
 }
@@ -198,6 +212,8 @@ unsafe extern "C" {
         nsubscriptions: usize,
         nevents: *mut usize,
     ) -> u16;
+
+    fn fd_read(fd: u32, iovs: *const IoVecMut, iovs_len: usize, nread: *mut usize) -> u16;
 }
 
 #[cfg(target_os = "wasi")]
@@ -217,7 +233,7 @@ fn call_poll_oneoff(subs: &[Subscription], events: &mut [Event]) -> Result<usize
 }
 
 #[cfg(target_os = "wasi")]
-pub(super) fn poll_stdin_now() -> PollStdin {
+fn poll_stdin_now() -> PollStdin {
     let subs = [
         Subscription::fd_read(USERDATA_STDIN, STDIN_FD),
         Subscription::clock_rel(USERDATA_TIMER, 0),
@@ -230,6 +246,28 @@ pub(super) fn poll_stdin_now() -> PollStdin {
             Err(_) => return PollStdin::Failed,
         }
     }
+}
+
+#[cfg(target_os = "wasi")]
+fn fd_read_stdin(buf: &mut [u8]) -> FdRead {
+    let iov = IoVecMut {
+        buf: buf.as_mut_ptr(),
+        buf_len: buf.len(),
+    };
+    let mut nread = 0usize;
+    // SAFETY: `iov` points to a valid `IoVecMut` whose `buf` and `buf_len`
+    // describe the writable slice `buf`, and `nread` is a valid out-pointer.
+    let errno = unsafe { fd_read(STDIN_FD, &iov, 1, &mut nread) };
+    match errno {
+        0 => FdRead::Bytes(nread.min(buf.len())),
+        ERRNO_INTR | ERRNO_AGAIN => FdRead::Pending,
+        _ => FdRead::Failed,
+    }
+}
+
+#[cfg(target_os = "wasi")]
+pub(super) fn read_stdin_now(buf: &mut [u8]) -> StdinRead {
+    read_stdin_with(poll_stdin_now, fd_read_stdin, buf)
 }
 
 #[cfg(target_os = "wasi")]
@@ -255,8 +293,8 @@ pub(super) fn wait_until(plan: WaitPlan) {
 }
 
 #[cfg(not(target_os = "wasi"))]
-pub(super) fn poll_stdin_now() -> PollStdin {
-    PollStdin::Failed
+pub(super) fn read_stdin_now(buf: &mut [u8]) -> StdinRead {
+    read_stdin_with(|| PollStdin::Failed, |_| FdRead::Failed, buf)
 }
 
 #[cfg(not(target_os = "wasi"))]
@@ -274,6 +312,11 @@ mod tests {
 
     #[test]
     fn wasi_abi_layout_matches_preview1() {
+        assert_eq!(size_of::<IoVecMut>(), 2 * size_of::<usize>());
+        assert_eq!(align_of::<IoVecMut>(), align_of::<usize>());
+        assert_eq!(offset_of!(IoVecMut, buf), 0);
+        assert_eq!(offset_of!(IoVecMut, buf_len), size_of::<usize>());
+
         assert_eq!(size_of::<Subscription>(), 48);
         assert_eq!(align_of::<Subscription>(), 8);
         assert_eq!(offset_of!(Subscription, userdata), 0);
@@ -427,7 +470,7 @@ mod tests {
             || PollStdin::Ready,
             |b| {
                 b[..3].copy_from_slice(b"abc");
-                Ok(3)
+                FdRead::Bytes(3)
             },
             &mut buf,
         );
@@ -435,37 +478,61 @@ mod tests {
         assert_eq!(&buf[..3], b"abc");
 
         assert_eq!(
-            read_stdin_with(|| PollStdin::Ready, |_| Ok(0), &mut buf),
+            read_stdin_with(|| PollStdin::Ready, |_| FdRead::Bytes(0), &mut buf),
             StdinRead::Eof
         );
         assert_eq!(
-            read_stdin_with(
-                || PollStdin::Ready,
-                |_| Err(io::Error::from(ErrorKind::Interrupted)),
-                &mut buf
-            ),
+            read_stdin_with(|| PollStdin::Ready, |_| FdRead::Pending, &mut buf),
             StdinRead::Pending
         );
         assert_eq!(
-            read_stdin_with(
-                || PollStdin::Ready,
-                |_| Err(io::Error::from(ErrorKind::WouldBlock)),
-                &mut buf
-            ),
-            StdinRead::Pending
-        );
-        assert_eq!(
-            read_stdin_with(
-                || PollStdin::Ready,
-                |_| Err(io::Error::from(ErrorKind::BrokenPipe)),
-                &mut buf
-            ),
+            read_stdin_with(|| PollStdin::Ready, |_| FdRead::Failed, &mut buf),
             StdinRead::Failed
         );
         assert_eq!(
-            read_stdin_with(|| PollStdin::Failed, |_| Ok(1), &mut buf),
+            read_stdin_with(|| PollStdin::Failed, |_| FdRead::Bytes(1), &mut buf),
             StdinRead::Failed
         );
+    }
+
+    #[test]
+    fn read_stdin_with_drains_5000_byte_os_read_across_two_calls_without_waiting() {
+        let mut os_fd = vec![b'a'; 4999];
+        os_fd.push(b'\n');
+        let pos = std::cell::Cell::new(0usize);
+        let mut buf = [0u8; 4096];
+        let mut collected = Vec::new();
+
+        let fake_poll = || {
+            if pos.get() < os_fd.len() {
+                PollStdin::Ready
+            } else {
+                PollStdin::Pending
+            }
+        };
+        let fake_read = |dst: &mut [u8]| {
+            let p = pos.get();
+            let n = dst.len().min(os_fd.len() - p);
+            dst[..n].copy_from_slice(&os_fd[p..p + n]);
+            pos.set(p + n);
+            FdRead::Bytes(n)
+        };
+
+        let first = read_stdin_with(fake_poll, fake_read, &mut buf);
+        assert_eq!(first, StdinRead::Bytes(NonZeroUsize::new(4096).unwrap()));
+        collected.extend_from_slice(&buf[..4096]);
+
+        let second = read_stdin_with(fake_poll, fake_read, &mut buf);
+        assert_eq!(second, StdinRead::Bytes(NonZeroUsize::new(904).unwrap()));
+        collected.extend_from_slice(&buf[..904]);
+        assert_eq!(collected, os_fd);
+
+        let third = read_stdin_with(
+            fake_poll,
+            |_| panic!("nothing more until the program answers"),
+            &mut buf,
+        );
+        assert_eq!(third, StdinRead::Pending);
     }
 
     #[test]
