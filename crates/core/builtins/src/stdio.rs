@@ -71,6 +71,9 @@ pub(crate) fn call<H: Host>(
             }
         }
         Builtin::Args
+        | Builtin::EnumName
+        | Builtin::EnumParse
+        | Builtin::FailArg
         | Builtin::Int(_)
         | Builtin::Float(_)
         | Builtin::Str(_)
@@ -112,6 +115,9 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console) -> Outcome {
         Builtin::Flush
         | Builtin::ProgramName
         | Builtin::Args
+        | Builtin::EnumName
+        | Builtin::EnumParse
+        | Builtin::FailArg
         | Builtin::ValueEqual
         | Builtin::Int(_)
         | Builtin::Float(_)

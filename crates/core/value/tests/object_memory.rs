@@ -41,6 +41,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+struct Nothing;
+
+impl std::fmt::Write for Nothing {
+    fn write_str(&mut self, _: &str) -> std::fmt::Result {
+        Ok(())
+    }
+}
+
 const FIELDS: usize = 4_000;
 
 fn peak_of<T>(f: impl FnOnce() -> T) -> (usize, T) {
@@ -76,6 +84,18 @@ fn a_struct_is_asked_for_and_an_update_copies_its_fields_once() {
     assert_eq!(refused, Some(ObjectError::Heap));
     assert_eq!(made, Some(ObjectError::Heap));
     assert_eq!(LIVE.load(Ordering::SeqCst), before);
+
+    // the order of a map that is printed is asked of the heap
+    let mut map = micro_value::Map::new();
+    for n in 0..1_000 {
+        map = map.put(Value::int(n), Value::nil()).unwrap();
+    }
+    let map = Value::map(map);
+    LIMIT.store(LIVE.load(Ordering::SeqCst) + 100, Ordering::SeqCst);
+    let refused = map.try_debug(&mut Nothing);
+    LIMIT.store(usize::MAX, Ordering::SeqCst);
+    assert_eq!(refused, Err(micro_value::DebugError::Heap));
+    assert_eq!(map.try_debug(&mut Nothing), Ok(()));
 
     let nullary = VariantType::new(0, Rc::from("Color"), "Red", 0, false);
     let red = Value::try_variant(&nullary, [].into_iter()).unwrap();

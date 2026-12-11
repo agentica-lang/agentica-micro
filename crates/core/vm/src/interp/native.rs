@@ -41,6 +41,17 @@ fn from_outcome(span: u32, outcome: Outcome) -> Fault {
 }
 
 impl Vm<'_> {
+    /// The span of the call that started the native frame `frame`.
+    pub(super) fn native_span(&self, frame: usize) -> Option<u32> {
+        let before = self
+            .frames
+            .get(..frame)?
+            .iter()
+            .filter(|f| f.native)
+            .count();
+        self.natives.get(before).map(|a| a.span)
+    }
+
     /// Pushes the native frame of `machine`, whose window starts at the
     /// absolute register `window`, and runs it to its first call.
     pub(super) fn start_native(
@@ -66,6 +77,7 @@ impl Vm<'_> {
             result: window,
             floor: self.registers.len(),
             native: true,
+            tail: false,
         });
         self.resume_native(turn, false)
     }

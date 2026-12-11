@@ -16,7 +16,7 @@ use super::Vm;
 /// `RUNTIME-INVALID-COUNT` have many messages there (a slice names its bounds,
 /// `String.code` its one character, `to_a` its limit); this VM has one,
 /// worded to fit every site.
-fn message(code: Code) -> &'static str {
+fn static_message(code: Code) -> &'static str {
     match code {
         Code::RuntimeIntegerOverflow => "Int result is outside the 64-bit range",
         Code::RuntimeDivisionByZero => "division by zero",
@@ -27,6 +27,7 @@ fn message(code: Code) -> &'static str {
         Code::RuntimeInvalidCharacter => "invalid character",
         Code::RuntimeInvalidCount => "count is out of range",
         Code::RuntimeInvalidRange => "min must not be above max",
+        Code::RuntimeCaseNoMatch => "no case arm matches the value",
         Code::RuntimeKeyNotFound => "key is not in the map",
         Code::RuntimeEndOfInput => "IO.gets reached the end of input",
         Code::RuntimeHeapLimit => "heap limit exceeded",
@@ -57,6 +58,15 @@ fn put_json(out: &mut String, text: &str) {
 }
 
 impl Vm<'_> {
+    /// The message of a failure: the words of the code, or the ones that the
+    /// failed instruction wrote down.
+    fn message(&self, code: Code) -> &str {
+        match (&self.note, code) {
+            (Some(note), _) => note,
+            _ => static_message(code),
+        }
+    }
+
     /// The plain diagnostic of a failure: `file:line:column error[CODE]` and
     /// the message. The source excerpt and caret of the C VM are not printed.
     pub fn diagnostic_text(&self, d: &Diagnostic) -> String {
@@ -66,7 +76,7 @@ impl Vm<'_> {
             out,
             "{file}:{start_line}:{start_column} error[{}]\n{}",
             d.code,
-            message(d.code)
+            self.message(d.code)
         );
         out
     }
@@ -95,7 +105,7 @@ impl Vm<'_> {
         out.push_str(",\"file\":");
         put_json(&mut out, file);
         out.push_str(",\"message\":");
-        put_json(&mut out, message(d.code));
+        put_json(&mut out, self.message(d.code));
         let _ = writeln!(
             out,
             ",\"range\":{{\"end\":{{\"column\":{ec},\"line\":{el}}},\"start\":{{\"column\":{sc},\"line\":{sl}}}}}}}"

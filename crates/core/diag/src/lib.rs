@@ -68,6 +68,7 @@ codes! {
     RuntimeInvalidCount = "RUNTIME-INVALID-COUNT",
     RuntimeInvalidNumber = "RUNTIME-INVALID-NUMBER",
     RuntimeInvalidRange = "RUNTIME-INVALID-RANGE",
+    RuntimeCaseNoMatch = "RUNTIME-CASE-NO-MATCH",
     RuntimeKeyNotFound = "RUNTIME-KEY-NOT-FOUND",
     RuntimeEndOfInput = "RUNTIME-END-OF-INPUT",
     RuntimeInternal = "RUNTIME-INTERNAL",

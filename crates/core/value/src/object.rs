@@ -93,7 +93,7 @@ impl VariantType {
         &self.owner
     }
 
-    pub(crate) fn name(&self) -> &str {
+    pub fn name(&self) -> &str {
         &self.name
     }
 

@@ -128,18 +128,22 @@ impl BuiltinEnum {
     }
 }
 
-/// Whether the file declares the builtin enum. A second one is an error, and
-/// is checked before its shape (as in C). A `JSON.Field` or `JSON.Node` of
-/// the wrong shape is an error; an `Optional` of another shape is an ordinary
-/// enum.
+/// The number of the builtin enum in the file, if it declares it. A second
+/// one is an error, and is checked before its shape (as in C). A `JSON.Field`
+/// or `JSON.Node` of the wrong shape is an error; an `Optional` of another
+/// shape is an ordinary enum.
 pub(crate) fn find_builtin(
     which: BuiltinEnum,
     enums: &[Enum<'_>],
     variants: &[Variant<'_>],
-) -> Result<bool, LoadError> {
+) -> Result<Option<usize>, LoadError> {
     let expected = which.variants();
-    let mut found = false;
-    for e in enums.iter().filter(|e| e.name == which.name()) {
+    let mut found = None;
+    for (number, e) in enums
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.name == which.name())
+    {
         let mine = variants
             .get(e.first_variant as usize..)
             .and_then(|from| from.get(..e.variant_count as usize));
@@ -154,7 +158,7 @@ pub(crate) fn find_builtin(
         if !shape && shape_fault.is_none() {
             continue;
         }
-        if found {
+        if found.is_some() {
             return Err(LoadError::BuiltinEnum {
                 what: which.twice_fault(),
             });
@@ -162,7 +166,7 @@ pub(crate) fn find_builtin(
         if let Some(what) = shape_fault {
             return Err(LoadError::BuiltinEnum { what });
         }
-        found = true;
+        found = Some(number);
     }
     Ok(found)
 }

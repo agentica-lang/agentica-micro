@@ -48,9 +48,45 @@ impl Value {
         }
     }
 
+    /// Where an `Error` record was made (`path:line:col`, or empty), when it
+    /// is one whose location is a String.
+    pub fn error_location(&self) -> Option<&str> {
+        match &self.0 {
+            Repr::Struct(s) if s.ty.is_error() => s.fields.get(LOCATION)?.as_str(),
+            _ => None,
+        }
+    }
+
+    /// The kind of an `Error` record, when it is one whose kind is a String.
+    pub fn error_kind(&self) -> Option<&str> {
+        match &self.0 {
+            Repr::Struct(s) if s.ty.is_error() => s.fields.get(KIND)?.as_str(),
+            _ => None,
+        }
+    }
+
     pub fn is_error(&self) -> bool {
         matches!(&self.0, Repr::Struct(s) if s.ty.is_error())
     }
+}
+
+/// The text that a halt on an error Result gives (`agc_error_halt_text`): the
+/// message of an Error with its kind in parentheses unless the kind is
+/// `error`; the String itself for any other payload. `Err` when the payload
+/// is neither, and when the sink fails.
+pub fn write_halt_text(payload: &Value, out: &mut impl core::fmt::Write) -> core::fmt::Result {
+    if let Some(text) = payload.as_str() {
+        return out.write_str(text);
+    }
+    let message = payload.error_message().and_then(Value::as_str);
+    let (Some(message), Some(kind)) = (message, payload.error_kind()) else {
+        return Err(core::fmt::Error);
+    };
+    out.write_str(message)?;
+    if kind != "error" {
+        write!(out, " ({kind})")?;
+    }
+    Ok(())
 }
 
 /// A failed Result that holds an Error prints as the Error alone, which is

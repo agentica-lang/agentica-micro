@@ -51,6 +51,13 @@ pub const CALL_VALUE: u16 = 45;
 pub const CLOSURE: u16 = 46;
 pub const GLOBAL: u16 = 50;
 pub const GLOBAL_SET: u16 = 51;
+pub const STRUCT: u16 = 33;
+pub const FIELD: u16 = 34;
+pub const ENUM: u16 = 35;
+pub const IS_VARIANT: u16 = 36;
+pub const PAYLOAD: u16 = 37;
+pub const STRUCT_WITH: u16 = 49;
+pub const JUMP_VARIANT: u16 = 53;
 pub const NO_MATCH: u16 = 54;
 
 pub enum K {
@@ -163,6 +170,40 @@ pub fn file_captures(
     captures: &[u32],
     entry: usize,
 ) -> Vec<u8> {
+    assemble(
+        &Shapes::default(),
+        builtins,
+        constants,
+        globals,
+        functions,
+        captures,
+        entry,
+    )
+}
+
+/// The structs (name and field names), the enums (name and variants with
+/// their arities) and the updates (struct number and field numbers) of a file.
+#[derive(Default)]
+pub struct Shapes<'a> {
+    pub structs: &'a [(&'a str, &'a [&'a str])],
+    pub enums: &'a [(&'a str, &'a [(&'a str, u32)])],
+    pub updates: &'a [(u32, &'a [u32])],
+}
+
+/// A file whose functions and constants are given, over `shapes`.
+pub fn file_shapes(shapes: &Shapes, constants: &[K], functions: &[F]) -> Vec<u8> {
+    assemble(shapes, &[], constants, 0, functions, &[], 0)
+}
+
+fn assemble(
+    shapes: &Shapes,
+    builtins: &[(&str, u32)],
+    constants: &[K],
+    globals: usize,
+    functions: &[F],
+    captures: &[u32],
+    entry: usize,
+) -> Vec<u8> {
     let spans = functions.iter().map(|f| f.code.len()).fold(16, usize::max);
     let mut out = [
         MAGIC.to_vec(),
@@ -187,8 +228,25 @@ pub fn file_captures(
             K::Bytes(b) => out.extend([&[7][..], &u32s(b.len()), b].concat()),
         }
     }
-    // structs, types and records, enums, updates: empty
-    out.extend(u32s(0).repeat(5));
+    out.extend(u32s(shapes.structs.len()));
+    for (name, fields) in shapes.structs {
+        out.extend([text(name), u32s(fields.len())].concat());
+        out.extend(fields.iter().flat_map(|f| text(f)));
+    }
+    // types and decodable structs: empty
+    out.extend(u32s(0).repeat(2));
+    out.extend(u32s(shapes.enums.len()));
+    for (name, variants) in shapes.enums {
+        out.extend([text(name), u32s(variants.len())].concat());
+        for (variant, arity) in *variants {
+            out.extend([text(variant), u32s(*arity as usize)].concat());
+        }
+    }
+    out.extend(u32s(shapes.updates.len()));
+    for (target, fields) in shapes.updates {
+        out.extend([u32s(*target as usize), u32s(fields.len())].concat());
+        out.extend(fields.iter().flat_map(|f| u32s(*f as usize)));
+    }
     out.extend(u32s(globals));
     out.extend(u32s(builtins.len()));
     for (key, arity) in builtins {

@@ -11,7 +11,7 @@ use crate::map::Map;
 use crate::object::{EnumVal, StructVal};
 use crate::quote::write_quoted;
 use crate::result::ResultVal;
-use crate::walk;
+use crate::walk::{self, DebugError};
 
 #[derive(Debug, Clone)]
 pub(crate) enum Repr {
@@ -261,6 +261,12 @@ impl Value {
 
     /// The debug form (2.4). A String is quoted with the escapes of 2.3.
     pub fn write_debug(&self, out: &mut impl Write) -> fmt::Result {
+        self.try_debug(out).map_err(|_| fmt::Error)
+    }
+
+    /// `write_debug` that tells the heap from the sink: a failure of the
+    /// walk's own memory is `DebugError::Heap`.
+    pub fn try_debug(&self, out: &mut impl Write) -> Result<(), DebugError> {
         match &self.0 {
             Repr::List(_)
             | Repr::Map(_)
@@ -268,7 +274,7 @@ impl Value {
             | Repr::Struct(_)
             | Repr::Enum(_)
             | Repr::Result(_) => walk::write_compound(self, out),
-            _ => self.write_scalar(out),
+            _ => Ok(self.write_scalar(out)?),
         }
     }
 
