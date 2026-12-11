@@ -219,13 +219,40 @@ fn closure_header_failure_releases_all_ten_captures() {
         &[0, 10],
         0,
     );
+    struct UnlimitedMemory(FakeHost);
+    impl micro_ports::Clock for UnlimitedMemory {
+        fn now_ns(&self) -> u64 {
+            self.0.now_ns()
+        }
+    }
+    impl micro_ports::Console for UnlimitedMemory {
+        fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), micro_ports::WriteError> {
+            self.0.write_stdout(bytes)
+        }
+        fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), micro_ports::WriteError> {
+            self.0.write_stderr(bytes)
+        }
+        fn read_stdin(&mut self, buf: &mut [u8]) -> micro_ports::StdinRead {
+            self.0.read_stdin(buf)
+        }
+    }
+    impl micro_ports::Memory for UnlimitedMemory {
+        fn available(&self) -> usize {
+            usize::MAX
+        }
+    }
+
     let mut vm = Vm::load(&bytes).unwrap();
     let baseline = Counting::live();
-    let status = Counting::with_limit(10 * size_of::<Value>(), || {
-        vm.run(&mut FakeHost::new(), 100)
-    });
+    let mut host = UnlimitedMemory(FakeHost::new());
+    let status = Counting::with_limit(10 * size_of::<Value>(), || vm.run(&mut host, 100));
     assert!(
-        matches!(status, Status::Finished(Exit::Failed(d)) if d.code == Code::RuntimeHeapLimit)
+        matches!(
+            status,
+            Status::Finished(Exit::Failed(d))
+                if d.code == Code::RuntimeHeapLimit && d.span == Some(micro_vm::Span(1))
+        ),
+        "expected RUNTIME-HEAP-LIMIT at CLOSURE span 1, got {status:?}"
     );
     assert!(vm.result().is_none());
     assert_eq!(Counting::live(), baseline);

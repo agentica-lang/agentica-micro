@@ -97,7 +97,7 @@ pub(crate) fn call<H: Host>(
 ) -> Outcome {
     match entry {
         Builtin::Flush => Outcome::Done(Value::void()),
-        Builtin::ProgramName => Outcome::Done(Value::string(env.program_name)),
+        Builtin::ProgramName => Value::try_string(env.program_name).map_or(HEAP, Outcome::Done),
         Builtin::Puts | Builtin::Print | Builtin::Warn | Builtin::Inspect | Builtin::Exit => {
             match args.first() {
                 Some(arg) => unary(entry, arg, host),

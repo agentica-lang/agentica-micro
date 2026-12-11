@@ -122,6 +122,8 @@ impl Vm<'_> {
             } => {
                 let flow = if step {
                     self.step(1, turn, host).map_err(|f| at(span, f))?
+                } else if host.available() < super::HEAP_MARGIN {
+                    return Err(at(span, Code::RuntimeHeapLimit.into()));
                 } else {
                     Flow::Next
                 };

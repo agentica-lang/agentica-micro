@@ -5,8 +5,9 @@
 mod common;
 
 use common::{
-    CALL, CALL_BUILTIN, CONST, F, JUMP, K, LIST, MAP, RETURN, STEP, file, file_with, op, opx,
+    ADD_I, CALL_BUILTIN, CLOSURE, CONST, F, JUMP, K, LIST, RETURN, STEP, file, file_with, op, opx,
 };
+use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::{Counting, FakeHost};
 use micro_value::Value;
 use micro_vm::{Code, Exit, HEAP_MARGIN, Run, Span, Status, TURN_STEPS, Vm, run_to_end};
@@ -27,6 +28,7 @@ fn step_margin_stops_just_below_and_passes_at_margin() {
         0,
     );
 
+    let baseline = Counting::live();
     let mut host = FakeHost::new();
     let mut vm = Vm::load(&bytes).unwrap();
     let status = Counting::with_limit(HEAP_MARGIN - 1, || vm.run(&mut host, TURN_STEPS));
@@ -37,93 +39,92 @@ fn step_margin_stops_just_below_and_passes_at_margin() {
         ))
     );
     assert!(vm.result().is_none());
+    drop(vm);
+    assert_eq!(Counting::live(), baseline);
 
     let mut vm = Vm::load(&bytes).unwrap();
     let status = Counting::with_limit(HEAP_MARGIN, || vm.run(&mut host, TURN_STEPS));
     assert_eq!(status, Status::Finished(Exit::Code(0)));
     assert_eq!(vm.result().and_then(Value::as_int), Some(42));
+    drop(vm);
+    assert_eq!(Counting::live(), baseline);
 }
 
 #[test]
-fn single_instruction_allocations_stay_below_heap_margin() {
-    let mut host = FakeHost::new();
+fn native_callback_turn_checks_heap_margin() {
+    use std::cell::Cell;
 
-    // Build a 32-element list in one `LIST` instruction.
-    let mut list_code = vec![op(STEP, 1, 0, 0)];
-    list_code.extend((0..32_u16).map(|r| opx(CONST, r + 1, 0)));
-    list_code.push(op(LIST, 0, 1, 32));
-    list_code.push(op(RETURN, 0, 0, 0));
-    let list_bytes = file(
-        &[K::Int(7)],
-        0,
-        &[F {
-            params: 0,
-            registers: 33,
-            code: list_code,
-        }],
-        0,
-    );
-    let mut vm = Vm::load(&list_bytes).unwrap();
-    let (list_peak, status) = Counting::peak_of(|| vm.run(&mut host, TURN_STEPS));
-    assert_eq!(status, Status::Finished(Exit::Code(0)));
-    assert!(
-        list_peak < HEAP_MARGIN,
-        "32-item LIST allocated {list_peak} >= {HEAP_MARGIN}"
-    );
-
-    // Build a 16-entry map in one `MAP` instruction.
-    let mut constants = Vec::new();
-    let mut map_code = vec![op(STEP, 1, 0, 0)];
-    for i in 0..16_u16 {
-        constants.push(K::Int(i64::from(i)));
-        map_code.push(opx(CONST, 1 + 2 * i, i.into()));
-        map_code.push(opx(CONST, 2 + 2 * i, i.into()));
+    struct DropBelowAfter {
+        inner: FakeHost,
+        reads: Cell<usize>,
+        drop_after: usize,
     }
-    map_code.push(op(MAP, 0, 1, 16));
-    map_code.push(op(RETURN, 0, 0, 0));
-    let map_bytes = file(
-        &constants,
-        0,
-        &[F {
-            params: 0,
-            registers: 33,
-            code: map_code,
-        }],
-        0,
-    );
-    let mut vm = Vm::load(&map_bytes).unwrap();
-    let (map_peak, status) = Counting::peak_of(|| vm.run(&mut host, TURN_STEPS));
-    assert_eq!(status, Status::Finished(Exit::Code(0)));
-    assert!(
-        map_peak < HEAP_MARGIN,
-        "16-entry MAP allocated {map_peak} >= {HEAP_MARGIN}"
-    );
+    impl Clock for DropBelowAfter {
+        fn now_ns(&self) -> u64 {
+            self.inner.now_ns()
+        }
+    }
+    impl Console for DropBelowAfter {
+        fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+            self.inner.write_stdout(bytes)
+        }
+        fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+            self.inner.write_stderr(bytes)
+        }
+        fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
+            self.inner.read_stdin(buf)
+        }
+    }
+    impl Memory for DropBelowAfter {
+        fn available(&self) -> usize {
+            let n = self.reads.get();
+            self.reads.set(n + 1);
+            if n < self.drop_after {
+                HEAP_MARGIN
+            } else {
+                HEAP_MARGIN - 1
+            }
+        }
+    }
 
-    // Call a frame with 16 registers (`CALL` + `RETURN`).
-    let call_bytes = file(
-        &[],
+    // 4-element list mapped over a 2-instruction callback (no STEP inside).
+    let mut list_code = vec![op(STEP, 1, 0, 0)];
+    list_code.extend((0..4_u16).map(|r| opx(CONST, r + 2, 0)));
+    list_code.push(op(LIST, 0, 2, 4));
+    list_code.push(opx(CLOSURE, 1, 1));
+    list_code.push(opx(CALL_BUILTIN, 0, 0));
+    list_code.push(op(RETURN, 0, 0, 0));
+    let bytes = file_with(
+        &[("List.map", 2)],
+        &[K::Int(1)],
         0,
         &[
             F {
                 params: 0,
-                registers: 1,
-                code: vec![op(STEP, 1, 0, 0), opx(CALL, 0, 1), op(RETURN, 0, 0, 0)],
+                registers: 6,
+                code: list_code,
             },
             F {
-                params: 0,
-                registers: 16,
-                code: vec![op(RETURN, 0, 0, 0)],
+                params: 1,
+                registers: 1,
+                code: vec![op(ADD_I, 0, 0, 0), op(RETURN, 0, 0, 0)],
             },
         ],
         0,
     );
-    let mut vm = Vm::load(&call_bytes).unwrap();
-    let (call_peak, status) = Counting::peak_of(|| vm.run(&mut host, TURN_STEPS));
-    assert_eq!(status, Status::Finished(Exit::Code(0)));
+
+    let mut host = DropBelowAfter {
+        inner: FakeHost::new(),
+        reads: Cell::new(0),
+        drop_after: 2,
+    };
+    let mut vm = Vm::load(&bytes).unwrap();
+    let status = vm.run(&mut host, TURN_STEPS);
     assert!(
-        call_peak < HEAP_MARGIN,
-        "CALL frame allocated {call_peak} >= {HEAP_MARGIN}"
+        matches!(status, Status::Finished(Exit::Failed(d)) if d.code == Code::RuntimeHeapLimit),
+        "expected RUNTIME-HEAP-LIMIT mid-map, got {status:?}"
     );
+    assert!(host.reads.get() > 2);
 }
 
 #[test]

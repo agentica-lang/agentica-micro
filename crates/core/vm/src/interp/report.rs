@@ -23,7 +23,7 @@ fn static_message(code: Code) -> &'static str {
         Code::RuntimeCaseNoMatch => "no case arm matches the value",
         Code::RuntimeKeyNotFound => "key is not in the map",
         Code::RuntimeEndOfInput => "IO.gets reached the end of input",
-        Code::RuntimeHeapLimit => "heap limit exceeded",
+        Code::RuntimeHeapLimit => "the program needs more memory than --max-heap allows",
         Code::RuntimeUnsupportedBuiltin => "builtin is not supported by this VM",
         Code::RuntimeUnwrapError => "unwrap of an error Result",
         Code::RuntimeUnwrapNone => "unwrap! on none",
@@ -63,8 +63,12 @@ impl Vm<'_> {
 
     /// The plain diagnostic with its source line and caret.
     pub fn diagnostic_text(&self, d: &Diagnostic) -> String {
-        let (file, start_line, start_column, end_line, end_column, source) = self.place(d);
         let mut out = String::new();
+        if d.code == Code::RuntimeHeapLimit {
+            let _ = writeln!(out, "agentica: {}: {}", d.code, self.message(d.code));
+            return out;
+        }
+        let (file, start_line, start_column, end_line, end_column, source) = self.place(d);
         let _ = writeln!(
             out,
             "{file}:{start_line}:{start_column} error[{}]\n{}",
@@ -116,10 +120,16 @@ impl Vm<'_> {
 
     /// The diagnostic line of a failure of this run, with its final newline.
     pub fn diagnostic_json(&self, d: &Diagnostic) -> String {
-        let (file, sl, sc, el, ec, _) = self.place(d);
         let mut out = String::new();
         out.push_str("{\"code\":");
         put_json(&mut out, d.code.as_str());
+        if d.code == Code::RuntimeHeapLimit {
+            out.push_str(",\"message\":");
+            put_json(&mut out, self.message(d.code));
+            out.push_str("}\n");
+            return out;
+        }
+        let (file, sl, sc, el, ec, _) = self.place(d);
         out.push_str(",\"file\":");
         put_json(&mut out, file);
         out.push_str(",\"message\":");

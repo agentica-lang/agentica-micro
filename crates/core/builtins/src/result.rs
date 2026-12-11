@@ -41,7 +41,8 @@ impl ErrorKit {
     }
 
     pub fn builtin_failure(&self, kind: &str, message: Value, place: &str) -> Result<Value, Code> {
-        self.build(&Value::string(kind), message, place)
+        let kind = Value::try_string(kind).map_err(|_| Code::RuntimeHeapLimit)?;
+        self.build(&kind, message, place)
             .and_then(|error| Value::try_result(false, error).map_err(|_| HEAP))
             .map_err(|_| Code::RuntimeHeapLimit)
     }

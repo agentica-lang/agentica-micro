@@ -291,19 +291,44 @@ fn join(parts: &List, sep: &str) -> Outcome {
     convert::text(out)
 }
 
+fn write_number_text(value: &Value) -> Outcome {
+    struct StackBuf {
+        buf: [u8; 64],
+        len: usize,
+    }
+    impl core::fmt::Write for StackBuf {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let end = self.len.checked_add(s.len()).ok_or(core::fmt::Error)?;
+            let dst = self.buf.get_mut(self.len..end).ok_or(core::fmt::Error)?;
+            dst.copy_from_slice(s.as_bytes());
+            self.len = end;
+            Ok(())
+        }
+    }
+    let mut out = StackBuf {
+        buf: [0; 64],
+        len: 0,
+    };
+    if value.write_text(&mut out).is_err() {
+        return HEAP;
+    }
+    let text = out
+        .buf
+        .get(..out.len)
+        .and_then(|b| core::str::from_utf8(b).ok())
+        .unwrap_or("");
+    Value::try_string(text).map_or(HEAP, Outcome::Done)
+}
+
 fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
     Some(match (entry, args) {
         (Str::FromInt, [n]) => {
             n.as_int()?;
-            let mut out = String::new();
-            n.write_text(&mut out).ok()?;
-            convert::text(out)
+            write_number_text(n)
         }
         (Str::FromFloat, [x]) => {
             x.as_float()?;
-            let mut out = String::new();
-            x.write_text(&mut out).ok()?;
-            convert::text(out)
+            write_number_text(x)
         }
         (Str::Length, [s]) => Outcome::Done(count(s.as_str()?.chars().count())),
         (Str::Bytesize, [s]) => Outcome::Done(count(s.as_str()?.len())),
