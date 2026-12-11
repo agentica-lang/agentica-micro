@@ -220,6 +220,7 @@ fn compare<'a>(a: &'a Value, b: &'a Value, frames: &mut Vec<Frame<'a>>) -> Optio
             Some(x.len() == y.len() && x.walk().all(|e| matches!(y.get(e.key()), Ok(Some(_)))))
         }
         (Repr::Void, Repr::Void) => Some(true),
+        (Repr::Fn(_), Repr::Fn(_)) => None,
         (Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Void, _)
         | (_, Repr::List(_) | Repr::Map(_) | Repr::Set(_) | Repr::Void) => Some(false),
         _ => Some(a.equal(b).unwrap_or(false)),

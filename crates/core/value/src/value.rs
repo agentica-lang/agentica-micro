@@ -1,4 +1,6 @@
+use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
+use alloc::vec::Vec;
 use core::fmt::{self, Write};
 use core::mem;
 
@@ -25,6 +27,15 @@ pub(crate) enum Repr {
         end: i64,
         exclusive: bool,
     },
+    Fn(Rc<Closure>),
+}
+
+/// A function value: a function of the file and the values it captured, a
+/// snapshot taken by `CLOSURE`.
+#[derive(Debug)]
+pub(crate) struct Closure {
+    pub(crate) function: u32,
+    pub(crate) captures: Vec<Value>,
 }
 
 /// A value of the language. Immutable, and shared by counting: a clone of a
@@ -90,6 +101,28 @@ impl Value {
             end,
             exclusive,
         })
+    }
+
+    /// A function value holding `captures`, which are asked of the heap first.
+    pub fn try_function(
+        function: u32,
+        captures: impl ExactSizeIterator<Item = Value>,
+    ) -> Result<Self, TryReserveError> {
+        let mut held = Vec::new();
+        held.try_reserve_exact(captures.len())?;
+        held.extend(captures);
+        Ok(Self(Repr::Fn(Rc::new(Closure {
+            function,
+            captures: held,
+        }))))
+    }
+
+    /// The function of a function value and the values it holds.
+    pub fn as_function(&self) -> Option<(u32, &[Value])> {
+        match &self.0 {
+            Repr::Fn(f) => Some((f.function, &f.captures)),
+            _ => None,
+        }
     }
 
     /// The first and the last included value of a range, `None` when it is
@@ -239,6 +272,7 @@ impl Value {
                 end,
                 exclusive,
             } => write!(out, "{start}{}{end}", if *exclusive { "..." } else { ".." }),
+            Repr::Fn(_) => out.write_str("<Fn>"),
         }
     }
 
@@ -256,6 +290,7 @@ impl Drop for Value {
         let alone = match &self.0 {
             Repr::List(list) => Rc::strong_count(list) == 1,
             Repr::Map(map) | Repr::Set(map) => Rc::strong_count(map) == 1,
+            Repr::Fn(f) => Rc::strong_count(f) == 1 && !f.captures.is_empty(),
             Repr::Int(_)
             | Repr::Float(_)
             | Repr::Bool(_)

@@ -46,6 +46,8 @@ pub const MAP_GET: u16 = 44;
 pub const RANGE: u16 = 47;
 pub const RANGE_BOUNDS: u16 = 48;
 pub const TAIL_CALL: u16 = 39;
+pub const CALL_VALUE: u16 = 45;
+pub const CLOSURE: u16 = 46;
 pub const GLOBAL: u16 = 50;
 pub const GLOBAL_SET: u16 = 51;
 pub const NO_MATCH: u16 = 54;
@@ -147,6 +149,19 @@ pub fn file_with(
     functions: &[F],
     entry: usize,
 ) -> Vec<u8> {
+    file_captures(builtins, constants, globals, functions, &[], entry)
+}
+
+/// As `file_with`, and `captures[i]` is the number of captures of function
+/// `i` (0 past the end of the list).
+pub fn file_captures(
+    builtins: &[(&str, u32)],
+    constants: &[K],
+    globals: usize,
+    functions: &[F],
+    captures: &[u32],
+    entry: usize,
+) -> Vec<u8> {
     let mut out = [
         MAGIC.to_vec(),
         FORMAT_VERSION.to_le_bytes().to_vec(),
@@ -180,7 +195,8 @@ pub fn file_with(
     out.extend(u32s(functions.len()));
     for (i, f) in functions.iter().enumerate() {
         let name = format!("f{i}");
-        out.extend([text(&name), u32s(f.params as usize), u32s(0)].concat());
+        let held = captures.get(i).copied().unwrap_or(0) as usize;
+        out.extend([text(&name), u32s(f.params as usize), u32s(held)].concat());
         out.extend([u32s(f.registers as usize), u32s(0), u32s(0)].concat());
         out.extend(u32s(f.code.len()));
         out.extend(f.code.iter().flatten().flat_map(|w| w.to_le_bytes()));

@@ -150,6 +150,18 @@ fn a_void_in_a_list_has_no_form_and_no_equality_with_a_value() {
     assert_eq!(with_void.deep_equal(&other), Some(false));
 }
 
+#[test]
+fn a_function_in_a_list_has_a_form_and_no_equality() {
+    let f = Value::try_function(1, std::iter::empty()).unwrap();
+    let list = || Value::list([f.clone()].into_iter().collect());
+    let mut text = String::new();
+    list().write_debug(&mut text).unwrap();
+    assert_eq!(text, "[<Fn>]");
+    assert_eq!(list().deep_equal(&list()), None);
+    let other = Value::list([Value::int(1)].into_iter().collect());
+    assert_eq!(list().deep_equal(&other), Some(false));
+}
+
 /// `x = [x, x]` repeated: a walk of every path is two to the power of `depth`.
 fn shared(depth: usize, leaf: f64) -> Value {
     (0..depth).fold(Value::float(leaf), |inner, _| {
