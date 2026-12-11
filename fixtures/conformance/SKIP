@@ -46,14 +46,12 @@ fn-alias-block	pending: phase 5	opcode CallValue
 fn-field-call	pending: phase 5	opcode CallValue
 generic-functions	pending: phase 5	opcode CallValue
 generic-structs	pending: phase 8	builtin JSON.encode/1
-generic-type-aliases	pending: phase 4	opcode List
 guard-modifiers	pending: phase 5	opcode Closure
 heredoc	pending: phase 5	opcode Closure
 implicit-return	pending: phase 5	opcode IsOk
 imports	pending: phase 4	opcode Enum
 imports-named	pending: phase 5	opcode CallValue
 imports-reexport	pending: phase 5	opcode CallValue
-int-key-not-found	pending: phase 4	opcode Map
 io-gets	pending: phase 5	opcode IsOk
 io-inspect	pending: phase 5	builtin ok/1
 jit-block-calls	pending: phase 5	opcode Closure
@@ -71,7 +69,6 @@ json-numbers	pending: phase 8	builtin JSON.parse/1
 json-parse-errors	pending: phase 8	builtin JSON.parse/1
 json-round-trip	pending: phase 8	builtin JSON.parse/1
 json-unwrap-error	pending: phase 8	builtin JSON.parse/1
-key-not-found	pending: phase 4	opcode Map
 lambdas	pending: phase 5	opcode CallValue
 linked	pending: phase 5	opcode Closure
 list-callbacks	pending: phase 5	opcode Closure

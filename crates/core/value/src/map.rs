@@ -49,9 +49,24 @@ enum Slot {
 }
 
 #[derive(Debug)]
-struct Branch {
+pub(crate) struct Branch {
     bitmap: u32,
     slots: Box<[Slot]>,
+}
+
+/// What a branch holds, for a drop that walks it without recursion.
+pub(crate) enum Part {
+    Branch(Rc<Branch>),
+    Leaf(Rc<[Entry]>),
+}
+
+impl Branch {
+    pub(crate) fn parts(&self) -> impl Iterator<Item = Part> + '_ {
+        self.slots.iter().map(|slot| match slot {
+            Slot::Branch(b) => Part::Branch(b.clone()),
+            Slot::Leaf(es) => Part::Leaf(es.clone()),
+        })
+    }
 }
 
 /// A key that is neither an Int nor a String.
@@ -358,6 +373,19 @@ impl Map {
             },
             root: Some(Rc::new(root)),
         }
+    }
+
+    /// The map with `key` in it: the same map when it is, so a repeated key
+    /// allocates nothing and keeps its place and its value.
+    pub fn add(&self, key: Value, value: Value) -> Result<Map, BadKey> {
+        if self.get(&key)?.is_some() {
+            return Ok(self.clone());
+        }
+        self.put(key, value)
+    }
+
+    pub(crate) fn root(&self) -> Option<Rc<Branch>> {
+        self.root.clone()
     }
 
     /// The map without `key`; the same map when it is not in.
