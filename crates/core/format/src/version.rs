@@ -6,4 +6,4 @@ pub const MAGIC: [u8; 4] = *b"AGCB";
 pub const FORMAT_VERSION: u32 = 6;
 
 /// The `VERSION` of the pinned release. A file from another release is refused.
-pub const AGENTICA_VERSION: &str = "0.43.0-beta.1";
+pub const AGENTICA_VERSION: &str = "0.43.0";

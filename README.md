@@ -9,7 +9,7 @@ makes the `.agcb` files, and this VM loads and runs them. It trusts that
 bytecode: a bad file is the problem of whoever made it, so the loader checks
 only what keeps the VM from panicking ([AGENTS.md](AGENTS.md), Rules).
 
-Pinned upstream release: `0.43.0-beta.1`. A file from another release is
+Pinned upstream release: `0.43.0`. A file from another release is
 refused (`crates/core/format/src/version.rs`).
 
 ## Status

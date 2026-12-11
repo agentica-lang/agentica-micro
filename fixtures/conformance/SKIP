@@ -21,16 +21,13 @@ channel-reader-closed	pending: phase 7	builtin Channel.send/3
 channel-returned-order	pending: phase 7	builtin Task.sleep/1
 channel-task-cancelled	pending: phase 7	builtin Task.sleep/1
 constants-unreachable	pending: phase 5	builtin Result.ok?/1
-default-constants	pending: phase 4	opcode Enum
 default-params	pending: phase 7	builtin Task.spawn/2
 digit-separators	pending: phase 3	builtin String.to_int/1
 empty-literals	pending: phase 7	builtin Task.spawn/2
-enums-case	pending: phase 4	opcode Enum
 float-convert	pending: phase 5	opcode IsOk
 generic-structs	pending: phase 8	builtin JSON.encode/1
 guard-modifiers	pending: phase 5	opcode Closure
 implicit-return	pending: phase 5	opcode IsOk
-imports	pending: phase 4	opcode Enum
 io-gets	pending: phase 5	opcode IsOk
 json-builders	pending: phase 8	builtin JSON.null/0
 json-deep	pending: phase 8	builtin JSON.parse/1
@@ -65,7 +62,6 @@ stack-trace-big	pending: phase 7	builtin Task.spawn/2
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 struct-private-fields	pending: phase 8	builtin JSON.encode/1
 struct-update-vectors	pending: phase 5	opcode IsOk
-tail-calls	pending: phase 4	opcode Enum
 task-await-cycle	pending: phase 7	builtin Channel.recv/2
 task-basic	pending: phase 7	builtin Task.sleep/1
 task-cancel	pending: phase 7	builtin Task.sleep/1
