@@ -67,6 +67,50 @@ jobs:
       - name: Size and start of the native binary
         run: just size
 
+  wasi:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the toolchain
+        run: |
+          rustup --version
+          rustup toolchain install --no-self-update
+          rustc --version
+          cargo --version
+
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: "1.21.0"
+
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+
+      - name: Install wasmtime
+        run: |
+          ver=$(tr -d '[:space:]' < .wasmtime-version)
+          url="https://github.com/bytecodealliance/wasmtime/releases/download/${ver}/wasmtime-${ver}-x86_64-linux.tar.xz"
+          curl -fsSL -o wasmtime.tar.xz "$url"
+          echo "662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192  wasmtime.tar.xz" | sha256sum -c -
+          tar -xJf wasmtime.tar.xz
+          echo "$PWD/wasmtime-${ver}-x86_64-linux" >> "$GITHUB_PATH"
+
+      - name: WASI conformance
+        run: just wasi
+
+      - name: Size and start of the native binary and WASI module
+        run: |
+          just size
+          just wasi-size
+
   slow:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
