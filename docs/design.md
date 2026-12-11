@@ -121,6 +121,15 @@ character: `length`, `at`, `slice`, `code` and `reverse` walk the text, and
 the code points, not of UTF-16 units. A negative index or length is an error,
 not a count from the end.
 
+`upcase` and `downcase` use the `char` and `str` mappings of the pinned
+toolchain, which agree with the C VM's tables (Unicode 17, final sigma and the
+multi-character mappings included) for every scalar value; `text.tsv` and the
+local check of `all-code-points.agc` guard it when the toolchain moves. `trim`
+removes ASCII space, tab, newline, form feed and return only. A debug String
+prints raw the graphic characters of Unicode 17 (6 KiB of ranges, generated
+from the C VM's table by `print_ranges.py`) and escapes the rest as `\uXXXX`
+or `\UXXXXXXXX`; a joiner prints raw after a raw character that is not blank.
+
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` (`Vm` implements the
 `Run` trait with its first interpreter step) runs until the turn budget ends,

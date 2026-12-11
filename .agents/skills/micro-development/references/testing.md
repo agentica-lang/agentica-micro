@@ -63,6 +63,13 @@ Under `fixtures/`, found from the workspace root.
   `just verify`): the peer
   uses Python's big integers, not the arithmetic of the VM. An error row names
   the code and the offset of its span from the call.
+  `text.tsv` (`text_peer.py`) checks case mapping, `trim` and the quoted form
+  of a String against Python's `str` and `unicodedata` (Unicode 15.1): named
+  rows, and a digest per plane of the results for every code point that Python
+  assigns. The characters added since are checked locally, once per pin or
+  toolchain move: run `fixtures/builtins/all-code-points.agc` with the pinned
+  `agentica run`, then `MICRO_ALL_CODE_POINTS=THE_OUTPUT cargo test -p
+  micro-builtins --test text`.
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2

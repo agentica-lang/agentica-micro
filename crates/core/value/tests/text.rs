@@ -87,3 +87,73 @@ fn a_void_has_no_text_and_a_value_reads_back_by_its_kind() {
     assert_eq!(Value::bool(true).as_bool(), Some(true));
     assert_eq!(Value::nil().as_str(), None);
 }
+
+fn hex_text(hex: &str) -> String {
+    let bytes: Vec<u8> = hex
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
+    String::from_utf8(bytes).unwrap()
+}
+
+fn fnv(data: &[u8]) -> String {
+    let hash = data.iter().fold(0xCBF2_9CE4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01B3)
+    });
+    format!("{hash:016x}")
+}
+
+/// The quoted form against `fixtures/builtins/text.tsv` (written by
+/// `text_peer.py` from Python's `unicodedata`): the rows that name a text, and
+/// a digest of the form of every assigned code point of each plane, after a
+/// newline (which resets the joiner rule) and after an `a` (which sets it).
+#[test]
+fn the_quoted_form_agrees_with_the_python_peer() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/builtins/text.tsv");
+    let file = fs::read_to_string(path).unwrap();
+    let mut lines = file.lines();
+    let assigned: Vec<(u32, u32)> = lines
+        .next()
+        .unwrap()
+        .strip_prefix("# assigned ")
+        .unwrap()
+        .split(' ')
+        .map(|r| {
+            let (low, high) = r.split_once('-').unwrap();
+            (
+                u32::from_str_radix(low, 16).unwrap(),
+                u32::from_str_radix(high, 16).unwrap(),
+            )
+        })
+        .collect();
+    let (mut bulk, mut named) = (0, 0);
+    for line in lines.filter(|l| !l.starts_with('#')) {
+        let f: Vec<&str> = line.split('\t').collect();
+        match f[0] {
+            op @ ("inspect" | "inspect-after-a") => {
+                let separator = if op == "inspect" { '\n' } else { 'a' };
+                let plane: u32 = f[1].parse().unwrap();
+                let mut all = String::new();
+                for cp in assigned
+                    .iter()
+                    .flat_map(|&(low, high)| low..=high)
+                    .filter(|cp| cp >> 16 == plane)
+                {
+                    all.push(char::from_u32(cp).unwrap());
+                    all.push(separator);
+                }
+                let quoted = debug(&Value::string(all));
+                assert_eq!(fnv(quoted.as_bytes()), f[2], "{op} of plane {plane}");
+                bulk += 1;
+            }
+            "row-inspect" => {
+                let s = hex_text(f[1]);
+                assert_eq!(debug(&Value::string(s.as_str())), hex_text(f[2]), "{s:?}");
+                named += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((bulk, named), (14, 13));
+}

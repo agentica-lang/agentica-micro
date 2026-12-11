@@ -1,8 +1,10 @@
 //! `String.*` of the profile (§18.5.1), with the errors of `vm/strings.c`.
 //! A String counts and indexes by character (`length`, `at`, `slice`,
 //! `code`, `reverse`); `bytesize` counts its UTF-8 bytes, and `compare` orders
-//! by them, which is the order of the code points. `from_int` and `from_float`
-//! give the text form that `puts` and `#{}` print.
+//! by them, which is the order of the code points. `upcase` and `downcase` map
+//! with the Unicode tables of the toolchain (`text.tsv` checks them against the
+//! C VM, final sigma and the multi-character mappings included). `from_int` and
+//! `from_float` give the text form that `puts` and `#{}` print.
 
 use alloc::string::String;
 use core::cmp::Ordering;
@@ -27,6 +29,9 @@ pub enum Str {
     Contains,
     StartsWith,
     EndsWith,
+    Upcase,
+    Downcase,
+    Trim,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
@@ -44,6 +49,9 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Str> {
         ("String.contains?", 2) => Str::Contains,
         ("String.starts_with?", 2) => Str::StartsWith,
         ("String.ends_with?", 2) => Str::EndsWith,
+        ("String.upcase", 1) => Str::Upcase,
+        ("String.downcase", 1) => Str::Downcase,
+        ("String.trim", 1) => Str::Trim,
         _ => return None,
     })
 }
@@ -70,6 +78,12 @@ fn order(o: Ordering) -> Value {
         Ordering::Equal => 0,
         Ordering::Greater => 1,
     })
+}
+
+/// What `trim` removes: ASCII space, tab, newline, form feed and return, but
+/// not a vertical tab nor any Unicode space.
+fn is_blank(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0c' | '\r')
 }
 
 fn char_text(c: char) -> Outcome {
@@ -148,6 +162,9 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
         (Str::Length, [s]) => Outcome::Done(count(s.as_str()?.chars().count())),
         (Str::Bytesize, [s]) => Outcome::Done(count(s.as_str()?.len())),
         (Str::Reverse, [s]) => reverse(s.as_str()?),
+        (Str::Upcase, [s]) => text(s.as_str()?.to_uppercase()),
+        (Str::Downcase, [s]) => text(s.as_str()?.to_lowercase()),
+        (Str::Trim, [s]) => text(s.as_str()?.trim_matches(is_blank)),
         (Str::Code, [s]) => code(s.as_str()?),
         (Str::FromCode, [n]) => from_code(n.as_int()?),
         (Str::At, [s, i]) => at(s.as_str()?, i.as_int()?),

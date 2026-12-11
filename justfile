@@ -39,6 +39,7 @@ peers:
     python3 -I fixtures/builtins/int_peer.py
     python3 -I fixtures/builtins/float_peer.py
     python3 -I fixtures/builtins/string_peer.py
+    python3 -I fixtures/builtins/text_peer.py
     git diff --exit-code -- fixtures/builtins
 
 verify: fmt-check lint test targets doc

@@ -44,7 +44,6 @@ enum-derivations	pending: phase 5	opcode Closure
 enums-case	pending: phase 4	opcode Enum
 error-named	pending: phase 5	opcode IsOk
 float-convert	pending: phase 5	opcode IsOk
-float-ops	pending: phase 3	runs now; its golden is added with the phase 3 goldens (PR size)
 fn-alias-block	pending: phase 5	opcode CallValue
 fn-field-call	pending: phase 5	opcode CallValue
 generic-functions	pending: phase 5	opcode CallValue
@@ -126,7 +125,6 @@ stack-trace-prelude	pending: phase 5	opcode CallValue
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 std-queue	pending: phase 5	builtin Result.unwrap!/1
 string-each-char	pending: phase 5	opcode CallValue
-string-inspect	pending: phase 3	known gap: debug text escapes the non-printable characters of Unicode
 string-repeat	pending: phase 3	builtin String.multiply/2
 string-slice-walk	pending: phase 4	opcode List
 string-to-float-invalid	pending: phase 3	builtin String.to_float!/1

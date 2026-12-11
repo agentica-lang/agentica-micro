@@ -29,5 +29,9 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    recompile the `.agcb` that are committed, and refresh their `.agc` and
    `.expected` from the tag. Each `.expected` change must be explained by the
    changelog; never edit one by hand.
-5. `cargo test --workspace`. The PR body names both tags, what changed upstream,
+5. If `vm/unicode_data.c` changed, rerun
+   `python3 fixtures/builtins/print_ranges.py TAG_CHECKOUT/vm/unicode_data.c`
+   and read the diff of `crates/core/value/src/print_ranges.rs`; run the check
+   of `all-code-points.agc` (testing.md).
+6. `cargo test --workspace`. The PR body names both tags, what changed upstream,
    and the goldens whose status changed.
