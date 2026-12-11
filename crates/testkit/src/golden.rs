@@ -121,6 +121,46 @@ pub fn parse(text: &str) -> Result<Golden, String> {
     }
 }
 
+/// The arguments of an `NAME.args` sidecar: a list of strings in double
+/// quotes between parentheses, with the escapes `\\`, `\"`, `\t`, `\n` and
+/// `\r`.
+pub fn parse_args(text: &str) -> Result<Vec<String>, String> {
+    let body = text
+        .trim()
+        .strip_prefix('(')
+        .and_then(|t| t.strip_suffix(')'))
+        .ok_or("the arguments are not a list in parentheses")?;
+    let mut args = Vec::new();
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {}
+            '"' => {
+                let mut arg = String::new();
+                loop {
+                    match chars.next().ok_or("an argument is not closed")? {
+                        '"' => break,
+                        '\\' => arg.push(match chars.next() {
+                            Some('t') => '\t',
+                            Some('n') => '\n',
+                            Some('r') => '\r',
+                            Some(c @ ('"' | '\\')) => c,
+                            _ => return Err("unknown escape in an argument".to_string()),
+                        }),
+                        c => arg.push(c),
+                    }
+                }
+                args.push(arg);
+                if chars.peek().is_some_and(|c| !c.is_whitespace()) {
+                    return Err("an argument must be followed by a space".to_string());
+                }
+            }
+            _ => return Err("an argument is not in double quotes".to_string()),
+        }
+    }
+    Ok(args)
+}
+
 /// Cuts the diagnostic line off the stderr of an exit 1 (the last line, a JSON
 /// object that starts with its `code` and is not a task record), and returns
 /// the rest with the code.
@@ -261,6 +301,26 @@ pub fn check_sweep(golden: &Golden, runs: &[(u64, Observed)]) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_args_sidecar_is_a_list_of_quoted_strings() {
+        let text =
+            "(\"one\" \"\" \"λ 日本 𝔸\" \"--json\" \"two words\" \"tab\\tend\" \"q\\\"\\\\\")\n";
+        let want = [
+            "one",
+            "",
+            "λ 日本 𝔸",
+            "--json",
+            "two words",
+            "tab\tend",
+            "q\"\\",
+        ];
+        assert_eq!(parse_args(text).unwrap(), want);
+        assert_eq!(parse_args("()").unwrap(), Vec::<String>::new());
+        for bad in ["", "\"a\"", "(a)", "(\"a)", "(\"a\"\"b\")", "(\"\\x\")"] {
+            assert!(parse_args(bad).is_err(), "{bad}");
+        }
+    }
 
     fn golden(steps: u64) -> Golden {
         Golden {

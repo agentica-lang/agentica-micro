@@ -6,7 +6,7 @@ use micro_builtins::Builtin;
 use micro_diag::{Code, Diagnostic, Span};
 use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
 use micro_ports::Host;
-use micro_value::Value;
+use micro_value::{List, Value};
 
 use crate::run::{Exit, Run, Status};
 
@@ -85,6 +85,7 @@ pub struct Vm<'a> {
     /// One entry per pair of the Builtins section; `None` is a refusal.
     links: Vec<Option<Builtin>>,
     program_name: String,
+    args: Value,
     globals: Vec<Value>,
     registers: Vec<Value>,
     frames: Vec<Frame>,
@@ -153,6 +154,7 @@ impl<'a> Vm<'a> {
             constants,
             links,
             program_name: String::new(),
+            args: Value::list(List::new()),
             globals,
             registers: file,
             frames,
@@ -171,6 +173,11 @@ impl<'a> Vm<'a> {
     /// What `System.program_name` gives.
     pub fn set_program_name(&mut self, name: &str) {
         self.program_name = String::from(name);
+    }
+
+    /// What `System.args` gives: the program's arguments, in order.
+    pub fn set_args<S: AsRef<str>>(&mut self, args: &[S]) {
+        self.args = Value::list(args.iter().map(|a| Value::string(a.as_ref())).collect());
     }
 
     /// The steps charged so far.

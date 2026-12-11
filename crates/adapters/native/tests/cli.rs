@@ -391,3 +391,84 @@ fn a_builtin_error_is_reported_at_the_call_or_at_its_argument() {
         assert_eq!(without_message(&line), expected, "{name}");
     }
 }
+
+fn program(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../fixtures/cli")
+        .join(name)
+}
+
+/// `lists-text.expected` is what the C VM of the pin prints for the program:
+/// the text and the equality of nested lists, strings with escapes, Floats.
+#[test]
+fn lists_print_and_compare_as_the_c_vm_does() {
+    let path = program("lists-text.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stderr.is_empty());
+    let expected = fs::read_to_string(program("lists-text.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
+/// The arguments after the file are the program's, whatever they look like;
+/// `system-args` with its `.args` is the golden of the same rule.
+#[test]
+fn the_arguments_after_the_file_are_system_args() {
+    let path = golden("system-args");
+    let path = path.to_str().unwrap();
+    let rows: [(&[&str], &str); 4] = [
+        (&[], "[]\n"),
+        (
+            &["--max-steps", "5", "--", "", "\u{e9}\""],
+            "0 \"--max-steps\"\n1 \"5\"\n2 \"--\"\n3 \"\"\n4 \"\u{e9}\\\"\"\n[\"--max-steps\", \"5\", \"--\", \"\", \"\u{e9}\\\"\"]\n",
+        ),
+        (&["--json"], "0 \"--json\"\n[\"--json\"]\n"),
+        (
+            &["--x", "-", ""],
+            "0 \"--x\"\n1 \"-\"\n2 \"\"\n[\"--x\", \"-\", \"\"]\n",
+        ),
+    ];
+    for (args, stdout) in rows {
+        let mut all = vec!["run", "--", path];
+        all.extend(args);
+        let out = run(&all, std::process::Stdio::piped());
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), stdout, "{args:?}");
+    }
+}
+
+/// Bytes that are not UTF-8 in an argument: one `?` for each bad sequence, as
+/// `agentica run` of the pinned release prints them.
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_utf8_has_one_question_mark_per_bad_sequence() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let rows: [(&[u8], &str); 7] = [
+        (b"a\xffb", "a?b"),
+        (b"\xed\xa0\x80", "???"),
+        (b"\xe2\x82", "?"),
+        (b"\xc3\xa9\xff", "\u{e9}?"),
+        (b"\xef\xbf\xbd", "\u{fffd}"),
+        (b"\xf4\x90\x80\x80", "????"),
+        (b"\xc0\xaf", "??"),
+    ];
+    let path = golden("system-args");
+    for (bytes, text) in rows {
+        let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--"])
+            .arg(&path)
+            .arg(std::ffi::OsStr::from_bytes(bytes))
+            .output()
+            .unwrap();
+        let expected = format!("0 \"{text}\"\n[\"{text}\"]\n");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            expected,
+            "{bytes:?}"
+        );
+    }
+}

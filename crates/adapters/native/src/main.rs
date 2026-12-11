@@ -4,8 +4,7 @@
 //! for a normal end, 1 for a failure (stdout flushed, then the diagnostic on
 //! stderr), 1 to 255 for `System.exit`, 141 for a reader that left, and 2 as
 //! `agentica run` does for a file that is refused or a bad command line.
-//! `--max-steps` limits the run; the program arguments are for `System.args`
-//! (phase 3).
+//! `--max-steps` limits the run; the program arguments are for `System.args`.
 
 use std::ffi::OsString;
 use std::fs;
@@ -34,6 +33,7 @@ fn parse_max_steps(value: &str) -> Result<u64, &'static str> {
 
 struct Options {
     file: PathBuf,
+    args: Vec<String>,
     json: bool,
     max_steps: Option<u64>,
 }
@@ -71,11 +71,34 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         }
     }
     let file = file.map(PathBuf::from).ok_or_else(|| USAGE.to_string())?;
+    let args = args.map(|a| decode(a)).collect();
     Ok(Options {
         file,
+        args,
         json,
         max_steps,
     })
+}
+
+/// An argument as a String. Bytes that are not UTF-8 become `?`, one for each
+/// bad sequence, as `agc_launch_args` of the C VM does.
+#[cfg(unix)]
+fn decode(arg: &std::ffi::OsStr) -> String {
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut text = String::new();
+    for chunk in arg.as_bytes().utf8_chunks() {
+        text.push_str(chunk.valid());
+        if !chunk.invalid().is_empty() {
+            text.push('?');
+        }
+    }
+    text
+}
+
+#[cfg(not(unix))]
+fn decode(arg: &std::ffi::OsStr) -> String {
+    arg.to_string_lossy().replace('\u{fffd}', "?")
 }
 
 fn classify(error: &io::Error) -> WriteError {
@@ -145,6 +168,7 @@ fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
 fn run(options: &Options, bytes: &[u8]) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
     vm.set_program_name(&options.file.to_string_lossy());
+    vm.set_args(&options.args);
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }

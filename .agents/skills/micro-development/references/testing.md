@@ -71,8 +71,10 @@ Under `fixtures/`, found from the workspace root.
   stays 0). A `--json` line is compared byte for byte with what the pinned
   `agentica run --json` printed, with that run named in the row; this holds for
   a failure in one frame only until the `stack` member (phase 5). The plain form
-  is pinned by its first line only. `fixtures/cli/flood.agc` is the one program
-  of the rows that is not a golden (compiled by the same recipe).
+  is pinned by its first line only. `fixtures/cli/flood.agc` and
+  `lists-text.agc` are the programs of the rows that are not goldens (compiled
+  by the same recipe; `lists-text.expected` is what the pinned `agentica run`
+  prints).
 
 ## Conformance tier
 
@@ -98,7 +100,8 @@ must give the outcome (so a VM that over-charges, or a golden with the wrong
 runner takes every limit up to 200 steps, the native one a few. The golden is
 what the C VM printed, so a difference is a bug here or one to report
 upstream. No `agentica` binary is needed at test time. A golden with a sidecar
-(`.args`, `.stdin`, `.env`) is committed with the runner support for it. The
+(`.args`, `.stdin`, `.env`) is committed with the runner support for it (`.args`
+is supported: a list of quoted strings in parentheses). The
 table test also wants `<name>.agc`, `.expected` and `.agcb` together, and no
 file whose `.agcb` is not committed. A SKIP reason is `builtin <pair of
 PROFILE>`, `opcode <name>`, `runs now; ...` or `known gap: ...`.

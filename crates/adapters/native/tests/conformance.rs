@@ -13,13 +13,13 @@ fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/conformance")
 }
 
-fn run(path: &Path, limit: Option<u64>) -> Observed {
+fn run(path: &Path, args: &[String], limit: Option<u64>) -> Observed {
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentica-micro"));
     command.args(["run", "--json"]);
     if let Some(limit) = limit {
         command.arg("--max-steps").arg(limit.to_string());
     }
-    let out = command.arg("--").arg(path).output().unwrap();
+    let out = command.arg("--").arg(path).args(args).output().unwrap();
     let exit = out
         .status
         .code()
@@ -46,11 +46,17 @@ fn every_committed_golden_passes_through_the_binary() {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let text = fs::read_to_string(path.with_extension("expected")).unwrap();
         let golden: Golden = golden::parse(&text).unwrap();
-        golden::check(&golden, &run(&path, Some(golden::last_limit(golden.steps))))
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let args = fs::read_to_string(path.with_extension("args"))
+            .map_or_else(|_| Ok(vec![]), |text| golden::parse_args(&text))
+            .unwrap();
+        golden::check(
+            &golden,
+            &run(&path, &args, Some(golden::last_limit(golden.steps))),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
         let runs: Vec<_> = golden::end_limits(golden.steps)
             .into_iter()
-            .map(|limit| (limit, run(&path, Some(limit))))
+            .map(|limit| (limit, run(&path, &args, Some(limit))))
             .collect();
         golden::check_sweep(&golden, &runs).unwrap_or_else(|e| panic!("{name} {e}"));
         count += 1;
