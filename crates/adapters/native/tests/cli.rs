@@ -1041,3 +1041,43 @@ fn json_parse_beyond_the_heap_budget_exits_70() {
             .contains("\"code\":\"RUNTIME-HEAP-LIMIT\"")
     );
 }
+
+#[test]
+fn json_encode_output_beyond_the_heap_budget_exits_70() {
+    let path = program("json-encode-heap.agcb");
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json"])
+            .args(extra)
+            .arg("--")
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let unlimited = run(&[]);
+    assert_eq!(unlimited.status.code(), Some(0));
+    assert_eq!(unlimited.stdout, b"encoding\n1200002\n");
+    let limited = run(&["--max-heap", "1M"]);
+    assert_eq!(limited.status.code(), Some(70));
+    assert_eq!(limited.stdout, b"encoding\n");
+    assert!(
+        String::from_utf8(limited.stderr)
+            .unwrap()
+            .contains("\"code\":\"RUNTIME-HEAP-LIMIT\"")
+    );
+}
+
+#[test]
+fn json_encode_native_values_matches_the_pinned_vm() {
+    let path = program("json-encode-native.agcb");
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        out.stdout,
+        include_bytes!("../../../../fixtures/cli/json-encode-native.stdout")
+    );
+}

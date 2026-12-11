@@ -77,6 +77,7 @@ codes! {
     RuntimeKeyNotFound = "RUNTIME-KEY-NOT-FOUND",
     RuntimeEndOfInput = "RUNTIME-END-OF-INPUT",
     RuntimeInternal = "RUNTIME-INTERNAL",
+    RuntimeJsonEncode = "RUNTIME-JSON-ENCODE",
     RuntimeIntegerOverflow = "RUNTIME-INTEGER-OVERFLOW",
     RuntimeStackOverflow = "RUNTIME-STACK-OVERFLOW",
     RuntimeStepLimit = "RUNTIME-STEP-LIMIT",

@@ -75,23 +75,30 @@ pub(super) fn tables(
     let mut owners = Vec::new();
     reserve(&mut owners, program.enums.len())?;
     for owner in &program.enums {
-        owners.push(
-            VariantType::try_owner_name(written(owner.name))
-                .map_err(|_| LoadError::TooMuchMemory)?,
-        );
+        let first = owner.first_variant as usize;
+        let variants = program
+            .variants
+            .get(first..first.saturating_add(owner.variant_count as usize))
+            .ok_or(LoadError::IndexOutOfRange {
+                what: IndexKind::Enum,
+            })?;
+        let name = VariantType::try_owner_name(written(owner.name))
+            .map_err(|_| LoadError::TooMuchMemory)?;
+        owners.push((name, variants.iter().all(|variant| variant.arity == 0)));
     }
     let mut variants = Vec::new();
     reserve(&mut variants, program.variants.len())?;
     for (index, v) in program.variants.iter().enumerate() {
         let index = u32::try_from(index).map_err(|_| LoadError::TooMuchMemory)?;
         let owner = usize::try_from(v.owner).map_err(|_| LoadError::TooMuchMemory)?;
-        let name = owners.get(owner).ok_or(LoadError::IndexOutOfRange {
+        let (name, nullary) = owners.get(owner).ok_or(LoadError::IndexOutOfRange {
             what: IndexKind::Enum,
         })?;
         let arity = usize::try_from(v.arity).map_err(|_| LoadError::TooMuchMemory)?;
         let optional = program.optional == Some(owner);
-        let ty = VariantType::try_new(index, name.clone(), v.name, arity, optional)
-            .map_err(|_| LoadError::TooMuchMemory)?;
+        let ty =
+            VariantType::try_new_in_enum(index, name.clone(), v.name, arity, optional, *nullary)
+                .map_err(|_| LoadError::TooMuchMemory)?;
         let shared = if arity == 0 {
             let none = Value::try_variant(&ty, core::iter::empty());
             Some(none.map_err(|_| LoadError::TooMuchMemory)?)

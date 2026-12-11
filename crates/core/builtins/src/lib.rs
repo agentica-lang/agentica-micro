@@ -58,6 +58,7 @@ pub enum Builtin {
     EnumParse,
     FailArg,
     JsonParse,
+    JsonEncode,
     Int(Int),
     Float(Float),
     Str(Str),
@@ -127,6 +128,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("Enum.parse", 3) => Builtin::EnumParse,
         ("__fail_arg", 3) => Builtin::FailArg,
         ("JSON.parse", 1) => Builtin::JsonParse,
+        ("JSON.encode", 1) => Builtin::JsonEncode,
         _ => {
             return int::link(key, arity)
                 .map(Builtin::Int)
@@ -158,6 +160,7 @@ impl Builtin {
             Builtin::Native(entry) => native::call(entry, args),
             Builtin::Result(_) => WRONG,
             Builtin::JsonParse => json::parse(args),
+            Builtin::JsonEncode => json::encode(args),
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)

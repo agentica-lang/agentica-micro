@@ -1,4 +1,5 @@
-use micro_value::{ParseJsonError, Value};
+use micro_diag::Code;
+use micro_value::{EncodeJsonError, ParseJsonError, Value};
 
 use crate::{HEAP, Outcome, WRONG};
 
@@ -19,4 +20,16 @@ pub(crate) fn parse(args: &[Value]) -> Outcome {
         Err(ParseJsonError::NonFinite) => "JSON.parse: JSON number is not finite",
     };
     Value::try_string(message).map_or(HEAP, |message| Outcome::ErrorResult("json.parse", message))
+}
+
+pub(crate) fn encode(args: &[Value]) -> Outcome {
+    let [value] = args else {
+        return WRONG;
+    };
+    match value.encode_json() {
+        Ok(text) => Outcome::Done(text),
+        Err(EncodeJsonError::Heap) => HEAP,
+        Err(EncodeJsonError::NonFinite) => Outcome::FailAt(Code::RuntimeJsonEncode, 0),
+        Err(EncodeJsonError::Invalid | EncodeJsonError::Sink) => WRONG,
+    }
 }

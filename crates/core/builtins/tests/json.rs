@@ -17,6 +17,20 @@ fn parse(text: &str) -> Outcome {
     )
 }
 
+fn encode(value: &Value) -> Value {
+    let Outcome::Done(text) = link("JSON.encode", 1).unwrap().call(
+        std::slice::from_ref(value),
+        &mut FakeHost::default(),
+        &mut Env {
+            program_name: "",
+            stdin: &mut Stdin::default(),
+        },
+    ) else {
+        panic!("expected successful encoding");
+    };
+    text
+}
+
 fn parsed(text: &str) -> Value {
     let Outcome::Done(result) = parse(text) else {
         panic!("expected successful parse for {text}");
@@ -145,14 +159,18 @@ fn documents_match_the_python_decoder() {
     assert!(!rows.is_empty());
     for row in rows.lines() {
         let (source, expected) = row.split_once('\t').unwrap();
+        let (expected, canonical) = expected.split_once('\t').unwrap();
+        let value = parsed(source);
         let mut actual = String::new();
-        projection(&parsed(source), &mut actual);
+        projection(&value, &mut actual);
         assert_eq!(actual, expected, "{source}");
+        assert_eq!(encode(&value).as_str(), Some(canonical), "{source}");
+        assert_eq!(encode(&parsed(canonical)).as_str(), Some(canonical));
     }
 }
 
 #[test]
-fn a_hundred_thousand_levels_parse_compare_and_drop_on_a_small_stack() {
+fn a_hundred_thousand_levels_parse_compare_encode_and_drop_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(|| {
@@ -175,6 +193,11 @@ fn a_hundred_thousand_levels_parse_compare_and_drop_on_a_small_stack() {
             let different = parsed(&format!("{reversed}2.0{reversed_suffix}"));
             assert_eq!(left.deep_equal(&right), Some(true));
             assert_eq!(left.deep_equal(&different), Some(false));
+            assert_eq!(encode(&root).as_str(), Some(text.as_str()));
+            assert_eq!(
+                encode(&right).as_str(),
+                Some(format!("{reversed}1.0{reversed_suffix}").as_str()),
+            );
             drop(root);
         })
         .unwrap()
@@ -190,4 +213,14 @@ fn binary32_rounding_matches_the_pinned_c_decoder() {
         panic!("expected a Float");
     };
     assert_eq!(rounded.to_bits(), 0x3f80_0001);
+}
+
+#[test]
+fn number_and_escape_text_match_the_pinned_c_encoder() {
+    let rows = include_str!("../../../../fixtures/builtins/json-encode-pinned.tsv");
+    assert!(!rows.is_empty());
+    for row in rows.lines() {
+        let (source, expected) = row.split_once('\t').unwrap();
+        assert_eq!(encode(&parsed(source)).as_str(), Some(expected), "{source}");
+    }
 }

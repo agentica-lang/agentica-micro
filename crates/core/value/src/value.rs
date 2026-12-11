@@ -7,6 +7,7 @@ use core::fmt::{self, Write};
 use crate::drop::{DropNode, drop_pending};
 use crate::float_text::write_float;
 use crate::json::JsonNode;
+use crate::json_encode::{EncodeJsonError, write_json};
 use crate::list::List;
 use crate::map::Map;
 use crate::object::{EnumVal, StructVal};
@@ -339,6 +340,10 @@ impl Value {
             Repr::String(s) => out.write_str(s)?,
             Repr::OwnedString(s) => out.write_str(s)?,
             Repr::Bytes(bytes) => write!(out, "<Bytes {}>", bytes.len())?,
+            Repr::Json(_) => write_json(self, out).map_err(|error| match error {
+                EncodeJsonError::Heap => DebugError::Heap,
+                _ => DebugError::Sink,
+            })?,
             Repr::Struct(_) if self.is_error() => out.write_str(
                 self.error_message()
                     .and_then(Value::as_str)
