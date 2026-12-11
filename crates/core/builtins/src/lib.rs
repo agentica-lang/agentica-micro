@@ -15,6 +15,7 @@ mod int;
 mod list;
 mod native;
 mod range;
+mod sort;
 mod stdio;
 mod string;
 

@@ -659,15 +659,18 @@ fn without_stack(line: &str) -> String {
     format!("{}}}\n", &line[..end])
 }
 
-/// The native builtins (`List.map`, `filter`, `each`, `Int.times`) run as the
+/// The native builtins (`List.map`, `filter`, `each`, `reduce`, `any?`,
+/// `all?`, `sort_by`, `Range.each`, `Int.times`, `upto`, `downto`) run as the
 /// C VM runs them, steps included. `blocks-lib.expected` is the output of the
 /// pin, whose program takes 226 steps: a limit of 225 stops it in the last
 /// block, and limits of 82, 85 and 89 stop it at `3.times` itself, the first
 /// at its first step and the others after a block returned. A block fails at
 /// the third item; and 4,000 levels of a function that maps with a block that
 /// calls it would be 12,000 frames if native frames counted, while 6,000
-/// overflow at the call of `map`. All the lines are from `agentica run
-/// --json` of the pin.
+/// overflow at the call of `map`. `blocks-more` (658 steps) runs the others,
+/// and a limit stops it at `Range.each`, at `upto` and in the last block;
+/// `blocks-ends` counts to the ends of the integers. All the lines are from
+/// `agentica run --json` of the pin.
 #[test]
 fn blocks_run_as_the_c_vm_runs_them() {
     let run_json = |name: &str, extra: &[&str]| {
@@ -682,8 +685,16 @@ fn blocks_run_as_the_c_vm_runs_them() {
     let expected = fs::read_to_string(program("blocks-lib.expected")).unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 
+    for name in ["blocks-more", "blocks-ends"] {
+        let limit = if name == "blocks-more" { "658" } else { "100" };
+        let out = run_json(&format!("{name}.agcb"), &["--max-steps", limit]);
+        assert_eq!(out.status.code(), Some(0), "{name}");
+        let expected = fs::read_to_string(program(&format!("{name}.expected"))).unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{name}");
+    }
+
     let times = "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"blocks-lib.agc\",\"range\":{\"end\":{\"column\":26,\"line\":10},\"start\":{\"column\":3,\"line\":10}}}\n";
-    let rows: [(&str, &[&str], &str, &str); 6] = [
+    let rows: [(&str, &[&str], &str, &str); 9] = [
         (
             "blocks-lib.agcb",
             &["--max-steps", "225"],
@@ -693,6 +704,24 @@ fn blocks_run_as_the_c_vm_runs_them() {
         ("blocks-lib.agcb", &["--max-steps", "82"], times, ""),
         ("blocks-lib.agcb", &["--max-steps", "85"], times, ""),
         ("blocks-lib.agcb", &["--max-steps", "89"], times, ""),
+        (
+            "blocks-more.agcb",
+            &["--max-steps", "346"],
+            "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"blocks-more.agc\",\"range\":{\"end\":{\"column\":30,\"line\":30},\"start\":{\"column\":3,\"line\":30}}}\n",
+            "",
+        ),
+        (
+            "blocks-more.agcb",
+            &["--max-steps", "391"],
+            "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"blocks-more.agc\",\"range\":{\"end\":{\"column\":1,\"line\":34},\"start\":{\"column\":3,\"line\":33}}}\n",
+            "",
+        ),
+        (
+            "blocks-more.agcb",
+            &["--max-steps", "657"],
+            "{\"code\":\"RUNTIME-STEP-LIMIT\",\"file\":\"blocks-more.agc\",\"range\":{\"end\":{\"column\":75,\"line\":39},\"start\":{\"column\":74,\"line\":39}}}\n",
+            "",
+        ),
         (
             "blocks-error.agcb",
             &[],
