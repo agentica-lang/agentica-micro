@@ -14,6 +14,10 @@ thread_local! {
 }
 
 /// Global allocator wrapper that counts allocations per thread.
+///
+/// `live`, `peak_of` and `with_limit` see only the calling thread's
+/// allocations (a value freed on another thread is charged there), so a test
+/// must allocate and free on one thread.
 pub struct Counting;
 
 struct ResetLimit;

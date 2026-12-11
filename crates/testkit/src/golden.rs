@@ -252,11 +252,17 @@ pub fn fast_limits(steps: u64, turn_steps: u64) -> Vec<u64> {
         steps,
         steps_allowed(steps),
         last_limit(steps),
+    ];
+    for edge in [
         turn_steps,
         turn_steps.saturating_add(1),
         UPSTREAM_TURN_STEPS,
         UPSTREAM_TURN_STEPS.saturating_add(1),
-    ];
+    ] {
+        if edge < steps {
+            limits.push(edge);
+        }
+    }
     let mut n = 2_u64;
     while n < steps {
         limits.push(n);
@@ -541,6 +547,7 @@ mod tests {
         assert!(fast.contains(&110_000));
         assert_eq!(fast.last(), Some(&200_100));
         assert!(fast.len() <= 20, "fast tier stays small: {}", fast.len());
+        assert_eq!(fast_limits(3, UPSTREAM_TURN_STEPS), [1, 2, 3, 13, 4003]);
     }
 
     #[test]
