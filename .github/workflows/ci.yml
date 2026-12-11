@@ -96,10 +96,10 @@ jobs:
 
       - name: Install wasmtime
         run: |
-          ver=$(tr -d '[:space:]' < .wasmtime-version)
+          read -r ver sha < .wasmtime-version
           url="https://github.com/bytecodealliance/wasmtime/releases/download/${ver}/wasmtime-${ver}-x86_64-linux.tar.xz"
           curl -fsSL -o wasmtime.tar.xz "$url"
-          echo "662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192  wasmtime.tar.xz" | sha256sum -c -
+          echo "${sha}  wasmtime.tar.xz" | sha256sum -c -
           tar -xJf wasmtime.tar.xz
           echo "$PWD/wasmtime-${ver}-x86_64-linux" >> "$GITHUB_PATH"
 

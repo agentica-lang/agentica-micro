@@ -61,18 +61,10 @@ fn built(n: usize, items: impl Iterator<Item = Value>) -> Outcome {
 
 /// How many items `take` and `drop` move: a count past the end is the end.
 fn clipped(count: i64, len: usize) -> Option<usize> {
-    clipped_for::<usize>(count, len, |n| n)
-}
-
-fn clipped_for<U: TryFrom<i64>>(
-    count: i64,
-    len: usize,
-    to_usize: impl FnOnce(U) -> usize,
-) -> Option<usize> {
     if count < 0 {
         return None;
     }
-    Some(U::try_from(count).map_or(len, |n| to_usize(n).min(len)))
+    Some(usize::try_from(count).map_or(len, |n| n.min(len)))
 }
 
 fn repeat(item: &Value, count: i64) -> Outcome {
@@ -148,16 +140,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clipped_clamps_nonnegative_counts_above_32_bit_usize_to_len() {
+    fn clipped_clamps_nonnegative_counts_to_len() {
         assert_eq!(clipped(-1, 3), None);
         assert_eq!(clipped(0, 3), Some(0));
         assert_eq!(clipped(2, 3), Some(2));
         assert_eq!(clipped(i64::MAX, 3), Some(3));
-        assert_eq!(
-            clipped_for::<u32>(i64::from(u32::MAX).saturating_add(1), 3, |n| {
-                usize::try_from(n).unwrap_or(3)
-            }),
-            Some(3)
-        );
     }
 }

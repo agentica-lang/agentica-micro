@@ -37,7 +37,7 @@ size:
 wasi:
     #!/usr/bin/env bash
     set -eu
-    ver=$(tr -d '[:space:]' < .wasmtime-version)
+    read -r ver _ < .wasmtime-version
     wasmtime=${WASMTIME:-$(command -v wasmtime || echo "$HOME/.cache/wasmtime-${ver}/wasmtime-${ver}-x86_64-linux/wasmtime")}
     if [ ! -x "$wasmtime" ] && ! command -v "$wasmtime" >/dev/null 2>&1; then
         echo "missing wasmtime ${ver}; set WASMTIME or add it to PATH" >&2
@@ -50,8 +50,12 @@ wasi:
 wasi-size:
     #!/usr/bin/env bash
     set -eu
-    ver=$(tr -d '[:space:]' < .wasmtime-version)
+    read -r ver _ < .wasmtime-version
     wasmtime=${WASMTIME:-$(command -v wasmtime || echo "$HOME/.cache/wasmtime-${ver}/wasmtime-${ver}-x86_64-linux/wasmtime")}
+    if [ ! -x "$wasmtime" ] && ! command -v "$wasmtime" >/dev/null 2>&1; then
+        echo "missing wasmtime ${ver}; set WASMTIME or add it to PATH" >&2
+        exit 1
+    fi
     cargo build --locked --release --target wasm32-wasip1 -p micro-wasi
     wasm=target/wasm32-wasip1/release/agentica-micro-wasi.wasm
     echo "wasi size: $(stat -c %s "$wasm") bytes"

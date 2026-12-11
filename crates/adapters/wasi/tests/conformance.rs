@@ -19,8 +19,13 @@ fn workspace_root() -> PathBuf {
         .unwrap()
 }
 
-fn pinned_wasmtime_version() -> &'static str {
-    include_str!("../../../../.wasmtime-version").trim()
+fn pinned_wasmtime() -> (&'static str, &'static str) {
+    let text = include_str!("../../../../.wasmtime-version").trim();
+    let mut parts = text.split_whitespace();
+    let ver = parts.next().expect(".wasmtime-version has version");
+    let sha = parts.next().expect(".wasmtime-version has sha256");
+    assert!(parts.next().is_none(), ".wasmtime-version has two fields");
+    (ver, sha)
 }
 
 fn wasmtime_bin() -> PathBuf {
@@ -42,9 +47,9 @@ fn wasmtime_bin() -> PathBuf {
         String::from_utf8_lossy(&out.stderr)
     );
     let version = String::from_utf8_lossy(&out.stdout);
-    let expected = pinned_wasmtime_version().trim_start_matches('v');
+    let expected = pinned_wasmtime().0.trim_start_matches('v');
     assert!(
-        version.contains(expected),
+        version.split_whitespace().any(|tok| tok == expected),
         "expected wasmtime {expected} (from .wasmtime-version), got: {}",
         version.trim()
     );
@@ -127,9 +132,11 @@ impl WasmRunner {
 
 fn read_sidecars(path: &Path) -> Result<(Vec<String>, Option<String>), String> {
     let name = path.file_stem().unwrap().to_string_lossy();
-    let args = fs::read_to_string(path.with_extension("args"))
-        .map_or_else(|_| Ok(vec![]), |text| golden::parse_args(&text))
-        .map_err(|e| format!("{name}: {e}"))?;
+    let args = match fs::read_to_string(path.with_extension("args")) {
+        Ok(text) => golden::parse_args(&text).map_err(|e| format!("{name}: {e}"))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{name}: {e}")),
+    };
     let max_heap = match fs::read_to_string(path.with_extension("max-heap")) {
         Ok(text) => Some(text.trim().to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -170,9 +177,13 @@ where
 
 #[test]
 fn pinned_wasmtime_version_is_valid() {
-    let v = pinned_wasmtime_version();
+    let (v, sha) = pinned_wasmtime();
     assert!(v.starts_with('v'), "expected vX.Y.Z, got {v}");
-    assert!(v.lines().count() == 1);
+    assert_eq!(sha.len(), 64, "expected 64-char sha256, got {sha}");
+    assert!(
+        sha.bytes().all(|b| b.is_ascii_hexdigit()),
+        "bad sha256: {sha}"
+    );
 }
 
 #[test]
