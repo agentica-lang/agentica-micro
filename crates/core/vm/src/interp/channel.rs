@@ -1,18 +1,13 @@
-#![allow(
-    clippy::disallowed_types,
-    reason = "waiter queues reserve one slot before pushing"
-)]
-
-use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use core::mem;
 
 use micro_builtins::Channel as Op;
 use micro_diag::Code;
 use micro_format::LoadError;
+use micro_ports::Host;
 use micro_value::{ChannelKey, ChannelReleases, TaskKey, Value};
 
-use super::task::Scheduler;
+use super::task::{Scheduler, WaitQueue};
 use super::{At, Fault, Flow, INTERNAL, Turn, Vm, WRONG_TAG};
 
 const FIRST_SLOTS: usize = 8;
@@ -47,8 +42,8 @@ struct Channel {
     reserved_slots: usize,
     closed: bool,
     reason: Option<Value>,
-    receivers: VecDeque<TaskKey>,
-    senders: VecDeque<TaskKey>,
+    receivers: WaitQueue,
+    senders: WaitQueue,
 }
 
 impl Channel {
@@ -68,8 +63,8 @@ impl Channel {
             reserved_slots: 0,
             closed: false,
             reason: None,
-            receivers: VecDeque::new(),
-            senders: VecDeque::new(),
+            receivers: WaitQueue::default(),
+            senders: WaitQueue::default(),
         })
     }
 
@@ -134,38 +129,8 @@ impl Channel {
         Ok(entry.value)
     }
 
-    fn pop_live_receiver(&mut self, scheduler: &Scheduler) -> Option<TaskKey> {
-        while let Some(task) = self.receivers.pop_front() {
-            if scheduler.is_waiting(task) {
-                return Some(task);
-            }
-        }
-        None
-    }
-
-    fn pop_live_sender(&mut self, scheduler: &Scheduler) -> Option<TaskKey> {
-        while let Some(task) = self.senders.pop_front() {
-            if scheduler.is_waiting(task) {
-                return Some(task);
-            }
-        }
-        None
-    }
-
-    fn wake_all_senders(&mut self, scheduler: &mut Scheduler) {
-        while let Some(task) = self.senders.pop_front() {
-            scheduler.wake(task);
-        }
-    }
-
-    fn wake_all_receivers(&mut self, scheduler: &mut Scheduler) {
-        while let Some(task) = self.receivers.pop_front() {
-            scheduler.wake(task);
-        }
-    }
-
     fn reserve_value(&mut self, scheduler: &mut Scheduler, value: Value) -> Result<bool, Code> {
-        let Some(task) = self.pop_live_receiver(scheduler) else {
+        let Some(task) = self.receivers.pop_front(scheduler)? else {
             return Ok(false);
         };
         let slot = scheduler.task(task)?;
@@ -176,7 +141,7 @@ impl Channel {
     }
 
     fn reserve_slot(&mut self, scheduler: &mut Scheduler) -> Result<bool, Code> {
-        let Some(task) = self.pop_live_sender(scheduler) else {
+        let Some(task) = self.senders.pop_front(scheduler)? else {
             return Ok(false);
         };
         scheduler.task(task)?.channel.reserved = true;
@@ -217,46 +182,34 @@ impl Channel {
         Ok(value)
     }
 
-    fn drained(&mut self, scheduler: &mut Scheduler) {
+    fn drained(&mut self, scheduler: &mut Scheduler) -> Result<(), Code> {
         if self.closed && self.count == 0 && self.reserved_values == 0 {
-            self.wake_all_receivers(scheduler);
+            self.receivers.wake_all(scheduler)?;
         }
+        Ok(())
     }
 
-    fn park_sender(
+    fn park(
         &mut self,
         key: ChannelKey,
         task: TaskKey,
         scheduler: &mut Scheduler,
+        sending: bool,
     ) -> Result<(), Code> {
-        self.senders
-            .try_reserve(1)
-            .map_err(|_| Code::RuntimeHeapLimit)?;
-        let wait = &mut scheduler.task(task)?.channel;
-        wait.channel = Some(key);
-        wait.sending = true;
-        wait.reserved = false;
-        wait.value = None;
-        self.senders.push_back(task);
-        Ok(())
+        scheduler.task(task)?.channel = ChannelWait {
+            channel: Some(key),
+            sending,
+            ..ChannelWait::default()
+        };
+        self.waiters(sending).push_back(scheduler, task)
     }
 
-    fn park_receiver(
-        &mut self,
-        key: ChannelKey,
-        task: TaskKey,
-        scheduler: &mut Scheduler,
-    ) -> Result<(), Code> {
-        self.receivers
-            .try_reserve(1)
-            .map_err(|_| Code::RuntimeHeapLimit)?;
-        let wait = &mut scheduler.task(task)?.channel;
-        wait.channel = Some(key);
-        wait.sending = false;
-        wait.reserved = false;
-        wait.value = None;
-        self.receivers.push_back(task);
-        Ok(())
+    fn waiters(&mut self, sending: bool) -> &mut WaitQueue {
+        if sending {
+            &mut self.senders
+        } else {
+            &mut self.receivers
+        }
     }
 }
 
@@ -337,6 +290,18 @@ impl ChannelTable {
         Ok(())
     }
 
+    pub(super) fn remove_waiter(
+        &mut self,
+        scheduler: &mut Scheduler,
+        channel: ChannelKey,
+        sending: bool,
+        task: TaskKey,
+    ) -> Result<(), Code> {
+        self.get_mut(channel)?
+            .waiters(sending)
+            .remove(scheduler, task)
+    }
+
     pub(super) fn stop(&mut self) {
         self.slots.clear();
         self.free.clear();
@@ -345,8 +310,9 @@ impl ChannelTable {
 }
 
 impl Vm<'_> {
-    pub(super) fn channel_builtin(
+    pub(super) fn channel_builtin<H: Host>(
         &mut self,
+        host: &H,
         op: Op,
         start: usize,
         turn: &mut Turn,
@@ -409,12 +375,17 @@ impl Vm<'_> {
                     .as_int()
                     .ok_or(WRONG_TAG)?;
                 if timeout < 0 {
+                    self.note = Some("channel timeout must be nonnegative".into());
                     return Err(Fault {
                         code: Code::RuntimeInvalidDuration,
                         at: At::Offset(3),
                     });
                 }
-                self.channel_send(key, value, turn, start)
+                let flow = self.channel_send(key, value, turn, start, timeout == 0)?;
+                if matches!(flow, Flow::Park) {
+                    self.scheduler.park_channel(host, timeout.unsigned_abs())?;
+                }
+                Ok(flow)
             }
             Op::Recv => {
                 let key = self.register(0, start)?.channel_key().ok_or(WRONG_TAG)?;
@@ -423,12 +394,17 @@ impl Vm<'_> {
                     .as_int()
                     .ok_or(WRONG_TAG)?;
                 if timeout < 0 {
+                    self.note = Some("channel timeout must be nonnegative".into());
                     return Err(Fault {
                         code: Code::RuntimeInvalidDuration,
                         at: At::Offset(2),
                     });
                 }
-                self.channel_recv(key, start)
+                let flow = self.channel_recv(key, start, timeout == 0)?;
+                if matches!(flow, Flow::Park) {
+                    self.scheduler.park_channel(host, timeout.unsigned_abs())?;
+                }
+                Ok(flow)
             }
         }
     }
@@ -439,8 +415,8 @@ impl Vm<'_> {
             ch.closed = true;
             ch.reason = reason;
             ch.reserved_slots = 0;
-            ch.wake_all_senders(&mut self.scheduler);
-            ch.drained(&mut self.scheduler);
+            ch.senders.wake_all(&mut self.scheduler)?;
+            ch.drained(&mut self.scheduler)?;
         }
         Ok(())
     }
@@ -460,12 +436,26 @@ impl Vm<'_> {
         }
     }
 
+    fn channel_timeout(&mut self, active: TaskKey, start: usize) -> Result<Flow, Fault> {
+        self.scheduler.task(active)?.channel = ChannelWait::default();
+        let message =
+            Value::try_string("channel: timed out").map_err(|_| Code::RuntimeHeapLimit)?;
+        let result = if let Some(kit) = &self.error_kit {
+            kit.builtin_failure("channel.timeout", message, &self.call_place()?)?
+        } else {
+            Value::try_result(false, message).map_err(|_| Code::RuntimeHeapLimit)?
+        };
+        *self.register_mut(0, start)? = result;
+        Ok(Flow::Next)
+    }
+
     fn channel_send(
         &mut self,
         key: ChannelKey,
         value: Value,
         turn: &mut Turn,
         start: usize,
+        nonblocking: bool,
     ) -> Result<Flow, Fault> {
         let active = self.scheduler.active_key()?;
         let ch = self.channels.get_mut(key)?;
@@ -494,11 +484,19 @@ impl Vm<'_> {
                 Value::try_result(true, Value::void()).map_err(|_| Code::RuntimeHeapLimit)?;
             return Ok(Flow::Next);
         }
-        ch.park_sender(key, active, &mut self.scheduler)?;
+        if resumed || nonblocking {
+            return self.channel_timeout(active, start);
+        }
+        ch.park(key, active, &mut self.scheduler, true)?;
         Ok(Flow::Park)
     }
 
-    fn channel_recv(&mut self, key: ChannelKey, start: usize) -> Result<Flow, Fault> {
+    fn channel_recv(
+        &mut self,
+        key: ChannelKey,
+        start: usize,
+        nonblocking: bool,
+    ) -> Result<Flow, Fault> {
         let active = self.scheduler.active_key()?;
         let ch = self.channels.get_mut(key)?;
         let task = self.scheduler.task(active)?;
@@ -507,7 +505,7 @@ impl Vm<'_> {
             let value = task.channel.value.take().ok_or(INTERNAL)?;
             task.channel = ChannelWait::default();
             ch.reserved_values = ch.reserved_values.saturating_sub(1);
-            ch.drained(&mut self.scheduler);
+            ch.drained(&mut self.scheduler)?;
             *self.register_mut(0, start)? =
                 Value::try_result(true, value).map_err(|_| Code::RuntimeHeapLimit)?;
             return Ok(Flow::Next);
@@ -526,7 +524,10 @@ impl Vm<'_> {
             *self.register_mut(0, start)? = result;
             return Ok(Flow::Next);
         }
-        ch.park_receiver(key, active, &mut self.scheduler)?;
+        if resumed || nonblocking {
+            return self.channel_timeout(active, start);
+        }
+        ch.park(key, active, &mut self.scheduler, false)?;
         Ok(Flow::Park)
     }
 }

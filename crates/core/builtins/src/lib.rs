@@ -163,7 +163,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("JSON.encode", 1) => Builtin::JsonEncode,
         ("JSON.node", 1) => Builtin::JsonNode,
         ("Task.spawn", 1 | 2) => Builtin::Task(Task::Spawn),
-        ("Task.await", 1) => Builtin::Task(Task::Await),
+        ("Task.await" | "Task.await_result", 1 | 2) => Builtin::Task(Task::Await),
         ("Task.current", 0) => Builtin::Task(Task::Current),
         ("Task.id", 1) => Builtin::Task(Task::Id),
         ("Task.alive?", 1) => Builtin::Task(Task::Alive),

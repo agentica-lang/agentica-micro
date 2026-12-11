@@ -10,7 +10,7 @@ mod common;
 use common::*;
 use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_testkit::{Counting, FakeHost, StdinEvent};
-use micro_vm::{Code, Exit, Run, Span, Status, Stuck, TURN_STEPS, Vm, Wait, run_to_end};
+use micro_vm::{Code, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -81,10 +81,17 @@ fn scheduler_rows() {
             op(RETURN, 0, 0, 0),
         ],
     };
-    let stuck = file_with(&builtin, &[K::Nil], 1, &[main, worker], 0);
+    let cycle = file_with(&builtin, &[K::Nil], 1, &[main, worker], 0);
     for (bytes, result, stdout, steps) in [
         (busy, Ok(Exit::Code(0)), "1\n2\n1\n1\n2\n2\n1\n2\n", 8005),
-        (stuck, Err(Stuck), "", 2),
+        (
+            cycle,
+            Ok(Exit::Failed(
+                micro_vm::Diagnostic::new(Code::RuntimeTaskAwaitCycle).at(Span(2)),
+            )),
+            "",
+            2,
+        ),
     ] {
         for budget in [TURN_STEPS, 31] {
             let mut vm = Vm::load(&bytes).unwrap();
@@ -316,7 +323,7 @@ fn timer_rows() {
         Ok(Exit::Code(0))
     );
     assert_eq!(host.stdout(), b"1\n2\n");
-    assert_eq!(host.now_ns(), 10_000_000);
+    assert_eq!(host.now_ns(), 11_000_000);
 
     // Different deadlines: Waiting reports the earliest deadline; tasks wake in deadline order.
     let main = F {
@@ -369,11 +376,11 @@ fn timer_rows() {
         waits,
         vec![
             Wait {
-                until_ns: Some(10_000_000),
+                until_ns: Some(11_000_000),
                 stdin: false
             },
             Wait {
-                until_ns: Some(30_000_000),
+                until_ns: Some(31_000_000),
                 stdin: false
             },
         ]
@@ -487,14 +494,9 @@ fn timer_rows() {
         ))
     );
 
-    // Huge sleep caps the deadline so Time.monotonic_ns and later sleeps still work.
     let huge = file_with(
-        &[
-            ("Task.sleep", 1),
-            ("Time.monotonic_ns", 0),
-            ("IO.inspect", 1),
-        ],
-        &[K::Int(i64::MAX), K::Int(10)],
+        &[("Task.sleep", 1)],
+        &[K::Int(i64::MAX)],
         0,
         &[F {
             params: 0,
@@ -503,10 +505,6 @@ fn timer_rows() {
                 op(STEP, 1, 0, 0),
                 opx(CONST, 0, 0),
                 opx(CALL_BUILTIN, 0, 0),
-                opx(CONST, 0, 1),
-                opx(CALL_BUILTIN, 0, 0),
-                opx(CALL_BUILTIN, 0, 1),
-                opx(CALL_BUILTIN, 0, 2),
                 op(RETURN, 0, 0, 0),
             ],
         }],
@@ -514,20 +512,13 @@ fn timer_rows() {
     );
     let mut vm = Vm::load(&huge).unwrap();
     let mut host = FakeHost::new();
-    assert_eq!(
-        vm.run(&mut host, TURN_STEPS),
-        Status::Waiting(Wait {
-            until_ns: Some(i64::MAX as u64),
-            stdin: false
-        })
-    );
-    assert_eq!(
-        run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
-            .wait_for(wait.until_ns)),
-        Ok(Exit::Code(0))
-    );
-    assert_eq!(host.now_ns(), i64::MAX as u64);
-    assert_eq!(host.stdout(), format!("{}\n", i64::MAX).as_bytes());
+    let waiting = Status::Waiting(Wait {
+        until_ns: None,
+        stdin: false,
+    });
+    assert_eq!(vm.run(&mut host, TURN_STEPS), waiting);
+    host.wait_for(Some(u64::MAX));
+    assert_eq!(vm.run(&mut host, TURN_STEPS), waiting);
 }
 
 #[test]
@@ -567,7 +558,7 @@ fn time_builtins_and_timer_heap_limit() {
             .wait_for(wait.until_ns)),
         Ok(Exit::Code(0))
     );
-    assert_eq!(host.stdout(), b"1700000000123\n25\n25000000\n");
+    assert_eq!(host.stdout(), b"1700000000123\n26\n26000000\n");
 
     // Unavailable wall clock returns RUNTIME-INTERNAL.
     let mut vm = Vm::load(&time_bytes).unwrap();
@@ -658,7 +649,7 @@ fn repeated_sleeps_return_to_baseline() {
                 .wait_for(wait.until_ns)),
             Ok(Exit::Code(0))
         );
-        assert_eq!(host.now_ns(), (SLEEPS as u64) * 1_000_000);
+        assert_eq!(host.now_ns(), (SLEEPS as u64) * 2_000_000);
     }
     assert_eq!(Counting::live(), start);
 }

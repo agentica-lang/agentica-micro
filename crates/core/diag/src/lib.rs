@@ -81,6 +81,7 @@ codes! {
     RuntimeJsonEncode = "RUNTIME-JSON-ENCODE",
     RuntimeIntegerOverflow = "RUNTIME-INTEGER-OVERFLOW",
     RuntimeStackOverflow = "RUNTIME-STACK-OVERFLOW",
+    RuntimeTaskAwaitCycle = "RUNTIME-TASK-AWAIT-CYCLE",
     RuntimeStepLimit = "RUNTIME-STEP-LIMIT",
     RuntimeUnsupportedBuiltin = "RUNTIME-UNSUPPORTED-BUILTIN",
     RuntimeUnwrapError = "RUNTIME-UNWRAP-ERROR",

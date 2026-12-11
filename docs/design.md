@@ -242,8 +242,12 @@ The browser cannot block. So its adapter runs one turn and schedules the next
 with `setTimeout`. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves
 the clock, and it fails the test after too many waits. In a test, a program that
 sleeps for an hour runs in microseconds, because `wait_for` moves the clock.
-Waiting for nothing (no deadline and no input) gives `Err(Stuck)`. Timers are VM
-state. They are compared with `Clock::now_ns`.
+Waiting for nothing (no deadline and no input) gives `Err(Stuck)`. The VM
+rounds `Clock::now_ns` down to milliseconds for sleep and wait deadlines.
+It returns deadlines in nanoseconds. Equal deadlines fire in insertion order.
+The scheduler checks timers after a turn and when it runs out of ready tasks.
+A channel timeout starts at the end of the next turn, at the next channel wait,
+or when the scheduler goes idle.
 
 ## 4. Data flow
 

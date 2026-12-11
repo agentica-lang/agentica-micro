@@ -212,6 +212,39 @@ impl Vm<'_> {
         Ok(())
     }
 
+    pub(super) fn await_variant(&self, result: Option<Value>) -> Result<Value, Fault> {
+        let owner = self
+            .program
+            .enums
+            .iter()
+            .find(|owner| owner.name == "Await")
+            .ok_or(INTERNAL)?;
+        let first = usize::try_from(owner.first_variant).map_err(|_| INTERNAL)?;
+        let count = usize::try_from(owner.variant_count).map_err(|_| INTERNAL)?;
+        let (name, arity) = if result.is_some() {
+            ("Done", 1)
+        } else {
+            ("TimedOut", 0)
+        };
+        let offset = self
+            .program
+            .variants
+            .get(first..first.saturating_add(count))
+            .ok_or(INTERNAL)?
+            .iter()
+            .position(|variant| variant.name == name && variant.arity == arity)
+            .ok_or(INTERNAL)?;
+        let variant = self
+            .variants
+            .get(first.saturating_add(offset))
+            .ok_or(INTERNAL)?;
+        if let Some(result) = result {
+            Value::try_variant(&variant.ty, core::iter::once(result)).map_err(failed)
+        } else {
+            variant.shared.clone().ok_or(INTERNAL.into())
+        }
+    }
+
     pub(super) fn json_node(&mut self, register: usize) -> Result<Value, Fault> {
         let first = self
             .program
