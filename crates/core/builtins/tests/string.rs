@@ -219,3 +219,23 @@ fn a_wrong_kind_is_an_internal_error() {
         }
     }
 }
+
+#[test]
+fn index_of_gives_the_character_index_of_the_first_match() {
+    let rows = [
+        ("héllo", "l", Some(2)),
+        ("日本語", "語", Some(2)),
+        ("abc", "", Some(0)),
+        ("abcabc", "ca", Some(2)),
+        ("abc", "z", None),
+        ("", "a", None),
+        ("", "", Some(0)),
+    ];
+    for (s, part, want) in rows {
+        let args = [Value::string(s), Value::string(part)];
+        let Outcome::Optional(found) = run("String.index_of.optional", &args) else {
+            panic!("{s:?} {part:?}");
+        };
+        assert_eq!(found.map(|v| v.as_int().unwrap()), want, "{s:?} {part:?}");
+    }
+}

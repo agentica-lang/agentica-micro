@@ -100,6 +100,8 @@ pub struct Vm<'a> {
     links: Vec<Option<Builtin>>,
     structs: Vec<Rc<StructType>>,
     variants: Vec<object::Variant>,
+    /// The number of the first variant of the file's `Optional`.
+    optional: Option<usize>,
     /// The words of a failure that carries the value in its message.
     note: Option<String>,
     program_name: String,
@@ -147,6 +149,10 @@ impl<'a> Vm<'a> {
                 .map(|b| micro_builtins::link(b.key, b.arity)),
         );
         let (structs, variants) = object::tables(&program)?;
+        let optional = program
+            .optional
+            .and_then(|n| program.enums.get(n))
+            .and_then(|e| usize::try_from(e.first_variant).ok());
         let slots = usize::try_from(program.globals).map_err(|_| LoadError::TooMuchMemory)?;
         let mut globals = Vec::new();
         reserve(&mut globals, slots)?;
@@ -179,6 +185,7 @@ impl<'a> Vm<'a> {
             links,
             structs,
             variants,
+            optional,
             note: None,
             program_name: String::new(),
             args: Value::list(List::new()),

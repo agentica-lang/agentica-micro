@@ -248,3 +248,26 @@ fn a_wrong_kind_is_an_internal_error() {
         }
     }
 }
+
+#[test]
+fn get_optional_gives_some_of_the_value_or_none() {
+    let map = Value::map(
+        micro_value::Map::new()
+            .put(Value::int(1), Value::string("a"))
+            .unwrap()
+            .put(Value::string("k"), Value::nil())
+            .unwrap(),
+    );
+    let get = |k: Value| match call("Map.get.optional", &[map.clone(), k]) {
+        Outcome::Optional(found) => Some(found.map(|v| debug(&v))),
+        Outcome::Fail(code) => {
+            assert_eq!(code.as_str(), "RUNTIME-INTERNAL");
+            None
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(get(Value::int(1)), Some(Some("\"a\"".to_string())));
+    assert_eq!(get(Value::string("k")), Some(Some("nil".to_string())));
+    assert_eq!(get(Value::int(2)), Some(None));
+    assert_eq!(get(Value::float(1.0)), None);
+}

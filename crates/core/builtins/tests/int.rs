@@ -56,7 +56,9 @@ fn call(key: &str, args: &[Value]) -> Seen {
             assert_eq!(code.as_str(), "RUNTIME-INTERNAL");
             Seen::Wrong
         }
-        Outcome::Exit(_) | Outcome::Wait | Outcome::Start(_) => panic!("{key} exited or waited"),
+        Outcome::Exit(_) | Outcome::Wait | Outcome::Start(_) | Outcome::Optional(_) => {
+            panic!("{key} exited or waited")
+        }
     }
 }
 

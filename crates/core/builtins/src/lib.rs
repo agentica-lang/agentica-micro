@@ -70,6 +70,9 @@ pub struct Env<'a> {
 #[derive(Debug)]
 pub enum Outcome {
     Done(Value),
+    /// An Optional of the program: `some` of the value, or `none`. The VM makes
+    /// it, because it holds the variants of the file's `Optional`.
+    Optional(Option<Value>),
     /// The program ends with this raw exit code (`System.exit`); the adapter
     /// maps 1 to 255 to itself and anything else to 0 at the very end.
     Exit(i64),

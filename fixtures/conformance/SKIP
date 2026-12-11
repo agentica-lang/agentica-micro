@@ -60,7 +60,6 @@ list-callbacks	pending: phase 5	opcode Closure
 list-library	pending: phase 4	opcode List
 list-vector	pending: phase 5	opcode Closure
 map-delete-order	pending: phase 8	builtin JSON.encode/1
-map-library	pending: phase 4	opcode IsVariant
 maps	pending: phase 5	opcode IsOk
 math-log-negative	pending: phase 3	builtin Math.log10/1
 one-line-def	pending: phase 5	opcode Closure
