@@ -15,7 +15,10 @@ use crate::result::ResultVal;
 use crate::walk::{self, DebugError};
 
 pub(crate) fn try_rc<T>(value: T) -> Result<Rc<T>, TryReserveError> {
-    Vec::<(usize, usize, T)>::new().try_reserve_exact(1)?;
+    #[repr(C)]
+    struct RcProbe<T>(usize, usize, T);
+
+    Vec::<RcProbe<T>>::new().try_reserve_exact(1)?;
     Ok(Rc::new(value))
 }
 
@@ -281,21 +284,23 @@ impl Value {
         }
     }
 
-    /// The text form (2.4): a String as it is, anything else in debug form.
-    /// `Err` when the sink fails, and for a Void, which has no text form (the
-    /// checker rejects one).
     pub fn write_text(&self, out: &mut impl Write) -> fmt::Result {
+        self.try_text(out).map_err(|_| fmt::Error)
+    }
+
+    pub fn try_text(&self, out: &mut impl Write) -> Result<(), DebugError> {
         match &self.0 {
-            Repr::String(s) => out.write_str(s),
-            Repr::OwnedString(s) => out.write_str(s),
-            Repr::Bytes(bytes) => write!(out, "<Bytes {}>", bytes.len()),
+            Repr::String(s) => out.write_str(s)?,
+            Repr::OwnedString(s) => out.write_str(s)?,
+            Repr::Bytes(bytes) => write!(out, "<Bytes {}>", bytes.len())?,
             Repr::Struct(_) if self.is_error() => out.write_str(
                 self.error_message()
                     .and_then(Value::as_str)
-                    .ok_or(fmt::Error)?,
-            ),
-            _ => self.write_debug(out),
+                    .ok_or(DebugError::Sink)?,
+            )?,
+            _ => return self.try_debug(out),
         }
+        Ok(())
     }
 
     /// The debug form (2.4). A String is quoted with the escapes of 2.3.

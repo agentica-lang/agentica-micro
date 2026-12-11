@@ -51,21 +51,16 @@ fn make_text(value: &Value, debug: bool) -> Result<Value, Fault> {
         text: String::new(),
         full: false,
     };
-    if debug || !value.is_error() {
-        value.try_debug(&mut sink).map_err(|err| match err {
-            micro_value::DebugError::Heap => Fault::from(Code::RuntimeHeapLimit),
-            micro_value::DebugError::Sink if sink.full => Code::RuntimeHeapLimit.into(),
-            micro_value::DebugError::Sink => WRONG_TAG,
-        })?;
+    let written = if debug {
+        value.try_debug(&mut sink)
     } else {
-        value.write_text(&mut sink).map_err(|_| {
-            if sink.full {
-                Code::RuntimeHeapLimit.into()
-            } else {
-                WRONG_TAG
-            }
-        })?;
-    }
+        value.try_text(&mut sink)
+    };
+    written.map_err(|err| match err {
+        micro_value::DebugError::Heap => Fault::from(Code::RuntimeHeapLimit),
+        micro_value::DebugError::Sink if sink.full => Code::RuntimeHeapLimit.into(),
+        micro_value::DebugError::Sink => WRONG_TAG,
+    })?;
     Value::try_owned_string(sink.text).map_err(|_| Code::RuntimeHeapLimit.into())
 }
 

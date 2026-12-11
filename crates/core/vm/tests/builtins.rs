@@ -89,6 +89,7 @@ fn to_text_prints_every_kind_in_its_text_form() {
         (K::Float(0.1 + 0.2), "0.30000000000000004"),
         (K::Bool(true), "true"),
         (K::Bool(false), "false"),
+        (K::Bytes(b"hi"), "<Bytes 2>"),
         (K::Nil, "nil"),
         (s("a\"b\n"), "a\"b\n"),
     ];
@@ -151,6 +152,10 @@ fn inspect_escapes_a_string_and_prints_the_other_kinds() {
     }
     let found = run(&print_of(Some(INSPECT), vec![K::Void]), None);
     assert_eq!(found, "err RUNTIME-INTERNAL span=0 steps=1");
+    assert_eq!(
+        stdout_of(&print_of(Some(INSPECT), vec![K::Bytes(b"hi")])),
+        "<Bytes 2 6869>\n"
+    );
 }
 
 #[test]
