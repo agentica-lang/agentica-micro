@@ -1,6 +1,6 @@
-# a whole file: AGCB, format 6, "0.43.0-beta.1" (update with version.rs, see
+# a whole file: AGCB, format 6, "0.43.0" (update with version.rs, see
 # references/upstream-sync.md), one source, one span, one function
-41 47 43 42  06 00 00 00  0d 00 00 00 30 2e 34 33 2e 30 2d 62 65 74 61 2e 31
+41 47 43 42  06 00 00 00  06 00 00 00 30 2e 34 33 2e 30
 01000000 01000000 6d 03000000 61 62 0a   # sources: m, "ab\n"
 01000000 00000000 01000000 01000000 01000000 01000000   # one span
 00000000   # constants
