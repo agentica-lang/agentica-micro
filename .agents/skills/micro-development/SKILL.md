@@ -42,8 +42,7 @@ or a trait is missing in `ports`.
   it to the `core` table or leave it out (it refuses). One that runs user code
   returns `Call` and is resumed. Results are built through `value`, big buffers
   with `try_reserve`, failing with `RUNTIME-HEAP-LIMIT`; no recursion on depth.
-- **Value or resource:** `docs/design.md` section 5; immutable `Rc` payloads,
-  and a resource table in `vm` for anything that changes after creation.
+- **Value or resource:** `docs/design.md` section 5.
 - **Port:** non-blocking, no logic. In the same PR: the in-memory version in
   `FakeHost` with a test, the impl in each adapter with the capability, a
   refusal where there is none, and the line in `docs/design.md` section 3.

@@ -4,8 +4,9 @@
 //! both use the rules of `micro_testkit::golden`.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use micro_testkit::golden::{self, Golden, Observed};
@@ -14,13 +15,25 @@ fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/conformance")
 }
 
-fn run(path: &Path, args: &[String], limit: Option<u64>) -> Observed {
+fn run(path: &Path, args: &[String], stdin: Option<&[u8]>, limit: Option<u64>) -> Observed {
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentica-micro"));
     command.args(["run", "--json"]);
     if let Some(limit) = limit {
         command.arg("--max-steps").arg(limit.to_string());
     }
-    let out = command.arg("--").arg(path).args(args).output().unwrap();
+    command.arg("--").arg(path).args(args);
+    let out = if let Some(bytes) = stdin {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(bytes).unwrap();
+        child.wait_with_output().unwrap()
+    } else {
+        command.stdin(Stdio::null()).output().unwrap()
+    };
     let exit = out
         .status
         .code()
@@ -44,6 +57,7 @@ fn check(path: &Path) -> Result<(), String> {
     let args = fs::read_to_string(path.with_extension("args"))
         .map_or_else(|_| Ok(vec![]), |text| golden::parse_args(&text))
         .map_err(|e| format!("{name}: {e}"))?;
+    let stdin = fs::read(path.with_extension("stdin")).ok();
     let limits = if golden::slow_sweep() {
         golden::sweep_limits(golden.steps)
     } else {
@@ -51,7 +65,7 @@ fn check(path: &Path) -> Result<(), String> {
     };
     let runs: Vec<_> = limits
         .into_iter()
-        .map(|limit| (limit, run(path, &args, Some(limit))))
+        .map(|limit| (limit, run(path, &args, stdin.as_deref(), Some(limit))))
         .collect();
     if let Some((_, last)) = runs.last() {
         golden::check(&golden, last).map_err(|e| format!("{name}: {e}"))?;

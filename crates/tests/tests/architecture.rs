@@ -22,7 +22,7 @@ const RULES: &[(&str, &str, &[&str])] = &[
     ("micro-esp32", "adapters/esp32", &["micro-vm", "micro-ports"]),
     ("micro-pico", "adapters/pico", &["micro-vm", "micro-ports"]),
     ("micro-testkit", "testkit", &["micro-ports"]),
-    ("micro-tests", "tests", &["micro-testkit", "micro-vm", "micro-diag", "micro-format"]),
+    ("micro-tests", "tests", &["micro-testkit", "micro-vm", "micro-format"]),
 ];
 
 /// Outside crates, as (crate that uses it, name). The policy is in AGENTS.md.
@@ -136,31 +136,197 @@ fn a_dependency_behind_a_target_a_feature_or_a_table_is_caught() {
     }
 }
 
+/// Strip `#` comments outside string literals.
+fn strip_toml_comments(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for line in input.lines() {
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        for ch in line.chars() {
+            if let Some(q) = quote {
+                out.push(ch);
+                if escaped {
+                    escaped = false;
+                } else if q == '"' && ch == '\\' {
+                    escaped = true;
+                } else if ch == q {
+                    quote = None;
+                }
+            } else if ch == '#' {
+                break;
+            } else {
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                }
+                out.push(ch);
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Extract `members` and `exclude` string arrays from `[workspace]` only.
+fn workspace_lists(manifest: &str) -> (Vec<String>, Vec<String>) {
+    let clean = strip_toml_comments(manifest);
+    let mut in_workspace = false;
+    let mut body = String::new();
+    for line in clean.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_workspace = trimmed == "[workspace]";
+            continue;
+        }
+        if in_workspace {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    (
+        parse_string_array(&body, "members"),
+        parse_string_array(&body, "exclude"),
+    )
+}
+
+fn parse_string_array(section: &str, key: &str) -> Vec<String> {
+    let mut rest = section;
+    let items_src = loop {
+        let Some(pos) = rest.find(key) else {
+            return Vec::new();
+        };
+        let before_ok = pos == 0
+            || rest[..pos]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+        let after = rest[pos + key.len()..].trim_start();
+        if before_ok && let Some(after_eq) = after.strip_prefix('=') {
+            let after_eq = after_eq.trim_start();
+            if let Some(after_bracket) = after_eq.strip_prefix('[') {
+                break after_bracket;
+            }
+        }
+        rest = &rest[pos + key.len()..];
+    };
+    let mut items = Vec::new();
+    let mut chars = items_src.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            ']' => break,
+            '"' | '\'' => {
+                let mut s = String::new();
+                let mut escaped = false;
+                for c in chars.by_ref() {
+                    if escaped {
+                        s.push(c);
+                        escaped = false;
+                    } else if ch == '"' && c == '\\' {
+                        escaped = true;
+                    } else if c == ch {
+                        break;
+                    } else {
+                        s.push(c);
+                    }
+                }
+                items.push(s);
+            }
+            _ => {}
+        }
+    }
+    items
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let (p, t) = (pattern.as_bytes(), text.as_bytes());
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star_p, mut star_t) = (None, 0);
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == b'*' {
+            star_p = Some(pi);
+            star_t = ti;
+            pi += 1;
+        } else if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if let Some(sp) = star_p
+            && t[star_t] != b'/'
+        {
+            star_t += 1;
+            ti = star_t;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn is_listed(patterns: &[String], folder: &str) -> bool {
+    let path = format!("crates/{folder}");
+    patterns.iter().any(|p| glob_match(p, &path))
+}
+
+fn crate_folders(crates_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(crates_dir).into_iter().flatten().flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "core" || name == "adapters" {
+            for sub in fs::read_dir(entry.path()).into_iter().flatten().flatten() {
+                if sub.path().is_dir() {
+                    out.push(format!("{name}/{}", sub.file_name().to_string_lossy()));
+                }
+            }
+        } else {
+            out.push(name);
+        }
+    }
+    out
+}
+
+fn core_crate_violations(
+    folder: &str,
+    lib_rs: &str,
+    cargo_toml: &str,
+    has_build_rs: bool,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let has = |line: &str| lib_rs.lines().any(|l| l.trim() == line);
+    if !has("#![no_std]") {
+        out.push(format!("{folder}: missing #![no_std]"));
+    }
+    if !has("#![forbid(unsafe_code)]") {
+        out.push(format!("{folder}: missing #![forbid(unsafe_code)]"));
+    }
+    if !cargo_toml.contains("[lints]\nworkspace = true") {
+        out.push(format!("{folder}: workspace lints"));
+    }
+    if has_build_rs {
+        out.push(format!("{folder} has a build script"));
+    }
+    out
+}
+
 /// Core crates are `no_std` and forbid `unsafe` (whole lines, so a comment does
 /// not count) and use the workspace lints; every crate is a member or excluded.
 #[test]
 fn core_crates_are_no_std_and_every_crate_is_a_member() {
     let manifest = fs::read_to_string(root().join("Cargo.toml")).expect("Cargo.toml");
-    let excluded = manifest
-        .split("exclude")
-        .nth(1)
-        .unwrap_or("")
-        .split(']')
-        .next()
-        .unwrap_or("");
-    for group in ["core", "adapters"] {
-        let entries = fs::read_dir(root().join("crates").join(group))
-            .into_iter()
-            .flatten();
-        for entry in entries.flatten() {
-            let name = format!("{group}/{}", entry.file_name().to_string_lossy());
-            assert!(RULES.iter().any(|r| r.1 == name), "{name} is not in RULES");
-        }
+    let (members, excluded) = workspace_lists(&manifest);
+    for folder in crate_folders(&root().join("crates")) {
+        assert!(
+            RULES.iter().any(|r| r.1 == folder),
+            "{folder} is not in RULES"
+        );
     }
     for (_, folder, _) in RULES {
         let dir = root().join("crates").join(folder);
-        let listed =
-            manifest.contains(&format!("\"crates/{folder}\"")) || excluded.contains(folder);
+        let listed = is_listed(&members, folder) || is_listed(&excluded, folder);
         assert_eq!(
             dir.exists(),
             listed,
@@ -169,19 +335,83 @@ fn core_crates_are_no_std_and_every_crate_is_a_member() {
         if dir.exists() && folder.starts_with("core/") {
             let src = fs::read_to_string(dir.join("src/lib.rs")).expect("lib.rs");
             let toml = fs::read_to_string(dir.join("Cargo.toml")).expect("Cargo.toml");
-            let has = |line: &str| src.lines().any(|l| l.trim() == line);
-            assert!(
-                has("#![no_std]") && has("#![forbid(unsafe_code)]"),
-                "{folder}"
-            );
-            assert!(
-                toml.contains("[lints]\nworkspace = true"),
-                "{folder}: workspace lints"
-            );
-            assert!(
-                !dir.join("build.rs").exists(),
-                "{folder} has a build script"
-            );
+            let bad = core_crate_violations(folder, &src, &toml, dir.join("build.rs").exists());
+            assert!(bad.is_empty(), "{}", bad.join("\n"));
         }
     }
+}
+
+#[test]
+fn dev_edge_rule_rejects_anything_but_testkit() {
+    let bad = Graph::from([(
+        "micro-vm".to_string(),
+        ("crates/core/vm".to_string(), vec!["micro-diag".to_string()]),
+    )]);
+    assert_eq!(
+        violations(&Graph::new(), &bad),
+        vec!["micro-vm dev-depends on micro-diag"]
+    );
+    let ok = Graph::from([(
+        "micro-vm".to_string(),
+        (
+            "crates/core/vm".to_string(),
+            vec!["micro-testkit".to_string()],
+        ),
+    )]);
+    assert!(violations(&Graph::new(), &ok).is_empty());
+}
+
+#[test]
+fn core_line_checks_reject_missing_or_commented_attributes() {
+    let ok_toml = "[package]\nname = \"x\"\n[lints]\nworkspace = true\n";
+    assert!(
+        core_crate_violations(
+            "core/x",
+            "#![no_std]\n#![forbid(unsafe_code)]\n",
+            ok_toml,
+            false
+        )
+        .is_empty()
+    );
+    assert!(
+        !core_crate_violations(
+            "core/x",
+            "// #![no_std]\n#![forbid(unsafe_code)]\n",
+            ok_toml,
+            false
+        )
+        .is_empty()
+    );
+    assert!(
+        !core_crate_violations(
+            "core/x",
+            "#![no_std]\n// #![forbid(unsafe_code)]\n",
+            ok_toml,
+            false
+        )
+        .is_empty()
+    );
+    assert_eq!(core_crate_violations("core/x", "", ok_toml, false).len(), 2);
+}
+
+#[test]
+fn workspace_list_parser_ignores_comments_and_matches_globs() {
+    let toml = r#"
+# exclude = ["crates/core/vm"]
+[workspace]
+members = [
+    "crates/core/*",
+    # "crates/adapters/commented",
+]
+exclude = ["crates/adapters/esp32"]
+
+[workspace.dependencies]
+exclude = "not a workspace list"
+"#;
+    let (members, excluded) = workspace_lists(toml);
+    assert!(is_listed(&members, "core/vm"));
+    assert!(!is_listed(&members, "adapters/esp32"));
+    assert!(!is_listed(&excluded, "core/vm"));
+    assert!(!is_listed(&members, "adapters/commented"));
+    assert!(is_listed(&excluded, "adapters/esp32"));
 }
