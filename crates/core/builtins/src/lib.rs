@@ -146,7 +146,7 @@ impl Builtin {
             Builtin::Coll(entry) => map::call(entry, args),
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
-            Builtin::Result(entry) => entry.call(args, None, ""),
+            Builtin::Result(_) => WRONG,
             Builtin::ValueEqual => match args {
                 [a, b] => a
                     .deep_equal(b)

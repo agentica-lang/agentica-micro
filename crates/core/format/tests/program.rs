@@ -322,3 +322,29 @@ fn the_error_record_is_the_struct_of_that_name_with_its_fields() {
         assert_eq!(Program::parse(&case.bytes).unwrap().error, None);
     }
 }
+
+/// A struct named `Error` with the six field names but a wrong type for one
+/// field is not the builtin record: here `code` and `cause` swap their types.
+#[test]
+fn a_struct_named_error_with_a_wrong_field_type_is_not_the_record() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures");
+    let bytes = std::fs::read(root.join("conformance/error-named.agcb")).unwrap();
+    let original = Program::parse(&bytes).unwrap();
+    assert!(original.error.is_some());
+    let shape = |p: &Program| format!("{:?}", p.structs);
+    let needle = [&5_u32.to_le_bytes()[..], b"Error"].concat();
+    let swapped: Vec<Vec<u8>> = (0..bytes.len() - needle.len())
+        .filter(|&i| bytes[i..i + needle.len()] == needle[..])
+        .filter_map(|i| {
+            let types = i + needle.len();
+            let mut patched = bytes.clone();
+            for k in 0..4 {
+                patched.swap(types + 8 + k, types + 16 + k);
+            }
+            Program::parse(&patched)
+                .is_ok_and(|p| p.error.is_none() && shape(&p) == shape(&original))
+                .then_some(patched)
+        })
+        .collect();
+    assert_eq!(swapped.len(), 1);
+}

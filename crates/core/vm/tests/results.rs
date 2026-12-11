@@ -256,3 +256,47 @@ fn unwrap_of_an_error_and_wrong_operands_fail_where_the_c_vm_does() {
         tag
     );
 }
+
+/// `__fail_arg` of the prelude raises the code it is given, but only a
+/// `RUNTIME-` code of capitals, digits and dashes, 9 to 64 bytes long. The
+/// golden `optional-unwrap-none` (whose prelude function raises
+/// `RUNTIME-UNWRAP-NONE`) has that text patched; the outcome lines are the C
+/// VM's for the same files. A code of the right shape that this VM has no
+/// name for (`RUNTIME-X`) is `RUNTIME-INTERNAL` here and its own code in the C
+/// VM; the prelude of the pin raises two codes, and both are known.
+#[test]
+fn fail_arg_raises_a_runtime_code_and_refuses_any_other_text() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures");
+    let golden = std::fs::read(root.join("conformance/optional-unwrap-none.agcb")).unwrap();
+    let constant = |text: &str| {
+        let mut bytes = (text.len() as u32).to_le_bytes().to_vec();
+        bytes.extend_from_slice(text.as_bytes());
+        bytes
+    };
+    let original = constant("RUNTIME-UNWRAP-NONE");
+    let at = golden
+        .windows(original.len())
+        .position(|w| w == original)
+        .unwrap();
+    let with = |text: &str| {
+        let mut bytes = golden[..at].to_vec();
+        bytes.extend(constant(text));
+        bytes.extend_from_slice(&golden[at + original.len()..]);
+        run_on(&bytes, None, "optional-unwrap-none.agc", FakeHost::new()).line
+    };
+    assert_eq!(
+        with("RUNTIME-UNWRAP-NONE"),
+        "err RUNTIME-UNWRAP-NONE span=38 steps=34"
+    );
+    let bad = "err RUNTIME-INTERNAL span=37 steps=34";
+    let too_long = format!("RUNTIME-{}", "A".repeat(57));
+    for text in [
+        "runtime-unwrap-none",
+        "RUNTIME-UNWRAP-none",
+        "RUNTIME-",
+        "LOAD-UNWRAP-NONE",
+        &too_long,
+    ] {
+        assert_eq!(with(text), bad, "{text}");
+    }
+}

@@ -60,12 +60,13 @@ impl Vm<'_> {
         let Some(source) = source else {
             return Ok(text);
         };
-        text.try_reserve(source.name.len().saturating_add(24))
+        let name = source.name.strip_prefix("./").unwrap_or(source.name);
+        text.try_reserve(name.len().saturating_add(24))
             .map_err(|_| Code::RuntimeHeapLimit)?;
         let _ = write!(
             text,
             "{}:{}:{}",
-            source.name, record.start_line, record.start_column
+            name, record.start_line, record.start_column
         );
         Ok(text)
     }

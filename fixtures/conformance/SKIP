@@ -20,15 +20,15 @@ channel-pipeline	pending: phase 7	builtin Channel.send/3
 channel-reader-closed	pending: phase 7	builtin Channel.send/3
 channel-returned-order	pending: phase 7	builtin Task.sleep/1
 channel-task-cancelled	pending: phase 7	builtin Task.sleep/1
-constants-unreachable	pending: phase 5	builtin Result.ok?/1
+constants-unreachable	pending: phase 5	builtin IO.gets/0
 default-params	pending: phase 7	builtin Task.spawn/2
 digit-separators	pending: phase 3	builtin String.to_int/1
 empty-literals	pending: phase 7	builtin Task.spawn/2
-float-convert	pending: phase 5	opcode IsOk
+float-convert	pending: phase 5	builtin Float.to_int/1
 generic-structs	pending: phase 8	builtin JSON.encode/1
 guard-modifiers	pending: phase 5	opcode Closure
-implicit-return	pending: phase 5	opcode IsOk
-io-gets	pending: phase 5	opcode IsOk
+implicit-return	pending: phase 5	builtin String.to_int/1
+io-gets	pending: phase 5	builtin IO.gets/0
 json-builders	pending: phase 8	builtin JSON.null/0
 json-deep	pending: phase 8	builtin JSON.parse/1
 json-encode-not-finite	pending: phase 8	builtin JSON.encode/1
@@ -50,7 +50,6 @@ map-delete-order	pending: phase 8	builtin JSON.encode/1
 map-library	pending: phase 4	opcode IsVariant
 math-log-negative	pending: phase 3	builtin Math.log10/1
 one-line-def	pending: phase 5	opcode Closure
-optional-unwrap-none	pending: phase 5	builtin __fail_arg/3
 optionals	pending: phase 5	opcode CallValue
 pipe-chain	pending: phase 5	opcode CallValue
 range-enumerable	pending: phase 5	opcode CallValue
@@ -61,7 +60,7 @@ set-vectors	pending: phase 5	opcode Closure
 stack-trace-big	pending: phase 7	builtin Task.spawn/2
 stack-trace-task	pending: phase 7	builtin Task.sleep/1
 struct-private-fields	pending: phase 8	builtin JSON.encode/1
-struct-update-vectors	pending: phase 5	opcode IsOk
+struct-update-vectors	pending: phase 5	builtin IO.gets/0
 task-await-cycle	pending: phase 7	builtin Channel.recv/2
 task-basic	pending: phase 7	builtin Task.sleep/1
 task-cancel	pending: phase 7	builtin Task.sleep/1

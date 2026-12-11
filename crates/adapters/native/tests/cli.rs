@@ -486,6 +486,23 @@ fn errors_print_and_fail_as_the_c_vm_does() {
     );
 }
 
+/// The place of an `Error` made in a user file under a `std/` folder (which
+/// the front end names `./std/NAME.agc`) is printed without the `./`, as the C
+/// VM prints it.
+#[test]
+fn the_place_of_an_error_drops_the_dot_slash_of_a_std_folder() {
+    let path = program("location-std.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "std/location.agc:2:3\n"
+    );
+}
+
 /// The arguments after the file are the program's, whatever they look like;
 /// `system-args` with its `.args` is the golden of the same rule.
 #[test]

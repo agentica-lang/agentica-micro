@@ -152,11 +152,7 @@ impl Vm<'_> {
             return (Code::RuntimeHeapLimit.into(), None);
         }
         text.push_str(message);
-        let code = Code::ALL
-            .iter()
-            .copied()
-            .find(|c| c.as_str() == code)
-            .unwrap_or(INTERNAL);
+        let code = Code::from_name(code).unwrap_or(INTERNAL);
         let at = At::Exact(self.reported(self.span, index));
         (Fault { code, at }, Some(text))
     }
