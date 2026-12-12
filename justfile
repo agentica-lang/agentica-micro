@@ -90,4 +90,7 @@ qemu:
     size "$bin"
     qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin"
 
+site:
+    make site
+
 verify: fmt-check lint test targets doc
