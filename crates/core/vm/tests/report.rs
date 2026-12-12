@@ -108,7 +108,10 @@ fn a_failure_is_one_json_line_with_the_message_of_its_code() {
         ),
         (
             line_of(&recursion(), None),
-            json("RUNTIME-STACK-OVERFLOW", "call depth limit exceeded"),
+            json("RUNTIME-STACK-OVERFLOW", "call depth limit exceeded").replace(
+                "}\n",
+                concat!(r#","stack":[{"column":1,"file":"m","function":"f0","line":1,"repeat":10000}]}"#, "\n"),
+            ),
         ),
         (
             line_of(&unsupported_builtin(), None),

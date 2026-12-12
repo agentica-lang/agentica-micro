@@ -95,7 +95,8 @@ Exit codes:
 - `crates/tests/`: tests across crates: the dependency rule and the
   conformance goldens.
 - `fixtures/`: test data: hand-built `.hex` rows, CLI files and the
-  conformance manifest.
+  conformance manifest. The `task-cancel` golden covers shutdown with live tasks.
+  The `cancel_explicit` fixture exercises `Task.cancel` directly.
 - [docs/design.md](docs/design.md): the design, with the folder tree and the
   memory rules.
 - `.agents/skills/micro-development/`: recipes for the usual changes.

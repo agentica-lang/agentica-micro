@@ -263,8 +263,8 @@ the function and location, a repeat count or tail-call marker when applicable,
 and `stack_omitted` when the trace is cut to the first 15 and last 5 entries.
 Native and prelude frames are skipped so the trace points to user code. The
 plain form prints the same worker stack below the caret. Worker reports use
-the live frames before the VM frees them. Main includes its visible stack
-when a propagated crash or cancellation has at least two frames.
+the live frames before the VM frees them. A runtime diagnostic includes the
+running task’s stack when at least two frames are visible.
 
 An await of a failed task with a non-Result return type raises
 `RUNTIME-TASK-CRASHED` or `RUNTIME-TASK-CANCELLED`. An await of a failed task

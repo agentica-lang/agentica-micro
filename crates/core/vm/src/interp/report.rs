@@ -1,6 +1,6 @@
 //! The diagnostic of a failed run as the one JSON line of `--json`, in the
 //! shape of the C VM (`print_json` in `vm/diag.c`): `code`, `file`, `message`
-//! and `range`, with the keys in that order. Task crashes can include stack frames.
+//! and `range`, with the keys in that order. Runtime diagnostics can include stack frames.
 
 use alloc::borrow::Cow;
 use alloc::string::String;
@@ -158,19 +158,24 @@ impl Vm<'_> {
             );
         }
         let mut out = String::new();
-        let _ = self.write_plain(&mut out, d, false);
-        let _ = self.write_await_stack(&mut out, d, false);
+        let _ = self.write_plain(&mut out, d, self.message(d.code), false);
+        let _ = self.write_runtime_stack(&mut out, d, false);
         Cow::Owned(out)
     }
 
-    fn write_plain(&self, out: &mut impl Write, d: &Diagnostic, worker: bool) -> fmt::Result {
+    fn write_plain(
+        &self,
+        out: &mut impl Write,
+        d: &Diagnostic,
+        message: &str,
+        worker: bool,
+    ) -> fmt::Result {
         let (file, start_line, start_column, end_line, end_column, source) = self.place(d);
         let task = if worker { " in a task" } else { "" };
         writeln!(
             out,
             "{file}:{start_line}:{start_column} error[{}]{task}\n{}",
-            d.code,
-            self.message(d.code)
+            d.code, message
         )?;
         let offset = usize::try_from(start_line.saturating_sub(1)).unwrap_or(0);
         let line = source.split('\n').nth(offset).unwrap_or("");
@@ -227,24 +232,41 @@ impl Vm<'_> {
             ));
         }
         let mut out = String::new();
-        let _ = self.write_json(&mut out, d);
-        let _ = self.write_await_stack(&mut out, d, true);
+        let _ = self.write_json(&mut out, d, self.message(d.code));
+        let _ = self.write_runtime_stack(&mut out, d, true);
         out.push_str("}\n");
         Cow::Owned(out)
     }
 
-    fn write_json(&self, out: &mut impl Write, d: &Diagnostic) -> fmt::Result {
+    fn write_json(&self, out: &mut impl Write, d: &Diagnostic, message: &str) -> fmt::Result {
         out.write_str("{\"code\":")?;
         put_json(out, d.code.as_str())?;
         let (file, sl, sc, el, ec, _) = self.place(d);
         out.write_str(",\"file\":")?;
         put_json(out, file)?;
         out.write_str(",\"message\":")?;
-        put_json(out, self.message(d.code))?;
+        put_json(out, message)?;
         write!(
             out,
             ",\"range\":{{\"end\":{{\"column\":{ec},\"line\":{el}}},\"start\":{{\"column\":{sc},\"line\":{sl}}}}}"
         )
+    }
+
+    pub fn output_failure_diagnostic(&self, stdout: bool, json: bool) -> String {
+        let diagnostic = Diagnostic::new(Code::RuntimeInternal).at(Span(0));
+        let message = if stdout {
+            "cannot write to standard output"
+        } else {
+            "cannot write to standard error"
+        };
+        let mut out = String::new();
+        if json {
+            let _ = self.write_json(&mut out, &diagnostic, message);
+            out.push_str("}\n");
+        } else {
+            let _ = self.write_plain(&mut out, &diagnostic, message, false);
+        }
+        out
     }
 
     pub fn set_json_diagnostics(&mut self, enabled: bool) {
@@ -319,15 +341,10 @@ impl Vm<'_> {
         write!(out, ",\"line\":{line}")
     }
 
-    fn write_await_stack(&self, out: &mut impl Write, d: &Diagnostic, json: bool) -> fmt::Result {
-        if matches!(
-            d.code,
-            Code::RuntimeTaskCrashed | Code::RuntimeTaskCancelled
-        ) {
-            let mut frames = self.stack_entries(d);
-            if frames.next().is_some_and(|(_, repeat)| repeat > 1) || frames.next().is_some() {
-                self.write_stack(out, d, json)?;
-            }
+    fn write_runtime_stack(&self, out: &mut impl Write, d: &Diagnostic, json: bool) -> fmt::Result {
+        let mut frames = self.stack_entries(d);
+        if frames.next().is_some_and(|(_, repeat)| repeat > 1) || frames.next().is_some() {
+            self.write_stack(out, d, json)?;
         }
         Ok(())
     }
@@ -408,11 +425,11 @@ impl Vm<'_> {
         let mut out = CrashBuffer::default();
         let mut render = || -> fmt::Result {
             if self.json_diagnostics {
-                self.write_json(&mut out, d)?;
+                self.write_json(&mut out, d, self.message(d.code))?;
                 self.write_stack(&mut out, d, true)?;
                 out.write_str(",\"task\":true}\n")
             } else {
-                self.write_plain(&mut out, d, true)?;
+                self.write_plain(&mut out, d, self.message(d.code), true)?;
                 self.write_stack(&mut out, d, false)
             }
         };

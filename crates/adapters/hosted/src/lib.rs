@@ -163,7 +163,7 @@ struct OutputFailures {
 }
 
 impl OutputFailures {
-    fn settle(self, exit: Exit) -> (i32, Option<Diagnostic>) {
+    fn settle(&self, exit: Exit) -> (i32, Option<Diagnostic>) {
         if let Exit::Failed(d) = exit {
             return (exit.process_code(), Some(d));
         }
@@ -197,7 +197,10 @@ fn report_exit(
     let stderr_available = failures.stderr.is_none();
     let (code, diagnostic) = failures.settle(exit);
     if stderr_available && let Some(d) = diagnostic {
-        let line = if json {
+        let line = if matches!(exit, Exit::Code(_)) {
+            vm.output_failure_diagnostic(failures.stdout == Some(WriteError::Failed), json)
+                .into()
+        } else if json {
             vm.diagnostic_json(&d)
         } else {
             vm.diagnostic_text(&d)

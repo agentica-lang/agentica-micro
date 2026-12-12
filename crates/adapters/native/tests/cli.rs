@@ -1108,6 +1108,8 @@ fn task_crash_cli_output_matches_c() {
         ("crash_summary", true, "crash_summary.merged"),
         ("cancel_stack", false, "cancel_stack.plain"),
         ("cancel_stack", true, "cancel_stack.stderr"),
+        ("crash_unwrap", false, "crash_unwrap.plain"),
+        ("crash_unwrap", true, "crash_unwrap.stderr"),
     ] {
         let (mut reader, writer) = pipe().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_agentica-micro"));
@@ -1259,4 +1261,28 @@ fn a_reader_leaving_before_only_the_summary_preserves_the_crash_exit() {
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.ends_with(b"task.crashed\n0\n"));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn stdout_failure_after_a_crash_names_the_stream() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tasks");
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--json"])
+        .arg(root.join("crash_summary.agcb"))
+        .stdout(full)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .last()
+            .unwrap()
+            .contains(r#""message":"cannot write to standard output""#)
+    );
 }
