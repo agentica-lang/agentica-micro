@@ -1,0 +1,8 @@
+cancel_stack.agc:6:14 error[RUNTIME-TASK-CANCELLED]
+task was cancelled
+
+6 |   return 1 + Task.await(task)
+  |              ^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    consume at cancel_stack.agc:6:14
+    main at cancel_stack.agc:12:8

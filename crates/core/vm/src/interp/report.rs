@@ -320,7 +320,10 @@ impl Vm<'_> {
     }
 
     fn write_await_stack(&self, out: &mut impl Write, d: &Diagnostic, json: bool) -> fmt::Result {
-        if d.code == Code::RuntimeTaskCrashed {
+        if matches!(
+            d.code,
+            Code::RuntimeTaskCrashed | Code::RuntimeTaskCancelled
+        ) {
             let mut frames = self.stack_entries(d);
             if frames.next().is_some_and(|(_, repeat)| repeat > 1) || frames.next().is_some() {
                 self.write_stack(out, d, json)?;

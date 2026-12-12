@@ -6,7 +6,7 @@ pub mod heap;
 use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use micro_ports::{Clock, Console, Host, Memory, READER_GONE, StdinRead, WriteError};
+use micro_ports::{Clock, Console, Memory, READER_GONE, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, Wait, run_to_end};
 
 use cli::Options;
@@ -53,6 +53,8 @@ pub fn classify(error: &io::Error) -> WriteError {
 pub struct StdConsole {
     stdout: BufWriter<io::Stdout>,
     tty: bool,
+    stdout_failure: Option<WriteError>,
+    stderr_failure: Option<WriteError>,
 }
 
 impl StdConsole {
@@ -60,6 +62,8 @@ impl StdConsole {
         Self {
             stdout: BufWriter::new(io::stdout()),
             tty: io::stdout().is_terminal(),
+            stdout_failure: None,
+            stderr_failure: None,
         }
     }
 
@@ -74,11 +78,23 @@ impl StdConsole {
     }
 
     pub fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        heap::host_io(|| io::stderr().write_all(bytes).map_err(|e| classify(&e)))
+        heap::host_io(|| {
+            if self.stdout_failure.is_none() {
+                self.stdout_failure = self.stdout.flush().err().as_ref().map(classify);
+            }
+            if self.stderr_failure.is_none() {
+                self.stderr_failure = io::stderr().write_all(bytes).err().as_ref().map(classify);
+            }
+        });
+        Ok(())
     }
 
-    pub fn flush(&mut self) -> io::Result<()> {
-        self.stdout.flush()
+    fn finish(&mut self) -> OutputFailures {
+        let flushed = self.stdout.flush().err().as_ref().map(classify);
+        OutputFailures {
+            stdout: self.stdout_failure.or(flushed),
+            stderr: self.stderr_failure,
+        }
     }
 }
 
@@ -107,10 +123,6 @@ impl<R> HostedHost<R> {
             console: StdConsole::new(),
             reader,
         }
-    }
-
-    pub fn flush(&mut self) -> io::Result<()> {
-        self.console.flush()
     }
 }
 
@@ -144,35 +156,47 @@ impl<R: StdinReader> Console for HostedHost<R> {
     }
 }
 
-/// The exit status once the run is over, and the diagnostic to print. As in
-/// `vm/launch.c`: a reader that left turns a plain end or an
-/// exit of 0 into 141 (the raw code decides, so `System.exit(256)` stays 0);
-/// another write failure at the end is `RUNTIME-INTERNAL`.
-pub fn settle(exit: Exit, flushed: io::Result<()>) -> (i32, Option<Diagnostic>) {
-    let internal = || Diagnostic::new(Code::RuntimeInternal).at(Span(0));
-    match (exit, flushed) {
-        (Exit::Failed(d), _) => (exit.process_code(), Some(d)),
-        (Exit::Code(_), Ok(())) => (exit.process_code(), None),
-        (Exit::Code(raw), Err(e)) if e.kind() == ErrorKind::BrokenPipe => (
-            Exit::Code(if raw == 0 { READER_GONE } else { raw }).process_code(),
-            None,
-        ),
-        (Exit::Code(_), Err(_)) => (1, Some(internal())),
+#[derive(Default)]
+struct OutputFailures {
+    stdout: Option<WriteError>,
+    stderr: Option<WriteError>,
+}
+
+impl OutputFailures {
+    fn settle(self, exit: Exit) -> (i32, Option<Diagnostic>) {
+        if let Exit::Failed(d) = exit {
+            return (exit.process_code(), Some(d));
+        }
+        let failures = [self.stdout, self.stderr];
+        if failures.contains(&Some(WriteError::Failed)) {
+            return (1, Some(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+        }
+        if exit == Exit::Code(0) && failures.contains(&Some(WriteError::Gone)) {
+            return (Exit::Code(READER_GONE).process_code(), None);
+        }
+        (exit.process_code(), None)
     }
 }
 
-pub fn report_exit(
+fn report_exit(
     vm: &Vm<'_>,
     exit: Exit,
-    flushed: io::Result<()>,
+    mut failures: OutputFailures,
     json: bool,
     mut stderr: impl Write,
 ) -> i32 {
-    let (code, diagnostic) = settle(exit, flushed);
-    if let Some(summary) = vm.task_summary() {
-        let _ = stderr.write_all(summary.as_bytes());
+    if failures.stderr.is_none()
+        && let Some(summary) = vm.task_summary()
+    {
+        failures.stderr = stderr
+            .write_all(summary.as_bytes())
+            .err()
+            .as_ref()
+            .map(classify);
     }
-    if let Some(d) = diagnostic {
+    let stderr_available = failures.stderr.is_none();
+    let (code, diagnostic) = failures.settle(exit);
+    if stderr_available && let Some(d) = diagnostic {
         let line = if json {
             vm.diagnostic_json(&d)
         } else {
@@ -183,12 +207,11 @@ pub fn report_exit(
     code
 }
 
-pub fn run_with<H: Host>(
+pub fn run_with<R: StdinReader>(
     options: Options,
     bytes: &[u8],
-    mut host: H,
-    wait: impl FnMut(&mut H, Wait),
-    flush: impl FnOnce(&mut H) -> io::Result<()>,
+    mut host: HostedHost<R>,
+    wait: impl FnMut(&mut HostedHost<R>, Wait),
 ) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
     vm.set_json_diagnostics(options.json);
@@ -201,7 +224,7 @@ pub fn run_with<H: Host>(
         return Ok(report_exit(
             &vm,
             Exit::Failed(d),
-            Ok(()),
+            OutputFailures::default(),
             options.json,
             io::stderr(),
         ));
@@ -219,7 +242,7 @@ pub fn run_with<H: Host>(
     Ok(report_exit(
         &vm,
         exit,
-        flush(&mut host),
+        host.console.finish(),
         options.json,
         io::stderr(),
     ))
@@ -251,7 +274,13 @@ mod tests {
             let mut buffer = [0; 128];
             let attempts = Counting::attempts();
             let code = Counting::with_limit(0, || {
-                report_exit(&vm, Exit::Failed(d), Ok(()), json, &mut buffer[..])
+                report_exit(
+                    &vm,
+                    Exit::Failed(d),
+                    OutputFailures::default(),
+                    json,
+                    &mut buffer[..],
+                )
             });
             assert_eq!(Counting::attempts(), attempts);
             assert_eq!(code, 70);

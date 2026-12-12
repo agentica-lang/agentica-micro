@@ -1106,6 +1106,8 @@ fn task_crash_cli_output_matches_c() {
         ("crash_chain", false, "crash_chain.plain"),
         ("crash_chain", true, "crash_chain.stderr"),
         ("crash_summary", true, "crash_summary.merged"),
+        ("cancel_stack", false, "cancel_stack.plain"),
+        ("cancel_stack", true, "cancel_stack.stderr"),
     ] {
         let (mut reader, writer) = pipe().unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_agentica-micro"));
@@ -1168,4 +1170,93 @@ fn crash_waves_match_c_without_scanning_the_ready_queue() {
             "{count} crashes took {elapsed:?}"
         );
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn failed_stderr_writes_settle_like_c() {
+    use std::process::Stdio;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tasks");
+    for (name, args, stdout, gone_code, full_code) in [
+        (
+            "crash_timeout",
+            &[][..],
+            include_str!("../../../../fixtures/tasks/crash_timeout.stdout"),
+            141,
+            1,
+        ),
+        (
+            "crash_summary",
+            &[][..],
+            "main before crash\nworker before crash\nworker before crash\ntask.crashed\n0\n",
+            1,
+            1,
+        ),
+        ("cancel_stack", &[][..], "", 1, 1),
+        ("missing", &[][..], "", 2, 2),
+        ("stderr_writes", &["warn"][..], "before\nafter\n", 141, 1),
+        (
+            "stderr_writes",
+            &["inspect"][..],
+            "before\n\"inspected\"\nafter\n",
+            0,
+            0,
+        ),
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        for (stderr, code) in [
+            (Stdio::from(writer), gone_code),
+            (Stdio::from(full), full_code),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+                .args(["run", "--json"])
+                .arg(root.join(format!("{name}.agcb")))
+                .args(args)
+                .stderr(stderr)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(code), "{name} {args:?}");
+            assert_eq!(out.stdout, stdout.as_bytes(), "{name} {args:?}");
+        }
+    }
+}
+
+#[test]
+fn a_reader_leaving_before_only_the_summary_preserves_the_crash_exit() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tasks/crash_summary.agcb");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--json"])
+        .arg(fixture)
+        .arg("pause")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    for _ in 0..2 {
+        let mut line = String::new();
+        stderr.read_line(&mut line).unwrap();
+        assert!(line.ends_with("\"task\":true}\n"), "{line}");
+    }
+    drop(stderr);
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"continue\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.ends_with(b"task.crashed\n0\n"));
 }

@@ -1,5 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -171,7 +172,7 @@ pub fn run_cli(run: impl FnOnce(Options, &[u8]) -> Result<i32, String>) -> ExitC
     match result {
         Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Err(message) => {
-            eprintln!("{message}");
+            let _ = writeln!(io::stderr().lock(), "{message}");
             ExitCode::from(2)
         }
     }

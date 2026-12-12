@@ -1,0 +1,1 @@
+{"code":"RUNTIME-TASK-CANCELLED","file":"cancel_stack.agc","message":"task was cancelled","range":{"end":{"column":30,"line":6},"start":{"column":14,"line":6}},"stack":[{"column":14,"file":"cancel_stack.agc","function":"consume","line":6},{"column":8,"file":"cancel_stack.agc","function":"main","line":12}]}

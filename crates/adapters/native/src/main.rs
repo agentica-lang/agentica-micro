@@ -155,7 +155,6 @@ fn main() -> ExitCode {
                     }
                 }
             },
-            HostedHost::flush,
         )
     })
 }

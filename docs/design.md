@@ -103,11 +103,12 @@ Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
 ```
 
-A write fails with `Gone` (the reader has gone) or `Failed`. The core ends the
-run at the first `Gone`, quietly, with exit 141 (the code for a broken pipe). An
-adapter's final flush must follow `vm/launch.c`. There, an explicit exit code of
-1 to 255 wins over a gone reader. A full buffer is not a promise of the port: it
-becomes a waiting item with the tasks (phase 7).
+A port can report `Gone` (the reader has gone) or `Failed` to a program write.
+The core ends the run quietly with exit 141 on `Gone`. Hosted adapters flush
+pending stdout before stderr writes to keep the order on a merged stream.
+They record stderr failures and account for them at exit, so the program can
+continue writing to stdout. This follows the stream and exit rules in
+`vm/output.c` and `vm/launch.c`.
 
 A failed run ends with its diagnostic. A diagnostic has a span, which is the
 place in the source. The JSON form has the C VM's `code`, `file`, `message` and
@@ -130,7 +131,7 @@ with exit status `1`.
 
 A reader found gone at the final flush turns a plain end, or a raw code of 0,
 into exit 141. So `System.exit(-1)` and `System.exit(256)` stay 0, and an
-explicit 1 to 255 still wins. Another write failure at the end is a
+explicit 1 to 255 still wins. Another stdout or stderr write failure is a
 `RUNTIME-INTERNAL` diagnostic with exit 1. A program that waits for nothing gets
 the same diagnostic and exit 1.
 
@@ -263,7 +264,7 @@ and `stack_omitted` when the trace is cut to the first 15 and last 5 entries.
 Native and prelude frames are skipped so the trace points to user code. The
 plain form prints the same worker stack below the caret. Worker reports use
 the live frames before the VM frees them. Main includes its visible stack
-when a propagated task crash has at least two frames.
+when a propagated crash or cancellation has at least two frames.
 
 An await of a failed task with a non-Result return type raises
 `RUNTIME-TASK-CRASHED` or `RUNTIME-TASK-CANCELLED`. An await of a failed task
