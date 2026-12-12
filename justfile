@@ -80,15 +80,43 @@ peers:
     python3 -I fixtures/builtins/sort_peer.py
     git diff --exit-code -- fixtures/builtins
 
+qemu_command := 'qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin" </dev/null'
+
 # Build and run the Cortex-M (thumbv6m-none-eabi) sample suite under QEMU (local only).
 qemu:
     #!/usr/bin/env bash
     set -eu
+    unset MICRO_QEMU_PROGRAM
     (cd crates/adapters/qemu && cargo fmt -- --check && cargo clippy --locked -- -D warnings && cargo build --locked --release)
     bin=crates/adapters/qemu/target/thumbv6m-none-eabi/release/micro-qemu
     echo "binary size (ELF): $(stat -c %s "$bin") bytes"
     size "$bin"
-    qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin"
+    timeout 120 {{qemu_command}}
+
+[no-exit-message]
+qemu-run PROGRAM HEAP="524288":
+    #!/usr/bin/env bash
+    set -eu
+    program=$(realpath -- {{quote(PROGRAM)}})
+    heap={{quote(HEAP)}}
+    [[ $heap =~ ^[1-9][0-9]*$ ]] || { echo "Expected heap bytes" >&2; exit 1; }
+    cd crates/adapters/qemu
+    MICRO_QEMU_PROGRAM="$program" MICRO_QEMU_HEAP_BYTES="$heap" cargo build --quiet --locked --release
+    bin=target/thumbv6m-none-eabi/release/micro-qemu
+    exec timeout 120 {{qemu_command}}
+
+qemu-check:
+    #!/usr/bin/env bash
+    set -eu
+    check() {
+        local output status=0
+        output=$(timeout 120 just qemu-run "${@:3}" 2>&1) || status=$?
+        printf '%s\n' "$output"
+        [[ $status == "$1" && $output == $2 ]]
+    }
+    check 0 hello fixtures/qemu/hello.agcb
+    check 42 '' fixtures/qemu/exit.agcb
+    check 70 $'before\n*RUNTIME-HEAP-LIMIT*' fixtures/cli/heap-growth.agcb 65536
 
 site:
     make site

@@ -227,6 +227,38 @@ const SAMPLES: &[Sample] = &[
     },
 ];
 
+fn execute(vm: &mut Vm, host: &mut QemuHost) -> Exit {
+    run_to_end(vm, host, TURN_STEPS, |host, wait| {
+        if let Some(until) = wait.until_ns {
+            host.advance_to(until);
+        }
+    })
+    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))))
+}
+
+fn run_program(bytes: &'static [u8]) -> ! {
+    let code = match Vm::load(bytes) {
+        Ok(mut vm) => {
+            let exit = execute(&mut vm, &mut QemuHost::new());
+            if let Exit::Failed(d) = &exit {
+                cortex_m_semihosting::heprint!("{}", vm.diagnostic_text(d));
+            }
+            exit.process_code()
+        }
+        Err(error) => {
+            cortex_m_semihosting::heprintln!("agentica-micro run: invalid bytecode: {error}");
+            2
+        }
+    };
+    const SYS_EXIT_EXTENDED: usize = 0x20;
+    let args = [
+        debug::Exception::ApplicationExit as u32,
+        code.cast_unsigned(),
+    ];
+    unsafe { cortex_m_semihosting::syscall(SYS_EXIT_EXTENDED, &args) };
+    panic!("QEMU did not exit")
+}
+
 fn run_sample(sample: &Sample) -> Result<(usize, u64), ()> {
     let mut vm = match Vm::load(sample.bytes) {
         Ok(vm) => vm,
@@ -239,13 +271,7 @@ fn run_sample(sample: &Sample) -> Result<(usize, u64), ()> {
     let heap_left_after_load = host.available();
     let _limit = heap::RunLimit::new(sample.heap_limit);
 
-    let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
-        if let Some(until) = wait.until_ns {
-            host.advance_to(until);
-        }
-    })
-    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
-
+    let exit = execute(&mut vm, &mut host);
     let steps = vm.steps();
     let exit_code = exit.process_code();
     let diag_code = match &exit {
@@ -330,6 +356,13 @@ fn run_sample(sample: &Sample) -> Result<(usize, u64), ()> {
 #[entry]
 fn main() -> ! {
     heap::init();
+    #[cfg(user_program)]
+    const PROGRAM: Option<&[u8]> = Some(include_bytes!(concat!(env!("OUT_DIR"), "/program.agcb")));
+    #[cfg(not(user_program))]
+    const PROGRAM: Option<&[u8]> = None;
+    if let Some(bytes) = PROGRAM {
+        run_program(bytes);
+    }
     hprintln!(
         "qemu-vm: pointer_width={} region={}B",
         usize::BITS,
