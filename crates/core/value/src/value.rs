@@ -78,6 +78,7 @@ pub(crate) enum Repr {
     Task(Rc<crate::task::Token>),
     TaskRef(crate::task::TaskRef),
     Channel(Rc<crate::channel::Token>),
+    Resource(Rc<crate::resource::Token>),
 }
 
 /// A function value: a function of the file and the values it captured, a
@@ -512,6 +513,7 @@ impl Value {
             Repr::Fn(_) => out.write_str("<Fn>"),
             Repr::Task(_) | Repr::TaskRef(_) => out.write_str("<Task>"),
             Repr::Channel(_) => out.write_str("<Channel>"),
+            Repr::Resource(token) => write!(out, "<{}>", token.name()),
             Repr::Json(_) => out.write_str("<JSON.Value>"),
         }
     }

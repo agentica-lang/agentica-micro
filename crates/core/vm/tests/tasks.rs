@@ -377,11 +377,13 @@ fn timer_rows() {
         vec![
             Wait {
                 until_ns: Some(11_000_000),
-                stdin: false
+                stdin: false,
+                host: false,
             },
             Wait {
                 until_ns: Some(31_000_000),
-                stdin: false
+                stdin: false,
+                host: false,
             },
         ]
     );
@@ -515,6 +517,7 @@ fn timer_rows() {
     let waiting = Status::Waiting(Wait {
         until_ns: None,
         stdin: false,
+        host: false,
     });
     assert_eq!(vm.run(&mut host, TURN_STEPS), waiting);
     host.wait_for(Some(u64::MAX));

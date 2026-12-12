@@ -5,7 +5,7 @@ use core::mem;
 use micro_builtins::Task;
 use micro_diag::{Code, Diagnostic};
 use micro_format::LoadError;
-use micro_ports::Host;
+use micro_ports::{Host, HostValue};
 use micro_value::{TaskKey, TaskRef, TaskReleases, Value};
 
 use super::{At, Fault, Flow, Frame, INTERNAL, TURN_STEPS, Turn, Vm, WRONG_TAG, native};
@@ -31,12 +31,13 @@ pub(super) struct State {
     pub(super) result: Option<Value>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Parked {
     Await { target: TaskKey, timed: bool },
     Channel,
     Sleep,
     Stdin,
+    Host { ticket: u64 },
 }
 
 #[derive(Clone, Copy)]
@@ -157,6 +158,7 @@ pub(super) struct TaskSlot {
     timer_index: Option<usize>,
     await_timed_out: bool,
     pub(super) channel: super::channel::ChannelWait,
+    host_outcome: Option<Result<HostValue, &'static str>>,
 }
 
 struct Slot {
@@ -335,6 +337,7 @@ impl Scheduler {
                 timer_index: None,
                 await_timed_out: false,
                 channel: super::channel::ChannelWait::default(),
+                host_outcome: None,
             }),
         });
         Ok(Self {
@@ -437,6 +440,70 @@ impl Scheduler {
         Ok(())
     }
 
+    pub(super) fn park_host(&mut self, key: TaskKey, ticket: u64) -> Result<bool, Code> {
+        if self.host_ticket_taken(ticket) {
+            return Ok(false);
+        }
+        self.task(key)?.parked = Some(Parked::Host { ticket });
+        Ok(true)
+    }
+
+    fn host_ticket_taken(&self, ticket: u64) -> bool {
+        self.slots.iter().any(|slot| {
+            matches!(
+                slot.task.as_ref().and_then(|task| task.parked),
+                Some(Parked::Host { ticket: taken }) if taken == ticket
+            )
+        })
+    }
+
+    pub(super) fn take_host_outcome(
+        &mut self,
+        key: TaskKey,
+    ) -> Result<Option<Result<HostValue, &'static str>>, Code> {
+        Ok(self.task(key)?.host_outcome.take())
+    }
+
+    pub(super) fn complete_hosted(
+        &mut self,
+        ticket: u64,
+        outcome: Result<HostValue, &'static str>,
+    ) -> Result<bool, Code> {
+        let found = self.slots.iter().find_map(|slot| {
+            let task = slot.task.as_ref()?;
+            (task.parked == Some(Parked::Host { ticket }) && task.host_outcome.is_none())
+                .then_some(task.identity.key())
+        });
+        let Some(key) = found else {
+            return Ok(false);
+        };
+        self.task(key)?.host_outcome = Some(outcome);
+        self.wake(key)?;
+        Ok(true)
+    }
+
+    pub(super) fn host_waiting(&self) -> bool {
+        self.slots.iter().any(|slot| {
+            matches!(
+                slot.task.as_ref().and_then(|task| task.parked),
+                Some(Parked::Host { .. })
+            )
+        })
+    }
+
+    #[allow(clippy::disallowed_methods, reason = "one slot reserved per ticket")]
+    pub(super) fn host_tickets(&self) -> Vec<u64> {
+        let mut tickets = Vec::new();
+        for slot in &self.slots {
+            if let Some(Parked::Host { ticket }) = slot.task.as_ref().and_then(|task| task.parked)
+                && tickets.try_reserve(1).is_ok()
+            {
+                tickets.push(ticket);
+            }
+        }
+        tickets
+    }
+
     fn await_cycle(
         &mut self,
         caller: TaskKey,
@@ -497,6 +564,7 @@ impl Scheduler {
                 timer_index: None,
                 await_timed_out: false,
                 channel: super::channel::ChannelWait::default(),
+                host_outcome: None,
             }),
         };
         if new {
@@ -676,7 +744,9 @@ impl Vm<'_> {
                             waiters.remove(scheduler, key)
                         })?;
                 }
-                Parked::Await { timed: false, .. } | Parked::Stdin => return Err(INTERNAL),
+                Parked::Await { timed: false, .. } | Parked::Stdin | Parked::Host { .. } => {
+                    return Err(INTERNAL);
+                }
             }
             self.scheduler.enqueue(key)?;
         }
@@ -837,6 +907,10 @@ impl Vm<'_> {
                     })?;
             }
             Some(Parked::Sleep | Parked::Channel) => {}
+            Some(Parked::Host { ticket }) => {
+                self.scheduler.task(key)?.host_outcome = None;
+                self.resources.note_cancelled(ticket)?;
+            }
         }
         self.channels.cancel_wait(
             &mut self.scheduler,
@@ -963,6 +1037,7 @@ impl Vm<'_> {
                 return Ok(Status::Waiting(Wait {
                     until_ns: self.scheduler.timers.next_due_ns(),
                     stdin: !self.scheduler.stdin.is_empty(),
+                    host: self.scheduler.host_waiting(),
                 }));
             };
             self.state = mem::take(&mut self.scheduler.task(key).map_err(Diagnostic::new)?.state);
@@ -1046,6 +1121,7 @@ impl Vm<'_> {
         self.scheduler.active = None;
         self.scheduler.reclaim().map_err(Diagnostic::new)?;
         self.channels.reclaim().map_err(Diagnostic::new)?;
+        self.resources.reclaim().map_err(Diagnostic::new)?;
         let sampled_ms = if self
             .scheduler
             .pending_channel_timer
@@ -1067,6 +1143,7 @@ impl Vm<'_> {
             return Ok(Status::Waiting(Wait {
                 until_ns: self.scheduler.timers.next_due_ns(),
                 stdin: !self.scheduler.stdin.is_empty(),
+                host: self.scheduler.host_waiting(),
             }));
         }
         Ok(Status::Yielded)
@@ -1099,8 +1176,17 @@ impl Vm<'_> {
     }
 
     pub(super) fn stop_tasks(&mut self) {
+        for ticket in self.scheduler.host_tickets() {
+            let _ = self.resources.note_cancelled(ticket);
+        }
+        self.state.registers.clear();
+        for global in &mut self.globals {
+            *global = Value::void();
+        }
+        let _ = self.resources.reclaim();
         self.scheduler.stop();
         self.channels.stop();
+        self.resources.stop();
     }
 }
 

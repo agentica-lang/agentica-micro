@@ -168,6 +168,46 @@ explicit stacks with fallible growth. A failure to allocate in the VM is
 `RUNTIME-HEAP-LIMIT`. Dropping the flat buffer takes constant stack space.
 These rules belong to micro.
 
+A callback returns `Result<HostCall, &'static str>`. `HostCall::Done`
+and an error complete the call as above. `HostCall::Pending(ticket)`
+parks the calling task, as described below.
+
+A `resource` type is `HostType::Resource(name)`. The name is the
+adapter's; qualify it ("Board.Counter") when two modules declare the
+same short name, because the bytecode has no resource type record.
+`HostValue::Resource(id)` carries the host's own `u64` id for one
+resource: the callback mints it, the VM echoes it back on later
+calls. The VM keeps one slot per live resource (section 5), stamped
+with the declared name. Converting an argument checks the slot, its
+generation and the name; a stale handle or a different resource type
+is `RUNTIME-HOST`, never a panic. The checker refuses `==`, `to_s`,
+interpolation and JSON encoding of resources, so those paths never
+see one from a compiled program; a resource value prints as its
+type name in angle brackets, like a task or channel. Dropping the
+last program copy queues the slot at the next turn boundary; the VM
+frees it and queues a `HostRelease { name, id }`. The adapter drains
+releases between turns with `Vm::take_releases()` and frees its own
+state then. At the end of a run the VM also releases what the
+registers and globals still hold, except a resource returned as the
+program result.
+
+A parked call uses the scheduler's park path. `Pending(ticket)`
+sets the task's host wait and returns `Flow::Park`, so the call
+instruction retries when the task wakes. The adapter finishes the
+call with `Vm::complete_host(ticket, outcome)`; the outcome is
+stored in the task slot and consumed by the retry, converted as the
+callback's own answer, so the callback runs once. An unknown or
+already completed ticket returns `false`. Two tasks parking on one
+ticket is a host bug and fails the second call with `RUNTIME-HOST`.
+Cancelling a parked task (or the end of the run) drops the stored
+outcome, removes the waiter and queues the ticket; the adapter
+drains `Vm::take_cancelled()` between turns. `Wait` carries `host`
+when nothing runs but host waits. `run_to_end` reports `Stuck` for
+that case, because its wait closure cannot complete a ticket; an
+adapter with parking calls drives `Vm::run` itself and completes
+tickets from its event loop. One parked task does not block others:
+the scheduler picks the next ready task as for any other wait.
+
 A port can report `Gone` (the reader has gone) or `Failed` to a program write.
 The core ends the run quietly with exit 141 on `Gone`. Hosted adapters drain
 stdout between VM turns. A warning or notice on a separate stream leaves
@@ -497,8 +537,8 @@ values). This section covers the run. The loader has its own budget (section 4).
   no recursion. `CALL_VALUE` copies the captures after the parameters. A value
   that is not a function is `RUNTIME-INTERNAL` at span 0. A call that does not
   match its function gives the same code, reported at the call.
-- **Mutable runtime resources are not values.** Channels, tasks and ATS tables
-  live in a resource table in `vm`. An id is an index plus a generation number.
+- **Mutable runtime resources are not values.** Channels, tasks, ATS tables
+  and host resources (section 3) live in resource tables in `vm`. An id is an index plus a generation number.
   So a stale id never reaches a slot that has been reused. The lookup then fails
   with a diagnostic. A value holds an `Rc` handle token. When the last copy
   drops, the token queues its id. The VM frees the entry at the next turn

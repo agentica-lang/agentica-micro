@@ -448,7 +448,8 @@ fn coarse_channel_waits() {
                 vm.run(&mut host, TURN_STEPS),
                 Status::Waiting(micro_vm::Wait {
                     until_ns,
-                    stdin: false
+                    stdin: false,
+                    host: false,
                 }),
                 "{mode}"
             );
@@ -458,6 +459,7 @@ fn coarse_channel_waits() {
             Status::Waiting(micro_vm::Wait {
                 until_ns: None,
                 stdin: false,
+                host: false,
             })
         } else {
             Status::Finished(Exit::Code(0))

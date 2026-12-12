@@ -8,6 +8,12 @@
   `Vm::load_with_registry`. Calls accept and return scalars, lists, maps,
   optionals, results and non-generic structs and enums. Error results keep
   their details, causes and locations.
+- Host module `resource` types cross as opaque handles. The board mints
+  an id per resource and frees it when `Vm::take_releases()` reports the
+  last program copy gone.
+- A host function can park its task with `HostCall::Pending(ticket)`.
+  The adapter wakes it later with `Vm::complete_host`; cancelled waits
+  are reported by `Vm::take_cancelled()`.
 
 ### Changed
 

@@ -346,7 +346,8 @@ mod tests {
                 100,
                 Wait {
                     until_ns: Some(250),
-                    stdin: true
+                    stdin: true,
+                    host: false,
                 }
             ),
             WaitPlan::Poll {
@@ -359,7 +360,8 @@ mod tests {
                 100,
                 Wait {
                     until_ns: Some(250),
-                    stdin: false
+                    stdin: false,
+                    host: false,
                 }
             ),
             WaitPlan::Poll {
@@ -372,7 +374,8 @@ mod tests {
                 100,
                 Wait {
                     until_ns: None,
-                    stdin: true
+                    stdin: true,
+                    host: false,
                 }
             ),
             WaitPlan::Poll {
@@ -385,7 +388,8 @@ mod tests {
                 250,
                 Wait {
                     until_ns: Some(250),
-                    stdin: true
+                    stdin: true,
+                    host: false,
                 }
             ),
             WaitPlan::Ready
@@ -395,7 +399,8 @@ mod tests {
                 300,
                 Wait {
                     until_ns: Some(250),
-                    stdin: false
+                    stdin: false,
+                    host: false,
                 }
             ),
             WaitPlan::Ready

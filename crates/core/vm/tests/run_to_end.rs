@@ -19,7 +19,11 @@ fn script(statuses: Vec<Status>) -> Script {
 }
 
 fn wait(until_ns: Option<u64>, stdin: bool) -> Status {
-    Status::Waiting(Wait { until_ns, stdin })
+    Status::Waiting(Wait {
+        until_ns,
+        stdin,
+        host: false,
+    })
 }
 
 fn drive(vm: &mut Script, host: &mut FakeHost) -> Result<Exit, Stuck> {
