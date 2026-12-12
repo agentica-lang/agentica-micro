@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
-//! The `--json` line of the C VM (0.43.0 `agentica run --json`) for the
+//! The `--json` line of the C VM (0.44.0-beta.1 `agentica run --json`) for the
 //! goldens that fail in a `String` builtin: the code, the file and the range,
 //! without the message (a code has one message here). The range of an argument
 //! error is the range of the argument, so it shows the offset of its span.

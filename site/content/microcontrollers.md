@@ -27,7 +27,8 @@ def main() -> Void
 end
 ```
 
-Compile it with the official Agentica 0.43.0 compiler, then build and run the firmware with the bytecode embedded:
+Compile it with Agentica 0.44.0-beta.1, then build and run the firmware
+with the bytecode embedded.
 
 ```sh
 agentica compile hello.agc -o hello.agcb

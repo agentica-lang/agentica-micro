@@ -38,6 +38,7 @@ codes! {
     LoadBadUtf8 = "LOAD-BAD-UTF8",
     LoadFormatVersion = "LOAD-FORMAT-VERSION",
     LoadAgenticaVersion = "LOAD-AGENTICA-VERSION",
+    LoadUnknownBuiltin = "LOAD-UNKNOWN-BUILTIN",
     LoadFileTooLarge = "LOAD-FILE-TOO-LARGE",
     LoadTooMuchMemory = "LOAD-TOO-MUCH-MEMORY",
     LoadCountExceedsFile = "LOAD-COUNT-EXCEEDS-FILE",

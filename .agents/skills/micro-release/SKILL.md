@@ -9,6 +9,9 @@ description: >-
 
 ## Prepare the PR
 
+Check the release examples with Agentica 0.44.0-beta.1. The bytecode pin in
+`crates/core/format/src/version.rs` is separate from the micro version.
+
 Use plain SemVer without a `v`, such as `0.1.0` or `0.2.0-beta.1`. A tag
 with a hyphen makes a GitHub pre-release.
 

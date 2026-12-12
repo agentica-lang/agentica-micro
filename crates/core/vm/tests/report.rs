@@ -79,7 +79,7 @@ fn unsupported_builtin() -> Vec<u8> {
         registers: 1,
         code,
     };
-    file_with(&[("Bytes.new", 1)], &[], 0, &[f], 0)
+    file_with(&[("Bytes.from_list", 1)], &[], 0, &[f], 0)
 }
 
 fn json(code: &str, message: &str) -> String {
@@ -117,7 +117,7 @@ fn a_failure_is_one_json_line_with_the_message_of_its_code() {
             line_of(&unsupported_builtin(), None),
             json(
                 "RUNTIME-UNSUPPORTED-BUILTIN",
-                "Bytes.new/1 is not in this VM's profile",
+                "Bytes.from_list/1 is not in this VM's profile",
             ),
         ),
     ];

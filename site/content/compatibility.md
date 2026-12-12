@@ -4,7 +4,12 @@ weight: 3
 description: How agentica-micro compares with the pinned Agentica C VM release.
 ---
 
-The project targets the official C VM and bytecode release 0.43.0; the loader refuses files from another release.
+The loader accepts only bytecode from Agentica 0.44.0-beta.1 (format 6).
+
+A program can declare a `host module`. If it calls a function the VM does
+not know, loading fails with exit 2 and the function name and arity, such as
+`invalid bytecode: unknown builtin: Serial.open/2`. A known C builtin outside
+the core profile fails only when called.
 
 The conformance manifest records 497 golden programs and their expected results.
 

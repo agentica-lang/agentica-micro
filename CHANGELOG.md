@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Run bytecode from Agentica 0.44.0-beta.1. Recompile older programs.
+- Reject unknown host module calls at load time with exit 2 and the
+  function name and arity. Unused declarations still work.
+
 ## [0.1.1] - 2026-12-12
 
 ### Fixed

@@ -178,12 +178,20 @@ impl<'a> Vm<'a> {
         }
         let mut links = Vec::new();
         reserve(&mut links, program.builtins.len())?;
-        links.extend(
-            program
-                .builtins
-                .iter()
-                .map(|b| micro_builtins::link(b.key, b.arity)),
-        );
+        for b in &program.builtins {
+            let link = micro_builtins::link(b.key, b.arity);
+            if link.is_none() && !micro_builtins::outside_profile(b.key, b.arity) {
+                let mut key = String::new();
+                key.try_reserve_exact(b.key.len())
+                    .map_err(|_| LoadError::TooMuchMemory)?;
+                key.push_str(b.key);
+                return Err(LoadError::UnknownBuiltin {
+                    key,
+                    arity: b.arity,
+                });
+            }
+            links.push(link);
+        }
         let (structs, variants) = object::tables(&program)?;
         let error_kit = object::error_kit(&program, &structs, &variants)?;
         let optional = program

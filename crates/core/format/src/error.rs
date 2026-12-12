@@ -180,6 +180,10 @@ pub enum LoadError {
         found: u32,
     },
     AgenticaVersion,
+    UnknownBuiltin {
+        key: alloc::string::String,
+        arity: u32,
+    },
     FileTooLarge,
     TooMuchMemory,
     /// A table claims more entries than the bytes left can hold.
@@ -256,6 +260,7 @@ impl LoadError {
             Self::BadUtf8 => Code::LoadBadUtf8,
             Self::FormatVersion { .. } => Code::LoadFormatVersion,
             Self::AgenticaVersion => Code::LoadAgenticaVersion,
+            Self::UnknownBuiltin { .. } => Code::LoadUnknownBuiltin,
             Self::FileTooLarge => Code::LoadFileTooLarge,
             Self::TooMuchMemory => Code::LoadTooMuchMemory,
             Self::CountExceedsFile { .. } => Code::LoadCountExceedsFile,
@@ -319,11 +324,8 @@ impl fmt::Display for LoadError {
                 "format version {found} is not supported; this VM reads {}",
                 crate::version::FORMAT_VERSION
             ),
-            Self::AgenticaVersion => write!(
-                f,
-                "compiled by another Agentica release; this VM reads {}",
-                crate::version::AGENTICA_VERSION
-            ),
+            Self::UnknownBuiltin { key, arity } => write!(f, "unknown builtin: {key}/{arity}"),
+            Self::AgenticaVersion => f.write_str("built for another Agentica version"),
             Self::FileTooLarge => f.write_str("the file is larger than 256 MiB"),
             Self::TooMuchMemory => f.write_str("the file needs too much memory to load"),
             Self::CountExceedsFile { table } => {
