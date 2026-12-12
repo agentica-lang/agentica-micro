@@ -169,6 +169,9 @@ pub fn report_exit(
     mut stderr: impl Write,
 ) -> i32 {
     let (code, diagnostic) = settle(exit, flushed);
+    if let Some(summary) = vm.task_summary() {
+        let _ = stderr.write_all(summary.as_bytes());
+    }
     if let Some(d) = diagnostic {
         let line = if json {
             vm.diagnostic_json(&d)
@@ -189,6 +192,7 @@ pub fn run_with<H: Host>(
 ) -> Result<i32, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
     vm.set_json_diagnostics(options.json);
+    vm.defer_task_summary();
     let program_name = options.file.to_string_lossy();
     if let Err(d) = vm
         .set_program_name(&program_name)

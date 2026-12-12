@@ -172,7 +172,7 @@ impl Channel {
         let slot = scheduler.task(task)?;
         slot.channel.value = Some(value);
         slot.channel.reserved = true;
-        scheduler.wake(task);
+        scheduler.wake(task)?;
         Ok(true)
     }
 
@@ -181,7 +181,7 @@ impl Channel {
             return Ok(false);
         };
         scheduler.task(task)?.channel.reserved = true;
-        scheduler.wake(task);
+        scheduler.wake(task)?;
         Ok(true)
     }
 

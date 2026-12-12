@@ -1095,3 +1095,77 @@ fn sleep_waits_for_real_time_on_native() {
     assert!(out.stderr.is_empty());
     assert!(start.elapsed() >= std::time::Duration::from_millis(15));
 }
+
+#[test]
+fn task_crash_cli_output_matches_c() {
+    use std::io::{Read, pipe};
+    use std::process::Stdio;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tasks");
+    for (name, json, expected) in [
+        ("crash_chain", false, "crash_chain.plain"),
+        ("crash_chain", true, "crash_chain.stderr"),
+        ("crash_summary", true, "crash_summary.merged"),
+    ] {
+        let (mut reader, writer) = pipe().unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agentica-micro"));
+        command.arg("run");
+        if json {
+            command.arg("--json");
+        }
+        let mut child = command
+            .arg(root.join(format!("{name}.agcb")))
+            .stdout(Stdio::from(writer.try_clone().unwrap()))
+            .stderr(Stdio::from(writer))
+            .spawn()
+            .unwrap();
+        drop(command);
+        let mut actual = String::new();
+        reader.read_to_string(&mut actual).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+        assert_eq!(
+            actual,
+            fs::read_to_string(root.join(expected)).unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "release timing check"]
+fn crash_waves_match_c_without_scanning_the_ready_queue() {
+    use std::time::{Duration, Instant};
+
+    let wave =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tasks/crash_wave.agcb");
+    for count in ["20000", "50000"] {
+        let start = Instant::now();
+        let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json"])
+            .arg(&wave)
+            .arg(count)
+            .output()
+            .unwrap();
+        let elapsed = start.elapsed();
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(out.stdout, format!("{count}\n").as_bytes());
+        let stderr = std::str::from_utf8(&out.stderr).unwrap();
+        assert_eq!(
+            stderr
+                .lines()
+                .filter(|line| line.ends_with("\"task\":true}"))
+                .count(),
+            count.parse().unwrap()
+        );
+        assert_eq!(
+            stderr.lines().last().unwrap(),
+            format!(
+                "{{\"unobserved_crashes\":{count},\"first\":\"task crashed: RUNTIME-DIVISION-BY-ZERO at crash_wave.agc:3:13: division by zero\"}}"
+            )
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "{count} crashes took {elapsed:?}"
+        );
+    }
+}

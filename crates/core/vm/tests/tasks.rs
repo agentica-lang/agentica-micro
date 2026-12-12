@@ -672,6 +672,7 @@ fn crash_and_cancel_outcomes_match_c_vm() {
         row!("crash_timeout", 0, None, 1),
         row!("crash_chain", 1, Some("RUNTIME-TASK-CRASHED"), 0),
         row!("cancel_waits", 0, None, 0),
+        row!("cancel_explicit", 0, None, 0),
     ] {
         let mut vm = Vm::load(bytes).unwrap();
         vm.set_json_diagnostics(true);

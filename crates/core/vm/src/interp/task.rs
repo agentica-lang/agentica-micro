@@ -1,9 +1,3 @@
-#![allow(
-    clippy::disallowed_types,
-    reason = "both queues reserve one position per task slot"
-)]
-
-use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
@@ -40,6 +34,7 @@ enum Parked {
     Await { target: TaskKey, timed: bool },
     Channel,
     Sleep,
+    Stdin,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +50,10 @@ pub(super) struct WaitQueue {
 }
 
 impl WaitQueue {
+    fn is_empty(&self) -> bool {
+        self.head.is_none()
+    }
+
     pub(super) fn push_back(
         &mut self,
         scheduler: &mut Scheduler,
@@ -118,7 +117,7 @@ impl WaitQueue {
 
     pub(super) fn wake_all(&mut self, scheduler: &mut Scheduler) -> Result<(), Code> {
         while let Some(key) = self.pop_front(scheduler)? {
-            scheduler.wake(key);
+            scheduler.wake(key)?;
         }
         Ok(())
     }
@@ -298,8 +297,8 @@ fn slot_task(slots: &mut [Slot], key: TaskKey) -> Option<&mut TaskSlot> {
 pub(super) struct Scheduler {
     slots: Vec<Slot>,
     free: Vec<usize>,
-    ready: VecDeque<TaskKey>,
-    stdin: VecDeque<TaskKey>,
+    ready: WaitQueue,
+    stdin: WaitQueue,
     timers: Timers,
     pending_channel_timer: Option<(TaskKey, u64)>,
     releases: TaskReleases,
@@ -336,15 +335,11 @@ impl Scheduler {
                 channel: super::channel::ChannelWait::default(),
             }),
         });
-        let mut ready = VecDeque::new();
-        let mut stdin = VecDeque::new();
-        ready.try_reserve(1).map_err(|_| LoadError::TooMuchMemory)?;
-        stdin.try_reserve(1).map_err(|_| LoadError::TooMuchMemory)?;
         Ok(Self {
             slots,
             free: Vec::new(),
-            ready,
-            stdin,
+            ready: WaitQueue::default(),
+            stdin: WaitQueue::default(),
             timers: Timers::default(),
             pending_channel_timer: None,
             releases,
@@ -366,19 +361,36 @@ impl Scheduler {
         slot_task(&mut self.slots, key).ok_or(INTERNAL)
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the ready queue reserves one position per task slot"
-    )]
-    pub(super) fn wake(&mut self, key: TaskKey) {
-        let Ok(task) = self.task(key) else {
-            return;
+    fn with_run_queue<T>(
+        &mut self,
+        stdin: bool,
+        action: impl FnOnce(&mut WaitQueue, &mut Self) -> Result<T, Code>,
+    ) -> Result<T, Code> {
+        let queue = if stdin {
+            &mut self.stdin
+        } else {
+            &mut self.ready
         };
-        if task.parked.take().is_none() {
-            return;
+        let mut queue = mem::take(queue);
+        let result = action(&mut queue, self);
+        if stdin {
+            self.stdin = queue;
+        } else {
+            self.ready = queue;
         }
-        self.disarm(key);
-        self.ready.push_back(key);
+        result
+    }
+
+    fn enqueue(&mut self, key: TaskKey) -> Result<(), Code> {
+        self.with_run_queue(false, |queue, scheduler| queue.push_back(scheduler, key))
+    }
+
+    pub(super) fn wake(&mut self, key: TaskKey) -> Result<(), Code> {
+        if self.task(key)?.parked.take().is_some() {
+            self.disarm(key);
+            self.enqueue(key)?;
+        }
+        Ok(())
     }
 
     fn disarm(&mut self, key: TaskKey) {
@@ -449,12 +461,6 @@ impl Scheduler {
                 .try_reserve(1)
                 .map_err(|_| Code::RuntimeHeapLimit)?;
             let n = index.saturating_add(1);
-            self.ready
-                .try_reserve(n.saturating_sub(self.ready.len()))
-                .map_err(|_| Code::RuntimeHeapLimit)?;
-            self.stdin
-                .try_reserve(n.saturating_sub(self.stdin.len()))
-                .map_err(|_| Code::RuntimeHeapLimit)?;
             self.free
                 .try_reserve(n.saturating_sub(self.free.len()))
                 .map_err(|_| Code::RuntimeHeapLimit)?;
@@ -489,7 +495,7 @@ impl Scheduler {
         }
         self.last_id = id;
         self.pending = self.pending.saturating_add(1);
-        self.ready.push_back(key);
+        self.enqueue(key)?;
         Ok(handle)
     }
 
@@ -593,17 +599,6 @@ impl Scheduler {
         Ok(())
     }
 
-    fn prune_queues(&mut self) {
-        let live = |key: &TaskKey| {
-            self.slots
-                .get(key.index)
-                .and_then(|slot| slot.task.as_ref())
-                .is_some_and(|task| task.identity.alive() && !task.cancelled)
-        };
-        self.ready.retain(live);
-        self.stdin.retain(live);
-    }
-
     fn first_unobserved(&self) -> Option<&str> {
         self.slots
             .iter()
@@ -637,10 +632,6 @@ fn timer_deadline(now_ms: u64, duration_ms: u64) -> u64 {
 }
 
 impl Vm<'_> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the ready queue reserves one position per task slot"
-    )]
     fn fire_due_timers<H: Host>(&mut self, host: &H, sampled_ms: Option<u64>) -> Result<(), Code> {
         let Some(due) = self.scheduler.timers.next_due_ms() else {
             return Ok(());
@@ -673,9 +664,9 @@ impl Vm<'_> {
                             waiters.remove(scheduler, key)
                         })?;
                 }
-                Parked::Await { timed: false, .. } => return Err(INTERNAL),
+                Parked::Await { timed: false, .. } | Parked::Stdin => return Err(INTERNAL),
             }
-            self.scheduler.ready.push_back(key);
+            self.scheduler.enqueue(key)?;
         }
         Ok(())
     }
@@ -822,9 +813,18 @@ impl Vm<'_> {
     fn unlink_wait(&mut self, key: TaskKey, turn: &mut Turn) -> Result<(), Code> {
         let parked = self.scheduler.task(key)?.parked.take();
         self.scheduler.disarm(key);
-        if let Some(Parked::Await { target, .. }) = parked {
-            self.scheduler
-                .with_await_waiters(target, |queue, scheduler| queue.remove(scheduler, key))?;
+        match parked {
+            Some(Parked::Await { target, .. }) => {
+                self.scheduler
+                    .with_await_waiters(target, |queue, scheduler| queue.remove(scheduler, key))?;
+            }
+            Some(Parked::Stdin) | None => {
+                self.scheduler
+                    .with_run_queue(parked.is_some(), |queue, scheduler| {
+                        queue.remove(scheduler, key)
+                    })?;
+            }
+            Some(Parked::Sleep | Parked::Channel) => {}
         }
         self.channels.cancel_wait(
             &mut self.scheduler,
@@ -895,7 +895,6 @@ impl Vm<'_> {
                 let target = self.register(0, start)?.as_task_ref().ok_or(WRONG_TAG)?;
                 if target.alive() {
                     self.cancel_tree(target.key(), turn)?;
-                    self.scheduler.prune_queues();
                 }
                 if self.scheduler.task(active)?.cancelled {
                     return Ok(Flow::YieldTurn);
@@ -934,12 +933,18 @@ impl Vm<'_> {
     ) -> Result<Status, Diagnostic> {
         if self.scheduler.active.is_none() {
             if !self.scheduler.stdin.is_empty() && self.stdin.poll(host).map_err(Diagnostic::new)? {
-                self.scheduler.ready.append(&mut self.scheduler.stdin);
+                self.scheduler
+                    .with_run_queue(true, WaitQueue::wake_all)
+                    .map_err(Diagnostic::new)?;
             }
             if self.scheduler.ready.is_empty() {
                 self.fire_due_timers(host, None).map_err(Diagnostic::new)?;
             }
-            let Some(key) = self.scheduler.ready.pop_front() else {
+            let Some(key) = self
+                .scheduler
+                .with_run_queue(false, WaitQueue::pop_front)
+                .map_err(Diagnostic::new)?
+            else {
                 self.scheduler
                     .start_pending_channel_timer(host)
                     .map_err(Diagnostic::new)?;
@@ -987,8 +992,14 @@ impl Vm<'_> {
             Flow::Exit(code) => return Ok(Status::Finished(Exit::Code(code))),
             Flow::Done if key == MAIN => {
                 let code = if let Some(first) = self.scheduler.first_unobserved() {
-                    self.report_unobserved(host, self.scheduler.unobserved, first)
+                    let summary = self
+                        .unobserved_summary(self.scheduler.unobserved, first)
                         .map_err(Diagnostic::new)?;
+                    if self.defer_task_summary {
+                        self.task_summary = Some(summary);
+                    } else {
+                        let _ = host.write_stderr(summary.as_bytes());
+                    }
                     1
                 } else {
                     0
@@ -1010,9 +1021,12 @@ impl Vm<'_> {
                 self.scheduler.task(key).map_err(Diagnostic::new)?.state =
                     mem::take(&mut self.state);
                 if matches!(flow, Flow::Yield | Flow::YieldTurn) {
-                    self.scheduler.ready.push_back(key);
+                    self.scheduler.enqueue(key).map_err(Diagnostic::new)?;
                 } else if matches!(flow, Flow::Wait) {
-                    self.scheduler.stdin.push_back(key);
+                    self.scheduler.task(key).map_err(Diagnostic::new)?.parked = Some(Parked::Stdin);
+                    self.scheduler
+                        .with_run_queue(true, |queue, scheduler| queue.push_back(scheduler, key))
+                        .map_err(Diagnostic::new)?;
                 }
             }
             Flow::Next => {}
@@ -1060,7 +1074,6 @@ impl Vm<'_> {
         while let Some(child) = self.scheduler.task(key)?.family.children {
             self.cancel_tree(child, turn)?;
         }
-        self.scheduler.prune_queues();
         self.scheduler.crash_order = self.scheduler.crash_order.saturating_add(1);
         self.scheduler.unobserved = self.scheduler.unobserved.saturating_add(1);
         self.scheduler.complete(
@@ -1089,7 +1102,9 @@ mod tests {
         let mut scheduler = Scheduler::new().unwrap();
         let handle = scheduler.insert(State::default()).unwrap();
         let stale = handle.task_key().unwrap();
-        scheduler.ready.pop_front();
+        scheduler
+            .with_run_queue(false, WaitQueue::pop_front)
+            .unwrap();
         drop(handle);
         scheduler
             .complete(stale, Completion::Returned(Some(Value::void())))

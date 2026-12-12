@@ -1,0 +1,5 @@
+{"code":"RUNTIME-DIVISION-BY-ZERO","file":"crash_summary.agc","message":"division by zero","range":{"end":{"column":17,"line":2},"start":{"column":16,"line":2}},"spawned_at":{"column":14,"file":"crash_summary.agc","line":6},"stack":[{"column":16,"file":"crash_summary.agc","function":"boom","line":2}],"task":true}
+{"code":"RUNTIME-DIVISION-BY-ZERO","file":"crash_summary.agc","message":"division by zero","range":{"end":{"column":17,"line":2},"start":{"column":16,"line":2}},"spawned_at":{"column":14,"file":"crash_summary.agc","line":7},"stack":[{"column":16,"file":"crash_summary.agc","function":"boom","line":2}],"task":true}
+task.crashed
+0
+{"unobserved_crashes":1,"first":"task crashed: RUNTIME-DIVISION-BY-ZERO at crash_summary.agc:2:16: division by zero"}

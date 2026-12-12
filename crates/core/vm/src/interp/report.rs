@@ -1,6 +1,6 @@
 //! The diagnostic of a failed run as the one JSON line of `--json`, in the
 //! shape of the C VM (`print_json` in `vm/diag.c`): `code`, `file`, `message`
-//! and `range`, with the keys in that order. Stack frames are omitted.
+//! and `range`, with the keys in that order. Task crashes can include stack frames.
 
 use alloc::borrow::Cow;
 use alloc::string::String;
@@ -159,6 +159,7 @@ impl Vm<'_> {
         }
         let mut out = String::new();
         let _ = self.write_plain(&mut out, d, false);
+        let _ = self.write_await_stack(&mut out, d, false);
         Cow::Owned(out)
     }
 
@@ -227,6 +228,7 @@ impl Vm<'_> {
         }
         let mut out = String::new();
         let _ = self.write_json(&mut out, d);
+        let _ = self.write_await_stack(&mut out, d, true);
         out.push_str("}\n");
         Cow::Owned(out)
     }
@@ -317,13 +319,17 @@ impl Vm<'_> {
         write!(out, ",\"line\":{line}")
     }
 
-    fn worker_report(&self, out: &mut impl Write, d: &Diagnostic) -> fmt::Result {
-        let json = self.json_diagnostics;
-        if json {
-            self.write_json(out, d)?;
-        } else {
-            self.write_plain(out, d, true)?;
+    fn write_await_stack(&self, out: &mut impl Write, d: &Diagnostic, json: bool) -> fmt::Result {
+        if d.code == Code::RuntimeTaskCrashed {
+            let mut frames = self.stack_entries(d);
+            if frames.next().is_some_and(|(_, repeat)| repeat > 1) || frames.next().is_some() {
+                self.write_stack(out, d, json)?;
+            }
         }
+        Ok(())
+    }
+
+    fn write_stack(&self, out: &mut impl Write, d: &Diagnostic, json: bool) -> fmt::Result {
         let entries = self.stack_entries(d).count();
         let tail = entries.saturating_sub(STACK_TAIL);
         let cut = entries > STACK_HEAD.saturating_add(STACK_TAIL);
@@ -388,9 +394,6 @@ impl Vm<'_> {
                 writeln!(out, ":{line}:{column}")?;
             }
         }
-        if json {
-            out.write_str(",\"task\":true}\n")?;
-        }
         Ok(())
     }
 
@@ -400,17 +403,30 @@ impl Vm<'_> {
         d: &Diagnostic,
     ) -> Result<(), Code> {
         let mut out = CrashBuffer::default();
-        self.worker_report(&mut out, d).map_err(heap_error)?;
+        let mut render = || -> fmt::Result {
+            if self.json_diagnostics {
+                self.write_json(&mut out, d)?;
+                self.write_stack(&mut out, d, true)?;
+                out.write_str(",\"task\":true}\n")
+            } else {
+                self.write_plain(&mut out, d, true)?;
+                self.write_stack(&mut out, d, false)
+            }
+        };
+        render().map_err(heap_error)?;
         let _ = host.write_stderr(out.0.as_bytes());
         Ok(())
     }
 
-    pub(super) fn report_unobserved(
-        &self,
-        host: &mut impl Host,
-        count: u64,
-        first: &str,
-    ) -> Result<(), Code> {
+    pub fn defer_task_summary(&mut self) {
+        self.defer_task_summary = true;
+    }
+
+    pub fn task_summary(&self) -> Option<&str> {
+        self.task_summary.as_deref()
+    }
+
+    pub(super) fn unobserved_summary(&self, count: u64, first: &str) -> Result<String, Code> {
         let mut out = CrashBuffer::default();
         let mut render = || -> fmt::Result {
             if self.json_diagnostics {
@@ -427,8 +443,7 @@ impl Vm<'_> {
             }
         };
         render().map_err(heap_error)?;
-        let _ = host.write_stderr(out.0.as_bytes());
-        Ok(())
+        Ok(out.0)
     }
 }
 

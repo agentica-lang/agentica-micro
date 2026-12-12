@@ -250,7 +250,8 @@ A channel timeout starts at the end of the next turn, at the next channel wait,
 or when the scheduler goes idle.
 
 `Task.cancel` ends descendants before their parent. It removes parked tasks
-from their wait queues and disarms their timers. A channel gives a cancelled
+from their wait queues and disarms their timers. Ready and stdin queues use
+links in the task slots for direct removal. A channel gives a cancelled
 task's reservation back in send order. A cancelled stdin reader leaves the
 VM queue. The hosted reader can still have a read in flight, whose input is
 available to the next reader.
@@ -261,15 +262,16 @@ the function and location, a repeat count or tail-call marker when applicable,
 and `stack_omitted` when the trace is cut to the first 15 and last 5 entries.
 Native and prelude frames are skipped so the trace points to user code. The
 plain form prints the same worker stack below the caret. Worker reports use
-the live frames before the VM frees them. Main keeps the adapter's code and
-span diagnostic contract.
+the live frames before the VM frees them. Main includes its visible stack
+when a propagated task crash has at least two frames.
 
 An await of a failed task with a non-Result return type raises
 `RUNTIME-TASK-CRASHED` or `RUNTIME-TASK-CANCELLED`. An await of a failed task
 returning a Result returns an error with kind `task.crashed` or
 `task.cancelled`. A timed await wraps a settled result in `Await.Done`. A
 crash becomes observed when an await reads it. If main returns with crashes
-still unobserved, the VM prints the count and the first crash, then exits 1.
+still unobserved, the VM reports the count and the first crash, then exits 1.
+Hosted adapters write this summary after flushing stdout.
 For dropped tasks, the VM keeps the count and the earliest unobserved crash
 text.
 
