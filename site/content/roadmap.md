@@ -1,6 +1,6 @@
 ---
 title: Roadmap
-weight: 4
+weight: 5
 description: Planned work for boards, strings, and performance measurements.
 ---
 

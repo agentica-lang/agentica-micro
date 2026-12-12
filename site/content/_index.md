@@ -15,7 +15,7 @@ The scheduler runs one task at a time; it does not run tasks in parallel.
 
 Values use reference counting, so the VM has no tracing garbage collector.
 
-Read [Getting started](getting-started.md), [Compatibility](compatibility.md), [Design](design.md), or [Roadmap](roadmap.md).
+Read [Getting started](getting-started.md), [Microcontrollers](microcontrollers.md), [Compatibility](compatibility.md), [Design](design.md), or [Roadmap](roadmap.md).
 
 ## What it is not
 
