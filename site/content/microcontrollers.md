@@ -13,11 +13,11 @@ A microcontroller image contains both the VM and one compiled program. The board
 | Memory | A static heap region, sized when the firmware is built. |
 | Host | An adapter for the board's clock, console and stdin. |
 
-The host adapter supplies the `Clock`, `Console` and non-blocking stdin ports described in the [design](design.md). The VM core supports cooperative tasks, channels and timers with one scheduler. I/O goes through the host's console. There are no files, network access or FFI on this target.
+The host adapter supplies the `Clock`, `Console` and `Memory` ports, plus non-blocking stdin, as described in the [design](design.md). The VM core supports cooperative tasks, channels and timers with one scheduler. I/O goes through the host's console. There are no files, network access or FFI on this target.
 
 ## Try a program in QEMU
 
-The QEMU recipe runs a Cortex-M3 image on the MPS2-AN385 machine. It uses semihosting for console output and process status; this is local emulation, not a physical board.
+The `just qemu-run` recipe builds the firmware for `thumbv6m-none-eabi` and runs it on QEMU's Cortex-M3 MPS2-AN385 machine. The `text` size below is the code that goes to flash.
 
 Write `hello.agc`:
 
@@ -40,7 +40,7 @@ The program prints `hello` followed by a newline, and QEMU exits with status 0. 
 just qemu-run hello.agcb 262144
 ```
 
-A program that calls `System.exit(42)` makes QEMU exit with status 42. A program that runs out of heap prints the `RUNTIME-HEAP-LIMIT` diagnostic and exits with status 70. For example, the 65,536-byte heap check prints `before` and then fails with that diagnostic.
+A program that calls `System.exit(42)` makes QEMU exit with status 42. `just qemu-check` runs `fixtures/cli/heap-growth.agcb` with a 65,536-byte heap; it prints `before`, reports `RUNTIME-HEAP-LIMIT`, and exits with status 70.
 
 ## Image and RAM sizes
 
@@ -48,4 +48,4 @@ For the release build targeting `thumbv6m-none-eabi`, the firmware text is 321,1
 
 ## First physical board
 
-Phase 10 plans the first physical target as a Raspberry Pi Pico 2 W with an RP2350. The planned adapter uses a hardware timer for the clock and USB serial for the console, embeds the `.agcb` in flash at build time, and is flashed over USB. The board has 520 KiB of SRAM. This phase is planned work; the QEMU recipe does not provide a Pico firmware image.
+Phase 10 plans the first physical target as a Raspberry Pi Pico class board, with a console over USB serial or UART. Issue #6 decides the board and its RAM and flash floor.
