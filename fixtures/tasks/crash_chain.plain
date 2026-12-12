@@ -1,0 +1,24 @@
+crash_chain.agc:2:13 error[RUNTIME-DIVISION-BY-ZERO] in a task
+division by zero
+
+2 |   return 42 / n
+  |             ^
+  = stack, innermost first:
+    boom at crash_chain.agc:2:13
+    task spawned at crash_chain.agc:6:21
+crash_chain.agc:6:10 error[RUNTIME-TASK-CRASHED] in a task
+task crashed: RUNTIME-DIVISION-BY-ZERO at crash_chain.agc:2:13: division by zero
+
+6 |   return Task.await(Task.spawn(&boom, n))
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    relay at crash_chain.agc:6:10
+    task spawned at crash_chain.agc:10:19
+crash_chain.agc:10:8 error[RUNTIME-TASK-CRASHED]
+task crashed: RUNTIME-TASK-CRASHED at crash_chain.agc:6:10: task crashed: RUNTIME-DIVISION-BY-ZERO at crash_chain.agc:2:13: division by zero
+
+10 |   puts(Task.await(Task.spawn(&relay, 0)))
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    consume at crash_chain.agc:10:8
+    main at crash_chain.agc:14:3

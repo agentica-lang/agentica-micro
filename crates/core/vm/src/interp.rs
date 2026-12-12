@@ -135,6 +135,9 @@ pub struct Vm<'a> {
     /// The words of a failure that carries the value in its message.
     note: Option<Cow<'static, str>>,
     program_name: String,
+    json_diagnostics: bool,
+    defer_task_summary: bool,
+    task_summary: Option<String>,
     args: Value,
     stdin: Stdin,
     globals: Vec<Value>,
@@ -225,6 +228,9 @@ impl<'a> Vm<'a> {
             error_kit,
             optional,
             note: None,
+            json_diagnostics: false,
+            defer_task_summary: false,
+            task_summary: None,
             program_name: String::new(),
             args: Value::try_list(
                 List::try_build(0, core::iter::empty()).map_err(|_| LoadError::TooMuchMemory)?,

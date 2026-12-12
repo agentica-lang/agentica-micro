@@ -1,0 +1,1 @@
+{"code":"RUNTIME-STEP-LIMIT","file":"crash_chain.agc","message":"execution step budget exhausted","range":{"end":{"column":41,"line":6},"start":{"column":21,"line":6}},"spawned_at":{"column":19,"file":"crash_chain.agc","line":10},"stack":[{"column":21,"file":"crash_chain.agc","function":"relay","line":6}]}

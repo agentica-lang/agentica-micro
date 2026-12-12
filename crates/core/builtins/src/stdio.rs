@@ -84,6 +84,9 @@ fn write(
     units: &mut usize,
 ) -> Result<(), Outcome> {
     if let Some(text) = value.as_str() {
+        if matches!(stream, Stream::Err) && newline {
+            return host.write_stderr_line(text.as_bytes()).map_err(stopped);
+        }
         emit(host, stream, text.as_bytes())?;
         return if newline {
             emit(host, stream, b"\n")

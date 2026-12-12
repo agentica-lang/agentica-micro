@@ -1,0 +1,1 @@
+{"code":"RUNTIME-INDEX-OUT-OF-RANGE","file":"task-fail-unawaited.agc","message":"index 5 is outside a list of length 3","range":{"end":{"column":14,"line":3},"start":{"column":13,"line":3}},"spawned_at":{"column":8,"file":"task-fail-unawaited.agc","line":7},"stack":[{"column":13,"file":"task-fail-unawaited.agc","function":"boom","line":3}],"task":true}

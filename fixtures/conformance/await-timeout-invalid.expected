@@ -1,0 +1,16 @@
+{
+  "exit": 1,
+  "code": "RUNTIME-INVALID-DURATION",
+  "steps": 45,
+  "stdout": [
+    "1",
+    "error(\"task crashed: RUNTIME-INVALID-DURATION at await-timeout-invalid.agc:7:25: await timeout must be positive milliseconds\", kind: \"task.crashed\")",
+    "error(\"task crashed: RUNTIME-INVALID-DURATION at await-timeout-invalid.agc:7:25: await timeout must be positive milliseconds\", kind: \"task.crashed\")",
+    ""
+  ],
+  "stderr": [
+    "{\"code\":\"RUNTIME-INVALID-DURATION\",\"file\":\"await-timeout-invalid.agc\",\"message\":\"await timeout must be positive milliseconds\",\"range\":{\"end\":{\"column\":27,\"line\":7},\"start\":{\"column\":25,\"line\":7}},\"spawned_at\":{\"column\":25,\"file\":\"await-timeout-invalid.agc\",\"line\":24},\"stack\":[{\"column\":25,\"file\":\"await-timeout-invalid.agc\",\"function\":\"wait\",\"line\":7,\"tail\":true}],\"task\":true}",
+    "{\"code\":\"RUNTIME-INVALID-DURATION\",\"file\":\"await-timeout-invalid.agc\",\"message\":\"await timeout must be positive milliseconds\",\"range\":{\"end\":{\"column\":27,\"line\":7},\"start\":{\"column\":25,\"line\":7}},\"spawned_at\":{\"column\":25,\"file\":\"await-timeout-invalid.agc\",\"line\":25},\"stack\":[{\"column\":25,\"file\":\"await-timeout-invalid.agc\",\"function\":\"wait\",\"line\":7,\"tail\":true}],\"task\":true}",
+    ""
+  ]
+}

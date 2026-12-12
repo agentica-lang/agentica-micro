@@ -1,0 +1,16 @@
+crash_unwrap.agc:2:16 error[RUNTIME-DIVISION-BY-ZERO] in a task
+division by zero
+
+2 |   return ok(42 / n)
+  |                ^
+  = stack, innermost first:
+    boom at crash_unwrap.agc:2:16
+    task spawned at crash_unwrap.agc:6:21
+crash_unwrap.agc:6:10 error[RUNTIME-UNWRAP-ERROR]
+task crashed: RUNTIME-DIVISION-BY-ZERO at crash_unwrap.agc:2:16: division by zero (task.crashed)
+
+6 |   return Task.await(Task.spawn(&boom, 0)).unwrap! + 1
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    get at crash_unwrap.agc:6:10
+    main at crash_unwrap.agc:10:8

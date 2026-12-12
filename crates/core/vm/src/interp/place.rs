@@ -19,7 +19,7 @@ const SKIPS: usize = 16;
 
 impl Vm<'_> {
     /// The span of the call that `frame` is in: its last instruction run.
-    fn call_span(&self, frame: &Frame) -> Option<u32> {
+    pub(super) fn call_span(&self, frame: &Frame) -> Option<u32> {
         let function = self.program.functions.get(frame.function)?;
         let last = function.instruction_count().checked_sub(1);
         match last {

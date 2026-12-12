@@ -24,12 +24,8 @@ impl StdinReader for WasiStdin {
 
 fn main() -> ExitCode {
     cli::run_cli(|options, bytes| {
-        run_with(
-            options,
-            bytes,
-            HostedHost::new(WasiStdin),
-            |host, wait| poll::wait_step(host, wait, |_, plan| poll::wait_until(plan)),
-            HostedHost::flush,
-        )
+        run_with(options, bytes, HostedHost::new(WasiStdin), |host, wait| {
+            poll::wait_step(host, wait, |_, plan| poll::wait_until(plan))
+        })
     })
 }

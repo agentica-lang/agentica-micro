@@ -1,7 +1,7 @@
 //! `TRY`, `IS_OK` and `RESULT_VALUE` (18.4.3). An operand that is not a
 //! Result is `WRONG_TAG`. `TRY` of an error returns it from the frame like
 //! `RETURN`, so it ends a block that a native builtin called as it ends any
-//! function; in the entry function, the only frame, it is `RUNTIME-INTERNAL`.
+//! function.
 
 use micro_format::{Instr, Op};
 use micro_value::Value;
@@ -26,7 +26,9 @@ impl Vm<'_> {
             Op::IsOk => *self.register_mut(base, a)? = Value::bool(ok),
             Op::ResultValue => *self.register_mut(base, a)? = value,
             _ if ok => *self.register_mut(base, a)? = value,
-            _ if self.state.frames.len() == 1 => return Err(INTERNAL.into()),
+            _ if self.state.frames.len() == 1 && self.state.spawn_span.is_none() => {
+                return Err(INTERNAL.into());
+            }
             _ => return self.ret(base, b, turn, host),
         }
         Ok(Flow::Next)

@@ -103,17 +103,18 @@ Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
 ```
 
-A write fails with `Gone` (the reader has gone) or `Failed`. The core ends the
-run at the first `Gone`, quietly, with exit 141 (the code for a broken pipe). An
-adapter's final flush must follow `vm/launch.c`. There, an explicit exit code of
-1 to 255 wins over a gone reader. A full buffer is not a promise of the port: it
-becomes a waiting item with the tasks (phase 7).
+A port can report `Gone` (the reader has gone) or `Failed` to a program write.
+The core ends the run quietly with exit 141 on `Gone`. Hosted adapters flush
+pending stdout before stderr writes to keep the order on a merged stream.
+They retain stream failures for later writes to that stream and settle them
+at exit if the program makes no further writes to that stream. See
+`vm/output.c` and `vm/launch.c`.
 
 A failed run ends with its diagnostic. A diagnostic has a span, which is the
 place in the source. The JSON form has the C VM's `code`, `file`, `message` and
 `range` fields. The plain form shows the message, the source line and a caret
-(^). Neither form shows the call stack. The prelude is the set of built-in
-library functions, written in Agentica. A failure in a prelude function is
+(^). Failed worker tasks include a stack and spawn site. The prelude is the
+set of built-in library functions, written in Agentica. A failure in a prelude function is
 reported at the user's call. For a direct `CALL` with argument spans, it is
 reported at the user's argument, if the prelude names one. The message for an
 unsupported builtin names its key and arity (§18.5.1). A heap failure emits a
@@ -130,7 +131,7 @@ with exit status `1`.
 
 A reader found gone at the final flush turns a plain end, or a raw code of 0,
 into exit 141. So `System.exit(-1)` and `System.exit(256)` stay 0, and an
-explicit 1 to 255 still wins. Another write failure at the end is a
+explicit 1 to 255 still wins. Another stdout or stderr write failure is a
 `RUNTIME-INTERNAL` diagnostic with exit 1. A program that waits for nothing gets
 the same diagnostic and exit 1.
 
@@ -248,6 +249,34 @@ It returns deadlines in nanoseconds. Equal deadlines fire in insertion order.
 The scheduler checks timers after a turn and when it runs out of ready tasks.
 A channel timeout starts at the end of the next turn, at the next channel wait,
 or when the scheduler goes idle.
+
+`Task.cancel` ends descendants before their parent. It removes parked tasks
+from their wait queues and disarms their timers. Ready and stdin queues use
+links in the task slots for direct removal. A channel gives a cancelled
+task's reservation back in send order. A cancelled stdin reader leaves the
+VM queue. The hosted reader can still have a read in flight, whose input is
+available to the next reader.
+
+A worker failure emits one record on stderr. In JSON, it adds `task`,
+`spawned_at`, and the worker's `stack` to the diagnostic. Stack entries include
+the function and location, a repeat count or tail-call marker when applicable,
+and `stack_omitted` when the trace is cut to the first 15 and last 5 entries.
+Native and prelude frames are skipped so the trace points to user code. The
+plain form prints the same worker stack below the caret. Worker reports use
+the live frames before the VM frees them. A runtime diagnostic includes the
+running task’s stack when at least two frames are visible in main, or when
+a worker has any visible frames. A fatal worker diagnostic includes its
+spawn site.
+
+An await of a failed task with a non-Result return type raises
+`RUNTIME-TASK-CRASHED` or `RUNTIME-TASK-CANCELLED`. An await of a failed task
+returning a Result returns an error with kind `task.crashed` or
+`task.cancelled`. A timed await wraps a settled result in `Await.Done`. A
+crash becomes observed when an await reads it. If main returns with crashes
+still unobserved, the VM reports the count and the first crash, then exits 1.
+Hosted adapters write this summary after flushing stdout.
+For dropped tasks, the VM keeps the count and the earliest unobserved crash
+text.
 
 ## 4. Data flow
 

@@ -87,7 +87,7 @@ fn scheduler_rows() {
         (
             cycle,
             Ok(Exit::Failed(
-                micro_vm::Diagnostic::new(Code::RuntimeTaskAwaitCycle).at(Span(2)),
+                micro_vm::Diagnostic::new(Code::RuntimeTaskCrashed).at(Span(5)),
             )),
             "",
             2,
@@ -652,4 +652,108 @@ fn repeated_sleeps_return_to_baseline() {
         assert_eq!(host.now_ns(), (SLEEPS as u64) * 2_000_000);
     }
     assert_eq!(Counting::live(), start);
+}
+
+#[test]
+fn crash_and_cancel_outcomes_match_c_vm() {
+    macro_rules! row {
+        ($name:literal, $exit:expr, $code:expr, $waits:expr) => {
+            (
+                include_bytes!(concat!("../../../../fixtures/tasks/", $name, ".agcb")).as_slice(),
+                include_str!(concat!("../../../../fixtures/tasks/", $name, ".stdout")),
+                include_str!(concat!("../../../../fixtures/tasks/", $name, ".stderr")),
+                $exit,
+                $code,
+                $waits,
+            )
+        };
+    }
+    for (bytes, stdout, stderr, status, code, waits) in [
+        row!("crash_timeout", 0, None, 1),
+        row!("crash_chain", 1, Some("RUNTIME-TASK-CRASHED"), 0),
+        row!("cancel_waits", 0, None, 0),
+        row!("cancel_explicit", 0, None, 0),
+    ] {
+        let mut vm = Vm::load(bytes).unwrap();
+        vm.set_json_diagnostics(true);
+        let mut host = FakeHost::new()
+            .with_max_waits(waits)
+            .with_stdin_script(vec![StdinEvent::Pending, StdinEvent::Pending]);
+        let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            host.wait_for(wait.until_ns)
+        })
+        .unwrap();
+        assert_eq!(exit.process_code(), status);
+        let mut actual = String::from_utf8(host.stderr().to_vec()).unwrap();
+        let found = if let Exit::Failed(diag) = exit {
+            actual.push_str(&vm.diagnostic_json(&diag));
+            Some(diag.code.as_str())
+        } else {
+            None
+        };
+        assert_eq!(found, code);
+        assert_eq!(host.stdout(), stdout.as_bytes());
+        assert_eq!(actual, stderr);
+    }
+}
+
+#[test]
+fn dropped_crashes_keep_only_the_first_summary_message() {
+    #[derive(Default)]
+    struct Sink {
+        fake: FakeHost,
+        records: usize,
+    }
+
+    impl Clock for Sink {
+        fn now_ns(&self) -> u64 {
+            self.fake.now_ns()
+        }
+    }
+
+    impl Memory for Sink {
+        fn available(&self) -> usize {
+            self.fake.available()
+        }
+    }
+
+    impl Console for Sink {
+        fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+            self.fake.write_stdout(bytes)
+        }
+
+        fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+            if bytes.starts_with(b"{\"unobserved_crashes\"") {
+                self.fake.write_stderr(bytes)
+            } else {
+                self.records += 1;
+                Ok(())
+            }
+        }
+
+        fn read_stdin(&mut self, bytes: &mut [u8]) -> StdinRead {
+            self.fake.read_stdin(bytes)
+        }
+    }
+
+    let baseline = Counting::live();
+    Counting::with_limit(64 * 1024, || {
+        let bytes = include_bytes!("../../../../fixtures/tasks/crash_million.agcb");
+        let mut vm = Vm::load(bytes).unwrap();
+        vm.set_json_diagnostics(true);
+        let mut host = Sink::default();
+        assert_eq!(
+            run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| host
+                .fake
+                .wait_for(wait.until_ns)),
+            Ok(Exit::Code(1))
+        );
+        assert_eq!(host.records, 1_000_000);
+        assert_eq!(host.fake.stdout(), b"1000000\n");
+        assert_eq!(
+            host.fake.stderr(),
+            include_bytes!("../../../../fixtures/tasks/crash_million.stderr")
+        );
+    });
+    assert_eq!(Counting::live(), baseline);
 }

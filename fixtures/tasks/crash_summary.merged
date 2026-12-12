@@ -1,0 +1,8 @@
+main before crash
+worker before crash
+{"code":"RUNTIME-DIVISION-BY-ZERO","file":"crash_summary.agc","message":"division by zero","range":{"end":{"column":17,"line":3},"start":{"column":16,"line":3}},"spawned_at":{"column":14,"file":"crash_summary.agc","line":8},"stack":[{"column":16,"file":"crash_summary.agc","function":"boom","line":3}],"task":true}
+worker before crash
+{"code":"RUNTIME-DIVISION-BY-ZERO","file":"crash_summary.agc","message":"division by zero","range":{"end":{"column":17,"line":3},"start":{"column":16,"line":3}},"spawned_at":{"column":14,"file":"crash_summary.agc","line":9},"stack":[{"column":16,"file":"crash_summary.agc","function":"boom","line":3}],"task":true}
+task.crashed
+0
+{"unobserved_crashes":1,"first":"task crashed: RUNTIME-DIVISION-BY-ZERO at crash_summary.agc:3:16: division by zero"}

@@ -18,17 +18,20 @@ pub(super) struct ChannelWait {
     pub(super) channel: Option<ChannelKey>,
     pub(super) sending: bool,
     pub(super) reserved: bool,
-    pub(super) value: Option<Value>,
+    value: Option<Entry>,
 }
 
+#[derive(Clone)]
 struct Entry {
     value: Value,
+    seq: u64,
 }
 
 impl Entry {
     fn empty() -> Self {
         Self {
             value: Value::void(),
+            seq: 0,
         }
     }
 }
@@ -38,6 +41,7 @@ struct Channel {
     head: usize,
     count: usize,
     capacity: usize,
+    seq: u64,
     reserved_values: usize,
     reserved_slots: usize,
     closed: bool,
@@ -59,6 +63,7 @@ impl Channel {
             head: 0,
             count: 0,
             capacity,
+            seq: 0,
             reserved_values: 0,
             reserved_slots: 0,
             closed: false,
@@ -100,7 +105,7 @@ impl Channel {
         Ok(())
     }
 
-    fn push_back(&mut self, value: Value, turn: &mut Turn) -> Result<(), Code> {
+    fn push_back(&mut self, entry: Entry, turn: &mut Turn) -> Result<(), Code> {
         if self.count == self.slots() {
             self.grow(turn)?;
         }
@@ -109,8 +114,39 @@ impl Channel {
             .wrapping_add(self.count)
             .checked_rem(self.slots())
             .ok_or(INTERNAL)?;
-        *self.ring.get_mut(idx).ok_or(INTERNAL)? = Entry { value };
+        *self.ring.get_mut(idx).ok_or(INTERNAL)? = entry;
         self.count = self.count.saturating_add(1);
+        Ok(())
+    }
+
+    fn give_back(&mut self, entry: Entry, turn: &mut Turn) -> Result<(), Code> {
+        if self.count == self.slots() {
+            self.grow(turn)?;
+        }
+        let slots = self.slots();
+        self.head = self
+            .head
+            .wrapping_add(slots.saturating_sub(1))
+            .checked_rem(slots)
+            .ok_or(INTERNAL)?;
+        *self.ring.get_mut(self.head).ok_or(INTERNAL)? = entry;
+        self.count = self.count.saturating_add(1);
+        for offset in 1..self.count {
+            let right = self
+                .head
+                .wrapping_add(offset)
+                .checked_rem(slots)
+                .ok_or(INTERNAL)?;
+            let left = right
+                .wrapping_add(slots.saturating_sub(1))
+                .checked_rem(slots)
+                .ok_or(INTERNAL)?;
+            if self.ring.get(left).ok_or(INTERNAL)?.seq < self.ring.get(right).ok_or(INTERNAL)?.seq
+            {
+                break;
+            }
+            self.ring.swap(left, right);
+        }
         Ok(())
     }
 
@@ -129,14 +165,14 @@ impl Channel {
         Ok(entry.value)
     }
 
-    fn reserve_value(&mut self, scheduler: &mut Scheduler, value: Value) -> Result<bool, Code> {
+    fn reserve_value(&mut self, scheduler: &mut Scheduler, value: Entry) -> Result<bool, Code> {
         let Some(task) = self.receivers.pop_front(scheduler)? else {
             return Ok(false);
         };
         let slot = scheduler.task(task)?;
         slot.channel.value = Some(value);
         slot.channel.reserved = true;
-        scheduler.wake(task);
+        scheduler.wake(task)?;
         Ok(true)
     }
 
@@ -145,7 +181,7 @@ impl Channel {
             return Ok(false);
         };
         scheduler.task(task)?.channel.reserved = true;
-        scheduler.wake(task);
+        scheduler.wake(task)?;
         Ok(true)
     }
 
@@ -165,14 +201,20 @@ impl Channel {
         has_slot: bool,
         turn: &mut Turn,
     ) -> Result<bool, Code> {
-        if self.reserve_value(scheduler, value.clone())? {
+        let entry = Entry {
+            value,
+            seq: self.seq,
+        };
+        if self.reserve_value(scheduler, entry.clone())? {
+            self.seq = self.seq.saturating_add(1);
             self.reserved_values = self.reserved_values.saturating_add(1);
             return Ok(true);
         }
         if !has_slot && self.count.saturating_add(self.reserved_slots) >= self.capacity {
             return Ok(false);
         }
-        self.push_back(value, turn)?;
+        self.push_back(entry, turn)?;
+        self.seq = self.seq.saturating_add(1);
         Ok(true)
     }
 
@@ -302,6 +344,34 @@ impl ChannelTable {
             .remove(scheduler, task)
     }
 
+    pub(super) fn cancel_wait(
+        &mut self,
+        scheduler: &mut Scheduler,
+        task: TaskKey,
+        parked: bool,
+        turn: &mut Turn,
+    ) -> Result<(), Code> {
+        let wait = mem::take(&mut scheduler.task(task)?.channel);
+        let Some(key) = wait.channel else {
+            return Ok(());
+        };
+        let ch = self.get_mut(key)?;
+        if parked {
+            ch.waiters(wait.sending).remove(scheduler, task)?;
+        }
+        if wait.reserved && wait.sending {
+            if !ch.closed && !ch.reserve_slot(scheduler)? {
+                ch.reserved_slots = ch.reserved_slots.saturating_sub(1);
+            }
+        } else if let Some(entry) = wait.value
+            && !ch.reserve_value(scheduler, entry.clone())?
+        {
+            ch.give_back(entry, turn)?;
+            ch.reserved_values = ch.reserved_values.saturating_sub(1);
+        }
+        Ok(())
+    }
+
     pub(super) fn stop(&mut self) {
         self.slots.clear();
         self.free.clear();
@@ -327,6 +397,7 @@ impl Vm<'_> {
             Op::New1 => {
                 let capacity = self.register(0, start)?.as_int().ok_or(WRONG_TAG)?;
                 if !(1..=MAX_CAPACITY).contains(&capacity) {
+                    self.note = Some("channel capacity must be between 1 and 1048576".into());
                     return Err(Fault {
                         code: Code::RuntimeInvalidCount,
                         at: At::Offset(1),
@@ -507,7 +578,7 @@ impl Vm<'_> {
             ch.reserved_values = ch.reserved_values.saturating_sub(1);
             ch.drained(&mut self.scheduler)?;
             *self.register_mut(0, start)? =
-                Value::try_result(true, value).map_err(|_| Code::RuntimeHeapLimit)?;
+                Value::try_result(true, value.value).map_err(|_| Code::RuntimeHeapLimit)?;
             return Ok(Flow::Next);
         }
         if ch.count > 0 {

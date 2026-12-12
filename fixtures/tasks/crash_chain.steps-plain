@@ -1,0 +1,8 @@
+crash_chain.agc:6:21 error[RUNTIME-STEP-LIMIT]
+execution step budget exhausted
+
+6 |   return Task.await(Task.spawn(&boom, n))
+  |                     ^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    relay at crash_chain.agc:6:21
+    task spawned at crash_chain.agc:10:19

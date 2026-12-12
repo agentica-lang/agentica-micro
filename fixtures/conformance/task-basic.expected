@@ -1,0 +1,22 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 147,
+  "stdout": [
+    "Item(value: 42)",
+    "Item(value: 42)",
+    "Item(value: 14)",
+    "<Task>",
+    "[<Task>, <Task>]",
+    "error(\"normal result\")",
+    "error(\"normal result\")",
+    "nil",
+    "task 3 ran",
+    "7",
+    "42",
+    "105",
+    "done",
+    ""
+  ],
+  "stderr": []
+}

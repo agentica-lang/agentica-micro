@@ -45,6 +45,13 @@ pub trait Console {
     /// A zero-length slice is never sent.
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError>;
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError>;
+    fn write_stderr_line(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        if !bytes.is_empty() {
+            self.write_stderr(bytes)?;
+        }
+        self.write_stderr(b"\n")
+    }
+
     /// Never blocks. `buf` is not empty.
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead;
 }
