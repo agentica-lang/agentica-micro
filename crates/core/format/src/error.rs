@@ -325,11 +325,7 @@ impl fmt::Display for LoadError {
                 crate::version::FORMAT_VERSION
             ),
             Self::UnknownBuiltin { key, arity } => write!(f, "unknown builtin: {key}/{arity}"),
-            Self::AgenticaVersion => write!(
-                f,
-                "compiled by another Agentica release; this VM reads {}",
-                crate::version::AGENTICA_VERSION
-            ),
+            Self::AgenticaVersion => f.write_str("built for another Agentica version"),
             Self::FileTooLarge => f.write_str("the file is larger than 256 MiB"),
             Self::TooMuchMemory => f.write_str("the file needs too much memory to load"),
             Self::CountExceedsFile { table } => {

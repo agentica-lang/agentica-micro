@@ -20,6 +20,11 @@ const ROWS: &[(&str, i32, &str)] = &[
     ("run -- ok", 0, ""),
     ("run -- host-unused", 0, ""),
     (
+        "run -- hello-043",
+        2,
+        "agentica-micro run: invalid bytecode: built for another Agentica version\n",
+    ),
+    (
         "run -- host-called",
         2,
         "invalid bytecode: unknown builtin: Serial.open/2",
@@ -58,7 +63,7 @@ fn the_command_line_exits_as_agentica_run_does() {
             .split_whitespace()
             .map(|word| match word {
                 "ok" | "uint64" | "bad-magic" => fixture(word).display().to_string(),
-                "host-called" | "host-unused" => {
+                "host-called" | "host-unused" | "hello-043" => {
                     program(&format!("{word}.agcb")).display().to_string()
                 }
                 "missing" => "no-such-file.agcb".to_string(),

@@ -115,6 +115,7 @@ qemu-check:
         [[ $status == "$1" && $output == $2 ]]
     }
     check 0 hello fixtures/qemu/hello.agcb
+    check 2 'agentica-micro run: invalid bytecode: built for another Agentica version' fixtures/cli/hello-043.agcb
     check 42 '' fixtures/qemu/exit.agcb
     check 70 $'before\n*RUNTIME-HEAP-LIMIT*' fixtures/cli/heap-growth.agcb 65536
 

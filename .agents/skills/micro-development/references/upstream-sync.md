@@ -34,7 +34,8 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    `.expected` from the tag. Each `.expected` change must be explained by the
    changelog. Strip the upstream `@fixtures/vm/` prefix from expected paths
    for files compiled by basename. Recompile the local goldens and the
-   bytecode in `fixtures/{cli,tasks,qemu}` from each fixture directory.
+   bytecode in `fixtures/{cli,tasks,qemu}` from each fixture directory. Keep
+   `fixtures/cli/hello-043.agcb` at 0.43.0 for the version refusal check.
 5. If `vm/unicode_data.c` changed, rerun
    `python3 fixtures/builtins/print_ranges.py TAG_CHECKOUT/vm/unicode_data.c`
    and read the diff of `crates/core/value/src/print_ranges.rs`; run the check
