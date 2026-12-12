@@ -44,6 +44,12 @@ pub enum StdinRead {
 pub trait Console {
     /// A zero-length slice is never sent.
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError>;
+    fn flush_stdout(&mut self) -> Result<(), WriteError> {
+        Ok(())
+    }
+    fn write_notice(&mut self, bytes: &[u8]) {
+        let _ = self.write_stderr(bytes);
+    }
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError>;
     fn write_stderr_line(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
         if !bytes.is_empty() {

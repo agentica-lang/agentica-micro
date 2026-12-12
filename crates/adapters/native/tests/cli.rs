@@ -249,7 +249,7 @@ fn a_gone_reader_is_exit_141_unless_the_program_chose_a_code() {
     }
 }
 
-/// More than the 8 KiB buffer: the reader is found gone in the middle of the
+/// More than the 64 KiB buffer: the reader is found gone in the middle of the
 /// run, which ends quietly with 141 (and not at the step limit).
 #[test]
 fn a_reader_that_leaves_in_the_middle_of_a_big_output_is_exit_141() {

@@ -21,6 +21,8 @@ pub struct FakeHost {
     stdin: VecDeque<StdinEvent>,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
+    pub notices: Vec<Vec<u8>>,
+    pub flushes: usize,
     waits: u32,
     max_waits: u32,
     stdout_fail: Option<(usize, WriteError)>,
@@ -35,6 +37,8 @@ impl Default for FakeHost {
             stdin: VecDeque::new(),
             stdout: Vec::new(),
             stderr: Vec::new(),
+            notices: Vec::new(),
+            flushes: 0,
             waits: 0,
             max_waits: 100_000,
             stdout_fail: None,
@@ -127,6 +131,16 @@ impl Console for FakeHost {
         }
         Counting::without_limit(|| self.stdout.extend_from_slice(bytes));
         Ok(())
+    }
+
+    fn flush_stdout(&mut self) -> Result<(), WriteError> {
+        self.flushes += 1;
+        Ok(())
+    }
+
+    fn write_notice(&mut self, bytes: &[u8]) {
+        Counting::without_limit(|| self.notices.push(bytes.to_vec()));
+        let _ = self.write_stderr(bytes);
     }
 
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {

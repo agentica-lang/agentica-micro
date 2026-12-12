@@ -251,10 +251,12 @@ fn flush_and_program_name() {
     vm.set_program_name("prog").unwrap();
     let failure = Counting::with_limit(0, || vm.set_program_name("a longer name")).unwrap_err();
     assert_eq!(failure.code, Code::RuntimeHeapLimit);
+    let mut host = FakeHost::new();
     assert_eq!(
-        vm.run(&mut FakeHost::new(), TURN_STEPS),
+        vm.run(&mut host, TURN_STEPS),
         Status::Finished(Exit::Code(0))
     );
+    assert_eq!(host.flushes, 1);
     assert_eq!(vm.result().and_then(Value::as_str), Some("prog"));
 }
 

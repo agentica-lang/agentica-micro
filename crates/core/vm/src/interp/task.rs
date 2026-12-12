@@ -998,7 +998,7 @@ impl Vm<'_> {
                     if self.defer_task_summary {
                         self.task_summary = Some(summary);
                     } else {
-                        let _ = host.write_stderr(summary.as_bytes());
+                        host.write_notice(summary.as_bytes());
                     }
                     1
                 } else {

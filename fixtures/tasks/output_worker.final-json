@@ -1,0 +1,3 @@
+{"code":"RUNTIME-DIVISION-BY-ZERO","file":"output_worker.agc","message":"division by zero","range":{"end":{"column":13,"line":3},"start":{"column":12,"line":3}},"spawned_at":{"column":8,"file":"output_worker.agc","line":7},"stack":[{"column":12,"file":"output_worker.agc","function":"worker","line":3}],"task":true}
+{"unobserved_crashes":1,"first":"task crashed: RUNTIME-DIVISION-BY-ZERO at output_worker.agc:3:12: division by zero"}
+{"code":"RUNTIME-INTERNAL","file":"output_worker.agc","message":"cannot write to standard output","range":{"end":{"column":1,"line":12},"start":{"column":1,"line":1}}}
