@@ -24,16 +24,21 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # The pins of Hugo and Dart Sass. The theme's tools/site_versions.py reads them from this file in each tag's tree,
+    # so an old tag builds with its own versions; keep the four names and the one-line form.
     env:
       HUGO_VERSION: 0.167.0
       HUGO_SHA256: 0163f5c3deddac1f494a1629ddc40c65d18de9d5794facd98f7f96ac2c7d8957
       DART_SASS_VERSION: 1.105.1
       DART_SASS_SHA256: 9046fdd4a31a524a0020298c55d9e155d4c22363ef268e8992574335a72c6a6f
     steps:
+      # Full history and tags: every release is built from its own tree (a git worktree, whose history dates the pages).
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The docs theme, with its history, so that the theme's tools/site_versions.py can unpack the commit this checkout
+      # pins.
       - run: git submodule update --init site/themes/docs-theme
       - uses: actions/setup-node@v7
         with:
@@ -42,24 +47,27 @@ jobs:
           cache-dependency-path: site/themes/docs-theme/highlight/package-lock.json
       - id: pages
         uses: actions/configure-pages@v6
-      - name: Install pinned Hugo and Dart Sass
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/hugo" "$RUNNER_TEMP/dart-sass"
-          curl -fsSL "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.tar.gz" -o "$RUNNER_TEMP/hugo.tar.gz"
-          echo "${HUGO_SHA256}  $RUNNER_TEMP/hugo.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/hugo.tar.gz" -C "$RUNNER_TEMP/hugo" hugo
-          curl -fsSL "https://github.com/sass/dart-sass/releases/download/${DART_SASS_VERSION}/dart-sass-${DART_SASS_VERSION}-linux-x64.tar.gz" -o "$RUNNER_TEMP/dart-sass.tar.gz"
-          echo "${DART_SASS_SHA256}  $RUNNER_TEMP/dart-sass.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/dart-sass.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/hugo" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/dart-sass" >> "$GITHUB_PATH"
-      - run: npm ci --prefix site/themes/docs-theme/highlight --ignore-scripts
-      - run: hugo --source site --minify
-      - run: node site/themes/docs-theme/highlight/highlight.mjs site/public
+      # The cache holds the output of each tag by commit sha and base URL (a sha never changes, so an entry is never
+      # wrong). Each run restores the newest entry of the script's version. Only a run that is not a pull request and
+      # built something new saves one (also after a failed build, so the tags that did build are kept); the script
+      # prunes the folder to the current builds first. Hugo and Dart Sass come from the pins of each tag's pages.yml,
+      # which the theme's tools/site_versions.py downloads and checks.
+      - uses: actions/cache/restore@v5
+        with:
+          path: build/site-versions/cache
+          key: site-versions-${{ hashFiles('site/themes/docs-theme/tools/site_versions.py') }}-${{ github.run_id }}
+          restore-keys: |
+            site-versions-${{ hashFiles('site/themes/docs-theme/tools/site_versions.py') }}-
+      - id: build
+        run: python3 -I site/themes/docs-theme/tools/site_versions.py build --dev last --base-url "${{ steps.pages.outputs.base_url }}/"
+      - uses: actions/cache/save@v5
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.build.outputs.fresh == 'true' }}
+        with:
+          path: build/site-versions/cache
+          key: site-versions-${{ hashFiles('site/themes/docs-theme/tools/site_versions.py') }}-${{ github.run_id }}
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: site/public
+          path: build/site-versions/public
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
