@@ -84,21 +84,42 @@ impl StdConsole {
             .write_stdout(&mut self.stdout, self.tty, bytes)
     }
 
-    pub(super) fn flush_stdout(&mut self) -> Result<(), WriteError> {
+    pub(super) fn end_turn(&mut self) {
+        if !self.stdout.buffer().is_empty() {
+            self.drain_stdout();
+        }
+    }
+
+    fn drain_stdout(&mut self) {
         heap::host_io(|| self.stdout_state.record(|| self.stdout.flush()));
+        if self.notices.merged {
+            let failure = self.stdout_state.failure.or(self.stderr_state.failure);
+            self.stdout_state.failure = failure;
+            self.stderr_state.failure = failure;
+        }
+    }
+
+    pub(super) fn flush_stdout(&mut self) -> Result<(), WriteError> {
+        self.drain_stdout();
         self.stdout_state.check()
     }
 
     pub(super) fn write_notice(&mut self, bytes: &[u8]) {
-        heap::host_io(|| {
-            self.stdout_state.record(|| self.stdout.flush());
-            self.stderr_state.record(|| self.notices.push(bytes));
-        });
+        if self.notices.merged {
+            self.drain_stdout();
+        }
+        heap::host_io(|| self.stderr_state.record(|| self.notices.push(bytes)));
     }
 
     pub(super) fn write_stderr(&mut self, bytes: &[u8], newline: bool) -> Result<(), WriteError> {
+        if self.notices.merged {
+            self.write_stdout(bytes)?;
+            if newline {
+                self.write_stdout(b"\n")?;
+            }
+            return Ok(());
+        }
         heap::host_io(|| {
-            self.stdout_state.record(|| self.stdout.flush());
             self.stderr_state.check()?;
             let total = bytes.len().saturating_add(usize::from(newline));
             if total > RING.saturating_sub(self.notices.pending.len())
@@ -117,7 +138,7 @@ impl StdConsole {
     }
 
     pub(super) fn finish(&mut self) -> OutputFailures {
-        self.stdout_state.record(|| self.stdout.flush());
+        self.drain_stdout();
         self.stderr_state.record(|| self.notices.finish());
         OutputFailures {
             stdout: self.stdout_state,
@@ -191,7 +212,7 @@ impl Notices {
         Self {
             pending: VecDeque::new(),
             sink: notice_sink(),
-            merged: merged_pipe(),
+            merged: merged_streams(),
         }
     }
 
@@ -306,24 +327,39 @@ fn notice_sink() -> Option<Box<dyn Write + Send>> {
 }
 
 #[cfg(target_os = "linux")]
-fn merged_pipe() -> bool {
+fn merged_streams() -> bool {
     use std::fs::metadata;
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    use std::os::unix::fs::MetadataExt;
 
     let (Ok(out), Ok(err)) = (metadata("/proc/self/fd/1"), metadata("/proc/self/fd/2")) else {
         return false;
     };
-    out.file_type().is_fifo() && out.dev() == err.dev() && out.ino() == err.ino()
+    out.dev() == err.dev() && out.ino() == err.ino()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn merged_pipe() -> bool {
+fn merged_streams() -> bool {
     false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_writes_see_the_first_failure_from_either_stream() {
+        for failure in [WriteError::Gone, WriteError::Failed] {
+            let mut console = StdConsole::new();
+            console.notices.merged = true;
+            console.notices.sink = Some(Box::new(io::sink()));
+            console.stdout_state.failure = Some(failure);
+            assert_eq!(console.write_stderr(b"warning", true), Err(failure));
+            let mut console = StdConsole::new();
+            console.notices.merged = true;
+            console.stderr_state.failure = Some(failure);
+            assert_eq!(console.write_stdout(b"out"), Err(failure));
+        }
+    }
 
     #[test]
     fn a_tty_flush_failure_ends_the_current_write() {

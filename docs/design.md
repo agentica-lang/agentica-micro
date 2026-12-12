@@ -106,10 +106,12 @@ Files    where the target has a disk (issue #1)
 ```
 
 A port can report `Gone` (the reader has gone) or `Failed` to a program write.
-The core ends the run quietly with exit 141 on `Gone`. Hosted adapters flush
-pending stdout before stderr writes to keep the order on a merged stream.
-They retain stream failures for later writes to that stream and settle them
-at exit if the program makes no further writes to that stream. See
+The core ends the run quietly with exit 141 on `Gone`. Hosted adapters drain
+stdout between VM turns. A warning or notice on a separate stream leaves
+stdout alone. On Linux, descriptors with the same device and inode share
+the output buffer for program writes and the first failure. A notice drains
+that buffer first to preserve order. The host retains failures for later
+writes and settles them at exit if the program makes no further writes. See
 `vm/output.c` and `vm/launch.c`.
 
 A failed run ends with its diagnostic. A diagnostic has a span, which is the
@@ -148,8 +150,8 @@ host drops whole notices, including the summary. All crashes still count.
 Linux drains pipes through a separate nonblocking descriptor. At exit the
 host gives that pipe 30 seconds to drain, then drops the rest. Without a
 nonblocking descriptor, including on WASI preview 1, notices wait for a
-program stderr write or exit and the host write can block. The host drains
-stdout before it waits for stderr.
+program stderr write or exit and the host write can block. Wasmtime can
+report fd 2 writable even when a one-byte write would block.
 
 The native adapter reads stdin in a thread. The thread starts at the first read,
 and it reads one chunk each time the VM asks. So `read_stdin` never blocks. It

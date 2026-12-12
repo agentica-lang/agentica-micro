@@ -209,3 +209,50 @@ fn unread_crashes_expire_at_shutdown() {
     assert_eq!(&line, b"20000\n");
     assert_eq!(child.wait().unwrap().code(), Some(1));
 }
+
+#[test]
+fn separate_warnings_leave_stdout_buffered_and_merged_writes_stay_ordered() {
+    let x = format!("{}\n", "X".repeat(100));
+    let y = format!("{}\n", "Y".repeat(100));
+    let z = format!("{}\n", "Z".repeat(100));
+    for (end, code) in [("exit", 42), ("crash", 1), ("normal", 141)] {
+        for (out_closed, err_closed) in [(true, false), (false, true), (true, true)] {
+            let mut cmd = run("output_mixed", end, true);
+            if out_closed {
+                cmd.stdout(failed(true));
+            }
+            if err_closed {
+                cmd.stderr(failed(true));
+            }
+            let out = cmd.output().unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(code),
+                "{end} stdout={out_closed} stderr={err_closed}"
+            );
+            if !out_closed {
+                assert_eq!(out.stdout, format!("{x}{z}").as_bytes());
+            }
+            if !err_closed {
+                let err = std::str::from_utf8(&out.stderr)
+                    .unwrap()
+                    .strip_prefix(&y)
+                    .unwrap();
+                if end == "crash" {
+                    assert!(err.starts_with(r#"{"code":"RUNTIME-DIVISION-BY-ZERO""#));
+                } else {
+                    assert!(err.is_empty());
+                }
+            }
+        }
+        let (_, writer) = pipe().unwrap();
+        let out = run("output_mixed", end, true)
+            .stdout(writer.try_clone().unwrap())
+            .stderr(writer)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{end} merged");
+    }
+    let merged = merged_output(run("output_mixed", "crash", true));
+    assert!(merged.starts_with(&format!("{x}{y}{z}")));
+}

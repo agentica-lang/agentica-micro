@@ -8,7 +8,7 @@ use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
-use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, Wait, run_to_end};
+use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
 use cli::Options;
 pub use output::StdConsole;
@@ -115,6 +115,18 @@ impl<R: StdinReader> Console for HostedHost<R> {
     }
 }
 
+struct HostedRun<'a, 'b>(&'a mut Vm<'b>);
+
+impl<R: StdinReader> Run<HostedHost<R>> for HostedRun<'_, '_> {
+    fn run(&mut self, host: &mut HostedHost<R>, budget: u32) -> Status {
+        let status = self.0.run(host, budget);
+        if !matches!(status, Status::Finished(_)) {
+            host.console.end_turn();
+        }
+        status
+    }
+}
+
 pub fn run_with<R: StdinReader>(
     options: Options,
     bytes: &[u8],
@@ -144,7 +156,7 @@ pub fn run_with<R: StdinReader>(
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
-    let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, wait)
+    let exit = run_to_end(&mut HostedRun(&mut vm), &mut host, TURN_STEPS, wait)
         .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
     drop(heap_limit);
     if let Some(summary) = vm.task_summary() {
