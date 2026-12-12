@@ -1,0 +1,17 @@
+_merge = "deep"
+baseURL = "https://www.agentica-lang.com/agentica-micro/"
+locale = "en"
+title = "agentica-micro"
+theme = "docs-theme"
+disableKinds = ["taxonomy", "term", "rss"]
+enableGitInfo = true
+
+[module.hugoVersion]
+  extended = true
+  min = "0.167.0"
+
+[params]
+  description = "A small Rust VM for Agentica bytecode on WASI and microcontrollers."
+  tagline = "a small Rust VM for Agentica bytecode"
+  repo = "https://github.com/agentica-lang/agentica-micro"
+  repoPublic = true
