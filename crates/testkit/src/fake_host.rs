@@ -99,7 +99,12 @@ impl FakeHost {
             self.max_waits
         );
         if let Some(ns) = until_ns {
+            let previous_ms = self.now_ns / 1_000_000;
             self.now_ns = self.now_ns.max(ns);
+            if let Some(sample) = &mut self.coarse {
+                let elapsed_ms = self.now_ns / 1_000_000 - previous_ms;
+                sample.now_ms = sample.now_ms.saturating_add(elapsed_ms);
+            }
         }
     }
 

@@ -21,6 +21,13 @@ def main() -> Void
   ms = System.args()[1].to_i!()
   case System.args()[0]
     "recv" -> _ = ch.recv(ms)
+    "twice" ->
+      _ = ch.recv(1000)
+      _ = ch.recv(1000)
+    "callback" ->
+      [1].each do |_|
+        _ = ch.recv(1000)
+      end
     "send" ->
       ch.send(1, 0).unwrap!
       _ = ch.send(2, ms)

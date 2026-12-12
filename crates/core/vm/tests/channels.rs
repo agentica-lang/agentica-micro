@@ -425,3 +425,43 @@ fn coarse_clock_deadlines_and_wake_order() {
         }
     }
 }
+
+#[test]
+fn coarse_channel_waits() {
+    let bytes = include_bytes!("../../../../fixtures/tasks/coarse_clock.agcb");
+    for (mode, ms, deadlines) in [
+        ("recv", "9223372036854775807", &[None][..]),
+        ("callback", "1000", &[Some(1029u64)][..]),
+        ("twice", "1000", &[Some(1029u64), Some(2038)][..]),
+    ] {
+        let mut vm = Vm::load(bytes).unwrap();
+        vm.set_args(&[mode, ms]).unwrap();
+        let mut host = FakeHost::new();
+        host.wait_for(Some(20_000_000));
+        let mut host = host.with_coarse(micro_ports::CoarseClock {
+            now_ms: 18,
+            tick_ms: 4,
+        });
+        for deadline in deadlines {
+            let until_ns = deadline.map(|ms| ms * 1_000_000u64);
+            assert_eq!(
+                vm.run(&mut host, TURN_STEPS),
+                Status::Waiting(micro_vm::Wait {
+                    until_ns,
+                    stdin: false
+                }),
+                "{mode}"
+            );
+            host.wait_for(Some(until_ns.unwrap_or(u64::MAX)));
+        }
+        let expected = if mode == "recv" {
+            Status::Waiting(micro_vm::Wait {
+                until_ns: None,
+                stdin: false,
+            })
+        } else {
+            Status::Finished(Exit::Code(0))
+        };
+        assert_eq!(vm.run(&mut host, TURN_STEPS), expected, "{mode}");
+    }
+}
