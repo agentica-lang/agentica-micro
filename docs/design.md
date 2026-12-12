@@ -97,6 +97,7 @@ that every crate under `crates/` is a workspace member or excluded. CI builds
 
 ```text
 Clock    now_ns() -> u64                monotonic
+         coarse() -> Option<CoarseClock>   same origin, sample and tick in ms
 Console  write_stdout / write_stderr -> Result<(), WriteError>
          flush_stdout() -> Result<(), WriteError>   IO.flush drains stdout
          write_notice(bytes)   worker crashes and the unobserved summary
@@ -255,6 +256,8 @@ the clock, and it fails the test after too many waits. In a test, a program that
 sleeps for an hour runs in microseconds, because `wait_for` moves the clock.
 Waiting for nothing (no deadline and no input) gives `Err(Stuck)`. The VM
 rounds `Clock::now_ns` down to milliseconds for sleep and wait deadlines.
+On Linux a deferred channel wait of at least 1000 ms starts at the coarse
+sample plus two ticks and 2 ms when available. WASI and QEMU use exact time.
 It returns deadlines in nanoseconds. Equal deadlines fire in insertion order.
 The scheduler checks timers after a turn and when it runs out of ready tasks.
 A channel timeout starts at the end of the next turn, at the next channel wait,

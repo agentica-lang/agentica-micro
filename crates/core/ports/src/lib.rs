@@ -4,10 +4,25 @@
 
 use core::num::NonZeroUsize;
 
+/// A coarse monotonic sample with the same origin as [`Clock::now_ns`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CoarseClock {
+    /// Elapsed milliseconds at the last tick.
+    pub now_ms: u64,
+    /// Clock resolution rounded up to whole milliseconds.
+    pub tick_ms: u64,
+}
+
 /// A monotonic clock, in nanoseconds from an origin the host picks, and an
 /// optional UTC wall clock in milliseconds since the Unix epoch.
 pub trait Clock {
     fn now_ns(&self) -> u64;
+
+    /// Sample the coarse clock for long channel waits. `None` selects the
+    /// exact clock, as on WASI, QEMU and non-Linux hosts.
+    fn coarse(&self) -> Option<CoarseClock> {
+        None
+    }
 
     /// Wall clock in UTC milliseconds since the Unix epoch, or `None` when
     /// unavailable.
