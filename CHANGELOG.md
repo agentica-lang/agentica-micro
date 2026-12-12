@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-12
+
+### Fixed
+
+- The documentation site builds for each release.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
@@ -19,5 +25,7 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.1.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.1.1...HEAD
+[0.1.1]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/agentica-lang/agentica-micro/releases/tag/0.1.0

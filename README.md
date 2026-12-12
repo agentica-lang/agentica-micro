@@ -22,7 +22,7 @@ sha256sum --ignore-missing -c SHA256SUMS
 On Linux x86_64, unpack the archive and run the binary:
 
 ```sh
-tar -xzf agentica-micro-0.1.0-linux-x86_64.tar.gz
+tar -xzf agentica-micro-0.1.1-linux-x86_64.tar.gz
 ./agentica-micro --version
 ./agentica-micro run -- prog.agcb
 ```
@@ -31,7 +31,7 @@ For WASI preview 1, use a runtime such as Wasmtime. Give it access to the
 folder with the bytecode:
 
 ```sh
-wasmtime run --dir=. -- agentica-micro-0.1.0-wasm32-wasip1.wasm run -- prog.agcb
+wasmtime run --dir=. -- agentica-micro-0.1.1-wasm32-wasip1.wasm run -- prog.agcb
 ```
 
 ## Why it exists
