@@ -18,6 +18,7 @@ mod json;
 mod list;
 mod map;
 mod native;
+mod outside;
 mod range;
 mod result;
 mod sort;
@@ -269,4 +270,8 @@ impl Builtin {
             | Builtin::Exit => stdio::call(self, args, host, env, units),
         }
     }
+}
+
+pub fn outside_profile(key: &str, arity: u32) -> bool {
+    outside::OUTSIDE.binary_search(&(key, arity)).is_ok()
 }

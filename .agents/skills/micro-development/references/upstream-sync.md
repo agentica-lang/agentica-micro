@@ -10,7 +10,11 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
 3. Change the constants. Update `fixtures/format/header/ok-literal.hex` and
    check that the rows with a literal refused value are still refused; add a row
    for the old release.
-4. Refresh `fixtures/conformance/MANIFEST` (the PROFILE changes only with the
+   Run `python3 fixtures/builtins/outside.py TAG_CHECKOUT` and review the
+   C builtin pairs outside the profile. Check the table macros in the C
+   sources against the expansions in the script.
+4. Update the pin in the MANIFEST header before blessing. Refresh
+   `fixtures/conformance/MANIFEST` (the PROFILE changes only with the
    spec). Download the release and check it, then compile the goldens with its
    binary into a scratch folder (top level of the folder only, not `agc_libs/`):
 
@@ -28,7 +32,9 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    (a new or changed golden gets a row with its reason and phase). Then
    recompile the `.agcb` that are committed, and refresh their `.agc` and
    `.expected` from the tag. Each `.expected` change must be explained by the
-   changelog; never edit one by hand.
+   changelog. Strip the upstream `@fixtures/vm/` prefix from expected paths
+   for files compiled by basename. Recompile the local goldens and the
+   bytecode in `fixtures/{cli,tasks,qemu}` from each fixture directory.
 5. If `vm/unicode_data.c` changed, rerun
    `python3 fixtures/builtins/print_ranges.py TAG_CHECKOUT/vm/unicode_data.c`
    and read the diff of `crates/core/value/src/print_ranges.rs`; run the check

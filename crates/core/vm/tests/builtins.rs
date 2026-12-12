@@ -284,25 +284,22 @@ fn exit_ends_the_run_with_its_raw_code() {
 }
 
 #[test]
-fn a_pair_that_the_table_lacks_is_refused_at_the_call() {
-    for pair in [("puts", 2), ("Task.unobserved_crash", 0), ("Bytes.new", 1)] {
-        let arity = pair.1;
-        let code = vec![
-            op(STEP, 1, 0, 0),
-            opx(CONST, 0, 0),
-            opx(CALL_BUILTIN, 0, 0),
-            op(RETURN, 0, 0, 0),
-        ];
-        let f = F {
-            params: 0,
-            registers: 3,
-            code,
-        };
-        let bytes = file_with(&[pair], &[s("x")], 0, &[f], 0);
-        let found = run(&bytes, None);
+fn an_unknown_pair_is_refused_even_without_a_call() {
+    let bytes = calls(&[("puts", 2)], &[], &[], 0);
+    assert_eq!(
+        micro_vm::Vm::load(&bytes).err().unwrap().code(),
+        micro_vm::Code::LoadUnknownBuiltin
+    );
+}
+
+#[test]
+fn a_pair_outside_the_profile_is_refused_at_the_call() {
+    for pair in [("Task.unobserved_crash", 0), ("Bytes.from_list", 1)] {
+        let bytes = calls(&[pair], &[s("x")], &[(0, 0)], 0);
         assert_eq!(
-            found, "err RUNTIME-UNSUPPORTED-BUILTIN span=2 steps=1",
-            "{pair:?} arity {arity}"
+            run(&bytes, None),
+            "err RUNTIME-UNSUPPORTED-BUILTIN span=2 steps=1",
+            "{pair:?}"
         );
     }
 }
@@ -322,7 +319,7 @@ fn a_refused_pair_off_the_path_does_not_stop_the_program() {
         registers: 3,
         code,
     };
-    let bytes = file_with(&[("List.map", 2)], &[K::Int(1)], 0, &[f], 0);
+    let bytes = file_with(&[("Bytes.from_list", 1)], &[K::Int(1)], 0, &[f], 0);
     assert_eq!(run(&bytes, None), "ok 1 steps=1");
 }
 

@@ -543,8 +543,9 @@ the run).
 - A profile, not an accidental subset. The `core` profile is a table in
   `builtins`. It lists Int, Float, String, List, Map, JSON, tasks, timers,
   stdio, and files where the target has them. A profile is a fixed set of
-  builtins. An unlisted builtin links to a refusal. So a program that never
-  calls it still runs.
+  builtins. A known C builtin outside the profile fails only when called.
+  The loader rejects an unknown key and arity, including an unresolved host
+  module call. An unused host declaration adds no builtin to the file.
 - One bytecode version. There is no code for older files, as in the C VM.
 - Pull model for waiting (section 3). The host asks the VM to run, and the host
   does the waiting. This makes the browser possible and the tests instant.

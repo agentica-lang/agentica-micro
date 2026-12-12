@@ -187,8 +187,8 @@ fn a_file_is_classified_by_the_rule_of_18_7() {
         "core"
     );
     assert_eq!(
-        classify(&minimal(&[], &[("Bytes.new", 1)]), &profile),
-        ("outside".into(), "builtin Bytes.new/1".into())
+        classify(&minimal(&[], &[("Bytes.from_list", 1)]), &profile),
+        ("outside".into(), "builtin Bytes.from_list/1".into())
     );
     assert_eq!(
         classify(&minimal(&[0x0e], &[]), &profile).1,
