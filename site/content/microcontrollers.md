@@ -45,6 +45,34 @@ already reserved by the VM, even if the program never calls them. A missing
 function or wrong argument count fails at load time. The ordinary
 `Vm::load` provides no board functions.
 
+### Passing collections and records
+
+A board can also exchange lists, maps, optionals, results and non-generic
+structs and enums. Use nested types in the signature. For example,
+`HostType::List(&HostType::Int)` describes `List[Int]`. To return two
+readings, build the list header followed by its values.
+
+```rust
+use micro_ports::{HostNode, HostTree, HostValue};
+
+fn readings(a: i64, b: i64) -> Result<HostValue, &'static str> {
+    let mut tree = HostTree::default();
+    for node in [
+        HostNode::List(2),
+        HostNode::Scalar(HostValue::Int(a)),
+        HostNode::Scalar(HostValue::Int(b)),
+    ] {
+        tree.try_push(node).map_err(|_| "cannot buffer readings")?;
+    }
+    Ok(HostValue::Compound(tree))
+}
+```
+
+For incoming data, match `HostValue::Compound(tree)` and walk
+`tree.nodes()`. Parents come first. A map gives each key followed by its
+value. A struct gives its fields in declaration order. A failed Result
+includes the full Error record and its causes.
+
 ## Try a program in QEMU
 
 The `just qemu-run` recipe builds the firmware for `thumbv6m-none-eabi` and runs it on QEMU's Cortex-M3 MPS2-AN385 machine. The `text` size below is the code that goes to flash.

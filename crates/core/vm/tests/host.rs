@@ -1,7 +1,9 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::expect_used, clippy::panic)]
 
-use micro_ports::{HostFunction, HostRegistry, HostReturn, HostType as T, HostValue as V};
+use micro_ports::{
+    HostFunction, HostNode as N, HostRegistry, HostReturn, HostTree, HostType as T, HostValue as V,
+};
 use micro_testkit::{Counting, FakeHost};
 use micro_vm::{Code, Exit, HEAP_MARGIN, LoadError, Vm, run_to_end};
 
@@ -229,4 +231,148 @@ fn buffer_round_trips_obey_the_heap_limit() {
             }
         }
     }
+}
+
+fn echo(key: &'static str, params: &'static [T; 1]) -> HostFunction<'static> {
+    HostFunction {
+        key,
+        ..FakeHost::echo(params, params[0])
+    }
+}
+
+#[test]
+fn compound_round_trips() {
+    const POINT: T = T::Struct("Point", &[T::Int, T::Optional(&T::String)]);
+    const READING: T = T::Enum(
+        "Reading",
+        &[("Off", &[]), ("On", &[POINT, T::List(&T::Int)])],
+    );
+    let functions = [
+        echo("Board.list", &[T::List(&T::Int)]),
+        echo("Board.ints", &[T::Map(&T::Int, &T::String)]),
+        echo("Board.texts", &[T::Map(&T::String, &T::Int)]),
+        echo("Board.maybe", &[T::Optional(&T::String)]),
+        echo("Board.result", &[T::Result(&T::Int)]),
+        echo("Board.done", &[T::Result(&T::Void)]),
+        echo("Board.point", &[POINT]),
+        echo("Board.reading", &[READING]),
+    ];
+    assert_eq!(
+        run(program!("compound"), &functions),
+        Ok(b"true\n".repeat(10))
+    );
+}
+
+#[test]
+fn deep_result_preserves_errors() {
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            let functions = [echo("Board.echo", &[T::Result(&T::Int)])];
+            assert_eq!(
+                run(program!("chain"), &functions),
+                Ok(b"true\n{\"a\": \"b\"}\ntrue\nouter\n".to_vec())
+            );
+        })
+        .expect("spawn")
+        .join()
+        .expect("round trip");
+}
+
+fn tree(nodes: impl IntoIterator<Item = N>) -> V {
+    let mut tree = HostTree::default();
+    for node in nodes {
+        tree.try_push(node).expect("append");
+    }
+    V::Compound(tree)
+}
+
+#[test]
+fn byte_keys_keep_their_order_and_contents() {
+    const MAP: T = T::Map(&T::Bytes, &T::String);
+    let sample = || {
+        tree([
+            N::Map(2),
+            N::Scalar(V::Bytes(vec![255, 0])),
+            N::Scalar(V::String("first".into())),
+            N::Scalar(V::Bytes(vec![0])),
+            N::Scalar(V::String("last".into())),
+        ])
+    };
+    let functions = [
+        HostFunction {
+            key: "Board.sample",
+            params: &[],
+            returns: HostReturn::Value(MAP),
+            call: &|_| Ok(sample()),
+        },
+        echo("Board.echo", &[MAP]),
+        HostFunction {
+            key: "Board.check",
+            params: &[MAP],
+            returns: HostReturn::Value(T::Bool),
+            call: &|args| {
+                Ok(V::Bool(
+                    matches!(args.as_slice(), [value] if *value == sample()),
+                ))
+            },
+        },
+    ];
+    assert_eq!(
+        run(program!("byte-map"), &functions),
+        Ok(b"true\n".to_vec())
+    );
+}
+
+#[test]
+fn mismatched_trees_fail_at_the_host_boundary() {
+    for value in [
+        tree([]),
+        tree([N::List(usize::MAX)]),
+        tree([N::List(0), N::List(0)]),
+        tree([N::List(1), N::Scalar(V::Bool(true))]),
+        tree([N::Optional(false)]),
+    ] {
+        let reply = std::cell::Cell::new(Some(value));
+        let function = HostFunction {
+            call: &|_| reply.take().ok_or("already read"),
+            ..echo("Board.echo", &[T::List(&T::Int)])
+        };
+        assert_eq!(run(program!("list"), &[function]), Err(Code::RuntimeHost));
+    }
+    assert_eq!(
+        run(
+            program!("list"),
+            &[echo("Board.echo", &[T::List(&T::Bool)])]
+        ),
+        Err(Code::RuntimeHost)
+    );
+    let mut flat = HostTree::default();
+    flat.try_push(N::List(0)).expect("empty");
+    assert!(flat.try_push(N::Scalar(tree([]))).is_err());
+    assert_eq!(flat.nodes(), &[N::List(0)]);
+}
+
+#[test]
+fn compound_conversion_fits_the_measured_heap_and_releases_it() {
+    let functions = [echo("Board.echo", &[T::List(&T::Int)])];
+    let execute = |limit| {
+        let mut vm =
+            Vm::load_with_registry(program!("list"), HostRegistry(&functions)).expect("load");
+        let mut host = FakeHost::new();
+        let run = || run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
+        match limit {
+            None => Counting::required_room_of(HEAP_MARGIN, run),
+            Some(room) => (room, Counting::with_limit(room, run)),
+        }
+    };
+    let (room, exit) = execute(None);
+    assert_eq!(exit, Exit::Code(0));
+    let baseline = Counting::live();
+    assert_eq!(execute(Some(room)).1, Exit::Code(0));
+    assert_eq!(Counting::live(), baseline);
+    assert!(
+        matches!(execute(Some(room.saturating_sub(1))).1, Exit::Failed(d) if d.code == Code::RuntimeHeapLimit)
+    );
+    assert_eq!(Counting::live(), baseline);
 }

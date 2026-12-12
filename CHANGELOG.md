@@ -4,8 +4,10 @@
 
 ### Added
 
-- Board adapters can register scalar host module functions with
-  `Vm::load_with_registry`. Calls can return a value or a scalar Result.
+- Board adapters can register host module functions with
+  `Vm::load_with_registry`. Calls accept and return scalars, lists, maps,
+  optionals, results and non-generic structs and enums. Error results keep
+  their details, causes and locations.
 
 ### Changed
 

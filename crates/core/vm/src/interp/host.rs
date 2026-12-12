@@ -7,6 +7,8 @@ use micro_value::Value;
 
 use super::{INTERNAL, Turn, Vm};
 
+mod tree;
+
 const BAD: Code = Code::RuntimeHost;
 const HEAP: Code = Code::RuntimeHeapLimit;
 
@@ -67,7 +69,7 @@ fn argument(value: &Value, ty: T) -> Result<V, Code> {
             copy.extend_from_slice(bytes);
             V::Bytes(copy)
         }
-        T::Void => return Err(BAD),
+        _ => return Err(BAD),
     })
 }
 
@@ -109,18 +111,18 @@ impl Vm<'_> {
         args.try_reserve_exact(params.len()).map_err(|_| HEAP)?;
         for (value, ty) in registers.iter().zip(params) {
             turn.charge(value.byte_units());
-            args.push(argument(value, *ty)?);
+            args.push(self.to_host(value, *ty, turn)?);
         }
         match ((function.call)(args), function.returns) {
-            (Ok(value), HostReturn::Value(ty)) => returned(value, ty),
+            (Ok(value), HostReturn::Value(ty)) => self.host_value(value, ty, turn),
             (Ok(value), HostReturn::Result(ty)) => {
-                Value::try_result(true, returned(value, ty)?).map_err(|_| HEAP)
+                Value::try_result(true, self.host_value(value, ty, turn)?).map_err(|_| HEAP)
             }
-            (Err(message), HostReturn::Value(_)) => {
+            (Err(message), HostReturn::Value(ty)) if !matches!(ty, T::Result(_)) => {
                 self.note = Some(message.into());
                 Err(BAD)
             }
-            (Err(message), HostReturn::Result(_)) => {
+            (Err(message), _) => {
                 let text = Value::try_string(message).map_err(|_| HEAP)?;
                 if let Some(kit) = &self.error_kit {
                     kit.builtin_failure(

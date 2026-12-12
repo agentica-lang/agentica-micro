@@ -19,7 +19,7 @@ use super::{At, Fault, INTERNAL, Vm, WRONG_TAG};
 /// A variant of the file, with the one value that every use of it gets when
 /// it holds nothing.
 pub(super) struct Variant {
-    ty: Rc<VariantType>,
+    pub(super) ty: Rc<VariantType>,
     shared: Option<Value>,
 }
 
