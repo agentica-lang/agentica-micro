@@ -39,7 +39,9 @@ let vm = Vm::load_with_registry(bytes, HostRegistry(&functions))?;
 ```
 
 Here `read_pin` returns `Result<bool, &'static str>` without blocking.
-Match the parameter and return types to the Agentica declaration. A missing
+Match the parameter and return types to the Agentica declaration. Register
+each name and argument count once. The loader rejects duplicates and pairs
+already reserved by the VM, even if the program never calls them. A missing
 function or wrong argument count fails at load time. The ordinary
 `Vm::load` provides no board functions.
 

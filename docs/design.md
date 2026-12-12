@@ -115,10 +115,11 @@ Keep the entries and state alive for the life of the VM. `Vm::load(bytes)`
 uses an empty registry.
 
 The pinned C VM looks up the key and arity in fixed tables. It has no host
-registration API. Micro checks its core and known unsupported pairs first.
-For any other pair it links the first entry with the same key and parameter
-count. A missing pair is an unknown builtin (exit 2). The interpreter reads
-the link directly, with no search on a call.
+registration API. Micro checks every registration before loading the file.
+A duplicate key and arity, or a pair already in the core or outside-profile
+tables, fails with `LOAD-HOST-CONFLICT` and names the pair. This applies even
+to unused entries. A missing pair is an unknown builtin (exit 2). The
+interpreter reads the link directly, with no search on a call.
 
 The bytecode gives only the key and arity. The adapter must match the source
 declaration. The VM checks arguments and the callback's return against the

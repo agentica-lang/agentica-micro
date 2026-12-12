@@ -168,6 +168,7 @@ impl<'a> Vm<'a> {
         bytes: &'a [u8],
         registry: micro_ports::HostRegistry<'a>,
     ) -> Result<Self, LoadError> {
+        host::validate(&registry)?;
         let program = Program::parse(bytes)?;
         let mut constants = Vec::new();
         reserve(&mut constants, program.constants.len())?;
@@ -204,12 +205,8 @@ impl<'a> Vm<'a> {
                 host_links.resize(index, None);
                 host_links.push(Some(function));
             } else {
-                let mut key = String::new();
-                key.try_reserve_exact(b.key.len())
-                    .map_err(|_| LoadError::TooMuchMemory)?;
-                key.push_str(b.key);
                 return Err(LoadError::UnknownBuiltin {
-                    key,
+                    key: host::copy_key(b.key)?,
                     arity: b.arity,
                 });
             }

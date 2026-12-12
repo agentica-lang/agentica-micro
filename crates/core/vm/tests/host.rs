@@ -2,8 +2,11 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use micro_ports::{HostFunction, HostRegistry, HostReturn, HostType as T, HostValue as V};
-use micro_testkit::FakeHost;
-use micro_vm::{Code, Exit, LoadError, Vm, run_to_end};
+use micro_testkit::{Counting, FakeHost};
+use micro_vm::{Code, Exit, HEAP_MARGIN, LoadError, Vm, run_to_end};
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
 
 macro_rules! program {
     ($name:literal) => {
@@ -53,6 +56,15 @@ fn scalar_calls() {
         (program!("Float32").as_slice(), T::Float32, || {
             V::Float32(-1.25)
         }),
+        (program!("Float32").as_slice(), T::Float32, || {
+            V::Float32(f32::NAN)
+        }),
+        (program!("Float32").as_slice(), T::Float32, || {
+            V::Float32(f32::INFINITY)
+        }),
+        (program!("Float32").as_slice(), T::Float32, || {
+            V::Float32(f32::NEG_INFINITY)
+        }),
     ] {
         let params = [ty];
         let functions = [
@@ -67,7 +79,13 @@ fn scalar_calls() {
                 key: "Board.check",
                 params: &[ty],
                 returns: HostReturn::Value(T::Bool),
-                call: &|args| Ok(V::Bool(matches!(args.as_slice(), [x] if *x == sample()))),
+                call: &|args| {
+                    Ok(V::Bool(match (args.as_slice(), sample()) {
+                        ([V::Float32(x)], V::Float32(y)) => x.to_bits() == y.to_bits(),
+                        ([x], y) => *x == y,
+                        _ => false,
+                    }))
+                },
             },
         ];
         assert_eq!(run(bytes, &functions), Ok(b"true\n".to_vec()));
@@ -119,4 +137,96 @@ fn exact_links_and_host_failures() {
         run(program!("result"), &[read]),
         Ok(b"42\nhost: offline\n".to_vec())
     );
+}
+
+#[test]
+fn conflicting_registrations_fail_even_when_unused() {
+    for (key, params) in [
+        ("Board.echo", &[T::Int][..]),
+        ("IO.print", &[T::String]),
+        ("File.read_text", &[T::String, T::Int]),
+    ] {
+        let functions = [
+            FakeHost::echo(&[T::Int], T::Int),
+            HostFunction {
+                key,
+                ..FakeHost::echo(params, T::Int)
+            },
+        ];
+        let error = Vm::load_with_registry(program!("Int"), HostRegistry(&functions))
+            .err()
+            .expect("conflict");
+        assert_eq!(error.code(), Code::LoadHostConflict);
+        assert!(
+            matches!(error, LoadError::HostConflict { key: name, arity } if name == key && arity == params.len())
+        );
+    }
+}
+
+#[test]
+fn worker_reports_host_failure_to_its_awaiter() {
+    let functions = [HostFunction {
+        call: &|_| Err("offline"),
+        ..FakeHost::echo(&[T::Int], T::Int)
+    }];
+    let mut vm =
+        Vm::load_with_registry(program!("worker"), HostRegistry(&functions)).expect("load");
+    let mut host = FakeHost::new();
+    let exit = run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
+    assert!(matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeTaskCrashed));
+    assert!(
+        matches!(host.notices.as_slice(), [notice] if String::from_utf8_lossy(notice).contains("RUNTIME-HOST"))
+    );
+}
+
+#[test]
+fn buffer_round_trips_obey_the_heap_limit() {
+    const SIZE: usize = 8192;
+    for (bytes, ty) in [
+        (program!("buffer").as_slice(), T::String),
+        (program!("Bytes"), T::Bytes),
+    ] {
+        for room in [HEAP_MARGIN + 512, HEAP_MARGIN + SIZE + 512] {
+            let sample = std::cell::Cell::new(Some(if ty == T::String {
+                V::String("x".repeat(SIZE))
+            } else {
+                V::Bytes(vec![255; SIZE])
+            }));
+            let params = [ty];
+            let functions = [
+                HostFunction {
+                    key: "Board.sample",
+                    params: &[],
+                    returns: HostReturn::Value(ty),
+                    call: &|_| sample.take().ok_or("already read"),
+                },
+                FakeHost::echo(&params, ty),
+                HostFunction {
+                    key: "Board.check",
+                    params: &params,
+                    returns: HostReturn::Value(T::Bool),
+                    call: &|args| {
+                        Ok(V::Bool(match args.as_slice() {
+                            [V::String(s)] => s.len() == SIZE && s.bytes().all(|b| b == b'x'),
+                            [V::Bytes(b)] => b.len() == SIZE && b.iter().all(|x| *x == 255),
+                            _ => false,
+                        }))
+                    },
+                },
+            ];
+            let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+            let mut host = FakeHost::new();
+            let exit = Counting::with_limit(room, || {
+                run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked"))
+            })
+            .expect("run");
+            assert!(sample.take().is_none());
+            if room < SIZE {
+                assert!(matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeHeapLimit));
+            } else {
+                assert_eq!(exit, Exit::Code(0));
+                assert_eq!(host.stdout(), b"true\n");
+            }
+        }
+    }
 }

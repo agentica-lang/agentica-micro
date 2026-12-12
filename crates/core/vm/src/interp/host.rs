@@ -1,13 +1,43 @@
 use alloc::{string::String, vec::Vec};
 
 use micro_diag::Code;
-use micro_ports::{HostFunction, HostReturn, HostType as T, HostValue as V};
+use micro_format::LoadError;
+use micro_ports::{HostFunction, HostRegistry, HostReturn, HostType as T, HostValue as V};
 use micro_value::Value;
 
 use super::{INTERNAL, Turn, Vm};
 
 const BAD: Code = Code::RuntimeHost;
 const HEAP: Code = Code::RuntimeHeapLimit;
+
+pub(super) fn validate(registry: &HostRegistry<'_>) -> Result<(), LoadError> {
+    let mut entries = registry.0.iter();
+    while let Some(function) = entries.next() {
+        let key = function.key;
+        let arity = function.params.len();
+        let duplicate = entries
+            .clone()
+            .any(|other| other.key == key && other.params.len() == arity);
+        let reserved = u32::try_from(arity).is_ok_and(|n| {
+            micro_builtins::link(key, n).is_some() || micro_builtins::outside_profile(key, n)
+        });
+        if duplicate || reserved {
+            return Err(LoadError::HostConflict {
+                key: copy_key(key)?,
+                arity,
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn copy_key(key: &str) -> Result<String, LoadError> {
+    let mut name = String::new();
+    name.try_reserve_exact(key.len())
+        .map_err(|_| LoadError::TooMuchMemory)?;
+    name.push_str(key);
+    Ok(name)
+}
 
 fn argument(value: &Value, ty: T) -> Result<V, Code> {
     let int = || value.as_int().ok_or(BAD);
