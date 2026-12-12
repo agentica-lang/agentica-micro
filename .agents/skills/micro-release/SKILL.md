@@ -19,16 +19,26 @@ with a hyphen makes a GitHub pre-release.
    `## [X.Y.Z] - YYYY-MM-DD` with the PR date. Leave an empty
    `## [Unreleased]` above it. Link Unreleased to `compare/X.Y.Z...HEAD`
    and the version to `compare/PREVIOUS...X.Y.Z`. Check the install examples.
-3. Run `just verify`. Merge the bump PR after review and green CI.
-4. Have the owner run `gh workflow run release.yml --ref main` before
-   tagging. Check the run is on the merge commit. Wait for `build` to pass,
-   check the `release` artifact as below and confirm `publish` was skipped.
-   Stop on a failed check or a different commit.
+3. Run `just verify`. Wait for review and green CI.
+
+## Dry run
+
+GitHub needs `release.yml` on `main` to accept `workflow_dispatch`.
+
+- For 0.1.0, merge the PR first. Before tagging, have the owner run
+  `gh workflow run release.yml --ref main` on the merge commit.
+- For later releases, have the owner run
+  `gh workflow run release.yml --ref "$bump_branch"` on the PR head before
+  merging. Repeat the dry run if the head changes.
+
+Check the run is on the expected commit. Wait for `build` to pass, check the
+`release` artifact as below and confirm `publish` was skipped. Stop on a
+failed check or a different commit. Merge any pending bump PR after success.
 
 ## Tag and publish
 
 Check the tag and release are both absent. With the owner's approval, tag
-the tested merge commit and push only that tag:
+the bump PR merge commit and push only that tag:
 
 ```sh
 git tag -a "$version" "$merge_sha" -m "Release $version"
@@ -39,8 +49,11 @@ gh run watch "$run_id" --exit-status
 
 Pick the run for that tag and commit. A tag must match the workspace
 version. `build` tests both binaries and uploads `release`. Only a tag push
-runs `publish`, which creates the release with empty notes. Stop on failure.
-Ask the owner before deleting or pushing a tag again or editing a draft.
+runs `publish`. It creates a draft with empty notes, uploads all three files
+and publishes it. Stop on failure. If a draft remains, ask the owner before
+editing it or rerunning the failed job. A rerun replaces the draft assets
+and publishes the draft. It stops if the release is public. Ask the owner
+before deleting or pushing a tag again.
 
 Write short notes by hand from the changelog. Include known limits.
 Run `gh release edit "$version" --notes-file "$notes"` on the public release.
@@ -69,4 +82,4 @@ wasmtime run -- "agentica-micro-$version-wasm32-wasip1.wasm" --version
 
 Start from the last tag in the line. Bring over only the fixes from
 `main` in merge order. Bump the patch number and follow the same PR,
-dry run and tag steps on the patch branch. Use that branch for the dry run.
+dry run and tag steps. Dry-run the bump branch before merging the patch PR.
