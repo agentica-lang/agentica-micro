@@ -8,7 +8,7 @@ description: Download a release or build agentica-micro and run an Agentica prog
 
 Download a release from [GitHub Releases](https://github.com/agentica-lang/agentica-micro/releases) when one is available.
 
-The 0.1.0 release is being prepared and will include a Linux x86_64 tarball and a `wasm32-wasip1` module; `SHA256SUMS` will provide checksums for both.
+Each release on [GitHub Releases](https://github.com/agentica-lang/agentica-micro/releases) includes a Linux x86_64 tarball and a `wasm32-wasip1` module; `SHA256SUMS` provides checksums for both.
 
 ## Build from source
 
