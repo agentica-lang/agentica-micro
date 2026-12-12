@@ -1,7 +1,7 @@
 use alloc::{string::String, vec::Vec};
 
 use micro_diag::Code;
-use micro_format::LoadError;
+use micro_format::{LoadError, Program};
 use micro_ports::{HostFunction, HostRegistry, HostReturn, HostType as T, HostValue as V};
 use micro_value::Value;
 
@@ -28,6 +28,77 @@ pub(super) fn validate(registry: &HostRegistry<'_>) -> Result<(), LoadError> {
                 key: copy_key(key)?,
                 arity,
             });
+        }
+    }
+    Ok(())
+}
+
+fn records(program: &Program<'_>, name: &'static str, arity: usize) -> impl Iterator<Item = usize> {
+    program
+        .structs
+        .iter()
+        .enumerate()
+        .filter_map(move |(i, s)| (s.name == name && s.fields.len() == arity).then_some(i))
+}
+
+fn enums(program: &Program<'_>, name: &'static str, arity: usize) -> impl Iterator<Item = usize> {
+    program.enums.iter().enumerate().filter_map(move |(i, e)| {
+        (e.name == name && usize::try_from(e.variant_count) == Ok(arity)).then_some(i)
+    })
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reserve one slot per distinct nested descriptor"
+)]
+pub(super) fn check_types(
+    program: &Program<'_>,
+    function: &HostFunction<'_>,
+) -> Result<(), LoadError> {
+    let mut types: Vec<&'static T> = Vec::new();
+    let result = match function.returns {
+        HostReturn::Value(t) | HostReturn::Result(t) => t,
+    };
+    let mut roots = function
+        .params
+        .iter()
+        .copied()
+        .chain(core::iter::once(result));
+    let mut index = 0usize;
+    while let Some(ty) = roots.next().or_else(|| {
+        let next = types.get(index)?;
+        index = index.saturating_add(1);
+        Some(**next)
+    }) {
+        let mut visit = |child: &'static T| {
+            if !types.iter().any(|&seen| core::ptr::eq(seen, child)) {
+                types.try_reserve(1).map_err(|_| LoadError::TooMuchMemory)?;
+                types.push(child);
+            }
+            Ok::<_, LoadError>(())
+        };
+        match ty {
+            T::List(item) | T::Optional(item) | T::Result(item) => visit(item)?,
+            T::Map(key, item) => {
+                visit(key)?;
+                visit(item)?;
+            }
+            T::Struct(name, fields) => {
+                if name != "Error" && records(program, name, fields.len()).nth(1).is_some() {
+                    return Err(LoadError::AmbiguousHostType { name });
+                }
+                fields.iter().try_for_each(visit)?;
+            }
+            T::Enum(name, variants) => {
+                if enums(program, name, variants.len()).nth(1).is_some() {
+                    return Err(LoadError::AmbiguousHostType { name });
+                }
+                variants
+                    .iter()
+                    .flat_map(|(_, fields)| fields.iter())
+                    .try_for_each(visit)?;
+            }
+            _ => {}
         }
     }
     Ok(())

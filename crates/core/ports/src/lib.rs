@@ -162,6 +162,12 @@ pub enum HostNode {
 pub struct HostTree(Vec<HostNode>);
 
 impl HostTree {
+    pub fn try_with_capacity(capacity: usize) -> Result<Self, alloc::collections::TryReserveError> {
+        let mut nodes = Vec::new();
+        nodes.try_reserve_exact(capacity)?;
+        Ok(Self(nodes))
+    }
+
     pub fn nodes(&self) -> &[HostNode] {
         &self.0
     }

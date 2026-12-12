@@ -39,6 +39,7 @@ codes! {
     LoadFormatVersion = "LOAD-FORMAT-VERSION",
     LoadAgenticaVersion = "LOAD-AGENTICA-VERSION",
     LoadUnknownBuiltin = "LOAD-UNKNOWN-BUILTIN",
+    LoadAmbiguousHostType = "LOAD-AMBIGUOUS-HOST-TYPE",
     LoadHostConflict = "LOAD-HOST-CONFLICT",
     LoadFileTooLarge = "LOAD-FILE-TOO-LARGE",
     LoadTooMuchMemory = "LOAD-TOO-MUCH-MEMORY",

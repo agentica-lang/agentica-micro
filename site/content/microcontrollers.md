@@ -56,7 +56,7 @@ readings, build the list header followed by its values.
 use micro_ports::{HostNode, HostTree, HostValue};
 
 fn readings(a: i64, b: i64) -> Result<HostValue, &'static str> {
-    let mut tree = HostTree::default();
+    let mut tree = HostTree::try_with_capacity(3).map_err(|_| "no room")?;
     for node in [
         HostNode::List(2),
         HostNode::Scalar(HostValue::Int(a)),

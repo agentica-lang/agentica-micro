@@ -131,15 +131,20 @@ refuses constants and type records of these two kinds.
 Nested `HostType` descriptors borrow static data. A struct descriptor gives
 the type name and the types of its fields in declaration order. An enum
 descriptor gives the type name and a list of variant names with their
-payload types. These are the names in the program tables. Use non-generic
-structs and enums whose contents can all cross the port.
+payload types. Use non-generic structs and enums whose contents can all
+cross the port. The program tables can omit module names. When linking a
+host call, the VM checks each named type in its signature. Two structs with
+the same name and field count, or two enums with the same name and variant
+count, give `LOAD-AMBIGUOUS-HOST-TYPE` with that name. The builtin Error
+record uses the loader's checked index in `Program.error`.
 
 `HostValue::Compound` holds a `HostTree`, a flat sequence of `HostNode`
 values. Each parent comes before its children, in depth-first order.
 `nodes()` borrows the slice. `into_nodes()` takes its vector. Start with
-`HostTree::default()` and append with `try_push`. It returns the rejected
-node and leaves the tree unchanged if the buffer cannot grow or a scalar
-would contain another tree.
+`HostTree::default()` or reserve space for n nodes with
+`HostTree::try_with_capacity(n)`. Append with `try_push`. It returns the
+rejected node and leaves the tree unchanged if the buffer cannot grow or a
+scalar would contain another tree.
 
 - `Scalar` holds one scalar value.
 - `List(n)` precedes n items. `Map(n)` precedes n key and value pairs in

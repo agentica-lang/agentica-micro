@@ -48,6 +48,13 @@ fn push<A>(stack: &mut Vec<A>, item: A) -> Result<(), Code> {
 }
 
 impl Vm<'_> {
+    fn host_record(&self, name: &'static str, arity: usize) -> Result<usize, Code> {
+        if name == "Error" {
+            return self.program.error.ok_or(BAD);
+        }
+        super::records(&self.program, name, arity).next().ok_or(BAD)
+    }
+
     pub(super) fn to_host(&self, value: &Value, ty: T, turn: &mut Turn) -> Result<V, Code> {
         if !compound(ty) {
             return argument(value, ty);
@@ -101,7 +108,7 @@ impl Vm<'_> {
                 T::Struct(name, fields) => {
                     let (record, items) = v.as_struct().ok_or(BAD)?;
                     let index = usize::try_from(record.index()).map_err(|_| BAD)?;
-                    if self.program.structs.get(index).ok_or(BAD)?.name != name {
+                    if self.host_record(name, fields.len())? != index {
                         return Err(BAD);
                     }
                     children(&mut work, items, fields)?;
@@ -112,7 +119,7 @@ impl Vm<'_> {
                     let index = usize::try_from(variant.index()).map_err(|_| BAD)?;
                     let entry = self.program.variants.get(index).ok_or(BAD)?;
                     let owner = usize::try_from(entry.owner).map_err(|_| BAD)?;
-                    if self.program.enums.get(owner).ok_or(BAD)?.name != name {
+                    if super::enums(&self.program, name, variants.len()).next() != Some(owner) {
                         return Err(BAD);
                     }
                     let (tag, fields) = variants
@@ -210,17 +217,15 @@ impl Vm<'_> {
                             push(&mut work, Job::Read(if ok { *inner } else { ERROR }))?;
                         }
                         (T::Struct(name, fields), Node::Struct(actual)) if name == actual => {
-                            let index = self
-                                .program
-                                .structs
-                                .iter()
-                                .position(|s| s.name == name && s.fields.len() == fields.len())
-                                .ok_or(BAD)?;
+                            let index = self.host_record(name, fields.len())?;
                             schedule(&mut work, Shape::Struct(index), fields)?;
                         }
                         (T::Enum(name, variants), Node::Variant(actual, tag)) if name == actual => {
                             let (_, fields) =
                                 variants.iter().find(|(t, _)| *t == tag).ok_or(BAD)?;
+                            let owner = super::enums(&self.program, name, variants.len())
+                                .next()
+                                .ok_or(BAD)?;
                             let index = self
                                 .program
                                 .variants
@@ -228,10 +233,7 @@ impl Vm<'_> {
                                 .position(|v| {
                                     v.name == tag
                                         && usize::try_from(v.arity) == Ok(fields.len())
-                                        && usize::try_from(v.owner)
-                                            .ok()
-                                            .and_then(|i| self.program.enums.get(i))
-                                            .is_some_and(|e| e.name == name)
+                                        && usize::try_from(v.owner) == Ok(owner)
                                 })
                                 .ok_or(BAD)?;
                             schedule(&mut work, Shape::Variant(index), fields)?;

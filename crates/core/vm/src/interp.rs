@@ -199,6 +199,7 @@ impl<'a> Vm<'a> {
                 .iter()
                 .find(|f| f.key == b.key && u32::try_from(f.params.len()) == Ok(b.arity))
             {
+                host::check_types(&program, function)?;
                 if host_links.is_empty() {
                     reserve(&mut host_links, program.builtins.len())?;
                 }

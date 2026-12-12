@@ -180,6 +180,9 @@ pub enum LoadError {
         found: u32,
     },
     AgenticaVersion,
+    AmbiguousHostType {
+        name: &'static str,
+    },
     HostConflict {
         key: alloc::string::String,
         arity: usize,
@@ -264,6 +267,7 @@ impl LoadError {
             Self::BadUtf8 => Code::LoadBadUtf8,
             Self::FormatVersion { .. } => Code::LoadFormatVersion,
             Self::AgenticaVersion => Code::LoadAgenticaVersion,
+            Self::AmbiguousHostType { .. } => Code::LoadAmbiguousHostType,
             Self::HostConflict { .. } => Code::LoadHostConflict,
             Self::UnknownBuiltin { .. } => Code::LoadUnknownBuiltin,
             Self::FileTooLarge => Code::LoadFileTooLarge,
@@ -329,6 +333,7 @@ impl fmt::Display for LoadError {
                 "format version {found} is not supported; this VM reads {}",
                 crate::version::FORMAT_VERSION
             ),
+            Self::AmbiguousHostType { name } => write!(f, "ambiguous host type: {name}"),
             Self::HostConflict { key, arity } => {
                 write!(f, "conflicting host registration: {key}/{arity}")
             }

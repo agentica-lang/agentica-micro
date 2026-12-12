@@ -233,7 +233,7 @@ fn buffer_round_trips_obey_the_heap_limit() {
     }
 }
 
-fn echo(key: &'static str, params: &'static [T; 1]) -> HostFunction<'static> {
+fn echo<'a>(key: &'a str, params: &'a [T; 1]) -> HostFunction<'a> {
     HostFunction {
         key,
         ..FakeHost::echo(params, params[0])
@@ -247,27 +247,72 @@ fn compound_round_trips() {
         "Reading",
         &[("Off", &[]), ("On", &[POINT, T::List(&T::Int)])],
     );
-    let functions = [
-        echo("Board.list", &[T::List(&T::Int)]),
-        echo("Board.ints", &[T::Map(&T::Int, &T::String)]),
-        echo("Board.texts", &[T::Map(&T::String, &T::Int)]),
-        echo("Board.maybe", &[T::Optional(&T::String)]),
-        echo("Board.result", &[T::Result(&T::Int)]),
-        echo("Board.done", &[T::Result(&T::Void)]),
-        echo("Board.point", &[POINT]),
-        echo("Board.reading", &[READING]),
-    ];
+    let functions = || {
+        [
+            echo("Board.list", &[T::List(&T::Int)]),
+            echo("Board.ints", &[T::Map(&T::Int, &T::String)]),
+            echo("Board.texts", &[T::Map(&T::String, &T::Int)]),
+            echo("Board.maybe", &[T::Optional(&T::String)]),
+            echo("Board.result", &[T::Result(&T::Int)]),
+            echo("Board.done", &[T::Result(&T::Void)]),
+            echo("Board.point", &[POINT]),
+            echo("Board.reading", &[READING]),
+        ]
+    };
     assert_eq!(
-        run(program!("compound"), &functions),
+        run(program!("compound"), &functions()),
         Ok(b"true\n".repeat(10))
     );
+    for (key, ty, value) in [
+        (
+            "Board.ints",
+            T::Map(&T::Int, &T::String),
+            tree([
+                N::Map(2),
+                N::Scalar(V::Int(1)),
+                N::Scalar(V::String("a".into())),
+                N::Scalar(V::Int(1)),
+                N::Scalar(V::String("b".into())),
+            ]),
+        ),
+        (
+            "Board.ints",
+            T::Map(&T::Float, &T::String),
+            tree([N::Map(0)]),
+        ),
+        (
+            "Board.point",
+            POINT,
+            tree([N::Struct("Point"), N::Scalar(V::Int(1))]),
+        ),
+        (
+            "Board.reading",
+            READING,
+            tree([N::Variant("Reading", "Unknown")]),
+        ),
+    ] {
+        let reply = std::cell::Cell::new(Some(value));
+        let callback = |_: Vec<V>| reply.take().ok_or("already read");
+        let mut registry = functions();
+        let entry = registry.iter_mut().find(|f| f.key == key).expect("fixture");
+        entry.returns = HostReturn::Value(ty);
+        entry.call = &callback;
+        assert_eq!(run(program!("compound"), &registry), Err(Code::RuntimeHost));
+        assert!(reply.take().is_none());
+    }
 }
 
 #[test]
-fn deep_result_preserves_errors() {
+fn deep_values_round_trip_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(|| {
+            static LINK: T = T::Struct("Link", &[T::Optional(&LINK)]);
+            static TREE: T = T::Struct("Tree", &[T::List(&TREE)]);
+            let links = [LINK];
+            let trees = [TREE];
+            let deep = [echo("Board.links", &links), echo("Board.trees", &trees)];
+            assert_eq!(run(program!("deep"), &deep), Ok(b"true\ntrue\n".to_vec()));
             let functions = [echo("Board.echo", &[T::Result(&T::Int)])];
             assert_eq!(
                 run(program!("chain"), &functions),
@@ -280,7 +325,8 @@ fn deep_result_preserves_errors() {
 }
 
 fn tree(nodes: impl IntoIterator<Item = N>) -> V {
-    let mut tree = HostTree::default();
+    let nodes = nodes.into_iter();
+    let mut tree = HostTree::try_with_capacity(nodes.size_hint().0).expect("capacity");
     for node in nodes {
         tree.try_push(node).expect("append");
     }
@@ -347,6 +393,7 @@ fn mismatched_trees_fail_at_the_host_boundary() {
         ),
         Err(Code::RuntimeHost)
     );
+    assert!(HostTree::try_with_capacity(usize::MAX).is_err());
     let mut flat = HostTree::default();
     flat.try_push(N::List(0)).expect("empty");
     assert!(flat.try_push(N::Scalar(tree([]))).is_err());
@@ -375,4 +422,32 @@ fn compound_conversion_fits_the_measured_heap_and_releases_it() {
         matches!(execute(Some(room.saturating_sub(1))).1, Exit::Failed(d) if d.code == Code::RuntimeHeapLimit)
     );
     assert_eq!(Counting::live(), baseline);
+}
+
+#[test]
+fn ambiguous_types_fail_at_link_time() {
+    for (name, ty) in [
+        ("Point", T::Struct("Point", &[T::Int])),
+        ("Colour", T::Enum("Colour", &[("Red", &[])])),
+    ] {
+        let functions = [
+            HostFunction {
+                key: "Board.point",
+                params: &[],
+                returns: HostReturn::Value(if name == "Point" { ty } else { T::Int }),
+                call: &|_| Err("never called"),
+            },
+            HostFunction {
+                key: "Board.colour",
+                params: &[],
+                returns: HostReturn::Value(ty),
+                call: &|_| Err("never called"),
+            },
+        ];
+        let error = Vm::load_with_registry(program!("ambiguous"), HostRegistry(&functions))
+            .err()
+            .expect("ambiguous");
+        assert_eq!(error.code(), Code::LoadAmbiguousHostType);
+        assert!(matches!(error,LoadError::AmbiguousHostType {name: actual} if actual == name));
+    }
 }
