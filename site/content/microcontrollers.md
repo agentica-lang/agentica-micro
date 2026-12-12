@@ -11,9 +11,37 @@ A microcontroller image contains both the VM and one compiled program. The board
 | VM | The `no_std` core, using `alloc` for heap memory. |
 | Program | One `.agcb` file embedded at build time. |
 | Memory | A static heap region, sized when the firmware is built. |
-| Host | An adapter for the board's clock, console and stdin. |
+| Host | An adapter for the board's clock, console, stdin and optional host functions. |
 
 The host adapter supplies the `Clock`, `Console` and `Memory` ports, plus non-blocking stdin, as described in the [design](design.md). The VM core supports cooperative tasks, channels and timers with one scheduler. I/O goes through the host's console. There are no files, network access or FFI on this target.
+
+## Board functions
+
+A board adapter can expose a function such as `Board.read` to an Agentica
+`host module`. Fill a `micro_ports::HostRegistry` before loading the program.
+For example, a function taking one `Int` and returning a `Bool` can read a
+pin through the board's own `read_pin` function.
+
+```rust
+use micro_ports::{HostFunction, HostRegistry, HostReturn, HostType, HostValue};
+use micro_vm::Vm;
+
+let functions = [HostFunction {
+    key: "Board.read",
+    params: &[HostType::Int],
+    returns: HostReturn::Value(HostType::Bool),
+    call: &|args| match args.as_slice() {
+        [HostValue::Int(pin)] => read_pin(*pin).map(HostValue::Bool),
+        _ => Err("expected a pin number"),
+    },
+}];
+let vm = Vm::load_with_registry(bytes, HostRegistry(&functions))?;
+```
+
+Here `read_pin` returns `Result<bool, &'static str>` without blocking.
+Match the parameter and return types to the Agentica declaration. A missing
+function or wrong argument count fails at load time. The ordinary
+`Vm::load` provides no board functions.
 
 ## Try a program in QEMU
 

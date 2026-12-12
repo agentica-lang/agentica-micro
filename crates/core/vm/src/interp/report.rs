@@ -109,6 +109,7 @@ fn static_message(code: Code) -> &'static str {
         Code::RuntimeCaseNoMatch => "no case arm matches the value",
         Code::RuntimeKeyNotFound => "key is not in the map",
         Code::RuntimeEndOfInput => "IO.gets reached the end of input",
+        Code::RuntimeHost => "host value does not match the registered signature",
         Code::RuntimeJsonEncode => "cannot encode a non-finite Float",
         Code::RuntimeUnsupportedBuiltin => "builtin is not supported by this VM",
         Code::RuntimeUnwrapError => "unwrap of an error Result",

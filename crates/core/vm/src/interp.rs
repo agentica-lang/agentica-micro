@@ -16,6 +16,7 @@ mod builtin;
 mod channel;
 mod enums;
 mod function;
+mod host;
 mod list;
 mod map;
 mod native;
@@ -124,8 +125,8 @@ impl Turn {
 pub struct Vm<'a> {
     program: Program<'a>,
     constants: Vec<Value>,
-    /// One entry per pair of the Builtins section; `None` is a refusal.
     links: Vec<Option<Builtin>>,
+    host_links: Vec<Option<&'a micro_ports::HostFunction<'a>>>,
     structs: Vec<Rc<StructType>>,
     variants: Vec<object::Variant>,
     /// What makes an `Error`, when the program has the record.
@@ -155,11 +156,18 @@ fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
 
 impl<'a> Vm<'a> {
     /// The one way in for an adapter: bytes of an `.agcb`, never `format`.
+    pub fn load(bytes: &'a [u8]) -> Result<Self, LoadError> {
+        Self::load_with_registry(bytes, micro_ports::HostRegistry::default())
+    }
+
     #[allow(
         clippy::disallowed_methods,
         reason = "load tables and the entry frame reserve their slots before filling"
     )]
-    pub fn load(bytes: &'a [u8]) -> Result<Self, LoadError> {
+    pub fn load_with_registry(
+        bytes: &'a [u8],
+        registry: micro_ports::HostRegistry<'a>,
+    ) -> Result<Self, LoadError> {
         let program = Program::parse(bytes)?;
         let mut constants = Vec::new();
         reserve(&mut constants, program.constants.len())?;
@@ -177,10 +185,25 @@ impl<'a> Vm<'a> {
             });
         }
         let mut links = Vec::new();
+        let mut host_links = Vec::new();
         reserve(&mut links, program.builtins.len())?;
-        for b in &program.builtins {
+        for (index, b) in program.builtins.iter().enumerate() {
             let link = micro_builtins::link(b.key, b.arity);
-            if link.is_none() && !micro_builtins::outside_profile(b.key, b.arity) {
+            links.push(link);
+            if link.is_some() || micro_builtins::outside_profile(b.key, b.arity) {
+                continue;
+            }
+            if let Some(function) = registry
+                .0
+                .iter()
+                .find(|f| f.key == b.key && u32::try_from(f.params.len()) == Ok(b.arity))
+            {
+                if host_links.is_empty() {
+                    reserve(&mut host_links, program.builtins.len())?;
+                }
+                host_links.resize(index, None);
+                host_links.push(Some(function));
+            } else {
                 let mut key = String::new();
                 key.try_reserve_exact(b.key.len())
                     .map_err(|_| LoadError::TooMuchMemory)?;
@@ -190,7 +213,6 @@ impl<'a> Vm<'a> {
                     arity: b.arity,
                 });
             }
-            links.push(link);
         }
         let (structs, variants) = object::tables(&program)?;
         let error_kit = object::error_kit(&program, &structs, &variants)?;
@@ -231,6 +253,7 @@ impl<'a> Vm<'a> {
             program,
             constants,
             links,
+            host_links,
             structs,
             variants,
             error_kit,

@@ -78,6 +78,7 @@ codes! {
     RuntimeCaseNoMatch = "RUNTIME-CASE-NO-MATCH",
     RuntimeKeyNotFound = "RUNTIME-KEY-NOT-FOUND",
     RuntimeEndOfInput = "RUNTIME-END-OF-INPUT",
+    RuntimeHost = "RUNTIME-HOST",
     RuntimeInternal = "RUNTIME-INTERNAL",
     RuntimeJsonEncode = "RUNTIME-JSON-ENCODE",
     RuntimeIntegerOverflow = "RUNTIME-INTEGER-OVERFLOW",

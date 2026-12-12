@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- Board adapters can register scalar host module functions with
+  `Vm::load_with_registry`. Calls can return a value or a scalar Result.
+
 ### Changed
 
 - Run bytecode from Agentica 0.44.0-beta.1. Recompile older programs.

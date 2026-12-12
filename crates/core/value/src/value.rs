@@ -51,6 +51,8 @@ pub(crate) fn probe_rc_slice<T>(items: &[T]) -> Result<(), TryReserveError> {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Repr {
+    UInt64(u64),
+    Float32(f32),
     Int(i64),
     Float(f64),
     Bool(bool),
@@ -132,7 +134,43 @@ impl Value {
         let mut data = Vec::new();
         data.try_reserve_exact(bytes.len())?;
         data.extend_from_slice(bytes);
+        Self::try_owned_bytes(data)
+    }
+
+    pub fn try_owned_bytes(data: Vec<u8>) -> Result<Self, TryReserveError> {
         Ok(Self(Repr::Bytes(try_rc(data)?)))
+    }
+
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        if let Repr::Bytes(data) = &self.0 {
+            Some(data)
+        } else {
+            None
+        }
+    }
+
+    pub fn uint64(n: u64) -> Self {
+        Self(Repr::UInt64(n))
+    }
+
+    pub fn float32(n: f32) -> Self {
+        Self(Repr::Float32(n))
+    }
+
+    pub fn as_uint64(&self) -> Option<u64> {
+        if let Repr::UInt64(n) = self.0 {
+            Some(n)
+        } else {
+            None
+        }
+    }
+
+    pub fn as_float32(&self) -> Option<f32> {
+        if let Repr::Float32(n) = self.0 {
+            Some(n)
+        } else {
+            None
+        }
     }
 
     #[cfg(any(test, feature = "testkit"))]
@@ -296,6 +334,8 @@ impl Value {
             return Some(x == y);
         }
         match (&self.0, &other.0) {
+            (Repr::UInt64(x), Repr::UInt64(y)) => Some(x == y),
+            (Repr::Float32(x), Repr::Float32(y)) => Some(x == y),
             (Repr::Int(x), Repr::Int(y)) => Some(x == y),
             (Repr::Float(x), Repr::Float(y)) => Some(x == y),
             (Repr::Bool(x), Repr::Bool(y)) => Some(x == y),
@@ -324,6 +364,9 @@ impl Value {
             return Some(x == y);
         }
         match (&self.0, &other.0) {
+            (Repr::Float32(x), Repr::Float32(y)) => {
+                Some(x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan()))
+            }
             (Repr::Float(x), Repr::Float(y)) => Some(if x.is_nan() {
                 y.is_nan()
             } else {
@@ -432,6 +475,8 @@ impl Value {
     /// The debug form of a value that holds no other value.
     pub(crate) fn write_scalar(&self, out: &mut impl Write) -> fmt::Result {
         match &self.0 {
+            Repr::UInt64(n) => write!(out, "{n}"),
+            Repr::Float32(x) => write_float(out, f64::from(*x)),
             Repr::Int(n) => write!(out, "{n}"),
             Repr::Float(x) => write_float(out, *x),
             Repr::Bool(b) => write!(out, "{b}"),
