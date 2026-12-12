@@ -124,14 +124,44 @@ interpreter reads the link directly, with no search on a call.
 The bytecode gives only the key and arity. The adapter must match the source
 declaration. The VM checks arguments and the callback's return against the
 registered types. `HostValue` carries Rust numbers, a bool, an owned String
-or a vector of bytes. Void is for returns only. Narrow integers must fit.
-UInt64 and Float32 can pass between host calls. The loader still refuses
-constants and type records of these two kinds.
+or a vector of bytes. Void can complete a call or a Result. Narrow integers
+must fit. UInt64 and Float32 can pass between host calls. The loader still
+refuses constants and type records of these two kinds.
 
-A mismatch raises `RUNTIME-HOST`. With `HostReturn::Value`, a callback error
-raises the same code with the host's message. With `HostReturn::Result`, the
-VM wraps a success in `ok` and turns a callback error into an error Result
-with kind `host`. These rules belong to micro.
+Nested `HostType` descriptors borrow static data. A struct descriptor gives
+the type name and the types of its fields in declaration order. An enum
+descriptor gives the type name and a list of variant names with their
+payload types. These are the names in the program tables. Use non-generic
+structs and enums whose contents can all cross the port.
+
+`HostValue::Compound` holds a `HostTree`, a flat sequence of `HostNode`
+values. Each parent comes before its children, in depth-first order.
+`nodes()` borrows the slice. `into_nodes()` takes its vector. Start with
+`HostTree::default()` and append with `try_push`. It returns the rejected
+node and leaves the tree unchanged if the buffer cannot grow or a scalar
+would contain another tree.
+
+- `Scalar` holds one scalar value.
+- `List(n)` precedes n items. `Map(n)` precedes n key and value pairs in
+  insertion order. Keys must be distinct and all of the declared kind
+  (Int, String or Bytes).
+- `Optional(false)` has no child. `Optional(true)` has one.
+- `Result(true)` has the success value, or no child for `Result[Void]`.
+  `Result(false)` has the full `Error` struct with kind, message, optional
+  code, details, optional cause and location. A cause is another Error.
+- `Struct(name)` precedes the fields. `Variant(name, tag)` precedes the
+  payload of that variant of the named enum.
+
+Use `HostReturn::Value(HostType::Result(...))` to return a whole Result
+tree. With `HostReturn::Result(inner)`, the VM wraps a success in `ok`.
+Both forms turn a callback error into an error Result with kind `host`.
+For other returns, a callback error raises `RUNTIME-HOST` with its message.
+
+The VM checks each argument and parses exactly one tree per compound
+return. A shape mismatch raises `RUNTIME-HOST`. Both conversions use
+explicit stacks with fallible growth. A failure to allocate in the VM is
+`RUNTIME-HEAP-LIMIT`. Dropping the flat buffer takes constant stack space.
+These rules belong to micro.
 
 A port can report `Gone` (the reader has gone) or `Failed` to a program write.
 The core ends the run quietly with exit 141 on `Gone`. Hosted adapters drain

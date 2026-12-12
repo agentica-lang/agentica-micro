@@ -90,6 +90,12 @@ impl<T: Clock + Console + Memory> Host for T {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostType {
+    List(&'static HostType),
+    Map(&'static HostType, &'static HostType),
+    Optional(&'static HostType),
+    Result(&'static HostType),
+    Struct(&'static str, &'static [HostType]),
+    Enum(&'static str, &'static [(&'static str, &'static [HostType])]),
     Int,
     Int8,
     Int16,
@@ -108,6 +114,7 @@ pub enum HostType {
 
 #[derive(Debug, PartialEq)]
 pub enum HostValue {
+    Compound(HostTree),
     Int(i64),
     Int8(i8),
     Int16(i16),
@@ -139,3 +146,38 @@ pub struct HostFunction<'a> {
 
 #[derive(Default)]
 pub struct HostRegistry<'a>(pub &'a [HostFunction<'a>]);
+
+#[derive(Debug, PartialEq)]
+pub enum HostNode {
+    Scalar(HostValue),
+    List(usize),
+    Map(usize),
+    Optional(bool),
+    Result(bool),
+    Struct(&'static str),
+    Variant(&'static str, &'static str),
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub struct HostTree(Vec<HostNode>);
+
+impl HostTree {
+    pub fn nodes(&self) -> &[HostNode] {
+        &self.0
+    }
+
+    pub fn into_nodes(self) -> Vec<HostNode> {
+        self.0
+    }
+
+    #[allow(clippy::disallowed_methods, reason = "one reserved node")]
+    pub fn try_push(&mut self, node: HostNode) -> Result<(), HostNode> {
+        if matches!(node, HostNode::Scalar(HostValue::Compound(_)))
+            || self.0.try_reserve(1).is_err()
+        {
+            return Err(node);
+        }
+        self.0.push(node);
+        Ok(())
+    }
+}
