@@ -54,7 +54,7 @@ them.
 |---|---|---|
 | `micro-diag` (`core/diag`) | Every stable code (`Code`, one macro list), `Diagnostic` (code, optional span). | nothing |
 | `micro-format` (`core/format`) | The `.agcb` file: header, versions, sections, opcodes, loader rules, `Program`. | diag |
-| `micro-ports` (`core/ports`) | Host traits: `Clock`, `Console`, `Memory`, `Files`. No logic. | nothing |
+| `micro-ports` (`core/ports`) | Host ports: `Clock`, `Console`, `Memory`, `Files`, `HostRegistry`. | nothing |
 | `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks, JSON values and their parser. | diag |
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
@@ -66,7 +66,7 @@ The cuts (where the crates are split), one line each:
 
 - `format` knows no values or builtins. It checks the structure before any value
   exists. `vm` links each builtin (its key and arity, the number of arguments)
-  through the table of `builtins`.
+  through the table of `builtins` and the registry in section 3.
 - `builtins` never calls the interpreter. A builtin that runs user code, such as
   `List.map`, is a state machine. That is an object that keeps its own progress
   between calls. It returns `Done`, `Fail`, `Call` or `Wait`, or `Exit` for
@@ -104,7 +104,34 @@ Console  write_stdout / write_stderr -> Result<(), WriteError>
          read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof | Failed   never blocks
 Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
+HostRegistry   board functions declared in a host module
 ```
+
+An adapter can pass a `micro_ports::HostRegistry` to
+`Vm::load_with_registry(bytes, registry)`. The registry borrows a slice of
+`HostFunction` entries. Each entry gives the key, parameter types, return
+type and a non-blocking Rust callback. The callback can borrow board state.
+Keep the entries and state alive for the life of the VM. `Vm::load(bytes)`
+uses an empty registry.
+
+The pinned C VM looks up the key and arity in fixed tables. It has no host
+registration API. Micro checks every registration before loading the file.
+A duplicate key and arity, or a pair already in the core or outside-profile
+tables, fails with `LOAD-HOST-CONFLICT` and names the pair. This applies even
+to unused entries. A missing pair is an unknown builtin (exit 2). The
+interpreter reads the link directly, with no search on a call.
+
+The bytecode gives only the key and arity. The adapter must match the source
+declaration. The VM checks arguments and the callback's return against the
+registered types. `HostValue` carries Rust numbers, a bool, an owned String
+or a vector of bytes. Void is for returns only. Narrow integers must fit.
+UInt64 and Float32 can pass between host calls. The loader still refuses
+constants and type records of these two kinds.
+
+A mismatch raises `RUNTIME-HOST`. With `HostReturn::Value`, a callback error
+raises the same code with the host's message. With `HostReturn::Result`, the
+VM wraps a success in `ok` and turns a callback error into an error Result
+with kind `host`. These rules belong to micro.
 
 A port can report `Gone` (the reader has gone) or `Failed` to a program write.
 The core ends the run quietly with exit 141 on `Gone`. Hosted adapters drain
@@ -297,7 +324,7 @@ text.
 bytes (.agcb)
   -> Vm::load: format (bounds-checked Reader, header and versions, sections,
        structural rules -> Program | LoadError); vm links each (builtin key,
-       arity) to an entry or a refusal, builds constants, globals, the entry
+       arity) to a core or host entry or a refusal, builds constants and globals
   -> run_to_end(vm, host, budget, wait), or the adapter's own loop:
        scheduler picks a task; interpreter runs a turn:
          STEP charges the budget (RUNTIME-STEP-LIMIT, ends the turn)

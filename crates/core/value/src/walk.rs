@@ -334,6 +334,8 @@ fn scalar(value: &Value) -> bool {
         Repr::Void
             | Repr::Nil
             | Repr::Bool(_)
+            | Repr::UInt64(_)
+            | Repr::Float32(_)
             | Repr::Int(_)
             | Repr::Float(_)
             | Repr::String(_)

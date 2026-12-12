@@ -1,7 +1,9 @@
-//! What the host gives the VM. Traits only: no logic, no I/O.
+//! What the host gives the VM. Ports only: no logic, no I/O.
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+use alloc::{string::String, vec::Vec};
 use core::num::NonZeroUsize;
 
 /// A coarse monotonic sample with the same origin as [`Clock::now_ns`].
@@ -85,3 +87,55 @@ pub trait Memory {
 pub trait Host: Clock + Console + Memory {}
 
 impl<T: Clock + Console + Memory> Host for T {}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HostType {
+    Int,
+    Int8,
+    Int16,
+    Int32,
+    UInt8,
+    UInt16,
+    UInt32,
+    UInt64,
+    Float,
+    Float32,
+    Bool,
+    String,
+    Bytes,
+    Void,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum HostValue {
+    Int(i64),
+    Int8(i8),
+    Int16(i16),
+    Int32(i32),
+    UInt8(u8),
+    UInt16(u16),
+    UInt32(u32),
+    UInt64(u64),
+    Float(f64),
+    Float32(f32),
+    Bool(bool),
+    String(String),
+    Bytes(Vec<u8>),
+    Void,
+}
+
+#[derive(Clone, Copy)]
+pub enum HostReturn {
+    Value(HostType),
+    Result(HostType),
+}
+
+pub struct HostFunction<'a> {
+    pub key: &'a str,
+    pub params: &'a [HostType],
+    pub returns: HostReturn,
+    pub call: &'a dyn Fn(Vec<HostValue>) -> Result<HostValue, &'static str>,
+}
+
+#[derive(Default)]
+pub struct HostRegistry<'a>(pub &'a [HostFunction<'a>]);

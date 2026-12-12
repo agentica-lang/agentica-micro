@@ -50,6 +50,18 @@ impl Default for FakeHost {
 }
 
 impl FakeHost {
+    pub fn echo(
+        params: &[micro_ports::HostType],
+        ty: micro_ports::HostType,
+    ) -> micro_ports::HostFunction<'_> {
+        micro_ports::HostFunction {
+            key: "Board.echo",
+            params,
+            returns: micro_ports::HostReturn::Value(ty),
+            call: &|mut args| args.pop().ok_or("missing argument"),
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
