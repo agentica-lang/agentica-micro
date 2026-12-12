@@ -1,0 +1,114 @@
+name: Release
+
+on:
+  push:
+    tags: ['*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the toolchain
+        run: |
+          rustup --version
+          rustup toolchain install --no-self-update
+          rustc --version
+          cargo --version
+
+      - name: Check the version
+        run: |
+          version=$(python3 - <<'PYTHON'
+          import tomllib
+          with open("Cargo.toml", "rb") as manifest:
+              print(tomllib.load(manifest)["workspace"]["package"]["version"])
+          PYTHON
+          )
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "$version" ]]; then
+            echo "Expected tag $version, got $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build both binaries
+        run: |
+          cargo build --locked --release -p micro-native
+          cargo build --locked --release --target wasm32-wasip1 -p micro-wasi
+
+      - name: Install wasmtime
+        run: |
+          read -r ver sha < .wasmtime-version
+          url="https://github.com/bytecodealliance/wasmtime/releases/download/${ver}/wasmtime-${ver}-x86_64-linux.tar.xz"
+          curl -fsSL -o wasmtime.tar.xz "$url"
+          echo "${sha}  wasmtime.tar.xz" | sha256sum -c -
+          tar -xJf wasmtime.tar.xz
+          echo "$PWD/wasmtime-${ver}-x86_64-linux" >> "$GITHUB_PATH"
+
+      - name: Smoke test both binaries
+        run: |
+          smoke() {
+            local file="fixtures/conformance/$1"
+            shift
+            "$@" run -- "$file.agcb" > actual.out 2> actual.err
+            jq -j '.stdout | join("\n")' "$file.expected" > expected.out
+            jq -j '.stderr | join("\n")' "$file.expected" > expected.err
+            diff -u expected.out actual.out
+            diff -u expected.err actual.err
+          }
+          native=target/release/agentica-micro
+          wasm=target/wasm32-wasip1/release/agentica-micro-wasi.wasm
+          test "$("$native" --version)" = "agentica-micro $VERSION"
+          test "$(wasmtime run -- "$wasm" --version)" = "agentica-micro $VERSION"
+          for name in arithmetic calls case-guards; do
+            smoke "$name" "$native"
+          done
+          smoke arithmetic wasmtime run --dir=. -- "$wasm"
+
+      - name: Package the release
+        run: |
+          mkdir dist
+          base="agentica-micro-$VERSION"
+          tar -czf "dist/$base-linux-x86_64.tar.gz" LICENSE README.md -C target/release agentica-micro
+          cp target/wasm32-wasip1/release/agentica-micro-wasi.wasm "dist/$base-wasm32-wasip1.wasm"
+          (cd dist && sha256sum *.tar.gz *.wasm > SHA256SUMS)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes "" "${flags[@]}" dist/*

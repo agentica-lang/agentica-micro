@@ -153,6 +153,16 @@ fn decode(arg: &OsStr) -> String {
 pub fn run_cli(run: impl FnOnce(Options, &[u8]) -> Result<i32, String>) -> ExitCode {
     let options = {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+        if matches!(args.as_slice(), [flag] if flag == "--version") {
+            return match writeln!(
+                io::stdout().lock(),
+                "agentica-micro {}",
+                env!("CARGO_PKG_VERSION")
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::from(1),
+            };
+        }
         parse(&args)
     };
     let result = options

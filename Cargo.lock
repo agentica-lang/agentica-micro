@@ -10,7 +10,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "micro-builtins"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libm",
  "micro-diag",
@@ -21,11 +21,11 @@ dependencies = [
 
 [[package]]
 name = "micro-diag"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "micro-format"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "micro-diag",
  "micro-testkit",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "micro-hosted"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "micro-ports",
  "micro-testkit",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "micro-native"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "micro-hosted",
  "micro-ports",
@@ -52,18 +52,18 @@ dependencies = [
 
 [[package]]
 name = "micro-ports"
-version = "0.0.0"
+version = "0.1.0"
 
 [[package]]
 name = "micro-testkit"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "micro-ports",
 ]
 
 [[package]]
 name = "micro-tests"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "micro-format",
  "micro-testkit",
@@ -72,14 +72,14 @@ dependencies = [
 
 [[package]]
 name = "micro-value"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "micro-testkit",
 ]
 
 [[package]]
 name = "micro-vm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "micro-builtins",
  "micro-diag",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "micro-wasi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "micro-hosted",
  "micro-ports",

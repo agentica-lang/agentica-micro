@@ -16,7 +16,8 @@ fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
                   cli/ (files of the command line tests), conformance/ (the
                   manifest and skip list of the goldens, and the ones that
                   pass)
-.agents/skills/   micro-development: how to work, recipes in references/
+.agents/skills/   micro-development: recipes in references/
+                  micro-release: version PR, binaries and release checks
 ```
 
 A crate folder exists only when it has code.
