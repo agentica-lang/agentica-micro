@@ -80,7 +80,7 @@ peers:
     python3 -I fixtures/builtins/sort_peer.py
     git diff --exit-code -- fixtures/builtins
 
-qemu_command := 'qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin"'
+qemu_command := 'qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin" </dev/null'
 
 # Build and run the Cortex-M (thumbv6m-none-eabi) sample suite under QEMU (local only).
 qemu:

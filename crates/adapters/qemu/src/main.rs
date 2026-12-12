@@ -246,7 +246,7 @@ fn run_program(bytes: &'static [u8]) -> ! {
             exit.process_code()
         }
         Err(error) => {
-            cortex_m_semihosting::heprintln!("agentica: invalid bytecode: {error}");
+            cortex_m_semihosting::heprintln!("agentica-micro run: invalid bytecode: {error}");
             2
         }
     };

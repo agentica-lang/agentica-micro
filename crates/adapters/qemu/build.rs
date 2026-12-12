@@ -7,7 +7,12 @@ fn main() -> io::Result<()> {
         let path = PathBuf::from(path);
         println!("cargo::rerun-if-changed={}", path.display());
         let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-        fs::copy(path, out.join("program.agcb"))?;
+        fs::copy(&path, out.join("program.agcb")).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("cannot copy {}: {error}", path.display()),
+            )
+        })?;
         println!("cargo::rustc-cfg=user_program");
     }
     Ok(())
