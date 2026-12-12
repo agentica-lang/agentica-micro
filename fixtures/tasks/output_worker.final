@@ -1,0 +1,14 @@
+output_worker.agc:3:12 error[RUNTIME-DIVISION-BY-ZERO] in a task
+division by zero
+
+3 |   return 1 / 0
+  |            ^
+  = stack, innermost first:
+    worker at output_worker.agc:3:12
+    task spawned at output_worker.agc:7:8
+1 task crash was not observed; first: task crashed: RUNTIME-DIVISION-BY-ZERO at output_worker.agc:3:12: division by zero
+output_worker.agc:1:1 error[RUNTIME-INTERNAL]
+cannot write to standard output
+
+1 | def worker() -> Int
+  | ^^^^^^^^^^^^^^^^^^^

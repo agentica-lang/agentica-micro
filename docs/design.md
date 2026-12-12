@@ -98,6 +98,8 @@ that every crate under `crates/` is a workspace member or excluded. CI builds
 ```text
 Clock    now_ns() -> u64                monotonic
 Console  write_stdout / write_stderr -> Result<(), WriteError>
+         flush_stdout() -> Result<(), WriteError>   IO.flush drains stdout
+         write_notice(bytes)   worker crashes and the unobserved summary
          read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof | Failed   never blocks
 Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
@@ -135,13 +137,16 @@ explicit 1 to 255 still wins. Another stdout or stderr write failure is a
 `RUNTIME-INTERNAL` diagnostic with exit 1. A program that waits for nothing gets
 the same diagnostic and exit 1.
 
-The native adapter buffers standard output as the C VM does. So it finds a gone
-reader at the first full buffer or at the end. A closed descriptor 1 (`prog
->&-`) is not seen. Rust reopens it on `/dev/null` before `main` runs. The C VM
-exits 1 in that case.
+Hosted stdout holds 64 KiB. A write that fits can finish before a failure
+reaches the program. A failure during a later write or flush keeps the task
+stack. A failure first reported at exit has no stack. Rust reopens a closed
+descriptor 1 on `/dev/null` before `main` runs. The C VM exits 1 in that case.
 
-`Console` has no flush. `IO.flush` does nothing, and the adapter flushes at the
-end.
+Notices share a 64 KiB ring and a 1 MiB queue. Once the queue is full the
+host drops whole notices, including the summary. All crashes still count.
+Linux drains pipes through a separate nonblocking descriptor. When that is
+unavailable, including on WASI preview 1, notices wait for a program stderr
+write or exit. The host drains stdout before it waits for stderr.
 
 The native adapter reads stdin in a thread. The thread starts at the first read,
 and it reads one chunk each time the VM asks. So `read_stdin` never blocks. It

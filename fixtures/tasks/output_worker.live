@@ -1,0 +1,8 @@
+output_worker.agc:1:1 error[RUNTIME-INTERNAL]
+cannot write to standard output
+
+1 | def worker() -> Int
+  | ^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    worker at output_worker.agc:1:1
+    task spawned at output_worker.agc:7:8

@@ -1,0 +1,280 @@
+use std::collections::VecDeque;
+use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
+
+use micro_ports::{READER_GONE, WriteError};
+use micro_vm::{Code, Diagnostic, Exit, Span, Vm};
+
+use super::{classify, heap};
+
+const RING: usize = 64 * 1024;
+const NOTICE_LIMIT: usize = 1024 * 1024;
+
+#[derive(Clone, Copy, Default)]
+struct StreamState {
+    failure: Option<WriteError>,
+    returned: bool,
+}
+
+impl StreamState {
+    fn check(&mut self) -> Result<(), WriteError> {
+        if let Some(failure) = self.failure {
+            self.returned = true;
+            return Err(failure);
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, write: impl FnOnce() -> io::Result<()>) {
+        if self.failure.is_none() {
+            self.failure = write().err().as_ref().map(classify);
+        }
+    }
+}
+
+pub struct StdConsole {
+    stdout: BufWriter<io::Stdout>,
+    tty: bool,
+    notices: Notices,
+    stdout_state: StreamState,
+    stderr_state: StreamState,
+}
+
+impl StdConsole {
+    pub fn new() -> Self {
+        Self {
+            stdout: BufWriter::with_capacity(RING, io::stdout()),
+            notices: Notices::new(),
+            tty: io::stdout().is_terminal(),
+            stdout_state: StreamState::default(),
+            stderr_state: StreamState::default(),
+        }
+    }
+
+    pub fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        if self.notices.merged {
+            heap::host_io(|| self.stderr_state.record(|| self.notices.finish()));
+            self.stdout_state.failure = self.stdout_state.failure.or(self.stderr_state.failure);
+        }
+        self.stdout_state.check()?;
+        let overflow = bytes.len() > RING - self.stdout.buffer().len();
+        heap::host_io(|| {
+            self.stdout_state.record(|| {
+                self.stdout.write_all(bytes)?;
+                if self.tty {
+                    self.stdout.flush()?;
+                }
+                Ok(())
+            });
+        });
+        if overflow {
+            self.stdout_state.check()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn flush_stdout(&mut self) -> Result<(), WriteError> {
+        heap::host_io(|| self.stdout_state.record(|| self.stdout.flush()));
+        self.stdout_state.check()
+    }
+
+    pub(super) fn write_notice(&mut self, bytes: &[u8]) {
+        heap::host_io(|| {
+            self.stdout_state.record(|| self.stdout.flush());
+            self.stderr_state.record(|| self.notices.push(bytes));
+        });
+    }
+
+    pub(super) fn write_stderr(&mut self, bytes: &[u8], newline: bool) -> Result<(), WriteError> {
+        heap::host_io(|| {
+            self.stdout_state.record(|| self.stdout.flush());
+            self.stderr_state.record(|| self.notices.finish());
+            self.stderr_state.check()?;
+            self.stderr_state.record(|| {
+                let mut stderr = io::stderr().lock();
+                stderr.write_all(bytes)?;
+                if newline {
+                    stderr.write_all(b"\n")?;
+                }
+                Ok(())
+            });
+            Ok(())
+        })
+    }
+
+    pub(super) fn finish(&mut self) -> OutputFailures {
+        self.stdout_state.record(|| self.stdout.flush());
+        self.stderr_state.record(|| self.notices.finish());
+        OutputFailures {
+            stdout: self.stdout_state,
+            stderr: self.stderr_state,
+        }
+    }
+}
+
+impl Default for StdConsole {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct OutputFailures {
+    stdout: StreamState,
+    stderr: StreamState,
+}
+
+impl OutputFailures {
+    fn settle(&self, exit: Exit) -> (i32, Option<Diagnostic>) {
+        if let Exit::Failed(d) = exit {
+            return (exit.process_code(), Some(d));
+        }
+        let failures = [self.stdout.failure, self.stderr.failure];
+        if failures.contains(&Some(WriteError::Failed)) {
+            return (1, Some(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+        }
+        if exit == Exit::Code(0) && failures.contains(&Some(WriteError::Gone)) {
+            return (Exit::Code(READER_GONE).process_code(), None);
+        }
+        (exit.process_code(), None)
+    }
+}
+
+pub(super) fn report_exit(
+    vm: &Vm<'_>,
+    exit: Exit,
+    failures: OutputFailures,
+    json: bool,
+    mut stderr: impl Write,
+) -> i32 {
+    let stderr_available = failures.stderr.failure.is_none();
+    let (code, diagnostic) = failures.settle(exit);
+    if stderr_available && let Some(d) = diagnostic {
+        let stdout_failed = failures.stdout.failure == Some(WriteError::Failed);
+        let line = if matches!(exit, Exit::Code(_))
+            || (stdout_failed && failures.stdout.returned && d.code == Code::RuntimeInternal)
+        {
+            vm.output_failure_diagnostic(stdout_failed, json, matches!(exit, Exit::Failed(_)))
+                .into()
+        } else if json {
+            vm.diagnostic_json(&d)
+        } else {
+            vm.diagnostic_text(&d)
+        };
+        let _ = stderr.write_all(line.as_bytes());
+    }
+    code
+}
+
+struct Notices {
+    pending: VecDeque<u8>,
+    sink: Option<Box<dyn Write + Send>>,
+    merged: bool,
+}
+
+impl Notices {
+    fn new() -> Self {
+        Self {
+            pending: VecDeque::new(),
+            sink: notice_sink(),
+            merged: merged_pipe(),
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if self.pending.len() < RING + NOTICE_LIMIT && self.pending.try_reserve(bytes.len()).is_ok()
+        {
+            self.pending.extend(bytes);
+        }
+        if let Some(sink) = &mut self.sink {
+            while !self.pending.is_empty() {
+                let (front, _) = self.pending.as_slices();
+                match sink.write(front) {
+                    Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                    Ok(n) => {
+                        self.pending.drain(..n);
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        if !self.pending.is_empty() {
+            let mut stderr = io::stderr().lock();
+            let (front, back) = self.pending.as_slices();
+            stderr.write_all(front)?;
+            stderr.write_all(back)?;
+            self.pending.clear();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn notice_sink() -> Option<Box<dyn Write + Send>> {
+    use std::fs::{OpenOptions, metadata};
+    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+
+    const NONBLOCK: i32 = 0o4000;
+    const ENXIO: i32 = 6;
+    let path = "/proc/self/fd/2";
+    let kind = metadata(path).ok()?.file_type();
+    if kind.is_fifo() {
+        match OpenOptions::new()
+            .write(true)
+            .custom_flags(NONBLOCK)
+            .open(path)
+        {
+            Ok(pipe) => return Some(Box::new(pipe)),
+            Err(e) if e.raw_os_error() == Some(ENXIO) => (),
+            Err(_) => return None,
+        }
+    } else if kind.is_socket() {
+        return None;
+    }
+    Some(Box::new(io::stderr()))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn notice_sink() -> Option<Box<dyn Write + Send>> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn merged_pipe() -> bool {
+    use std::fs::metadata;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+
+    let (Ok(out), Ok(err)) = (metadata("/proc/self/fd/1"), metadata("/proc/self/fd/2")) else {
+        return false;
+    };
+    out.file_type().is_fifo() && out.dev() == err.dev() && out.ino() == err.ino()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn merged_pipe() -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_notice_can_cross_the_limit_and_the_next_one_is_dropped() {
+        let mut notices = Notices {
+            pending: VecDeque::new(),
+            sink: None,
+            merged: false,
+        };
+        let limit = RING + NOTICE_LIMIT;
+        notices.pending.resize(limit - 1, 0);
+        notices.push(b"last\n").unwrap();
+        notices.push(b"summary\n").unwrap();
+        assert_eq!(&notices.pending.make_contiguous()[limit - 1..], b"last\n");
+    }
+}

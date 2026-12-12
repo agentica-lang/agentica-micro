@@ -1,0 +1,1 @@
+{"code":"RUNTIME-INTERNAL","file":"output_flush.agc","message":"cannot write to standard output","range":{"end":{"column":1,"line":13},"start":{"column":1,"line":1}},"spawned_at":{"column":8,"file":"output_flush.agc","line":8},"stack":[{"column":1,"file":"output_flush.agc","function":"worker","line":1}]}

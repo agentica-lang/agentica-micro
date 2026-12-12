@@ -685,6 +685,7 @@ fn crash_and_cancel_outcomes_match_c_vm() {
         })
         .unwrap();
         assert_eq!(exit.process_code(), status);
+        assert_eq!(host.notices.concat(), host.stderr());
         let mut actual = String::from_utf8(host.stderr().to_vec()).unwrap();
         let found = if let Exit::Failed(diag) = exit {
             actual.push_str(&vm.diagnostic_json(&diag));

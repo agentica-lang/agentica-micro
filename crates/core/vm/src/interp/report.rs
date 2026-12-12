@@ -252,7 +252,7 @@ impl Vm<'_> {
         )
     }
 
-    pub fn output_failure_diagnostic(&self, stdout: bool, json: bool) -> String {
+    pub fn output_failure_diagnostic(&self, stdout: bool, json: bool, live: bool) -> String {
         let diagnostic = Diagnostic::new(Code::RuntimeInternal).at(Span(0));
         let message = if stdout {
             "cannot write to standard output"
@@ -262,9 +262,14 @@ impl Vm<'_> {
         let mut out = String::new();
         if json {
             let _ = self.write_json(&mut out, &diagnostic, message);
-            out.push_str("}\n");
         } else {
             let _ = self.write_plain(&mut out, &diagnostic, message, false);
+        }
+        if live {
+            let _ = self.write_runtime_stack(&mut out, &diagnostic, json);
+        }
+        if json {
+            out.push_str("}\n");
         }
         out
     }
@@ -437,7 +442,7 @@ impl Vm<'_> {
             }
         };
         render().map_err(heap_error)?;
-        let _ = host.write_stderr(out.0.as_bytes());
+        host.write_notice(out.0.as_bytes());
         Ok(())
     }
 

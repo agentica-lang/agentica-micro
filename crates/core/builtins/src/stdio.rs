@@ -108,7 +108,10 @@ pub(crate) fn call<H: Host>(
     units: &mut usize,
 ) -> Outcome {
     match entry {
-        Builtin::Flush => Outcome::Done(Value::void()),
+        Builtin::Flush => match host.flush_stdout() {
+            Ok(()) => Outcome::Done(Value::void()),
+            Err(error) => stopped(error),
+        },
         Builtin::ProgramName => Value::try_string(env.program_name).map_or(HEAP, Outcome::Done),
         Builtin::Puts | Builtin::Print | Builtin::Warn | Builtin::Inspect | Builtin::Exit => {
             match args.first() {
