@@ -329,6 +329,11 @@ ordinary frame above the native one. Its `RETURN` resumes the machine with the
 result. A failure of the machine is reported at the span of the `CALL_BUILTIN`,
 whatever instruction runs when it happens.
 
+When a callback parks, the task keeps its frames and the stack of machines.
+A wake resumes the callback with the result of the wait. For pending input
+it retries the read. Even in nested calls, each machine keeps its place and
+any results it has built. Cancelling the task drops the whole stack.
+
 The counting loops (`Int.times`, `upto`, `downto`, `Range.each`) charge one step
 for each call. List builtins charge one turn unit per callback.
 The counts are program values of 64 bits. So a loop up to `Int.MAX` runs on a

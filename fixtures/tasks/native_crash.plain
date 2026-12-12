@@ -1,0 +1,8 @@
+native_crash.agc:2:16 error[RUNTIME-DIVISION-BY-ZERO] in a task
+division by zero
+
+2 |   return ok(42 / 0)
+  |                ^
+  = stack, innermost first:
+    boom at native_crash.agc:2:16
+    task spawned at native_crash.agc:6:7
