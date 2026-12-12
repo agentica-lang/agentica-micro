@@ -1,4 +1,8 @@
-# Design
+---
+title: Design
+weight: 3
+description: The core, host ports, adapters, scheduler, and memory model.
+---
 
 The core is `no_std` Rust with `alloc`; it runs the VM without direct access to operating system services.
 

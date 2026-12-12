@@ -1,4 +1,8 @@
-# Compatibility
+---
+title: Compatibility
+weight: 2
+description: How agentica-micro compares with the pinned Agentica C VM release.
+---
 
 The project targets the official C VM and bytecode release 0.43.0; the loader refuses files from another release.
 

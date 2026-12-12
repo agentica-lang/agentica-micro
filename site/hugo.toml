@@ -15,3 +15,6 @@ enableGitInfo = true
   tagline = "a small Rust VM for Agentica bytecode"
   repo = "https://github.com/agentica-lang/agentica-micro"
   repoPublic = true
+
+  [params.versions]
+    enabled = true

@@ -1,4 +1,14 @@
-# Getting started
+---
+title: Getting started
+weight: 1
+description: Download a release or build agentica-micro and run an Agentica program.
+---
+
+## Install
+
+Download a release from [GitHub Releases](https://github.com/agentica-lang/agentica-micro/releases) when one is available.
+
+The 0.1.0 release is being prepared and will include a Linux x86_64 tarball and a `wasm32-wasip1` module; `SHA256SUMS` will provide checksums for both.
 
 ## Build from source
 
@@ -29,5 +39,3 @@ Run it with Wasmtime using `wasmtime run --dir=. -- target/wasm32-wasip1/release
 ## Run the QEMU samples
 
 Run `just qemu` to build and run the Cortex-M samples in QEMU.
-
-The 0.1.0 release binaries are coming: a WASI `.wasm` module and a Linux x86_64 binary.

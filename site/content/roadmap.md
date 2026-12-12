@@ -1,4 +1,8 @@
-# Roadmap
+---
+title: Roadmap
+weight: 4
+description: Planned work for boards, strings, and performance measurements.
+---
 
 The project plan is tracked in [issue #1](https://github.com/agentica-lang/agentica-micro/issues/1), with design decisions in [issue #6](https://github.com/agentica-lang/agentica-micro/issues/6).
 

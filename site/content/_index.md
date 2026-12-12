@@ -1,4 +1,7 @@
-# agentica-micro
+---
+title: agentica-micro
+description: A small Rust VM for Agentica bytecode on WASI and microcontrollers.
+---
 
 agentica-micro is a small Rust virtual machine that loads and runs `.agcb` bytecode made by the official Agentica compiler.
 
@@ -13,3 +16,9 @@ The scheduler runs one task at a time; it does not run tasks in parallel.
 Values use reference counting, so the VM has no tracing garbage collector.
 
 Read [Getting started](getting-started.md), [Compatibility](compatibility.md), [Design](design.md), or [Roadmap](roadmap.md).
+
+## What it is not
+
+- It is not a replacement for the C VM on servers; it has no network, files, processes, or FFI yet.
+- It uses one scheduler and runs one task at a time.
+- It supports bytecode release 0.43.0.
