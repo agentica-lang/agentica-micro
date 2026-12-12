@@ -6,9 +6,33 @@ which is bytecode: a compact form that a VM runs. The official `agentica` VM is
 written in C. This project is a second VM, written in Rust, that runs the same
 bytecode. It is experimental.
 
-It is built for WASI (the WebAssembly System Interface) and for small boards
-such as the ESP32 and the Raspberry Pi Pico. Only the native Linux command line
-tool exists today. The other targets are planned.
+Read the [documentation](https://www.agentica-lang.com/agentica-micro/)
+and the [changelog](CHANGELOG.md).
+
+## Install
+
+Download the Linux x86_64 archive or the WASI module and `SHA256SUMS`
+from the [releases page][releases].
+In the download folder, check that each file you downloaded prints `OK`:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+On Linux x86_64, unpack the archive and run the binary:
+
+```sh
+tar -xzf agentica-micro-0.1.0-linux-x86_64.tar.gz
+./agentica-micro --version
+./agentica-micro run -- prog.agcb
+```
+
+For WASI preview 1, use a runtime such as Wasmtime. Give it access to the
+folder with the bytecode:
+
+```sh
+wasmtime run --dir=. -- agentica-micro-0.1.0-wasm32-wasip1.wasm run -- prog.agcb
+```
 
 ## Why it exists
 
@@ -29,12 +53,10 @@ Pinned upstream release: `0.43.0`. A file from another release is refused
 
 ## Status
 
-- Phases 1 to 6 are done: loading bytecode ([#7]), running programs, builtins
-  and data values, diagnostics, and the memory limit (`--max-heap`).
-- Next is phase 7: tasks and channels. After it come untyped JSON, the WASI
-  adapter and the first board.
-- The roadmap is [#1]. The plan and the owner's decisions are in [#6]. Phases 2
-  to 10 are [#8] to [#16], in that order.
+The Linux CLI and WASI module run programs with tasks, channels and timers.
+Run `just qemu` to try the Cortex-M samples in QEMU.
+
+The roadmap is [#1]. The plan and the owner's decisions are in [#6].
 
 ## Build and check
 
@@ -110,8 +132,6 @@ asks. A PR is about 200 to 900 changed lines, with fixtures counted.
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
+[releases]: https://github.com/agentica-lang/agentica-micro/releases
 [#1]: https://github.com/agentica-lang/agentica-micro/issues/1
 [#6]: https://github.com/agentica-lang/agentica-micro/issues/6
-[#7]: https://github.com/agentica-lang/agentica-micro/issues/7
-[#8]: https://github.com/agentica-lang/agentica-micro/issues/8
-[#16]: https://github.com/agentica-lang/agentica-micro/issues/16

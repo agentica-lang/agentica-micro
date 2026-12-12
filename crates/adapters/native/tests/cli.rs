@@ -1361,3 +1361,14 @@ fn a_fatal_worker_error_retains_its_single_frame() {
         assert_eq!(out.stderr, fs::read(root.join(expected)).unwrap());
     }
 }
+
+#[test]
+fn version_reports_the_workspace_release() {
+    let output = run(&["--version"], std::process::Stdio::piped());
+    assert!(output.status.success());
+    assert_eq!(
+        output.stdout,
+        concat!("agentica-micro ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
+    assert!(output.stderr.is_empty());
+}
