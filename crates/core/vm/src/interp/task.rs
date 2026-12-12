@@ -13,6 +13,8 @@ use crate::run::{Exit, Status, Wait};
 
 const NS_PER_MS: u64 = 1_000_000;
 
+const COARSE_WAIT_MS: u64 = 1000;
+
 const MAIN: TaskKey = TaskKey {
     index: 0,
     generation: 0,
@@ -412,6 +414,16 @@ impl Scheduler {
         let Some((key, timeout_ms)) = self.pending_channel_timer.take() else {
             return Ok(None);
         };
+        if timeout_ms >= COARSE_WAIT_MS
+            && let Some(sample) = host.coarse()
+        {
+            let start = sample
+                .now_ms
+                .saturating_add(sample.tick_ms.saturating_mul(2))
+                .saturating_add(2);
+            self.arm_timer(key, timer_deadline(start, timeout_ms))?;
+            return Ok(None);
+        }
         let now_ms = timer_now_ms(host);
         self.arm_timer(key, timer_deadline(now_ms, timeout_ms))?;
         Ok(Some(now_ms))

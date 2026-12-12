@@ -4,10 +4,20 @@
 
 use core::num::NonZeroUsize;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CoarseClock {
+    pub now_ms: u64,
+    pub tick_ms: u64,
+}
+
 /// A monotonic clock, in nanoseconds from an origin the host picks, and an
 /// optional UTC wall clock in milliseconds since the Unix epoch.
 pub trait Clock {
     fn now_ns(&self) -> u64;
+
+    fn coarse(&self) -> Option<CoarseClock> {
+        None
+    }
 
     /// Wall clock in UTC milliseconds since the Unix epoch, or `None` when
     /// unavailable.

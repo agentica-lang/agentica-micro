@@ -2,12 +2,14 @@
 
 pub mod cli;
 pub mod heap;
+#[cfg(target_os = "linux")]
+mod linux_clock;
 mod output;
 
 use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
+use micro_ports::{Clock, CoarseClock, Console, Memory, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
 use cli::Options;
@@ -16,11 +18,15 @@ use output::{OutputFailures, report_exit};
 
 pub struct StdClock {
     start: Instant,
+    #[cfg(target_os = "linux")]
+    coarse: Option<(u64, u64)>,
 }
 
 impl StdClock {
     pub fn new() -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            coarse: linux_clock::tick_ms().zip(linux_clock::exact_ns()),
             start: Instant::now(),
         }
     }
@@ -34,7 +40,17 @@ impl Default for StdClock {
 
 impl Clock for StdClock {
     fn now_ns(&self) -> u64 {
-        u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+        let elapsed = || u64::try_from(self.start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        #[cfg(target_os = "linux")]
+        if let Some((_, origin)) = self.coarse {
+            return linux_clock::exact_ns().unwrap_or_else(|| origin.saturating_add(elapsed()));
+        }
+        elapsed()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn coarse(&self) -> Option<CoarseClock> {
+        linux_clock::sample(self.coarse?.0)
     }
 
     fn wall_ms(&self) -> Option<i64> {
@@ -76,6 +92,10 @@ impl<R> HostedHost<R> {
 impl<R> Clock for HostedHost<R> {
     fn now_ns(&self) -> u64 {
         self.clock.now_ns()
+    }
+
+    fn coarse(&self) -> Option<CoarseClock> {
+        self.clock.coarse()
     }
 
     fn wall_ms(&self) -> Option<i64> {

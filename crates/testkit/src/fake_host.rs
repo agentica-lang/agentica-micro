@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 
-use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
+use micro_ports::{Clock, CoarseClock, Console, Memory, StdinRead, WriteError};
 
 use crate::counting::Counting;
 
@@ -17,6 +17,7 @@ pub enum StdinEvent {
 /// An in-memory host. Time moves only when a test moves it, so no test sleeps.
 pub struct FakeHost {
     now_ns: u64,
+    coarse: Option<CoarseClock>,
     wall_ms: Option<i64>,
     stdin: VecDeque<StdinEvent>,
     stdout: Vec<u8>,
@@ -33,6 +34,7 @@ impl Default for FakeHost {
     fn default() -> Self {
         Self {
             now_ns: 0,
+            coarse: None,
             wall_ms: Some(1_750_000_000_000),
             stdin: VecDeque::new(),
             stdout: Vec::new(),
@@ -50,6 +52,11 @@ impl Default for FakeHost {
 impl FakeHost {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_coarse(mut self, sample: CoarseClock) -> Self {
+        self.coarse = Some(sample);
+        self
     }
 
     pub fn with_wall_ms(mut self, wall_ms: Option<i64>) -> Self {
@@ -108,6 +115,10 @@ impl FakeHost {
 impl Clock for FakeHost {
     fn now_ns(&self) -> u64 {
         self.now_ns
+    }
+
+    fn coarse(&self) -> Option<CoarseClock> {
+        self.coarse
     }
 
     fn wall_ms(&self) -> Option<i64> {

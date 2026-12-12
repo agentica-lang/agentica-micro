@@ -372,3 +372,56 @@ fn million_channels_created_and_dropped_are_reclaimed() {
     assert_eq!(Counting::live(), start);
     assert!(peak < 512 * 1024, "live allocations peaked at {peak} bytes");
 }
+
+#[test]
+fn coarse_clock_deadlines_and_wake_order() {
+    let bytes = include_bytes!("../../../../fixtures/tasks/coarse_clock.agcb");
+    for (mode, ms, exact, coarse, output) in [
+        ("recv", "999", 1020, 1020, ""),
+        ("recv", "1000", 1021, 1029, ""),
+        ("recv", "1001", 1022, 1030, ""),
+        ("send", "999", 1020, 1020, ""),
+        ("send", "1000", 1021, 1029, ""),
+        ("send", "1001", 1022, 1030, ""),
+        ("await", "999", 1021, 1021, ""),
+        ("await", "1000", 1021, 1021, ""),
+        ("await", "1001", 1023, 1023, ""),
+        ("reader", "1003", 1021, 1024, "42\n"),
+        ("writer", "1003", 1021, 1024, "sent\n"),
+    ] {
+        for padded in [false, true] {
+            let mut vm = Vm::load(bytes).unwrap();
+            vm.set_args(&[mode, ms]).unwrap();
+            let mut host = FakeHost::new();
+            host.wait_for(Some(20_000_000));
+            if padded {
+                host = host.with_coarse(micro_ports::CoarseClock {
+                    now_ms: 18,
+                    tick_ms: 4,
+                });
+            }
+            let mut first = None;
+            let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+                first.get_or_insert(wait.until_ns.unwrap());
+                host.wait_for(wait.until_ns);
+            });
+            assert_eq!(exit, Ok(Exit::Code(0)), "{mode} {ms}");
+            let expected = if padded { coarse } else { exact };
+            let stdout = if !padded && !output.is_empty() {
+                "channel.timeout\n"
+            } else {
+                output
+            };
+            assert_eq!(
+                first,
+                Some(expected * 1_000_000),
+                "{mode} {ms} coarse={padded}"
+            );
+            assert_eq!(
+                host.stdout(),
+                stdout.as_bytes(),
+                "{mode} {ms} coarse={padded}"
+            );
+        }
+    }
+}
