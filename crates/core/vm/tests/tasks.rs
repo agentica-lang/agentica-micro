@@ -670,6 +670,7 @@ fn crash_and_cancel_outcomes_match_c_vm() {
     }
     for (bytes, stdout, stderr, status, code, waits) in [
         row!("crash_timeout", 0, None, 1),
+        row!("native_crash", 0, None, 2),
         row!("crash_chain", 1, Some("RUNTIME-TASK-CRASHED"), 0),
         row!("cancel_waits", 0, None, 0),
         row!("cancel_explicit", 0, None, 0),
@@ -756,4 +757,80 @@ fn dropped_crashes_keep_only_the_first_summary_message() {
         );
     });
     assert_eq!(Counting::live(), baseline);
+}
+
+#[test]
+fn native_callbacks_park_and_release_their_machines() {
+    macro_rules! row {
+        ($name:literal, $waits:expr, $stderr:expr) => {
+            (
+                include_bytes!(concat!("../../../../fixtures/tasks/", $name, ".agcb")).as_slice(),
+                include_bytes!(concat!("../../../../fixtures/tasks/", $name, ".stdout")).as_slice(),
+                $waits,
+                $stderr,
+            )
+        };
+    }
+    for (bytes, stdout, waits, stderr) in [
+        row!("native_each", 0, &[][..]),
+        row!("native_await", 1, &[][..]),
+        row!("native_map", 0, &[][..]),
+        row!("native_cancel", 0, &[][..]),
+        row!(
+            "native_crash",
+            2,
+            include_bytes!("../../../../fixtures/tasks/native_crash.plain")
+        ),
+    ] {
+        let start = Counting::live();
+        {
+            let mut vm = Vm::load(bytes).unwrap();
+            let mut host = FakeHost::new().with_max_waits(waits);
+            let mut count = 0;
+            let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+                count += 1;
+                host.wait_for(wait.until_ns);
+            });
+            assert_eq!(exit, Ok(Exit::Code(0)));
+            assert_eq!(count, waits);
+            assert_eq!(host.stdout(), stdout);
+            assert_eq!(host.stderr(), stderr);
+        }
+        assert_eq!(Counting::live(), start);
+    }
+}
+
+#[test]
+fn nested_maps_resume_after_input_at_every_step_limit() {
+    const STEPS: u64 = 46;
+    let bytes = include_bytes!("../../../../fixtures/tasks/native_nested.agcb");
+    let input = include_bytes!("../../../../fixtures/tasks/native_nested.stdin");
+    let stdout = include_bytes!("../../../../fixtures/tasks/native_nested.stdout");
+    for limit in 1..=STEPS {
+        let script = input
+            .split_inclusive(|b| *b == b'\n')
+            .flat_map(|line| [StdinEvent::Pending, StdinEvent::Chunk(line.to_vec())])
+            .collect();
+        let mut host = FakeHost::new().with_stdin_script(script);
+        let mut vm = Vm::load(bytes).unwrap();
+        vm.set_max_steps(limit);
+        let mut waits = 0;
+        let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
+            assert_eq!(wait.until_ns, None);
+            waits += 1;
+            host.wait_for(None);
+        })
+        .unwrap();
+        if limit < STEPS {
+            let Exit::Failed(diag) = exit else {
+                panic!("limit {limit}: {exit:?}")
+            };
+            assert_eq!(diag.code.as_str(), "RUNTIME-STEP-LIMIT");
+            assert!(stdout.starts_with(host.stdout()));
+        } else {
+            assert_eq!(exit, Exit::Code(0));
+            assert_eq!(host.stdout(), stdout);
+            assert_eq!(waits, 4);
+        }
+    }
 }
