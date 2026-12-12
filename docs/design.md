@@ -137,16 +137,19 @@ explicit 1 to 255 still wins. Another stdout or stderr write failure is a
 `RUNTIME-INTERNAL` diagnostic with exit 1. A program that waits for nothing gets
 the same diagnostic and exit 1.
 
-Hosted stdout holds 64 KiB. A write that fits can finish before a failure
-reaches the program. A failure during a later write or flush keeps the task
-stack. A failure first reported at exit has no stack. Rust reopens a closed
+Hosted stdout and stderr each hold 64 KiB. A warning includes its newline.
+A write that fits can finish before a failure reaches the program. A tty
+flush reports errors at once. A failure during a write or flush keeps the
+task stack. A failure first reported at exit has no stack. Rust reopens a closed
 descriptor 1 on `/dev/null` before `main` runs. The C VM exits 1 in that case.
 
 Notices share a 64 KiB ring and a 1 MiB queue. Once the queue is full the
 host drops whole notices, including the summary. All crashes still count.
-Linux drains pipes through a separate nonblocking descriptor. When that is
-unavailable, including on WASI preview 1, notices wait for a program stderr
-write or exit. The host drains stdout before it waits for stderr.
+Linux drains pipes through a separate nonblocking descriptor. At exit the
+host gives that pipe 30 seconds to drain, then drops the rest. Without a
+nonblocking descriptor, including on WASI preview 1, notices wait for a
+program stderr write or exit and the host write can block. The host drains
+stdout before it waits for stderr.
 
 The native adapter reads stdin in a thread. The thread starts at the first read,
 and it reads one chunk each time the VM asks. So `read_stdin` never blocks. It

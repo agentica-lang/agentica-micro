@@ -163,3 +163,49 @@ fn crash_wave_preserves_failures_and_merged_order() {
     let merged = merged_output(wave());
     assert!(merged.contains("\"task\":true}\n3\n{\"unobserved_crashes\":3,"));
 }
+
+#[test]
+fn a_warning_that_needs_more_than_the_ring_sees_the_failure() {
+    for size in ["65535", "65536", "70000"] {
+        for task in ["main", "worker"] {
+            for (end, code) in [("exit", 42), ("divide", 1)] {
+                for json in [true, false] {
+                    for gone in [true, false] {
+                        let out = run("output_warn", size, json)
+                            .args([task, end])
+                            .stderr(failed(gone))
+                            .output()
+                            .unwrap();
+                        let expected = if !gone {
+                            1
+                        } else if size == "65535" {
+                            code
+                        } else {
+                            141
+                        };
+                        assert_eq!(
+                            out.status.code(),
+                            Some(expected),
+                            "{size} {task} {end} json={json} gone={gone}"
+                        );
+                        assert!(out.stdout.is_empty());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "waits for the 30 second flush deadline"]
+fn unread_crashes_expire_at_shutdown() {
+    let mut child = run("crash_wave", "20000", true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = [0; 6];
+    child.stdout.take().unwrap().read_exact(&mut line).unwrap();
+    assert_eq!(&line, b"20000\n");
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}

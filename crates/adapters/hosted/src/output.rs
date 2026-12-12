@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
+use std::time::{Duration, Instant};
 
 use micro_ports::{READER_GONE, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, Vm};
@@ -7,6 +8,7 @@ use micro_vm::{Code, Diagnostic, Exit, Span, Vm};
 use super::{classify, heap};
 
 const RING: usize = 64 * 1024;
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(30);
 const NOTICE_LIMIT: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Default)]
@@ -20,6 +22,29 @@ impl StreamState {
         if let Some(failure) = self.failure {
             self.returned = true;
             return Err(failure);
+        }
+        Ok(())
+    }
+
+    fn write_stdout(
+        &mut self,
+        stdout: &mut BufWriter<impl Write>,
+        tty: bool,
+        bytes: &[u8],
+    ) -> Result<(), WriteError> {
+        self.check()?;
+        let overflow = bytes.len() > RING - stdout.buffer().len();
+        heap::host_io(|| {
+            self.record(|| {
+                stdout.write_all(bytes)?;
+                if tty {
+                    stdout.flush()?;
+                }
+                Ok(())
+            });
+        });
+        if overflow || tty {
+            self.check()?;
         }
         Ok(())
     }
@@ -55,21 +80,8 @@ impl StdConsole {
             heap::host_io(|| self.stderr_state.record(|| self.notices.finish()));
             self.stdout_state.failure = self.stdout_state.failure.or(self.stderr_state.failure);
         }
-        self.stdout_state.check()?;
-        let overflow = bytes.len() > RING - self.stdout.buffer().len();
-        heap::host_io(|| {
-            self.stdout_state.record(|| {
-                self.stdout.write_all(bytes)?;
-                if self.tty {
-                    self.stdout.flush()?;
-                }
-                Ok(())
-            });
-        });
-        if overflow {
-            self.stdout_state.check()?;
-        }
-        Ok(())
+        self.stdout_state
+            .write_stdout(&mut self.stdout, self.tty, bytes)
     }
 
     pub(super) fn flush_stdout(&mut self) -> Result<(), WriteError> {
@@ -87,16 +99,19 @@ impl StdConsole {
     pub(super) fn write_stderr(&mut self, bytes: &[u8], newline: bool) -> Result<(), WriteError> {
         heap::host_io(|| {
             self.stdout_state.record(|| self.stdout.flush());
-            self.stderr_state.record(|| self.notices.finish());
             self.stderr_state.check()?;
-            self.stderr_state.record(|| {
-                let mut stderr = io::stderr().lock();
-                stderr.write_all(bytes)?;
-                if newline {
-                    stderr.write_all(b"\n")?;
-                }
-                Ok(())
-            });
+            let total = bytes.len().saturating_add(usize::from(newline));
+            if total > RING.saturating_sub(self.notices.pending.len())
+                || self.notices.sink.is_none()
+            {
+                self.stderr_state.record(|| self.notices.finish());
+                self.stderr_state.check()?;
+            }
+            self.stderr_state
+                .record(|| self.notices.warn(bytes, newline));
+            if total > RING {
+                self.stderr_state.check()?;
+            }
             Ok(())
         })
     }
@@ -185,6 +200,36 @@ impl Notices {
         {
             self.pending.extend(bytes);
         }
+        self.drain_ready()
+    }
+
+    fn warn(&mut self, bytes: &[u8], newline: bool) -> io::Result<()> {
+        if self.sink.is_none() {
+            let mut stderr = io::stderr().lock();
+            stderr.write_all(bytes)?;
+            if newline {
+                stderr.write_all(b"\n")?;
+            }
+            return Ok(());
+        }
+        for chunk in bytes.chunks(RING) {
+            if self.pending.len() + chunk.len() > RING {
+                self.finish()?;
+            }
+            self.pending.extend(chunk);
+            self.drain_ready()?;
+        }
+        if newline {
+            if self.pending.len() == RING {
+                self.finish()?;
+            }
+            self.pending.push_back(b'\n');
+            self.drain_ready()?;
+        }
+        Ok(())
+    }
+
+    fn drain_ready(&mut self) -> io::Result<()> {
         if let Some(sink) = &mut self.sink {
             while !self.pending.is_empty() {
                 let (front, _) = self.pending.as_slices();
@@ -203,14 +248,30 @@ impl Notices {
     }
 
     fn finish(&mut self) -> io::Result<()> {
-        if !self.pending.is_empty() {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        if self.sink.is_none() {
             let mut stderr = io::stderr().lock();
             let (front, back) = self.pending.as_slices();
             stderr.write_all(front)?;
             stderr.write_all(back)?;
             self.pending.clear();
+            return Ok(());
         }
-        Ok(())
+        let deadline = Instant::now() + FLUSH_TIMEOUT;
+        loop {
+            self.drain_ready()?;
+            if self.pending.is_empty() {
+                return Ok(());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                self.pending.clear();
+                return Err(ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(5)));
+        }
     }
 }
 
@@ -263,6 +324,16 @@ fn merged_pipe() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tty_flush_failure_ends_the_current_write() {
+        let mut state = StreamState::default();
+        let mut stdout = BufWriter::with_capacity(RING, &mut [][..]);
+        assert_eq!(
+            state.write_stdout(&mut stdout, true, b"x"),
+            Err(WriteError::Failed)
+        );
+    }
 
     #[test]
     fn a_notice_can_cross_the_limit_and_the_next_one_is_dropped() {
