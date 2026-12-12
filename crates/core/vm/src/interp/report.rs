@@ -343,7 +343,10 @@ impl Vm<'_> {
 
     fn write_runtime_stack(&self, out: &mut impl Write, d: &Diagnostic, json: bool) -> fmt::Result {
         let mut frames = self.stack_entries(d);
-        if frames.next().is_some_and(|(_, repeat)| repeat > 1) || frames.next().is_some() {
+        if self.state.spawn_span.is_some()
+            || frames.next().is_some_and(|(_, repeat)| repeat > 1)
+            || frames.next().is_some()
+        {
             self.write_stack(out, d, json)?;
         }
         Ok(())

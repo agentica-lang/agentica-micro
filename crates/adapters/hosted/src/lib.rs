@@ -48,13 +48,35 @@ pub fn classify(error: &io::Error) -> WriteError {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct StreamState {
+    failure: Option<WriteError>,
+    returned: bool,
+}
+
+impl StreamState {
+    fn check(&mut self) -> Result<(), WriteError> {
+        if let Some(failure) = self.failure {
+            self.returned = true;
+            return Err(failure);
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, write: impl FnOnce() -> io::Result<()>) {
+        if self.failure.is_none() {
+            self.failure = write().err().as_ref().map(classify);
+        }
+    }
+}
+
 /// Buffered standard output (flushed immediately when connected to a terminal)
 /// and unbuffered standard error.
 pub struct StdConsole {
     stdout: BufWriter<io::Stdout>,
     tty: bool,
-    stdout_failure: Option<WriteError>,
-    stderr_failure: Option<WriteError>,
+    stdout_state: StreamState,
+    stderr_state: StreamState,
 }
 
 impl StdConsole {
@@ -62,38 +84,46 @@ impl StdConsole {
         Self {
             stdout: BufWriter::new(io::stdout()),
             tty: io::stdout().is_terminal(),
-            stdout_failure: None,
-            stderr_failure: None,
+            stdout_state: StreamState::default(),
+            stderr_state: StreamState::default(),
         }
     }
 
     pub fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        self.stdout_state.check()?;
         heap::host_io(|| {
-            self.stdout.write_all(bytes).map_err(|e| classify(&e))?;
-            if self.tty {
-                self.stdout.flush().map_err(|e| classify(&e))?;
-            }
-            Ok(())
-        })
+            self.stdout_state.record(|| {
+                self.stdout.write_all(bytes)?;
+                if self.tty {
+                    self.stdout.flush()?;
+                }
+                Ok(())
+            });
+        });
+        self.stdout_state.check()
     }
 
-    pub fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+    fn write_stderr(&mut self, bytes: &[u8], newline: bool) -> Result<(), WriteError> {
+        self.stderr_state.check()?;
         heap::host_io(|| {
-            if self.stdout_failure.is_none() {
-                self.stdout_failure = self.stdout.flush().err().as_ref().map(classify);
-            }
-            if self.stderr_failure.is_none() {
-                self.stderr_failure = io::stderr().write_all(bytes).err().as_ref().map(classify);
-            }
+            self.stdout_state.record(|| self.stdout.flush());
+            self.stderr_state.record(|| {
+                let mut stderr = io::stderr().lock();
+                stderr.write_all(bytes)?;
+                if newline {
+                    stderr.write_all(b"\n")?;
+                }
+                Ok(())
+            });
         });
         Ok(())
     }
 
     fn finish(&mut self) -> OutputFailures {
-        let flushed = self.stdout.flush().err().as_ref().map(classify);
+        self.stdout_state.record(|| self.stdout.flush());
         OutputFailures {
-            stdout: self.stdout_failure.or(flushed),
-            stderr: self.stderr_failure,
+            stdout: self.stdout_state,
+            stderr: self.stderr_state,
         }
     }
 }
@@ -148,7 +178,11 @@ impl<R: StdinReader> Console for HostedHost<R> {
     }
 
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.console.write_stderr(bytes)
+        self.console.write_stderr(bytes, false)
+    }
+
+    fn write_stderr_line(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        self.console.write_stderr(bytes, true)
     }
 
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
@@ -158,8 +192,8 @@ impl<R: StdinReader> Console for HostedHost<R> {
 
 #[derive(Default)]
 struct OutputFailures {
-    stdout: Option<WriteError>,
-    stderr: Option<WriteError>,
+    stdout: StreamState,
+    stderr: StreamState,
 }
 
 impl OutputFailures {
@@ -167,7 +201,7 @@ impl OutputFailures {
         if let Exit::Failed(d) = exit {
             return (exit.process_code(), Some(d));
         }
-        let failures = [self.stdout, self.stderr];
+        let failures = [self.stdout.failure, self.stderr.failure];
         if failures.contains(&Some(WriteError::Failed)) {
             return (1, Some(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
         }
@@ -185,21 +219,19 @@ fn report_exit(
     json: bool,
     mut stderr: impl Write,
 ) -> i32 {
-    if failures.stderr.is_none()
-        && let Some(summary) = vm.task_summary()
-    {
-        failures.stderr = stderr
-            .write_all(summary.as_bytes())
-            .err()
-            .as_ref()
-            .map(classify);
+    if let Some(summary) = vm.task_summary() {
+        failures
+            .stderr
+            .record(|| stderr.write_all(summary.as_bytes()));
     }
-    let stderr_available = failures.stderr.is_none();
+    let stderr_available = failures.stderr.failure.is_none();
     let (code, diagnostic) = failures.settle(exit);
     if stderr_available && let Some(d) = diagnostic {
-        let line = if matches!(exit, Exit::Code(_)) {
-            vm.output_failure_diagnostic(failures.stdout == Some(WriteError::Failed), json)
-                .into()
+        let stdout_failed = failures.stdout.failure == Some(WriteError::Failed);
+        let line = if matches!(exit, Exit::Code(_))
+            || (stdout_failed && failures.stdout.returned && d.code == Code::RuntimeInternal)
+        {
+            vm.output_failure_diagnostic(stdout_failed, json).into()
         } else if json {
             vm.diagnostic_json(&d)
         } else {

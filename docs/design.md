@@ -106,8 +106,8 @@ Files    where the target has a disk (issue #1)
 A port can report `Gone` (the reader has gone) or `Failed` to a program write.
 The core ends the run quietly with exit 141 on `Gone`. Hosted adapters flush
 pending stdout before stderr writes to keep the order on a merged stream.
-They record stderr failures and account for them at exit, so the program can
-continue writing to stdout. This follows the stream and exit rules in
+They retain stream failures for later writes to that stream and settle them
+at exit if the program makes no further writes to that stream. See
 `vm/output.c` and `vm/launch.c`.
 
 A failed run ends with its diagnostic. A diagnostic has a span, which is the
@@ -264,7 +264,9 @@ and `stack_omitted` when the trace is cut to the first 15 and last 5 entries.
 Native and prelude frames are skipped so the trace points to user code. The
 plain form prints the same worker stack below the caret. Worker reports use
 the live frames before the VM frees them. A runtime diagnostic includes the
-running task’s stack when at least two frames are visible.
+running task’s stack when at least two frames are visible in main, or when
+a worker has any visible frames. A fatal worker diagnostic includes its
+spawn site.
 
 An await of a failed task with a non-Result return type raises
 `RUNTIME-TASK-CRASHED` or `RUNTIME-TASK-CANCELLED`. An await of a failed task

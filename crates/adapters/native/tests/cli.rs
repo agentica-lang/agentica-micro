@@ -1286,3 +1286,78 @@ fn stdout_failure_after_a_crash_names_the_stream() {
             .contains(r#""message":"cannot write to standard output""#)
     );
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn program_writes_see_stream_failures_recorded_during_a_crash() {
+    use std::process::Stdio;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tasks");
+    for (gone, codes, stdout_report) in [
+        (true, [141, 141], "stdout_after_crash.gone"),
+        (false, [1, 1], "stdout_after_crash.full"),
+    ] {
+        let failed_stream = || {
+            if gone {
+                let (reader, writer) = std::io::pipe().unwrap();
+                drop(reader);
+                Stdio::from(writer)
+            } else {
+                Stdio::from(
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .open("/dev/full")
+                        .unwrap(),
+                )
+            }
+        };
+        let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json"])
+            .arg(golden("task-fail-unawaited"))
+            .stdout(failed_stream())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(codes[0]));
+        assert_eq!(out.stderr, fs::read(root.join(stdout_report)).unwrap());
+
+        let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json"])
+            .arg(root.join("stderr_after_crash.agcb"))
+            .stderr(failed_stream())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(codes[1]));
+        assert!(out.stdout.is_empty(), "{:?}", out.stdout);
+
+        let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--json"])
+            .arg(root.join("stderr_after_crash.agcb"))
+            .arg("final")
+            .stdout(failed_stream())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(if gone { 7 } else { 1 }));
+        let stderr = std::str::from_utf8(&out.stderr).unwrap();
+        assert!(stderr.contains(r#""task":true"#));
+        assert_eq!(stderr.contains("cannot write to standard output"), !gone);
+    }
+}
+
+#[test]
+fn a_fatal_worker_error_retains_its_single_frame() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/tasks");
+    for (json, expected) in [
+        (true, "crash_chain.steps-json"),
+        (false, "crash_chain.steps-plain"),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_agentica-micro"));
+        command.args(["run", "--max-steps", "10"]);
+        if json {
+            command.arg("--json");
+        }
+        let out = command.arg(root.join("crash_chain.agcb")).output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert_eq!(out.stderr, fs::read(root.join(expected)).unwrap());
+    }
+}
