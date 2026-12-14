@@ -8,11 +8,6 @@ use crate::{ARGUMENTS, Call, NO_ROOM, State, Wiring};
 const CLOSED: &str = "the port is closed";
 const TIMED_OUT: &str = "timed out";
 
-/// A read ticket is the port id above `SEQUENCE_BITS` and a sequence
-/// number below, so a cancel names its port. Neither part wraps: past
-/// the limit, `open` and `read` fail.
-const SEQUENCE_BITS: u32 = 40;
-
 pub(crate) struct Port {
     pub(crate) id: u64,
     pub(crate) number: u32,
@@ -69,9 +64,6 @@ impl<W: Wiring> State<W> {
         if self.ports.iter().any(|p| p.number == number && p.open) {
             return Err("the port is already open");
         }
-        if self.next_id >> (u64::BITS - SEQUENCE_BITS) != 0 {
-            return Err("too many ports were opened");
-        }
         self.ports.try_reserve(1).map_err(|_| NO_ROOM)?;
         self.wiring.open_uart(number, baud)?;
         let id = self.next_id;
@@ -121,13 +113,9 @@ impl<W: Wiring> State<W> {
         if timeout_ns == 0 {
             return Err(TIMED_OUT);
         }
-        let sequence = self.next_ticket;
-        if sequence >> SEQUENCE_BITS != 0 {
-            return Err("too many reads were made");
-        }
         self.reads.try_reserve(1).map_err(|_| NO_ROOM)?;
-        self.next_ticket = sequence.saturating_add(1);
-        let ticket = id << SEQUENCE_BITS | sequence;
+        let ticket = self.next_ticket;
+        self.next_ticket = ticket.saturating_add(1);
         self.reads.push(Read {
             ticket,
             port: id,
@@ -205,11 +193,10 @@ impl<W: Wiring> State<W> {
     /// Allocates nothing: the room was made when the read completed.
     pub(crate) fn cancel(&mut self, cancel: HostCancel) {
         self.reads.retain(|read| read.ticket != cancel.ticket);
-        let id = cancel.ticket >> SEQUENCE_BITS;
-        let Some(port) = self.ports.iter_mut().find(|p| p.id == id) else {
-            return;
-        };
-        let Some(index) = port.held.iter().position(|h| h.ticket == cancel.ticket) else {
+        let Some((port, index)) = self.ports.iter_mut().find_map(|port| {
+            let index = port.held.iter().position(|h| h.ticket == cancel.ticket)?;
+            Some((port, index))
+        }) else {
             return;
         };
         let start = port.held.swap_remove(index).start;
@@ -248,10 +235,10 @@ impl<W: Wiring> State<W> {
         }
     }
 
-    /// Completes, in order, the reads that have bytes, a closed port or a
-    /// passed deadline. A read behind another on its port takes no bytes,
-    /// so reads get them in order, but it still times out. `true` when a
-    /// task woke.
+    /// Completes, in order, the reads that have bytes, a closed port, no
+    /// room to be remembered or a passed deadline. A read behind another on
+    /// its port takes no bytes, so reads get them in order, but it still
+    /// times out. `true` when a task woke.
     pub(crate) fn poll(&mut self, vm: &mut Vm<'_>) -> Result<bool, Diagnostic> {
         let mut moved = false;
         let mut index = 0;
@@ -261,13 +248,17 @@ impl<W: Wiring> State<W> {
             let earlier = self.reads.get(..index).unwrap_or_default();
             let behind = earlier.iter().any(|read| read.port == port);
             let open = self.ports.iter().any(|p| p.id == port && p.open);
-            let (start, bytes) = if open && !behind && self.reserve_held(port) {
+            let first = open && !behind;
+            let room = first && self.reserve_held(port);
+            let (start, bytes) = if room {
                 self.take(port, max)
             } else {
                 (0, Vec::new())
             };
             let outcome = if !open {
                 Err(CLOSED)
+            } else if first && !room {
+                Err(NO_ROOM)
             } else if !bytes.is_empty() {
                 Ok(HostValue::Bytes(bytes))
             } else if self.now_ns >= deadline_ns {

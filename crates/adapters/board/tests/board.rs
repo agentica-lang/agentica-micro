@@ -7,8 +7,11 @@ use std::rc::Rc;
 
 use micro_board::{Board, Wiring, drive};
 use micro_ports::Clock;
-use micro_testkit::FakeHost;
-use micro_vm::{Code, Exit, Vm};
+use micro_testkit::{Counting, FakeHost};
+use micro_vm::{Code, Exit, Stuck, Vm};
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
 
 macro_rules! program {
     ($name:literal) => {
@@ -23,12 +26,14 @@ const MS: u64 = 1_000_000;
 
 /// UART 0 and 1. Input bytes arrive at a time, or, for `late`, once the
 /// UART has been asked for a byte `n` times (in the middle of a turn).
+/// For `starve`, the first allocation after the n-th ask for a byte fails.
 /// `now_ns` follows the fake clock.
 #[derive(Default)]
 struct Wires {
     now_ns: u64,
     input: VecDeque<(u64, u8)>,
     late: Option<(usize, &'static [u8])>,
+    starve: Option<usize>,
     receives: usize,
     sent: Vec<u8>,
     open: Vec<u32>,
@@ -60,6 +65,9 @@ impl Wiring for Fake {
     fn receive(&mut self, number: u32) -> Option<u8> {
         let mut wires = self.0.borrow_mut();
         wires.receives += 1;
+        if wires.starve == Some(wires.receives) {
+            Counting::fail_next();
+        }
         if let Some((n, bytes)) = wires.late
             && wires.receives >= n
         {
@@ -86,6 +94,8 @@ struct Row {
     sent: &'static [u8],
     /// The fake clock at the end, in milliseconds, when it matters.
     end_ms: Option<u64>,
+    /// The first allocation after the n-th ask for a byte fails.
+    starve: Option<usize>,
 }
 
 const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Row {
@@ -98,6 +108,7 @@ const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Ro
         stdout,
         sent: b"",
         end_ms: None,
+        starve: None,
     }
 }
 
@@ -107,6 +118,7 @@ const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Ro
 fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize, usize) {
     let wires = Rc::new(RefCell::new(Wires {
         late: row.late,
+        starve: row.starve,
         ..Wires::default()
     }));
     for (at, bytes) in row.input {
@@ -262,6 +274,13 @@ fn serial_programs() {
             input: &[(10, b"q")],
             ..row(program!("temp"), "true\nfalse\n")
         },
+        // A read the board has no room to remember fails at once, not at
+        // its deadline.
+        Row {
+            starve: Some(5),
+            end_ms: Some(2),
+            ..row(program!("starve"), "false\n")
+        },
         // System.exit with a parked read and an open port.
         Row {
             exit: 3,
@@ -318,4 +337,18 @@ fn a_module_the_board_lacks_is_refused_at_load() {
             .map(|error| error.code())
     });
     assert_eq!(code, Some(Code::LoadUnknownBuiltin));
+}
+
+#[test]
+fn a_stuck_run_closes_its_ports() {
+    let wires = Rc::new(RefCell::new(Wires::default()));
+    let board = Board::new(Fake(wires.clone()));
+    let mut host = FakeHost::new();
+    let result = board.with_functions(|registry| {
+        let mut vm = Vm::load_with_registry(program!("stuck").1, registry).expect("load");
+        drive(&board, &mut vm, &mut host, |_, _, _| {})
+    });
+    assert_eq!(result, Err(Stuck));
+    assert_eq!(wires.borrow().open, Vec::<u32>::new());
+    assert_eq!(board.close_all(), 0);
 }

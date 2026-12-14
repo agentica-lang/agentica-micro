@@ -42,7 +42,7 @@ pub struct Board<W> {
 struct State<W> {
     wiring: W,
     now_ns: u64,
-    /// Port ids and read sequence numbers come from counters and are
+    /// Port ids and read tickets come from counters and are
     /// never reused.
     next_id: u64,
     next_ticket: u64,
