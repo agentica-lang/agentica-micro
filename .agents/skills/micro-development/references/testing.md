@@ -60,6 +60,10 @@ Under `fixtures/`, found from the workspace root.
 - **Scheduler and timers:** `run_to_end(&mut vm, &mut host, budget, |host, w|
   host.wait_for(w.until_ns))`. An hour of sleep ends in microseconds and the
   clock reads exactly an hour; a park with no timer or input is `Err(Stuck)`.
+  Add rows where another task's turn comes between two events (a read parks,
+  another task runs, then the data arrives) and where a cancel and a read fall
+  in the same turn; a row that runs each event alone misses the order bugs. A
+  parking host call also follows `references/host-calls.md`.
 - **Memory:** the rows listed in `docs/design.md` section 5; the same program
   with a large limit must give the upstream result.
 
@@ -162,6 +166,15 @@ TAG_CHECKOUT/tests/fixtures/vm/*.expected $SCRATCH/`) and run
 --nocapture` (an absolute path; not in CI): it prints `pass` or `FAIL` per
 golden; move the passing ones in, delete their SKIP rows, and give the others a
 phase. Heap-limit goldens: gross cases only.
+
+## Mutants
+
+Every new row has a mutant that kills it. The repo has no mutation tool: do it
+by hand. Break the behavior the row guards (drop the fix, swap the order, skip
+the reserve), run the row alone (`cargo test -p CRATE --test NAME ROW`, or
+`MICRO_CASE=name` for a table) and see it fail for the reason you expect, then
+restore the code. A row that stays green is not testing the change: fix the row
+or delete it. The PR body names the mutant of each new row.
 
 Do not test private functions, assert message text, add a test per input where a
 row does it, or edit an `.expect` without understanding the difference.

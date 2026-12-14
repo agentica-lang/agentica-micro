@@ -26,8 +26,9 @@ The core is `no_std`. It uses Rust without the standard library, and only
 `alloc`, the part that allows heap memory.
 
 ```text
-  adapters    native   wasi   browser   esp32s3 pico
-  (outside)   one crate per target: a host, an entry point, the wait
+  adapters    native   wasi   browser   esp32s3   pico   board
+  (outside)   one crate per target: a host, an entry point, the wait;
+              board: the host modules that the boards share
                           | depend inward
                           v
   core        vm --> builtins --> value --+
@@ -59,6 +60,7 @@ them.
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native` and `wasi`). | vm, ports |
+| `micro-board` (`adapters/board`) | The `Serial` host module of the boards over a `Wiring` trait, and `drive`, the run loop that completes its parked reads. `no_std`. | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -247,7 +249,13 @@ board puts data back by ticket or stream order. A VM dropped before
 only a report: the VM still owns it, the program may still hold a
 copy, and its one release always comes after the hook. A cancelled
 ticket only means "abandon the work": the host never frees, reuses or
-keeps a resource because of it. `Wait` carries `host` when
+keeps a resource because of it. `Vm::host_open(ticket)` says whether a
+call is still open (parked, or completed and unread); a host that keeps
+data per completed ticket, such as where its bytes sit in a stream, drops
+it once the ticket is closed, since a read outcome is never reported.
+The never-reuse rule above matters here too: a reused id would make
+`host_open` true again for the new call and keep the stale record.
+It reads the task table and allocates nothing. `Wait` carries `host` when
 nothing runs but host waits. `run_to_end` reports `Stuck` for
 that case, because its wait closure cannot complete a ticket; an
 adapter with parking calls drives `Vm::run` itself and completes
@@ -394,6 +402,13 @@ Status::Yielded            the turn or slice ended; call run again
 Status::Waiting(Wait)      nothing runs before until_ns or input
 Status::Finished(Exit)     main returned, or a diagnostic ended it
 ```
+
+A board with parking host calls runs `micro_board::drive` instead. The board
+hears cancelled reads through its `on_cancel` hook, at once, and puts their
+bytes back by stream position. After each turn `drive` takes the releases, then
+completes the calls that can complete; when it ends a run early (`Stuck` or a
+failure to complete a call) it calls `Board::close_all` first, and after a
+normal end a port still open is a leak.
 
 `run_to_end(vm, host, budget, wait)` is the one loop over `Vm::run`. `wait` is
 the one place that waits. It uses `poll_oneoff` on WASI (a call that waits for
@@ -709,9 +724,11 @@ when both versions match.
 
 ```text
 crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
-crates/adapters/{hosted,native,wasi,browser,esp32s3,pico}/
+crates/adapters/{hosted,board,native,wasi,browser,esp32s3,pico}/
 crates/{testkit,tests}/
+boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built
+fixtures/board/<name>.agc + .agcb                programs of the board modules
 fixtures/conformance/MANIFEST, PROFILE, SKIP; <name>.agcb + .agc + .expected
                                                  upstream goldens, per phase
 ```

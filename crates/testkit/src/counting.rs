@@ -13,6 +13,7 @@ thread_local! {
     static PEAK: Cell<usize> = const { Cell::new(0) };
     static REQUIRED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static LIMIT: Cell<usize> = const { Cell::new(usize::MAX) };
+    static FAIL_NEXT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Global allocator wrapper that counts allocations per thread.
@@ -62,6 +63,11 @@ impl Counting {
         LIMIT.with(|l| l.set(limit));
     }
 
+    /// Makes the next allocation on the current thread fail, once.
+    pub fn fail_next() {
+        FAIL_NEXT.with(|fail| fail.set(true));
+    }
+
     /// Resets the allocation limit for the current thread to unlimited.
     pub fn reset_limit() {
         Self::set_limit(usize::MAX);
@@ -108,6 +114,12 @@ impl Counting {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let _ = ATTEMPTS.try_with(|count| count.set(count.get().saturating_add(1)));
+        if FAIL_NEXT
+            .try_with(|fail| fail.replace(false))
+            .unwrap_or(false)
+        {
+            return std::ptr::null_mut();
+        }
         let allowed = LIVE
             .try_with(|live| {
                 let next = live.get().saturating_add(layout.size());

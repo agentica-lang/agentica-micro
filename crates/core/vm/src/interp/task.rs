@@ -530,7 +530,7 @@ impl Scheduler {
 
     /// The ticket of each host call still open: parked, or completed but
     /// not yet consumed by its task.
-    fn host_tickets(&self) -> impl Iterator<Item = u64> + '_ {
+    pub(super) fn host_tickets(&self) -> impl Iterator<Item = u64> + '_ {
         self.slots
             .iter()
             .filter_map(|slot| host_ticket(slot.task.as_ref()?))
