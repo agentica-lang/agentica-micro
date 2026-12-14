@@ -18,7 +18,7 @@ macro_rules! program {
 }
 
 fn run(bytes: &[u8], functions: &[HostFunction<'_>]) -> Result<Vec<u8>, Code> {
-    let mut vm = Vm::load_with_registry(bytes, HostRegistry(functions)).expect("load");
+    let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(functions)).expect("load");
     let mut host = FakeHost::new();
     match run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run") {
         Exit::Code(0) => Ok(host.stdout().to_owned()),
@@ -111,7 +111,7 @@ fn scalar_calls() {
 fn exact_links_and_host_failures() {
     for functions in [&[][..], &[FakeHost::echo(&[], T::Int)]] {
         assert!(matches!(
-            Vm::load_with_registry(program!("Int"), HostRegistry(functions)),
+            Vm::load_with_registry(program!("Int"), HostRegistry::new(functions)),
             Err(LoadError::UnknownBuiltin { key, arity: 1 }) if key == "Board.echo"
         ));
     }
@@ -156,7 +156,7 @@ fn conflicting_registrations_fail_even_when_unused() {
                 ..FakeHost::echo(params, T::Int)
             },
         ];
-        let error = Vm::load_with_registry(program!("Int"), HostRegistry(&functions))
+        let error = Vm::load_with_registry(program!("Int"), HostRegistry::new(&functions))
             .err()
             .expect("conflict");
         assert_eq!(error.code(), Code::LoadHostConflict);
@@ -173,7 +173,7 @@ fn worker_reports_host_failure_to_its_awaiter() {
         ..FakeHost::echo(&[T::Int], T::Int)
     }];
     let mut vm =
-        Vm::load_with_registry(program!("worker"), HostRegistry(&functions)).expect("load");
+        Vm::load_with_registry(program!("worker"), HostRegistry::new(&functions)).expect("load");
     let mut host = FakeHost::new();
     let exit = run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
     assert!(matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeTaskCrashed));
@@ -217,7 +217,8 @@ fn buffer_round_trips_obey_the_heap_limit() {
                     },
                 },
             ];
-            let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+            let mut vm =
+                Vm::load_with_registry(bytes, HostRegistry::new(&functions)).expect("load");
             let mut host = FakeHost::new();
             let exit = Counting::with_limit(room, || {
                 run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked"))
@@ -406,7 +407,7 @@ fn compound_conversion_fits_the_measured_heap_and_releases_it() {
     let functions = [echo("Board.echo", &[T::List(&T::Int)])];
     let execute = |limit| {
         let mut vm =
-            Vm::load_with_registry(program!("list"), HostRegistry(&functions)).expect("load");
+            Vm::load_with_registry(program!("list"), HostRegistry::new(&functions)).expect("load");
         let mut host = FakeHost::new();
         let run = || run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
         match limit {
@@ -445,7 +446,7 @@ fn ambiguous_types_fail_at_link_time() {
                 call: &|_| Err("never called"),
             },
         ];
-        let error = Vm::load_with_registry(program!("ambiguous"), HostRegistry(&functions))
+        let error = Vm::load_with_registry(program!("ambiguous"), HostRegistry::new(&functions))
             .err()
             .expect("ambiguous");
         assert_eq!(error.code(), Code::LoadAmbiguousHostType);
@@ -468,7 +469,10 @@ fn drive_board_in(
     mut complete: impl FnMut(&Board) -> Result<V, &'static str>,
 ) -> (Result<Vec<u8>, Code>, Vec<HostRelease>, Vec<u64>) {
     let functions = board.functions();
-    let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+    let cancels = Cancels::new();
+    let hook = cancels.hook();
+    let registry = HostRegistry::new(&functions).on_cancel(&hook);
+    let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
     let mut host = FakeHost::new();
     let output = Counting::with_limit(room, || {
         loop {
@@ -495,7 +499,7 @@ fn drive_board_in(
         }
     });
     let releases = vm.take_releases();
-    let cancelled = cancelled_tickets(vm.take_cancelled());
+    let cancelled = cancelled_tickets(cancels.take());
     for ticket in &cancelled {
         assert!(!vm.complete_host(*ticket, Ok(V::Void)).expect("late"));
     }
@@ -590,6 +594,24 @@ fn cancelled_tickets(cancelled: Vec<HostCancel>) -> Vec<u64> {
     cancelled.into_iter().map(|cancel| cancel.ticket).collect()
 }
 
+/// What the `on_cancel` hook heard. It has room for a few cancels, so the
+/// hook allocates nothing under a heap limit.
+struct Cancels(std::cell::RefCell<Vec<HostCancel>>);
+
+impl Cancels {
+    fn new() -> Self {
+        Self(std::cell::RefCell::new(Vec::with_capacity(8)))
+    }
+
+    fn hook(&self) -> impl Fn(HostCancel) + '_ {
+        |cancel| self.0.borrow_mut().push(cancel)
+    }
+
+    fn take(&self) -> Vec<HostCancel> {
+        self.0.take()
+    }
+}
+
 fn sorted_ids(releases: &[HostRelease]) -> Vec<u64> {
     let mut ids: Vec<u64> = releases.iter().map(|release| release.id).collect();
     ids.sort_unstable();
@@ -622,7 +644,7 @@ fn every_held_resource_is_released_at_exit() {
 }
 
 #[test]
-fn no_release_or_cancelled_ticket_is_lost_at_the_heap_limit() {
+fn no_release_or_cancel_is_lost_at_the_heap_limit() {
     // Each callback keeps its arguments and leaves only `slack` bytes
     // free, so the VM's own bookkeeping after the call runs out of heap.
     let ballast = std::cell::RefCell::new(Vec::<u8>::new());
@@ -684,7 +706,10 @@ fn no_release_or_cancelled_ticket_is_lost_at_the_heap_limit() {
             slack.set(room);
             minted.set(0);
             parked.set(false);
-            let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+            let cancels = Cancels::new();
+            let hook = cancels.hook();
+            let registry = HostRegistry::new(&functions).on_cancel(&hook);
+            let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
             let mut host = FakeHost::new();
             Counting::with_limit(1 << 20, || {
                 while let Status::Yielded = vm.run(&mut host, u32::MAX) {}
@@ -696,11 +721,7 @@ fn no_release_or_cancelled_ticket_is_lost_at_the_heap_limit() {
             let ids: Vec<u64> = (0..minted.get()).collect();
             assert_eq!(sorted_ids(&releases), ids, "slack {room}");
             let tickets = if parked.get() { vec![9] } else { vec![] };
-            assert_eq!(
-                cancelled_tickets(vm.take_cancelled()),
-                tickets,
-                "slack {room}"
-            );
+            assert_eq!(cancelled_tickets(cancels.take()), tickets, "slack {room}");
         }
     }
 }
@@ -724,7 +745,8 @@ fn a_resource_id_returned_twice_is_released_once() {
             },
         },
     ];
-    let mut vm = Vm::load_with_registry(program!("drop"), HostRegistry(&functions)).expect("load");
+    let mut vm =
+        Vm::load_with_registry(program!("drop"), HostRegistry::new(&functions)).expect("load");
     let mut host = FakeHost::new();
     let mut releases = Vec::new();
     loop {
@@ -755,15 +777,17 @@ fn two_tasks_parked_on_one_ticket_name_the_ticket() {
         returns: HostReturn::Value(T::Bytes),
         call: &|_| Ok(HostCall::Pending(5)),
     }];
-    let mut vm =
-        Vm::load_with_registry(program!("park-same"), HostRegistry(&functions)).expect("load");
+    let cancels = Cancels::new();
+    let hook = cancels.hook();
+    let registry = HostRegistry::new(&functions).on_cancel(&hook);
+    let mut vm = Vm::load_with_registry(program!("park-same"), registry).expect("load");
     let mut host = FakeHost::new();
     let exit = run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
     assert!(matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeTaskCrashed));
     assert!(
         matches!(host.notices.as_slice(), [notice] if String::from_utf8_lossy(notice).contains("ticket"))
     );
-    assert_eq!(cancelled_tickets(vm.take_cancelled()), vec![5]);
+    assert_eq!(cancelled_tickets(cancels.take()), vec![5]);
 }
 
 fn open_and_wait<'a>() -> [HostFunction<'a>; 2] {
@@ -798,14 +822,15 @@ fn a_completed_call_that_never_resumes_is_cancelled() {
     ] {
         for (outcome, released) in &outcomes {
             let functions = open_and_wait();
-            let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+            let cancels = Cancels::new();
+            let hook = cancels.hook();
+            let registry = HostRegistry::new(&functions).on_cancel(&hook);
+            let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
             let mut host = FakeHost::new();
             let mut releases = Vec::new();
-            let mut cancelled = Vec::new();
             loop {
                 let status = vm.run(&mut host, 1000);
                 releases.extend(vm.take_releases());
-                cancelled.extend(vm.take_cancelled());
                 match status {
                     Status::Yielded => {}
                     Status::Waiting(wait) if wait.host => {
@@ -821,7 +846,7 @@ fn a_completed_call_that_never_resumes_is_cancelled() {
             assert_eq!(host.stdout(), output);
             assert_eq!(&sorted_ids(&releases), released, "one release per resource");
             assert_eq!(
-                cancelled,
+                cancels.take(),
                 vec![HostCancel {
                     ticket: 200,
                     outcome: Some(outcome())
@@ -854,15 +879,16 @@ fn system_exit_hands_back_the_bytes_main_never_read() {
             call: &|_| Ok(HostCall::Pending(7)),
         },
     ];
-    let mut vm =
-        Vm::load_with_registry(program!("exit-parked"), HostRegistry(&functions)).expect("load");
+    let cancels = Cancels::new();
+    let hook = cancels.hook();
+    let registry = HostRegistry::new(&functions).on_cancel(&hook);
+    let mut vm = Vm::load_with_registry(program!("exit-parked"), registry).expect("load");
     let mut host = FakeHost::new();
-    let (mut releases, mut cancelled) = (Vec::new(), Vec::new());
+    let mut releases = Vec::new();
     let mut completed = false;
     loop {
         let status = vm.run(&mut host, 1);
         releases.extend(vm.take_releases());
-        cancelled.extend(vm.take_cancelled());
         completed |= !completed && vm.complete_host(7, Ok(V::Bytes(vec![9; 4]))).expect("read");
         if let Status::Finished(exit) = status {
             assert_eq!(exit, Exit::Code(0));
@@ -873,7 +899,7 @@ fn system_exit_hands_back_the_bytes_main_never_read() {
     assert_eq!(host.stdout(), b"");
     assert_eq!(sorted_ids(&releases), vec![1]);
     assert_eq!(
-        cancelled,
+        cancels.take(),
         vec![HostCancel {
             ticket: 7,
             outcome: Some(Ok(V::Bytes(vec![9; 4])))
@@ -886,8 +912,10 @@ fn a_held_outcome_is_never_lost_at_the_heap_limit() {
     let functions = open_and_wait();
     let mut failed = 0;
     for slack in 0..1024 {
-        let mut vm = Vm::load_with_registry(program!("done-cancel"), HostRegistry(&functions))
-            .expect("load");
+        let cancels = Cancels::new();
+        let hook = cancels.hook();
+        let registry = HostRegistry::new(&functions).on_cancel(&hook);
+        let mut vm = Vm::load_with_registry(program!("done-cancel"), registry).expect("load");
         let mut host = FakeHost::new();
         loop {
             match vm.run(&mut host, u32::MAX) {
@@ -912,7 +940,7 @@ fn a_held_outcome_is_never_lost_at_the_heap_limit() {
         failed += usize::from(matches!(status, Status::Finished(Exit::Failed(_))));
         assert_eq!(sorted_ids(&vm.take_releases()), vec![5], "slack {slack}");
         assert_eq!(
-            vm.take_cancelled(),
+            cancels.take(),
             vec![HostCancel {
                 ticket: 200,
                 outcome: Some(Ok(V::Resource(5)))
@@ -944,8 +972,8 @@ fn a_completed_resource_is_released_once_accepted_and_kept_by_the_host_if_refuse
     let (mut refused, mut accepted_runs) = (0, 0);
     for slack in 0..2048 {
         minted.set(0);
-        let mut vm =
-            Vm::load_with_registry(program!("done-heap"), HostRegistry(&functions)).expect("load");
+        let mut vm = Vm::load_with_registry(program!("done-heap"), HostRegistry::new(&functions))
+            .expect("load");
         let mut host = FakeHost::new();
         let mut ballast = Vec::<u8>::new();
         let mut accepted = None;
@@ -1007,7 +1035,7 @@ fn nested_resource_returns_fail_at_link_time() {
             returns: HostReturn::Value(ty),
             call: &|_| Err("never called"),
         }];
-        let error = Vm::load_with_registry(program!("many"), HostRegistry(&functions))
+        let error = Vm::load_with_registry(program!("many"), HostRegistry::new(&functions))
             .err()
             .expect("nested resource");
         assert_eq!(error.code(), Code::LoadHostNestedResource, "{ty:?}");
@@ -1023,7 +1051,7 @@ fn nested_resource_returns_fail_at_link_time() {
             returns,
             call: &|_| Err("never called"),
         }];
-        assert!(Vm::load_with_registry(program!("maybe"), HostRegistry(&functions)).is_ok());
+        assert!(Vm::load_with_registry(program!("maybe"), HostRegistry::new(&functions)).is_ok());
     }
 }
 
@@ -1058,7 +1086,7 @@ fn a_returned_resource_that_fails_conversion_is_released() {
         slack.set(room);
         reply.set(Some(value));
         let mut vm =
-            Vm::load_with_registry(program!("maybe"), HostRegistry(&functions)).expect("load");
+            Vm::load_with_registry(program!("maybe"), HostRegistry::new(&functions)).expect("load");
         let mut host = FakeHost::new();
         let exit = Counting::with_limit(1 << 20, || {
             run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run")
@@ -1108,18 +1136,14 @@ fn shared_completion(bytes: &[u8], id: u64) -> (Vec<u8>, Vec<Event>) {
             },
         },
     ];
-    let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+    let hook = |cancel: HostCancel| log.borrow_mut().push(Event::Cancel(cancel.ticket));
+    let registry = HostRegistry::new(&functions).on_cancel(&hook);
+    let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
     let mut host = FakeHost::new();
     loop {
         let status = vm.run(&mut host, 1000);
-        let mut events = log.borrow_mut();
-        events.extend(vm.take_releases().iter().map(|r| Event::Release(r.id)));
-        events.extend(
-            cancelled_tickets(vm.take_cancelled())
-                .into_iter()
-                .map(Event::Cancel),
-        );
-        drop(events);
+        log.borrow_mut()
+            .extend(vm.take_releases().iter().map(|r| Event::Release(r.id)));
         match status {
             Status::Yielded => {}
             Status::Waiting(wait) if wait.host => {
@@ -1164,16 +1188,16 @@ fn a_drain_that_does_not_fit_keeps_its_entries() {
         (program!("drop").as_slice(), vec![0, 1], vec![]),
         (program!("park-cancel"), vec![], vec![0]),
     ] {
-        let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+        let cancels = Cancels::new();
+        let hook = cancels.hook();
+        let registry = HostRegistry::new(&functions).on_cancel(&hook);
+        let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
         let mut host = FakeHost::new();
         while let Status::Yielded = vm.run(&mut host, 1000) {}
         while board.take_pending().is_some() {}
-        Counting::with_limit(0, || {
-            assert!(vm.take_releases().is_empty());
-            assert!(vm.take_cancelled().is_empty());
-        });
+        Counting::with_limit(0, || assert!(vm.take_releases().is_empty()));
         assert_eq!(sorted_ids(&vm.take_releases()), releases);
-        let cancelled = vm.take_cancelled();
+        let cancelled = cancels.take();
         assert!(cancelled.iter().all(|cancel| cancel.outcome.is_none()));
         assert_eq!(cancelled_tickets(cancelled), tickets);
     }
@@ -1185,18 +1209,14 @@ fn drive_log(
     log: &std::cell::RefCell<Vec<Event>>,
     mut complete: impl FnMut(&mut Vm<'_>),
 ) -> (Exit, Vec<u8>) {
-    let mut vm = Vm::load_with_registry(bytes, HostRegistry(functions)).expect("load");
+    let hook = |cancel: HostCancel| log.borrow_mut().push(Event::Cancel(cancel.ticket));
+    let registry = HostRegistry::new(functions).on_cancel(&hook);
+    let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
     let mut host = FakeHost::new();
     loop {
         let status = vm.run(&mut host, 1000);
-        let mut events = log.borrow_mut();
-        events.extend(vm.take_releases().iter().map(|r| Event::Release(r.id)));
-        events.extend(
-            cancelled_tickets(vm.take_cancelled())
-                .into_iter()
-                .map(Event::Cancel),
-        );
-        drop(events);
+        log.borrow_mut()
+            .extend(vm.take_releases().iter().map(|r| Event::Release(r.id)));
         match status {
             Status::Yielded => {}
             Status::Waiting(wait) if wait.host => complete(&mut vm),
@@ -1279,4 +1299,69 @@ fn a_stale_cancel_names_a_reused_ticket() {
     });
     assert_eq!((exit, output.as_slice()), (Exit::Code(0), &b"20\n"[..]));
     assert!(cancelled_while_reparked, "{:?}", log.borrow());
+}
+
+#[test]
+fn the_host_hears_a_cancel_before_the_next_call_of_the_turn() {
+    #[derive(Debug, PartialEq)]
+    enum Step {
+        Cancel(HostCancel),
+        Mark,
+    }
+    let read: [Option<Outcome>; 2] = [None, Some(|| Ok(V::Bytes(b"ab".to_vec())))];
+    for outcome in read {
+        let steps = std::cell::RefCell::new(Vec::new());
+        let functions = [
+            HostFunction {
+                key: "Board.read",
+                params: &[T::Int],
+                returns: HostReturn::Value(T::Bytes),
+                call: &|_| Ok(HostCall::Pending(200)),
+            },
+            HostFunction {
+                key: "Board.wait",
+                params: &[],
+                returns: HostReturn::Value(T::Void),
+                call: &|_| Ok(HostCall::Pending(100)),
+            },
+            HostFunction {
+                key: "Board.mark",
+                params: &[T::Int],
+                returns: HostReturn::Value(T::Int),
+                call: &|args| {
+                    steps.borrow_mut().push(Step::Mark);
+                    Ok(HostCall::Done(
+                        args.into_iter().next().ok_or("no argument")?,
+                    ))
+                },
+            },
+        ];
+        let hook = |cancel| steps.borrow_mut().push(Step::Cancel(cancel));
+        let registry = HostRegistry::new(&functions).on_cancel(&hook);
+        let mut vm = Vm::load_with_registry(program!("cancel-call"), registry).expect("load");
+        let mut host = FakeHost::new();
+        let mut turns = 0;
+        loop {
+            match vm.run(&mut host, u32::MAX) {
+                Status::Yielded => {}
+                Status::Waiting(wait) if wait.host => {
+                    turns += 1;
+                    assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+                    if let Some(outcome) = outcome {
+                        assert!(vm.complete_host(200, outcome()).expect("read"));
+                    }
+                }
+                status => {
+                    assert_eq!(status, Status::Finished(Exit::Code(0)));
+                    break;
+                }
+            }
+        }
+        assert_eq!((turns, host.stdout()), (1, &b"1\n"[..]));
+        let cancel = HostCancel {
+            ticket: 200,
+            outcome: outcome.map(|outcome| outcome()),
+        };
+        assert_eq!(steps.take(), vec![Step::Cancel(cancel), Step::Mark]);
+    }
 }

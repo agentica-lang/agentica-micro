@@ -934,8 +934,7 @@ impl Vm<'_> {
         let task = self.scheduler.task(key)?;
         if let Some(ticket) = host_ticket(task) {
             let outcome = self.scheduler.task(key)?.host_outcome.take();
-            self.resources
-                .note_cancelled(ticket, outcome.map(|stored| stored.outcome))?;
+            self.cancel_host(ticket, outcome.map(|stored| stored.outcome));
         }
         let task = self.scheduler.task(key)?;
         task.host_outcome = None;
@@ -1221,8 +1220,9 @@ impl Vm<'_> {
     /// still held, except one returned as the program result. Frames and
     /// native spans stay for the failure report.
     pub(super) fn stop_tasks(&mut self) {
+        let hook = self.on_cancel.unwrap_or(&|_| {});
         for (ticket, outcome) in self.scheduler.take_host_waits() {
-            let _ = self.resources.note_cancelled(ticket, outcome);
+            hook(micro_ports::HostCancel { ticket, outcome });
         }
         self.state.registers.clear();
         for active in &mut self.state.natives {

@@ -128,6 +128,7 @@ pub struct Vm<'a> {
     constants: Vec<Value>,
     links: Vec<Option<Builtin>>,
     host_links: Vec<Option<&'a micro_ports::HostFunction<'a>>>,
+    on_cancel: Option<&'a dyn Fn(micro_ports::HostCancel)>,
     structs: Vec<Rc<StructType>>,
     variants: Vec<object::Variant>,
     /// What makes an `Error`, when the program has the record.
@@ -197,7 +198,7 @@ impl<'a> Vm<'a> {
                 continue;
             }
             if let Some(function) = registry
-                .0
+                .functions
                 .iter()
                 .find(|f| f.key == b.key && u32::try_from(f.params.len()) == Ok(b.arity))
             {
@@ -254,6 +255,7 @@ impl<'a> Vm<'a> {
             constants,
             links,
             host_links,
+            on_cancel: registry.on_cancel,
             structs,
             variants,
             error_kit,

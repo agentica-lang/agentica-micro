@@ -141,10 +141,10 @@ pub enum HostValue {
 }
 
 /// How one host call ends. `Pending` parks the calling task until the
-/// adapter completes the ticket with `Vm::complete_host`. Never reuse a
-/// ticket id (take it from a counter): a cancel of a completed call can
-/// arrive after the id would have been handed out again, carrying the
-/// outcome its task never read (`HostCancel`).
+/// adapter completes the ticket with `Vm::complete_host`; the registry's
+/// `on_cancel` hook hears if it is abandoned. Never reuse a ticket id (take it from a
+/// counter): a completed call can still be cancelled, with the outcome
+/// its task never read (`HostCancel`).
 #[derive(Debug, PartialEq)]
 pub enum HostCall {
     Done(HostValue),
@@ -186,8 +186,33 @@ pub struct HostFunction<'a> {
     pub call: &'a dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>,
 }
 
+/// What a board gives `Vm::load_with_registry`: its functions, and the
+/// hook that hears about every abandoned parked call. A board whose
+/// functions return `HostCall::Pending` sets the hook.
 #[derive(Default)]
-pub struct HostRegistry<'a>(pub &'a [HostFunction<'a>]);
+pub struct HostRegistry<'a> {
+    pub functions: &'a [HostFunction<'a>],
+    /// Called at once, inside `Vm::run`, when the task of an open host
+    /// call is cancelled or the run ends, before any later instruction.
+    /// It cannot reach the VM.
+    pub on_cancel: Option<&'a dyn Fn(HostCancel)>,
+}
+
+impl<'a> HostRegistry<'a> {
+    pub fn new(functions: &'a [HostFunction<'a>]) -> Self {
+        Self {
+            functions,
+            on_cancel: None,
+        }
+    }
+
+    pub fn on_cancel(self, hook: &'a dyn Fn(HostCancel)) -> Self {
+        Self {
+            on_cancel: Some(hook),
+            ..self
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub enum HostNode {

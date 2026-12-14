@@ -109,7 +109,7 @@ HostRegistry   board functions declared in a host module
 
 An adapter can pass a `micro_ports::HostRegistry` to
 `Vm::load_with_registry(bytes, registry)`. The registry borrows a slice of
-`HostFunction` entries. Each entry gives the key, parameter types, return
+`HostFunction` entries and an optional `on_cancel` hook. Each entry gives the key, parameter types, return
 type and a non-blocking Rust callback. The callback can borrow board state.
 Keep the entries and state alive for the life of the VM. `Vm::load(bytes)`
 uses an empty registry.
@@ -224,21 +224,20 @@ returns `false`. When the table cannot take the resource it returns
 `RUNTIME-HEAP-LIMIT`; the task stays parked and the host keeps it.
 Two tasks on one ticket is a host bug and fails the second call with
 `RUNTIME-HOST`. A host never reuses a ticket id (it takes them from a
-counter): the VM queues a cancel for a completed but unread outcome,
-and the host cannot tell when that outcome was read, so a reused id
-would make the cancel name the new call. Cancelling a parked task,
-or one whose outcome is stored but not yet read (or the end of the
-run), removes the waiter and queues a `HostCancel` with the ticket and
-the stored outcome, so data such as bytes read from a device goes back
-to the host. The queue already has room for every open ticket (each
-callback reserved it), at a cancel and at the end of the run alike. An
-unread outcome stays in VM memory, counted against the heap limit,
-until the host drains it. A resource id in that outcome is only a
-report: the VM still owns it, the program may still hold a copy, and
-its one release may come before or after the cancel. A cancelled
-ticket only means "abandon the work": the host never frees, reuses or
-keeps a resource because of it. The adapter drains `Vm::take_cancelled()`
-between turns. `Wait` carries `host` when
+counter): the VM cancels a completed but unread outcome, and the host
+cannot tell when that outcome was read, so a reused id would make the
+cancel name the new call. Cancelling a parked task, or one whose
+outcome is stored but not yet read (or the end of the run), removes
+the waiter and calls the registry's `on_cancel` hook at once with a
+`HostCancel`: the ticket and the stored outcome, so data such as bytes
+read from a device goes back to the host. The hook runs before the
+next instruction, so a later host call of the same turn finds the
+data back in place. It gets no VM and allocates nothing in it, so a
+cancel cannot fail at the heap limit. A resource id in that outcome is
+only a report: the VM still owns it, the program may still hold a
+copy, and its one release may come before or after the cancel. A
+cancelled ticket only means "abandon the work": the host never frees,
+reuses or keeps a resource because of it. `Wait` carries `host` when
 nothing runs but host waits. `run_to_end` reports `Stuck` for
 that case, because its wait closure cannot complete a ticket; an
 adapter with parking calls drives `Vm::run` itself and completes

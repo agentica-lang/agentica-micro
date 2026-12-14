@@ -16,7 +16,7 @@ pub(super) const BAD: Code = Code::RuntimeHost;
 pub(super) const HEAP: Code = Code::RuntimeHeapLimit;
 
 pub(super) fn validate(registry: &HostRegistry<'_>) -> Result<(), LoadError> {
-    let mut entries = registry.0.iter();
+    let mut entries = registry.functions.iter();
     while let Some(function) = entries.next() {
         let key = function.key;
         let arity = function.params.len();
@@ -266,8 +266,8 @@ impl Vm<'_> {
     /// the ticket; the outcome is converted as the callback's own. A
     /// resource in the outcome enters the table now, so it comes back
     /// as exactly one release whether or not the task reads it. If the
-    /// task is cancelled before it reads the outcome, `take_cancelled`
-    /// hands the outcome back with the ticket. `false`
+    /// task is cancelled before it reads the outcome, the registry's
+    /// `on_cancel` hook gets the outcome back with the ticket. `false`
     /// for an unknown or completed ticket, or once the run has ended.
     /// `RUNTIME-HEAP-LIMIT` when the table cannot take the resource: the
     /// task stays parked and the host keeps it.
@@ -305,11 +305,12 @@ impl Vm<'_> {
         self.resources.take_notices()
     }
 
-    /// Host calls cancelled since the last drain, each with the outcome
-    /// `complete_host` gave it if its task never read it; as for
-    /// `take_releases` when the list does not fit.
-    pub fn take_cancelled(&mut self) -> Vec<HostCancel> {
-        self.resources.take_cancelled()
+    /// Tells the host that the open call `ticket` is abandoned, with the
+    /// outcome its task never read.
+    pub(super) fn cancel_host(&self, ticket: u64, outcome: Option<Result<V, &'static str>>) {
+        if let Some(hook) = self.on_cancel {
+            hook(HostCancel { ticket, outcome });
+        }
     }
 
     #[allow(clippy::disallowed_methods, reason = "one reserved slot per argument")]
@@ -339,8 +340,7 @@ impl Vm<'_> {
                     turn.charge(value.byte_units());
                     args.push(self.to_host(value, *ty, turn)?);
                 }
-                let tickets = self.scheduler.host_tickets().count();
-                self.resources.reserve_call(tickets)?;
+                self.resources.reserve_call()?;
                 match (function.call)(args) {
                     Ok(HostCall::Pending(ticket)) => {
                         let resource = returned_resource(function.returns);
