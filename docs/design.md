@@ -248,7 +248,13 @@ board puts data back by ticket or stream order. A VM dropped before
 only a report: the VM still owns it, the program may still hold a
 copy, and its one release always comes after the hook. A cancelled
 ticket only means "abandon the work": the host never frees, reuses or
-keeps a resource because of it. `Wait` carries `host` when
+keeps a resource because of it. `Vm::host_open(ticket)` says whether a
+call is still open (parked, or completed and unread); a host that keeps
+data per completed ticket, such as where its bytes sit in a stream, drops
+it once the ticket is closed, since a read outcome is never reported.
+The never-reuse rule above matters here too: a reused id would make
+`host_open` true again for the new call and keep the stale record.
+It reads the task table and allocates nothing. `Wait` carries `host` when
 nothing runs but host waits. `run_to_end` reports `Stuck` for
 that case, because its wait closure cannot complete a ticket; an
 adapter with parking calls drives `Vm::run` itself and completes
