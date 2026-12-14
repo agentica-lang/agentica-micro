@@ -10,7 +10,8 @@
   their details, causes and locations.
 - Host module `resource` types cross as opaque handles. The board mints
   an id per resource and frees it when `Vm::take_releases()` reports the
-  last program copy gone.
+  last program copy gone. A return holds at most one resource; a nested
+  one fails at load with `LOAD-HOST-NESTED-RESOURCE`.
 - A host function can park its task with `HostCall::Pending(ticket)`.
   The adapter wakes it later with `Vm::complete_host`; cancelled waits
   are reported by `Vm::take_cancelled()`.

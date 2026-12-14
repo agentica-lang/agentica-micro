@@ -86,7 +86,13 @@ queues a `HostRelease { name, id }`. Drain it between turns with
 `vm.take_releases()` and free your state for that id. Passing a stale
 id or a resource of another type fails the call with `RUNTIME-HOST`.
 Returning an id that is still live shares it: one release comes after
-the last copy drops.
+the last copy drops. Reuse an id for a new resource only after you have
+drained its release.
+
+A function returns at most one resource: bare, or inside `Optional` or
+`Result`. A return type with a resource inside a list, map, struct or
+enum fails at load with `LOAD-HOST-NESTED-RESOURCE`. To hand over
+several resources, return plain ids, or call once per resource.
 
 ### Calls that wait
 
@@ -101,8 +107,11 @@ let done = vm.complete_host(ticket, Ok(HostValue::Bytes(bytes)))?;
 
 `complete_host` returns `false` for an unknown or already completed
 ticket. An `Err` outcome answers the call as a callback error would.
-If the waiting task is cancelled, the ticket appears in
-`vm.take_cancelled()`; abandon your pending work then. Each turn may
+If the VM is out of memory it returns `RUNTIME-HEAP-LIMIT`; the call
+stays pending and you keep the outcome. If the waiting task is
+cancelled, even after you completed it but before it ran, the ticket
+appears in `vm.take_cancelled()`; abandon your pending work then, and
+free any resource you completed it with. Each turn may
 report `Wait.host` while tasks wait this way. `run_to_end` cannot
 complete tickets, so an adapter with waiting calls drives `vm.run`
 itself: run turns, poll your hardware, complete tickets, and drain

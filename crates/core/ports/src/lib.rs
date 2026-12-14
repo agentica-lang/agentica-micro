@@ -98,6 +98,7 @@ pub enum HostType {
     Enum(&'static str, &'static [(&'static str, &'static [HostType])]),
     /// An opaque host resource type. The name is the adapter's; qualify
     /// it ("Board.Counter") when two modules declare the same short name.
+    /// A return type holds it bare or under Optional and Result only.
     Resource(&'static str),
     Int,
     Int8,
@@ -135,6 +136,7 @@ pub enum HostValue {
     /// A host resource. The callback mints the id; the VM echoes it back
     /// on later calls and in release notices. Returning a live id again
     /// shares its handle: one release comes after the last copy drops.
+    /// Reuse an id only after its release is drained.
     Resource(u64),
 }
 

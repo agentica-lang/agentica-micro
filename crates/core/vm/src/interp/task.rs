@@ -158,7 +158,15 @@ pub(super) struct TaskSlot {
     timer_index: Option<usize>,
     await_timed_out: bool,
     pub(super) channel: super::channel::ChannelWait,
-    host_outcome: Option<Result<HostValue, &'static str>>,
+    host_outcome: Option<(u64, Result<HostValue, &'static str>)>,
+}
+
+fn host_ticket(task: &TaskSlot) -> Option<u64> {
+    match (task.parked, &task.host_outcome) {
+        (Some(Parked::Host { ticket }), _) => Some(ticket),
+        (_, Some((ticket, _))) => Some(*ticket),
+        _ => None,
+    }
 }
 
 struct Slot {
@@ -441,58 +449,69 @@ impl Scheduler {
     }
 
     pub(super) fn park_host(&mut self, key: TaskKey, ticket: u64) -> Result<bool, Code> {
-        if self.host_ticket_taken(ticket) {
+        if self.host_tickets().any(|taken| taken == ticket) {
             return Ok(false);
         }
         self.task(key)?.parked = Some(Parked::Host { ticket });
         Ok(true)
     }
 
-    fn host_ticket_taken(&self, ticket: u64) -> bool {
-        self.slots.iter().any(|slot| {
-            matches!(
-                slot.task.as_ref().and_then(|task| task.parked),
-                Some(Parked::Host { ticket: taken }) if taken == ticket
-            )
-        })
-    }
-
     pub(super) fn take_host_outcome(
         &mut self,
         key: TaskKey,
     ) -> Result<Option<Result<HostValue, &'static str>>, Code> {
-        Ok(self.task(key)?.host_outcome.take())
+        Ok(self
+            .task(key)?
+            .host_outcome
+            .take()
+            .map(|(_, outcome)| outcome))
+    }
+
+    /// The task parked on `ticket`, if any.
+    pub(super) fn host_parked(&self, ticket: u64) -> Option<TaskKey> {
+        self.slots.iter().find_map(|slot| {
+            let task = slot.task.as_ref()?;
+            (task.parked == Some(Parked::Host { ticket })).then_some(task.identity.key())
+        })
     }
 
     pub(super) fn complete_hosted(
         &mut self,
+        key: TaskKey,
         ticket: u64,
         outcome: Result<HostValue, &'static str>,
-    ) -> Result<bool, Code> {
-        let found = self.slots.iter().find_map(|slot| {
-            let task = slot.task.as_ref()?;
-            (task.parked == Some(Parked::Host { ticket }) && task.host_outcome.is_none())
-                .then_some(task.identity.key())
-        });
-        let Some(key) = found else {
-            return Ok(false);
-        };
-        self.task(key)?.host_outcome = Some(outcome);
-        self.wake(key)?;
-        Ok(true)
+    ) -> Result<(), Code> {
+        self.task(key)?.host_outcome = Some((ticket, outcome));
+        self.wake(key)
     }
 
     pub(super) fn host_waiting(&self) -> bool {
-        self.host_tickets().next().is_some()
+        self.slots.iter().any(|slot| {
+            matches!(
+                slot.task.as_ref().and_then(|task| task.parked),
+                Some(Parked::Host { .. })
+            )
+        })
     }
 
+    /// Completed host outcomes that no task has consumed yet.
+    pub(super) fn host_outcomes(&self) -> usize {
+        self.slots
+            .iter()
+            .filter(|slot| {
+                slot.task
+                    .as_ref()
+                    .is_some_and(|task| task.host_outcome.is_some())
+            })
+            .count()
+    }
+
+    /// The ticket of each host call still open: parked, or completed but
+    /// not yet consumed by its task.
     pub(super) fn host_tickets(&self) -> impl Iterator<Item = u64> + '_ {
-        self.slots.iter().filter_map(
-            |slot| match slot.task.as_ref().and_then(|task| task.parked) {
-                Some(Parked::Host { ticket }) => Some(ticket),
-                _ => None,
-            },
-        )
+        self.slots
+            .iter()
+            .filter_map(|slot| host_ticket(slot.task.as_ref()?))
     }
 
     fn await_cycle(
@@ -890,10 +909,13 @@ impl Vm<'_> {
     }
 
     fn unlink_wait(&mut self, key: TaskKey, turn: &mut Turn) -> Result<(), Code> {
-        if let Some(Parked::Host { ticket }) = self.scheduler.task(key)?.parked {
+        let task = self.scheduler.task(key)?;
+        if let Some(ticket) = host_ticket(task) {
             self.resources.note_cancelled(ticket)?;
         }
-        let parked = self.scheduler.task(key)?.parked.take();
+        let task = self.scheduler.task(key)?;
+        task.host_outcome = None;
+        let parked = task.parked.take();
         self.scheduler.disarm(key);
         match parked {
             Some(Parked::Await { target, .. }) => {
@@ -906,10 +928,7 @@ impl Vm<'_> {
                         queue.remove(scheduler, key)
                     })?;
             }
-            Some(Parked::Sleep | Parked::Channel) => {}
-            Some(Parked::Host { .. }) => {
-                self.scheduler.task(key)?.host_outcome = None;
-            }
+            Some(Parked::Sleep | Parked::Channel | Parked::Host { .. }) => {}
         }
         self.channels.cancel_wait(
             &mut self.scheduler,

@@ -757,3 +757,187 @@ fn two_tasks_parked_on_one_ticket_name_the_ticket() {
     );
     assert_eq!(vm.take_cancelled(), vec![5]);
 }
+
+fn open_and_wait<'a>() -> [HostFunction<'a>; 2] {
+    [
+        HostFunction {
+            key: "Board.open",
+            params: &[],
+            returns: HostReturn::Value(T::Resource("Counter")),
+            call: &|_| Ok(HostCall::Pending(200)),
+        },
+        HostFunction {
+            key: "Board.wait",
+            params: &[],
+            returns: HostReturn::Value(T::Void),
+            call: &|_| Ok(HostCall::Pending(100)),
+        },
+    ]
+}
+
+#[test]
+fn a_completed_call_that_never_resumes_is_cancelled() {
+    for (bytes, output) in [
+        (program!("done-cancel").as_slice(), &b"cancelled\n"[..]),
+        (program!("done-exit"), b"end\n"),
+    ] {
+        let functions = open_and_wait();
+        let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+        let mut host = FakeHost::new();
+        let mut releases = Vec::new();
+        let mut cancelled = Vec::new();
+        loop {
+            let status = vm.run(&mut host, 1000);
+            releases.extend(vm.take_releases());
+            cancelled.extend(vm.take_cancelled());
+            match status {
+                Status::Yielded => {}
+                Status::Waiting(wait) if wait.host => {
+                    assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+                    assert!(vm.complete_host(200, Ok(V::Resource(5))).expect("open"));
+                }
+                status => {
+                    assert_eq!(status, Status::Finished(Exit::Code(0)));
+                    break;
+                }
+            }
+        }
+        assert_eq!(host.stdout(), output);
+        assert!(releases.is_empty());
+        assert_eq!(cancelled, vec![200]);
+    }
+}
+
+#[test]
+fn a_completed_resource_is_not_lost_at_the_heap_limit() {
+    let minted = std::cell::Cell::new(0);
+    let [open, wait] = open_and_wait();
+    let functions = [
+        HostFunction {
+            key: "Board.create",
+            params: &[],
+            returns: HostReturn::Value(T::Resource("Counter")),
+            call: &|_| {
+                Ok(HostCall::Done(V::Resource(
+                    minted.replace(minted.get() + 1),
+                )))
+            },
+        },
+        open,
+        wait,
+    ];
+    for slack in 0..256 {
+        minted.set(0);
+        let mut vm =
+            Vm::load_with_registry(program!("done-heap"), HostRegistry(&functions)).expect("load");
+        let mut host = FakeHost::new();
+        let mut ballast = Vec::<u8>::new();
+        let mut accepted = false;
+        Counting::with_limit(1 << 20, || {
+            while let status @ (Status::Yielded | Status::Waiting(_)) = vm.run(&mut host, u32::MAX)
+            {
+                if !matches!(status, Status::Waiting(wait) if wait.host) {
+                    continue;
+                }
+                if vm.complete_host(100, Ok(V::Void)).expect("wait") {
+                    continue;
+                }
+                ballast = Vec::with_capacity(Counting::available().saturating_sub(slack));
+                accepted = vm.complete_host(200, Ok(V::Resource(99))).unwrap_or(false);
+                if !accepted {
+                    break;
+                }
+            }
+        });
+        drop(ballast);
+        let released = vm.take_releases().iter().any(|release| release.id == 99);
+        let cancelled = vm.take_cancelled().contains(&200);
+        assert!(!accepted || released || cancelled, "slack {slack}");
+    }
+}
+
+#[test]
+fn nested_resource_returns_fail_at_link_time() {
+    const COUNTER: T = T::Resource("Counter");
+    const LIST: T = T::List(&COUNTER);
+    for ty in [
+        LIST,
+        T::Map(&T::Int, &COUNTER),
+        T::Struct("Holder", &[COUNTER]),
+        T::Enum("Held", &[("One", &[COUNTER])]),
+        T::Optional(&LIST),
+    ] {
+        let functions = [HostFunction {
+            key: "Board.many",
+            params: &[],
+            returns: HostReturn::Value(ty),
+            call: &|_| Err("never called"),
+        }];
+        let error = Vm::load_with_registry(program!("many"), HostRegistry(&functions))
+            .err()
+            .expect("nested resource");
+        assert_eq!(error.code(), Code::LoadHostNestedResource, "{ty:?}");
+    }
+    for returns in [
+        HostReturn::Value(T::Optional(&COUNTER)),
+        HostReturn::Value(T::Result(&COUNTER)),
+        HostReturn::Result(COUNTER),
+    ] {
+        let functions = [HostFunction {
+            key: "Board.maybe",
+            params: &[],
+            returns,
+            call: &|_| Err("never called"),
+        }];
+        assert!(Vm::load_with_registry(program!("maybe"), HostRegistry(&functions)).is_ok());
+    }
+}
+
+#[test]
+fn a_returned_resource_that_fails_conversion_is_released() {
+    let ballast = std::cell::RefCell::new(Vec::<u8>::new());
+    let slack = std::cell::Cell::new(usize::MAX);
+    let reply = std::cell::Cell::new(None);
+    let functions = [HostFunction {
+        key: "Board.maybe",
+        params: &[],
+        returns: HostReturn::Value(T::Optional(&T::Resource("Counter"))),
+        call: &|_| {
+            drop(ballast.take());
+            let room = Counting::available().saturating_sub(slack.get());
+            *ballast.borrow_mut() = Vec::with_capacity(room);
+            reply.take().map(HostCall::Done).ok_or("already read")
+        },
+    }];
+    let seven = vec![HostRelease {
+        name: "Counter",
+        id: 7,
+    }];
+    let shaped = || tree([N::Optional(true), N::Scalar(V::Resource(7))]);
+    for (value, room, expected) in [
+        (V::Resource(7), usize::MAX, Err(Code::RuntimeHost)),
+        (shaped(), usize::MAX, Ok(b"true\n".to_vec())),
+    ]
+    .into_iter()
+    .chain((0..256).map(|room| (shaped(), room, Err(Code::RuntimeHeapLimit))))
+    {
+        slack.set(room);
+        reply.set(Some(value));
+        let mut vm =
+            Vm::load_with_registry(program!("maybe"), HostRegistry(&functions)).expect("load");
+        let mut host = FakeHost::new();
+        let exit = Counting::with_limit(1 << 20, || {
+            run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run")
+        });
+        drop(ballast.take());
+        let output = match exit {
+            Exit::Code(0) => Ok(host.stdout().to_owned()),
+            Exit::Failed(d) => Err(d.code),
+            Exit::Code(n) => panic!("exit {n}"),
+        };
+        if room == usize::MAX {
+            assert_eq!(output, expected);
+        }
+        assert_eq!(vm.take_releases(), seven, "slack {room}");
+    }
+}

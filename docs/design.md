@@ -178,8 +178,15 @@ same short name, because the bytecode has no resource type record.
 `HostValue::Resource(id)` carries the host's own `u64` id for one
 resource: the callback mints it, the VM echoes it back on later
 calls. The VM keeps one slot per live (name, id) (section 5), stamped
-with the declared name; an id returned again while live shares its
-slot, so the host hears one release after the last copy of either.
+with the declared name and found by a scan of the live slots; an id
+returned again while live shares its slot, so the host hears one
+release after the last copy of either. A host may reuse an id for a
+new resource only after it has drained that id's release. One return
+holds at most one resource: bare or under Optional and Result. A
+resource type under a List, Map, struct or enum payload of a return
+type fails at load with `LOAD-HOST-NESTED-RESOURCE`, naming the
+function; a host with many resources returns plain ids or takes one
+call per resource. Parameters may nest resources.
 Converting an argument checks the slot, its generation and the name;
 a stale handle or a different resource type is `RUNTIME-HOST`, never
 a panic. The checker refuses `==`, `to_s`,
@@ -191,9 +198,14 @@ frees it and queues a `HostRelease { name, id }`. The adapter drains
 releases between turns with `Vm::take_releases()` and frees its own
 state then. At the end of a run the VM also releases what any task,
 channel, frame, register or global still holds, except a resource
-returned as the program result. The table reserves room for one
-release per live slot and, before each callback, for one more slot
-and one more cancelled ticket, so the heap limit loses neither.
+returned as the program result. The table keeps room for one release
+per live slot and per stored outcome, and for one cancelled ticket per
+open host call; each callback and each completion reserves one more
+first. If converting a returned resource fails before it reaches the
+table (`RUNTIME-HOST` for a wrong shape, or the heap limit), the VM
+still queues its release. So the heap limit loses neither. A drain
+copies the queue out; when the copy does not fit, it returns an empty
+list and the entries wait for the next drain.
 
 A parked call uses the scheduler's park path. `Pending(ticket)`
 sets the task's host wait and returns `Flow::Park`, so the call
@@ -202,11 +214,14 @@ call with `Vm::complete_host(ticket, outcome)`; the outcome is
 stored in the task slot and consumed by the retry, converted as the
 callback's own answer, so the callback runs once. An unknown or
 already completed ticket, or any ticket once the run has ended,
-returns `false`. Two tasks parking on one
-ticket is a host bug and fails the second call with `RUNTIME-HOST`.
-Cancelling a parked task (or the end of the run) drops the stored
-outcome, removes the waiter and queues the ticket; the adapter
-drains `Vm::take_cancelled()` between turns. `Wait` carries `host`
+returns `false`. When the VM cannot reserve room for the outcome's
+release it returns `RUNTIME-HEAP-LIMIT`; the task stays parked and
+the host keeps what it was handing over. Two tasks on one ticket is
+a host bug and fails the second call with `RUNTIME-HOST`.
+Cancelling a parked task, or one whose outcome is stored but not yet
+read (or the end of the run), drops the outcome, removes the waiter
+and queues the ticket, so the host frees what the outcome held; the
+adapter drains `Vm::take_cancelled()` between turns. `Wait` carries `host`
 when nothing runs but host waits. `run_to_end` reports `Stuck` for
 that case, because its wait closure cannot complete a ticket; an
 adapter with parking calls drives `Vm::run` itself and completes
@@ -543,7 +558,8 @@ values). This section covers the run. The loader has its own budget (section 4).
   that is not a function is `RUNTIME-INTERNAL` at span 0. A call that does not
   match its function gives the same code, reported at the call.
 - **Mutable runtime resources are not values.** Channels, tasks, ATS tables
-  and host resources (section 3) live in resource tables in `vm`. An id is an index plus a generation number.
+  and host resources (section 3) live in resource tables in `vm`. An id is an
+  index plus a generation number.
   So a stale id never reaches a slot that has been reused. The lookup then fails
   with a diagnostic. A value holds an `Rc` handle token. When the last copy
   drops, the token queues its id. The VM frees the entry at the next turn

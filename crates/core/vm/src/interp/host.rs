@@ -31,8 +31,94 @@ pub(super) fn validate(registry: &HostRegistry<'_>) -> Result<(), LoadError> {
                 arity,
             });
         }
+        if nested_resource(returned_type(function.returns))? {
+            return Err(LoadError::HostNestedResource {
+                key: copy_key(key)?,
+            });
+        }
     }
     Ok(())
+}
+
+fn returned_type(returns: HostReturn) -> T {
+    match returns {
+        HostReturn::Value(ty) | HostReturn::Result(ty) => ty,
+    }
+}
+
+type Seen = Vec<(&'static T, bool)>;
+
+/// Whether a resource sits under a list, map, struct or enum payload of
+/// `root`. A return holds at most one resource (bare, or under Optional
+/// and Result), so the room reserved before a call covers its release.
+fn nested_resource(root: T) -> Result<bool, LoadError> {
+    let mut seen = Seen::new();
+    if visit_children(root, false, &mut seen)? {
+        return Ok(true);
+    }
+    let mut index = 0usize;
+    while let Some(&(ty, nested)) = seen.get(index) {
+        index = index.saturating_add(1);
+        if visit_children(*ty, nested, &mut seen)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reserve one slot per distinct descriptor and position"
+)]
+fn visit_children(ty: T, nested: bool, seen: &mut Seen) -> Result<bool, LoadError> {
+    let mut visit = |child: &'static T, nested: bool| {
+        if !seen
+            .iter()
+            .any(|&(other, deep)| core::ptr::eq(other, child) && deep == nested)
+        {
+            seen.try_reserve(1).map_err(|_| LoadError::TooMuchMemory)?;
+            seen.push((child, nested));
+        }
+        Ok::<_, LoadError>(())
+    };
+    match ty {
+        T::Resource(_) => return Ok(nested),
+        T::Optional(item) | T::Result(item) => visit(item, nested)?,
+        T::List(item) => visit(item, true)?,
+        T::Map(key, item) => {
+            visit(key, true)?;
+            visit(item, true)?;
+        }
+        T::Struct(_, fields) => fields.iter().try_for_each(|field| visit(field, true))?,
+        T::Enum(_, variants) => variants
+            .iter()
+            .flat_map(|(_, fields)| fields.iter())
+            .try_for_each(|field| visit(field, true))?,
+        _ => {}
+    }
+    Ok(false)
+}
+
+/// The resource a host return hands over, if its declared type has one:
+/// the type name and the first id in the value.
+fn claimed(returns: HostReturn, value: &V) -> Option<(&'static str, u64)> {
+    let mut ty = returned_type(returns);
+    let name = loop {
+        match ty {
+            T::Resource(name) => break name,
+            T::Optional(item) | T::Result(item) => ty = *item,
+            _ => return None,
+        }
+    };
+    let id = match value {
+        V::Resource(id) => Some(*id),
+        V::Compound(tree) => tree.nodes().iter().find_map(|node| match node {
+            micro_ports::HostNode::Scalar(V::Resource(id)) => Some(*id),
+            _ => None,
+        }),
+        _ => None,
+    }?;
+    Some((name, id))
 }
 
 fn records(program: &Program<'_>, name: &'static str, arity: usize) -> impl Iterator<Item = usize> {
@@ -58,9 +144,7 @@ pub(super) fn check_types(
     function: &HostFunction<'_>,
 ) -> Result<(), LoadError> {
     let mut types: Vec<&'static T> = Vec::new();
-    let result = match function.returns {
-        HostReturn::Value(t) | HostReturn::Result(t) => t,
-    };
+    let result = returned_type(function.returns);
     let mut roots = function
         .params
         .iter()
@@ -174,6 +258,11 @@ impl Vm<'_> {
 
     /// Completes a parked host call. `true` when a task was waiting on
     /// the ticket; the outcome is converted as the callback's own.
+    /// `false` for an unknown or completed ticket, or once the run has
+    /// ended. `RUNTIME-HEAP-LIMIT` when the VM cannot reserve room to
+    /// release a resource in the outcome: the task stays parked and the
+    /// host keeps what it was handing over. A ticket completed with
+    /// `true` that later shows in `take_cancelled` was dropped unread.
     pub fn complete_host(
         &mut self,
         ticket: u64,
@@ -182,17 +271,28 @@ impl Vm<'_> {
         if self.exit.is_some() {
             return Ok(false);
         }
+        let Some(key) = self.scheduler.host_parked(ticket) else {
+            return Ok(false);
+        };
+        let outcomes = self.scheduler.host_outcomes();
+        self.resources
+            .reserve_notices(outcomes.saturating_add(1))
+            .map_err(Diagnostic::new)?;
         self.scheduler
-            .complete_hosted(ticket, outcome)
-            .map_err(Diagnostic::new)
+            .complete_hosted(key, ticket, outcome)
+            .map_err(Diagnostic::new)?;
+        Ok(true)
     }
 
     /// Resources whose last program copy has gone since the last drain.
+    /// When the copy does not fit in the heap the list is empty and the
+    /// notices wait for the next call.
     pub fn take_releases(&mut self) -> Vec<HostRelease> {
         self.resources.take_notices()
     }
 
-    /// Tickets of parked host calls cancelled since the last drain.
+    /// Tickets of host calls cancelled since the last drain, as for
+    /// `take_releases`.
     pub fn take_cancelled(&mut self) -> Vec<u64> {
         self.resources.take_cancelled()
     }
@@ -220,8 +320,9 @@ impl Vm<'_> {
                     turn.charge(value.byte_units());
                     args.push(self.to_host(value, *ty, turn)?);
                 }
-                let waits = self.scheduler.host_tickets().count();
-                self.resources.reserve_call(waits)?;
+                let tickets = self.scheduler.host_tickets().count();
+                let outcomes = self.scheduler.host_outcomes();
+                self.resources.reserve_call(tickets, outcomes)?;
                 match (function.call)(args) {
                     Ok(HostCall::Pending(ticket)) => {
                         if !self.scheduler.park_host(active, ticket)? {
@@ -235,7 +336,28 @@ impl Vm<'_> {
                 }
             }
         };
-        let value = match (outcome, function.returns) {
+        let claim = outcome
+            .as_ref()
+            .ok()
+            .and_then(|value| claimed(function.returns, value));
+        let inserts = self.resources.inserts();
+        let value = self.host_outcome(outcome, function.returns, turn);
+        if let (Err(_), Some((name, id))) = (&value, claim)
+            && self.resources.inserts() == inserts
+        {
+            self.resources.release_unclaimed(name, id);
+        }
+        *self.register_mut(0, start).map_err(|fault| fault.code)? = value?;
+        Ok(Flow::Next)
+    }
+
+    fn host_outcome(
+        &mut self,
+        outcome: Result<V, &'static str>,
+        returns: HostReturn,
+        turn: &mut Turn,
+    ) -> Result<Value, Code> {
+        Ok(match (outcome, returns) {
             (Ok(value), HostReturn::Value(ty)) => self.host_value(value, ty, turn)?,
             (Ok(value), HostReturn::Result(ty)) => {
                 Value::try_result(true, self.host_value(value, ty, turn)?).map_err(|_| HEAP)?
@@ -252,8 +374,6 @@ impl Vm<'_> {
                     Value::try_result(false, text).map_err(|_| HEAP)?
                 }
             }
-        };
-        *self.register_mut(0, start).map_err(|fault| fault.code)? = value;
-        Ok(Flow::Next)
+        })
     }
 }

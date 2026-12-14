@@ -22,14 +22,16 @@ struct Slot {
 
 /// The host resource table: one slot per live (name, id), freed at the
 /// turn boundary after its last program copy drops. `notices` keeps room
-/// for one release per live slot and `cancelled` for one ticket per host
-/// wait, so neither is lost at the heap limit.
+/// for one release per live slot and per stored host outcome, and
+/// `cancelled` for one ticket per open host call, so neither is lost at
+/// the heap limit.
 pub(super) struct Table {
     slots: Vec<Slot>,
     free: Vec<usize>,
     releases: ResourceReleases,
     notices: Vec<HostRelease>,
     cancelled: Vec<u64>,
+    inserts: u64,
 }
 
 impl Table {
@@ -41,6 +43,7 @@ impl Table {
             releases,
             notices: Vec::new(),
             cancelled: Vec::new(),
+            inserts: 0,
         })
     }
 
@@ -48,15 +51,48 @@ impl Table {
         self.slots.len().saturating_sub(self.free.len())
     }
 
-    /// Room, before a callback runs, for the release of one resource it
-    /// may mint and the ticket of one more host wait.
-    pub(super) fn reserve_call(&mut self, waits: usize) -> Result<(), Code> {
+    /// Room for one release per live slot and `extra` more: each stored
+    /// host outcome, plus the call about to run, may bring one resource.
+    pub(super) fn reserve_notices(&mut self, extra: usize) -> Result<(), Code> {
         self.notices
-            .try_reserve(self.live().saturating_add(1))
-            .map_err(|_| HEAP)?;
-        self.cancelled
-            .try_reserve(waits.saturating_add(1))
+            .try_reserve(self.live().saturating_add(extra))
             .map_err(|_| HEAP)
+    }
+
+    /// Room, before a callback runs, for the release of the one resource
+    /// its return may hold and the ticket of every open host call plus
+    /// this one.
+    pub(super) fn reserve_call(&mut self, tickets: usize, outcomes: usize) -> Result<(), Code> {
+        self.reserve_notices(outcomes.saturating_add(1))?;
+        self.cancelled
+            .try_reserve(tickets.saturating_add(1))
+            .map_err(|_| HEAP)
+    }
+
+    /// Counts `insert` calls, so a failed conversion can tell whether
+    /// the returned resource reached the table.
+    pub(super) fn inserts(&self) -> u64 {
+        self.inserts
+    }
+
+    /// Queues the release of a resource the host returned but the VM
+    /// never took, unless the same (name, id) is live here.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "reserve_notices made the room before the call"
+    )]
+    pub(super) fn release_unclaimed(&mut self, name: &'static str, id: u64) {
+        if self.live_slot(name, id).is_none() && self.notices.try_reserve(1).is_ok() {
+            self.notices.push(HostRelease { name, id });
+        }
+    }
+
+    /// The slot of a live (name, id): a scan, as a board holds few.
+    fn live_slot(&self, name: &str, id: u64) -> Option<usize> {
+        self.slots.iter().position(|slot| {
+            slot.entry
+                .is_some_and(|entry| entry.name == name && entry.id == id)
+        })
     }
 
     /// A handle for the host resource `id`. A live (name, id) shares its
@@ -66,10 +102,8 @@ impl Table {
         reason = "the notice slot is reserved before the push"
     )]
     pub(super) fn insert(&mut self, name: &'static str, id: u64) -> Result<Value, Code> {
-        let shared = self.slots.iter().position(|slot| {
-            slot.entry
-                .is_some_and(|entry| entry.name == name && entry.id == id)
-        });
+        self.inserts = self.inserts.wrapping_add(1);
+        let shared = self.live_slot(name, id);
         if let Some(index) = shared {
             let slot = self.slots.get_mut(index).ok_or(INTERNAL)?;
             let handles = slot.handles.checked_add(1).ok_or(INTERNAL)?;
