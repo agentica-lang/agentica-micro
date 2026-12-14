@@ -1461,7 +1461,9 @@ fn a_ticket_is_open_while_parked_or_unread() {
             },
         },
     ];
-    let registry = HostRegistry::new(&functions).on_cancel(&|_| {});
+    let cancels = Cancels::new();
+    let hook = cancels.hook();
+    let registry = HostRegistry::new(&functions).on_cancel(&hook);
     let mut vm = Vm::load_with_registry(program!("open-ticket"), registry).expect("load");
     let mut host = FakeHost::new();
     let mut turn = |vm: &mut Vm<'_>| loop {
@@ -1471,7 +1473,7 @@ fn a_ticket_is_open_while_parked_or_unread() {
         }
     };
     let open = |vm: &Vm<'_>| -> Vec<u64> {
-        [101, 102, 201, 202, 203, 999]
+        [101, 102, 103, 201, 202, 203, 999]
             .into_iter()
             .filter(|ticket| vm.host_open(*ticket))
             .collect()
@@ -1485,8 +1487,24 @@ fn a_ticket_is_open_while_parked_or_unread() {
     assert!(vm.complete_host(101, Ok(V::Void)).expect("wait"));
     assert_eq!(open(&vm), vec![101, 201, 202, 203], "completed, unread");
     assert!(matches!(turn(&mut vm), Status::Waiting(w) if w.host));
-    assert_eq!(open(&vm), vec![102, 203], "read, cancelled");
+    assert_eq!(open(&vm), vec![102, 202, 203], "read");
     assert!(vm.complete_host(102, Ok(V::Void)).expect("wait"));
+    assert!(
+        vm.complete_host(202, Ok(V::Bytes(b"b".to_vec())))
+            .expect("read")
+    );
+    assert_eq!(open(&vm), vec![102, 202, 203], "completed, unread");
+    assert!(matches!(turn(&mut vm), Status::Waiting(w) if w.host));
+    assert_eq!(open(&vm), vec![103, 203], "cancelled");
+    assert_eq!(
+        cancels.take(),
+        vec![HostCancel {
+            ticket: 202,
+            outcome: Some(Ok(V::Bytes(b"b".to_vec())))
+        }],
+        "cancelled before its task read it"
+    );
+    assert!(vm.complete_host(103, Ok(V::Void)).expect("wait"));
     assert_eq!(turn(&mut vm), Status::Finished(Exit::Code(0)));
     assert_eq!(open(&vm), Vec::<u64>::new(), "run ended");
     assert_eq!(host.stdout(), b"true\nend\n");

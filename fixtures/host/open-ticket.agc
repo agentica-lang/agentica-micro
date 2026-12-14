@@ -14,6 +14,7 @@ def main() -> Void
   _c = Task.spawn(&reader, 3)
   Board.wait()
   puts(Task.await(a))
+  Board.wait()
   Task.cancel(b)
   Board.wait()
   puts("end")

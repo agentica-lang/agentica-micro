@@ -138,7 +138,9 @@ The VM never tells you when a task reads its outcome. If you keep
 something per completed ticket, check `vm.host_open(ticket)` between
 turns: it is `true` while the call is parked or its outcome is unread,
 and `false` once it was read, cancelled or the run ended. Drop what you
-kept once it is `false`.
+kept once it is `false`. This is one more reason never to reuse a
+ticket id (see above): `host_open` would be `true` again for the new
+call, and the old record would stay.
 
 ```rust
 let hook = |cancel: HostCancel| board.abandon(cancel);
