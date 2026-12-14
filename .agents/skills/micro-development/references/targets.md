@@ -72,6 +72,15 @@ argument of `qemu-run` is a file for UART 0. A new board implements
 `MICRO_QEMU_HEAP_BYTES` overrides the static heap region size at compile time
 (default `524288`) to test heap-limit boundaries.
 
+`just qemu-check` and `just esp32s3-qemu-check` are Agentica tests in
+`checks/`, run by the pinned Agentica release (`agentica test`; `AGENTICA`
+names its binary). Each row runs `just qemu-run` (or `esp32s3-qemu-run`)
+through `Process` and compares the exit code, stdout and stderr with
+`NAME.expected`, `NAME.stderr` and `NAME.exit` next to the program (the last
+two only when not empty and 0), or with the JSON golden of
+`fixtures/conformance/`. A new program with a `NAME.expected` needs a row:
+a test fails when the files and the rows differ.
+
 ## A physical board
 
 Do this when a board is real hardware, above all one that is borrowed: what is

@@ -178,7 +178,7 @@ The program prints `hello` followed by a newline, and QEMU exits with status 0. 
 just qemu-run hello.agcb 262144
 ```
 
-A program that calls `System.exit(42)` makes QEMU exit with status 42. `just qemu-check` runs eleven programs and checks their output and exit status: `hello`, an old bytecode file (exit 2), `System.exit(42)`, `fixtures/cli/heap-growth.agcb` with a 65,536-byte heap (it prints `before`, reports `RUNTIME-HEAP-LIMIT`, and exits with status 70), and the board programs of `fixtures/board/` described below.
+A program that calls `System.exit(42)` makes QEMU exit with status 42. `just qemu-check` runs sixteen programs and compares each exit status, stdout and stderr with the files next to the program (`NAME.expected` for stdout, `NAME.stderr` and `NAME.exit` when they are not empty and 0): `hello`, an old bytecode file (exit 2), `System.exit(42)`, `fixtures/qemu/heap-growth.agcb` with a 65,536-byte heap (it prints `before`, reports `RUNTIME-HEAP-LIMIT`, and exits with status 70), and the board programs of `fixtures/board/` described below. The check is `checks/qemu_test.agc`, which the pinned Agentica release runs with `agentica test`: put that `agentica` on `PATH`, or its path in `AGENTICA`.
 
 ## Serial and Gpio on the QEMU board
 
@@ -349,4 +349,4 @@ If the backup is lost, NVS cannot be recovered. To bring the badge app back, run
 
 ### QEMU
 
-Espressif's QEMU fork runs the image on `-machine esp32s3`. It has no USB serial device for that chip, so `--features qemu` moves the console to UART0 (stdout) and UART1 (stderr). On the badge those UART0 pins drive the IR LED, which is why the badge build does not use them. `just esp32s3-qemu-run PROGRAM [HEAP]` builds a merged flash image, runs it, and exits with the program's code. `ESP_QEMU` names the `qemu-system-xtensa` binary. `just esp32s3-qemu-check` runs the goldens of `arithmetic`, `strings`, `lists`, `maps`, `closures`, `results`, `task-basic`, `channel-fifo` and `json-round-trip`, and `heap-growth` with a 65,536-byte heap. Under QEMU, the heap left after load is 234,060 to 256,942 bytes of 262,144.
+Espressif's QEMU fork runs the image on `-machine esp32s3`. It has no USB serial device for that chip, so `--features qemu` moves the console to UART0 (stdout) and UART1 (stderr). On the badge those UART0 pins drive the IR LED, which is why the badge build does not use them. `just esp32s3-qemu-run PROGRAM [HEAP]` builds a merged flash image, runs it, and exits with the program's code. `ESP_QEMU` names the `qemu-system-xtensa` binary. `just esp32s3-qemu-check` runs the goldens of `arithmetic`, `strings`, `lists`, `maps`, `closures`, `results`, `task-basic`, `channel-fifo` and `json-round-trip`, and `heap-growth` with a 65,536-byte heap (`checks/esp32s3_qemu_test.agc`, run by the pinned Agentica release as for `just qemu-check`). Under QEMU, the heap left after load is 234,060 to 256,942 bytes of 262,144.

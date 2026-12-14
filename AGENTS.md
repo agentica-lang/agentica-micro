@@ -12,6 +12,7 @@ crates/adapters/  hosted (shared std), board (no_std: the Serial and Gpio
                   host modules of the boards), plus one crate per target:
                   native wasi browser esp32s3 pico qemu
 boards/           the host module declarations (.agc) a board ships: qemu/
+checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
 fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
