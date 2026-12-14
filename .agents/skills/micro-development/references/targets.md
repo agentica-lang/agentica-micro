@@ -2,7 +2,8 @@
 
 An adapter implements the ports and owns the entry point, the wait and the
 memory region. It uses `micro-vm` and `micro-ports` only (load through
-`Vm::load`) and may dev-depend on `micro-testkit`. A platform crate (a HAL,
+`Vm::load`), plus `micro-board` for a board with its host modules (`qemu`), and
+may dev-depend on `micro-testkit`. A platform crate (a HAL,
 `wasm-bindgen`) belongs to the adapter. If logic is copied between adapters, it
 belongs in the core or a port.
 

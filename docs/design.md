@@ -408,7 +408,7 @@ hears cancelled reads through its `on_cancel` hook, at once, and puts their
 bytes back by stream position. After each turn `drive` takes the releases, then
 completes the calls that can complete; when it ends a run early (`Stuck` or a
 failure to complete a call) it calls `Board::close_all` first, and after a
-normal end a port still open is a leak.
+normal end a port or pin still open is a leak.
 
 `run_to_end(vm, host, budget, wait)` is the one loop over `Vm::run`. `wait` is
 the one place that waits. It uses `poll_oneoff` on WASI (a call that waits for

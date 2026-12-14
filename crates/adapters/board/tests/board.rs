@@ -34,6 +34,8 @@ struct Wires {
     input: VecDeque<(u64, u8)>,
     late: Option<(usize, &'static [u8])>,
     starve: Option<usize>,
+    /// The first allocation after the first ask for the pin count fails.
+    starve_pin: bool,
     receives: usize,
     sent: Vec<u8>,
     open: Vec<u32>,
@@ -84,6 +86,9 @@ impl Wiring for Fake {
     }
 
     fn pin_count(&self) -> u32 {
+        if std::mem::take(&mut self.0.borrow_mut().starve_pin) {
+            Counting::fail_next();
+        }
         2
     }
 
@@ -127,6 +132,8 @@ struct Row {
     end_ms: Option<u64>,
     /// The first allocation after the n-th ask for a byte fails.
     starve: Option<usize>,
+    /// The first allocation after the first ask for the pin count fails.
+    starve_pin: bool,
 }
 
 const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Row {
@@ -140,6 +147,7 @@ const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Ro
         sent: b"",
         end_ms: None,
         starve: None,
+        starve_pin: false,
     }
 }
 
@@ -150,6 +158,7 @@ fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize, usize, u32) {
     let wires = Rc::new(RefCell::new(Wires {
         late: row.late,
         starve: row.starve,
+        starve_pin: row.starve_pin,
         ..Wires::default()
     }));
     for (at, bytes) in row.input {
@@ -313,15 +322,24 @@ fn serial_programs() {
             end_ms: Some(2),
             ..row(program!("starve"), "false\n")
         },
-        // Gpio: a pin writes only once it is an output, reads back its
-        // level, and cannot go back to an input; a pin is opened once.
+        // Gpio: numbers outside 0..=1 fail, also past u32; a pin writes
+        // only once it is an output, reads back its level, and cannot go
+        // back to an input; a pin is opened once.
         row(
             program!("gpio"),
-            "false\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse\n",
+            "false\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse\n",
         ),
         // A pin dropped when its task ends is released, which turns it
         // off, and can be opened again.
         row(program!("pins"), "true\nfalse\n"),
+        // A pin opened after another was released gets a new id, not the
+        // id of a pin still open.
+        row(program!("pinids"), "false\ntrue\n"),
+        // An open the board has no room to record fails and keeps nothing.
+        Row {
+            starve_pin: true,
+            ..row(program!("pinstarve"), "false\ntrue\n")
+        },
         // System.exit with a parked read and an open port.
         Row {
             exit: 3,

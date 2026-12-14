@@ -122,8 +122,9 @@ qemu-check:
     check 70 $'before\n*RUNTIME-HEAP-LIMIT*' fixtures/cli/heap-growth.agcb 65536
     check 0 ping fixtures/board/echo.agcb 524288 fixtures/board/echo.input
     check 0 $'false\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse' fixtures/board/timeout.agcb
-    check 0 $'false\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse' fixtures/board/gpio.agcb
+    check 0 $'false\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse' fixtures/board/gpio.agcb
     check 0 $'true\nfalse' fixtures/board/pins.agcb
+    check 0 $'false\ntrue' fixtures/board/pinids.agcb
     check 3 '' fixtures/board/exit.agcb
     check 2 'agentica-micro run: invalid bytecode: unknown builtin: Radio.send/1' fixtures/board/radio.agcb
 

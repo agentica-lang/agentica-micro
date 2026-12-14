@@ -178,7 +178,7 @@ The program prints `hello` followed by a newline, and QEMU exits with status 0. 
 just qemu-run hello.agcb 262144
 ```
 
-A program that calls `System.exit(42)` makes QEMU exit with status 42. `just qemu-check` runs `fixtures/cli/heap-growth.agcb` with a 65,536-byte heap; it prints `before`, reports `RUNTIME-HEAP-LIMIT`, and exits with status 70.
+A program that calls `System.exit(42)` makes QEMU exit with status 42. `just qemu-check` runs eleven programs and checks their output and exit status: `hello`, an old bytecode file (exit 2), `System.exit(42)`, `fixtures/cli/heap-growth.agcb` with a 65,536-byte heap (it prints `before`, reports `RUNTIME-HEAP-LIMIT`, and exits with status 70), and the board programs of `fixtures/board/` described below.
 
 ## Serial and Gpio on the QEMU board
 
@@ -226,7 +226,7 @@ It prints `ping` and `true`. A program that calls a module the board does not ha
 
 ## Image and RAM sizes
 
-For the release build targeting `thumbv6m-none-eabi`, the firmware text is 360,440 bytes with the hello program embedded and 492,532 bytes with the nine sample programs. The static heap is 512 KiB by default and can be set at build time. The image uses about 4 KiB of other static RAM. Peak heap use and stack use have not been measured.
+For the release build targeting `thumbv6m-none-eabi`, the firmware text is about 360 KB with the hello program embedded and about 490 KB with the nine sample programs. The exact count changes by a few hundred bytes with the path of the checkout, which the panic locations of the path dependencies hold. The static heap is 512 KiB by default and can be set at build time. The image uses about 4 KiB of other static RAM. Peak heap use and stack use have not been measured.
 
 ## ESP32-S3 badge
 

@@ -1,6 +1,8 @@
 import {Gpio} from "../../boards/qemu/gpio"
 
 def main() -> Void
+  puts(Gpio.open(4294967296).ok?)
+  puts(Gpio.open(-1).ok?)
   pin = Gpio.open(0).unwrap!
   puts(Gpio.write(pin, true).ok?)
   puts(Gpio.set_output(pin, true).ok?)
