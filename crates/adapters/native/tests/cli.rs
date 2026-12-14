@@ -492,6 +492,81 @@ fn list_entries_print_as_the_c_vm_does() {
     assert!(stderr.starts_with("lists-lib.agc:28:14 error[RUNTIME-INDEX-OUT-OF-RANGE]"));
 }
 
+/// `bytes-lib.expected` is what the C VM of the pin prints: Bytes built from
+/// text, lists, joins and interpolations, read by index, slice, `index` and
+/// `to_i`, decoded as UTF-8 (empty, above 127, invalid), then a byte index
+/// past the end at the span of the argument.
+#[test]
+fn bytes_entries_print_as_the_c_vm_does() {
+    let path = program("bytes-lib.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let expected = fs::read_to_string(program("bytes-lib.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("bytes-lib.agc:59:14 error[RUNTIME-INDEX-OUT-OF-RANGE]"));
+}
+
+/// `bytes-cost.agcb` runs in 114 steps on the C VM of the pin
+/// (`--max-steps` 113 stops it): the Bytes entries charge for the bytes
+/// they copy, scan and parse as it does.
+#[test]
+fn bytes_entries_cost_the_steps_of_the_c_vm() {
+    let path = program("bytes-cost.agcb");
+    let expected = fs::read_to_string(program("bytes-cost.expected")).unwrap();
+    let out = run(
+        &["run", "--max-steps", "114", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    let out = run(
+        &["run", "--max-steps", "113", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("RUNTIME-STEP-LIMIT")
+    );
+}
+
+/// `bytes-turns.expected` is what the C VM of the pin prints with one
+/// scheduler: how many values a task that joins and cuts Bytes sends in each
+/// of its turns, which ends when the bytes it handled use up the turn.
+#[test]
+fn bytes_entries_end_turns_as_the_c_vm_does() {
+    let path = program("bytes-turns.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let expected = fs::read_to_string(program("bytes-turns.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
+/// A `to_i` range outside the bytes fails as the C VM of the pin does: the
+/// same `--json` line, its message naming the call.
+#[test]
+fn a_bytes_range_outside_fails_as_the_c_vm_does() {
+    let path = program("bytes-range.agcb");
+    let out = run(
+        &["run", "--json", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        out.stdout,
+        fs::read(program("bytes-range.expected")).unwrap()
+    );
+    assert_eq!(out.stderr, fs::read(program("bytes-range.json")).unwrap());
+}
+
 /// `ranges-lib.expected` is what the C VM of the pin prints: ranges as
 /// values, their text and equality, `for` over a range held in a variable,
 /// the ends of Int, and `to_a` at its limit.
@@ -902,6 +977,21 @@ fn a_case_with_no_arm_names_the_value_in_its_message() {
 
 const HEAP_LIMIT_REPORT: &str =
     "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n";
+
+/// A join of Bytes, and the `.bytes` of an interpolation, that the heap
+/// cannot hold stop the run with `RUNTIME-HEAP-LIMIT`, not an abort.
+#[test]
+fn a_bytes_join_past_the_heap_limit_exits_70() {
+    let path = program("bytes-heap.agcb");
+    let path = path.to_str().unwrap();
+    for extra in [&[][..], &["interpolated"][..]] {
+        let args = [&["run", "--max-heap", "150000", "--", path][..], extra].concat();
+        let out = run(&args, std::process::Stdio::piped());
+        assert_eq!(out.status.code(), Some(70), "{args:?}");
+        assert_eq!(out.stdout, b"before\n");
+        assert_eq!(out.stderr, HEAP_LIMIT_REPORT.as_bytes());
+    }
+}
 
 #[test]
 fn heap_limit_exits_70_with_plain_and_json_diagnostics() {

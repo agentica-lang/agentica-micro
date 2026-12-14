@@ -1,0 +1,1 @@
+{"code":"RUNTIME-INDEX-OUT-OF-RANGE","file":"bytes-range.agc","message":"to_i 3,2 is outside bytes of length 4","range":{"end":{"column":23,"line":4},"start":{"column":8,"line":4}}}

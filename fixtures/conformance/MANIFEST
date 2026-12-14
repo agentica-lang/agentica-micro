@@ -5,7 +5,7 @@ address-spawn-owning	outside	builtin Address.send/3
 aes-256-gcm	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
 arithmetic	core	-
 ats-add-overflow	outside	builtin ATS.new/0
-ats-bytes-keys	outside	builtin Bytes.from_list/1
+ats-bytes-keys	outside	builtin ATS.new/0
 ats-table	outside	builtin ATS.new/0
 await-timeout	core	-
 await-timeout-cancelled	core	-
@@ -14,7 +14,7 @@ await-timeout-cycle	core	-
 await-timeout-invalid	core	-
 await-timeout-late-crash	outside	builtin Task.unobserved_crash/0
 await-timeout-void	core	-
-base64-hex	outside	builtin String.from_bytes.bytes/1
+base64-hex	outside	builtin Base64.strict_encode64.bytes/1
 bdd-gherkin-arguments	core	-
 bdd-gherkin-outline	core	-
 bdd-gherkin-sections	core	-
@@ -25,15 +25,15 @@ bdd-tags	core	-
 bits-vectors	refused	LOAD-UNSUPPORTED-UINT64
 builtin-defaults	outside	builtin Zlib.crc32.bytes/2
 builtin-refs	outside	builtin Zlib.crc32.bytes/2
-bytes	outside	builtin Bytes.length/1
-bytes-at-range	outside	builtin Bytes.at/2
+bytes	outside	builtin Test.eq/2
+bytes-at-range	core	-
 bytes-build	outside	builtin Bytes.build/1
 bytes-build-closed	outside	builtin Bytes.build/1
-bytes-interpolated	outside	builtin String.bytes/1
-bytes-literal-constant	outside	builtin Bytes.length/1
-bytes-slice-range	outside	builtin Bytes.slice/3
-bytes-take-negative	outside	builtin Bytes.take/2
-bytes-to-i-range	outside	builtin Bytes.to_i/3
+bytes-interpolated	core	-
+bytes-literal-constant	core	-
+bytes-slice-range	core	-
+bytes-take-negative	core	-
+bytes-to-i-range	core	-
 callback-error	core	-
 callback-exit	core	-
 callback-overflow	core	-
@@ -66,7 +66,7 @@ constants-error	core	-
 constants-unreachable	core	-
 constants-unread	core	-
 control	core	-
-default-bytes	outside	builtin String.bytes/1
+default-bytes	core	-
 default-constants	core	-
 default-params	core	-
 default-params-modules	core	-
@@ -179,7 +179,7 @@ io-read	outside	builtin IO.read_bytes.bytes/1
 io-read-empty	core	-
 io-rest	outside	builtin IO.read_bytes.bytes/1
 jit-block-calls	core	-
-jit-map-literals	outside	builtin String.interpolated.bytes/2
+jit-map-literals	core	-
 json-builders	core	-
 json-canonical	outside	builtin Test.eq/2
 json-codec	outside	builtin JSON.decode/2
@@ -318,11 +318,11 @@ ruby-forms	core	-
 safe-navigation	core	-
 same-basename	core	-
 secure-compare	outside	builtin OpenSSL.HMAC.secure_compare.bytes/2
-secure-random	outside	builtin Bytes.to_a/1
+secure-random	outside	builtin OpenSSL.Random.random_bytes.bytes/1
 secure-random-invalid	outside	builtin OpenSSL.Random.random_bytes.bytes/1
 set-vectors	core	-
 sets	outside	builtin Test.eq/2
-shared-small-values	outside	builtin String.from_bytes.bytes/1
+shared-small-values	outside	builtin JSON.decode/2
 short-circuit-jumps	core	-
 signal-number	outside	builtin System.signal_number/1
 signal-quit-refused	outside	builtin System.subscribe/1
@@ -353,14 +353,14 @@ std-queue	core	-
 std-regex	outside	builtin JSON.decode/2
 std-source	outside	builtin Std.source/1
 string-at-range	core	-
-string-bytes-vectors	outside	builtin String.bytes/1
+string-bytes-vectors	core	-
 string-code-length	core	-
 string-distance	outside	builtin String.edit_distance/2
 string-each-char	core	-
 string-edit-distance-max	outside	builtin String.edit_distance/3
 string-from-code-invalid	core	-
 string-inspect	core	-
-string-library	outside	builtin Bytes.from_list/1
+string-library	core	-
 string-repeat	core	-
 string-slice-range	core	-
 string-slice-walk	core	-
@@ -457,7 +457,7 @@ term-encode	refused	LOAD-UNSUPPORTED-UINT64
 test-assertions	outside	builtin Test.eq/2
 test-bad-index	outside	builtin Test.test/2
 test-bad-index-bytes	outside	builtin Test.test/2
-test-bytes-message	outside	builtin Bytes.from_list/1
+test-bytes-message	outside	builtin Test.eq/2
 test-child	outside	builtin Process.channel_read_line/2
 test-crash-observed	outside	builtin Test.test/2
 test-direct	outside	builtin Test.test/2
@@ -470,7 +470,7 @@ test-protocol	outside	builtin Test.test/2
 test-report-exit	core	-
 test-report-run	core	-
 test-run-task	outside	builtin Test.run/1
-text-codecs	outside	builtin Bytes.from_list/1
+text-codecs	outside	builtin String.encode/2
 time	core	-
 time-dates	outside	builtin Time.Date.new/3
 time-math	outside	builtin Time.Date.format_iso8601/1
@@ -495,4 +495,4 @@ x25519	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
 young-steppers	outside	builtin String.edit_distance/2
 zlib-bytes	outside	builtin Zlib.deflate.bytes/3
 zlib-gunzip	outside	builtin Path.join/1
-zlib-stream	outside	builtin Bytes.from_list/1
+zlib-stream	outside	builtin Zlib.gunzip.bytes/2

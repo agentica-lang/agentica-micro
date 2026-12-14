@@ -48,6 +48,11 @@ impl Write for Sink {
     }
 }
 
+/// The text of a value as `TO_TEXT` gives it.
+pub(crate) fn text_of(value: &Value, units: &mut usize) -> Result<String, Outcome> {
+    format_value(value, false, false, units)
+}
+
 fn format_value(
     value: &Value,
     debug: bool,
@@ -126,6 +131,7 @@ pub(crate) fn call<H: Host>(
         | Builtin::Int(_)
         | Builtin::Float(_)
         | Builtin::Str(_)
+        | Builtin::Bytes(_)
         | Builtin::Format(_)
         | Builtin::Input(_)
         | Builtin::List(_)
@@ -178,6 +184,7 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console, units: &mut usize
         | Builtin::Int(_)
         | Builtin::Float(_)
         | Builtin::Str(_)
+        | Builtin::Bytes(_)
         | Builtin::Format(_)
         | Builtin::Input(_)
         | Builtin::List(_)

@@ -118,10 +118,11 @@ Under `fixtures/`, found from the workspace root.
   a failure in one frame only until the `stack` member (phase 5); a row that
   compares more than one frame cuts the line after the range. The plain form
   is pinned by its first line only. `fixtures/cli/flood.agc`,
-  `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc`, `maps-lib.agc` and the
+  `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc`, `maps-lib.agc`, the
   five `blocks-*.agc` (native builtins: output, step limits, a failing block,
-  the frame limit through `map`, the ends of the integers) are the programs of
-  the rows that are not goldens (compiled by the same recipe; the `.expected` files are what the
+  the frame limit through `map`, the ends of the integers) and the five
+  `bytes-*.agc` (entries, steps, turns, a range failure, the heap limit) are
+  the programs of the rows that are not goldens (compiled by the same recipe; the `.expected` files are what the
   pinned `agentica run` prints).
 
 ## Conformance tier

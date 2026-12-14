@@ -706,7 +706,8 @@ the run).
   region. Running out is a diagnostic, not an abort.
 - A profile, not an accidental subset. The `core` profile is a table in
   `builtins`. It lists Int, Float, String, List, Map, JSON, tasks, timers,
-  stdio, and files where the target has them. A profile is a fixed set of
+  stdio, and files where the target has them. It is the profile of the
+  upstream spec (18.5.1) plus Bytes (`fixtures/conformance/PROFILE`). A profile is a fixed set of
   builtins. A known C builtin outside the profile fails only when called.
   The loader rejects an unknown key and arity, including an unresolved host
   module call. An unused host declaration adds no builtin to the file.

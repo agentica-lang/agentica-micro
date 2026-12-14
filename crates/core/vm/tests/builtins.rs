@@ -294,7 +294,10 @@ fn an_unknown_pair_is_refused_even_without_a_call() {
 
 #[test]
 fn a_pair_outside_the_profile_is_refused_at_the_call() {
-    for pair in [("Task.unobserved_crash", 0), ("Bytes.from_list", 1)] {
+    for pair in [
+        ("Task.unobserved_crash", 0),
+        ("Bytes.incomplete_utf8_length", 1),
+    ] {
         let bytes = calls(&[pair], &[s("x")], &[(0, 0)], 0);
         assert_eq!(
             run(&bytes, None),
@@ -319,7 +322,13 @@ fn a_refused_pair_off_the_path_does_not_stop_the_program() {
         registers: 3,
         code,
     };
-    let bytes = file_with(&[("Bytes.from_list", 1)], &[K::Int(1)], 0, &[f], 0);
+    let bytes = file_with(
+        &[("Bytes.incomplete_utf8_length", 1)],
+        &[K::Int(1)],
+        0,
+        &[f],
+        0,
+    );
     assert_eq!(run(&bytes, None), "ok 1 steps=1");
 }
 
