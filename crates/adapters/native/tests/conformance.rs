@@ -1,7 +1,9 @@
 //! The second conformance runner: the goldens of `fixtures/conformance/`
 //! through the binary, with `--json` as the conformance check reads it (18.7 of
 //! the format spec). The runner in process is `crates/tests/tests/golden.rs`;
-//! both use the rules of `micro_testkit::golden`.
+//! both use the rules of `micro_testkit::golden`. Here each golden runs once,
+//! with no step limit; the step sweep runs in process, and through the binary
+//! only under `MICRO_SLOW=1`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,12 +53,11 @@ fn check(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("{name}: {e}"))?;
     let stdin_path = path.with_extension("stdin");
     let stdin = stdin_path.exists().then_some(stdin_path.as_path());
-    let limits = if golden::slow_sweep() {
-        golden::sweep_limits(golden.steps)
-    } else {
-        golden::end_limits(golden.steps)
-    };
-    let runs: Vec<_> = limits
+    if !golden::slow_sweep() {
+        let run = run(path, &args, stdin, None);
+        return golden::check(&golden, &run).map_err(|e| format!("{name}: {e}"));
+    }
+    let runs: Vec<_> = golden::sweep_limits(golden.steps)
         .into_iter()
         .map(|limit| (limit, run(path, &args, stdin, Some(limit))))
         .collect();

@@ -264,7 +264,8 @@ fn every_golden_has_the_status_of_its_row() {
 }
 
 /// `fixtures/conformance/SKIP`: `name<TAB>pending: phase N<TAB>reason` for the
-/// `core` goldens that are not committed yet.
+/// `core` goldens that are not committed yet, and `name<TAB>covered<TAB>covered
+/// by a, b: why` for those that other committed goldens cover.
 fn skip() -> BTreeMap<String, Row> {
     let text = fs::read_to_string(folder().join("SKIP")).unwrap();
     text.lines()
@@ -294,12 +295,39 @@ fn reason_is_checkable(reason: &str) -> bool {
         .any(|p| reason.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
 }
 
+/// A `covered` reason, `covered by a, b: why`: every cover is a committed
+/// `core` golden that exits 0 (one of `clean`), so it cannot point at one that
+/// is gone, skipped itself, or that proves an error path.
+fn covers(
+    reason: &str,
+    rows: &BTreeMap<String, Row>,
+    clean: &BTreeSet<String>,
+) -> Result<(), String> {
+    let (names, _why) = reason
+        .strip_prefix("covered by ")
+        .and_then(|rest| rest.split_once(": "))
+        .filter(|(names, why)| !names.is_empty() && !why.is_empty())
+        .ok_or_else(|| format!("not `covered by a, b: why`: {reason}"))?;
+    let core = |cover: &str| matches!(rows.get(cover), Some((status, _)) if status == "core");
+    match names
+        .split(", ")
+        .find(|cover| !core(cover) || !clean.contains(*cover))
+    {
+        Some(cover) => Err(format!(
+            "{cover} is not a committed core golden that exits 0"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The first thing wrong with the table of goldens, given the manifest, the
-/// skip list, the committed names and the file names of the folder.
+/// skip list, the committed names, those of them whose golden exits 0 with no
+/// diagnostic, and the file names of the folder.
 fn table_problem(
     rows: &BTreeMap<String, Row>,
     skip: &BTreeMap<String, Row>,
     committed: &BTreeSet<String>,
+    clean: &BTreeSet<String>,
     files: &BTreeSet<String>,
 ) -> Result<(), String> {
     for (name, (phase, reason)) in skip {
@@ -308,6 +336,10 @@ fn table_problem(
         }
         if committed.contains(name) {
             return Err(format!("{name} is skipped and committed"));
+        }
+        if phase == "covered" {
+            covers(reason, rows, clean).map_err(|e| format!("{name}: {e}"))?;
+            continue;
         }
         let number = phase.strip_prefix("pending: phase ").unwrap_or_default();
         if !matches!(number, "3" | "4" | "5" | "6" | "7" | "8") {
@@ -347,7 +379,16 @@ fn every_core_golden_is_committed_or_waits_for_a_phase() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .filter(|f| f.contains('.'))
         .collect();
-    table_problem(&rows, &skip, &committed, &files).unwrap();
+    let clean: BTreeSet<String> = committed
+        .iter()
+        .filter(|name| {
+            let text = fs::read_to_string(folder().join(format!("{name}.expected"))).unwrap();
+            let golden = micro_testkit::golden::parse(&text).unwrap();
+            golden.exit == 0 && golden.code.is_none()
+        })
+        .cloned()
+        .collect();
+    table_problem(&rows, &skip, &committed, &clean, &files).unwrap();
     let text = fs::read_to_string(folder().join("SKIP")).unwrap();
     let names: Vec<&str> = text.lines().filter_map(|l| l.split('\t').next()).collect();
     assert!(names.windows(2).all(|w| w[0] < w[1]), "names are sorted");
@@ -363,14 +404,14 @@ fn every_core_golden_is_committed_or_waits_for_a_phase() {
     let waits = |phase: &str, reason: &str| BTreeMap::from([("b".to_string(), row(phase, reason))]);
     let ok_skip = waits("pending: phase 3", "runs now; later");
     let (a, files) = (owned(&["a"]), owned(&["a.agc", "a.expected", "a.agcb"]));
-    assert_eq!(table_problem(&rows, &ok_skip, &a, &files), Ok(()));
+    assert_eq!(table_problem(&rows, &ok_skip, &a, &a, &files), Ok(()));
     fn bad(
         rows: &BTreeMap<String, Row>,
         skip: &BTreeMap<String, Row>,
         committed: &BTreeSet<String>,
         files: &BTreeSet<String>,
     ) -> String {
-        table_problem(rows, skip, committed, files).unwrap_err()
+        table_problem(rows, skip, committed, committed, files).unwrap_err()
     }
     assert!(bad(&rows, &BTreeMap::new(), &a, &files).contains("b is a core golden"));
     assert!(bad(&rows, &ok_skip, &owned(&["a", "b"]), &files).contains("skipped and committed"));
@@ -395,6 +436,77 @@ fn every_core_golden_is_committed_or_waits_for_a_phase() {
     assert!(bad(&rows, &ok_skip, &a, &orphan).contains("b.args has no .agcb"));
     let not_core = BTreeMap::from([("c".to_string(), row("pending: phase 3", "runs now; x"))]);
     assert!(bad(&rows, &not_core, &a, &files).contains("not a core row"));
+}
+
+#[test]
+fn a_covered_golden_names_committed_covers() {
+    let owned =
+        |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+    let row = |status: &str, reason: &str| (status.to_string(), reason.to_string());
+    let rows = BTreeMap::from([
+        ("a".to_string(), row("core", "-")),
+        ("b".to_string(), row("core", "-")),
+        ("c".to_string(), row("core", "-")),
+    ]);
+    let (a, files) = (owned(&["a"]), owned(&["a.agc", "a.expected", "a.agcb"]));
+    let skip = |rows: &[(&str, &str)]| -> BTreeMap<String, Row> {
+        rows.iter()
+            .map(|(name, reason)| (name.to_string(), row("covered", reason)))
+            .collect()
+    };
+    let check = |s: &BTreeMap<String, Row>| table_problem(&rows, s, &a, &a, &files);
+    let good = skip(&[
+        ("b", "covered by a: same lines"),
+        ("c", "covered by a, a: x"),
+    ]);
+    assert_eq!(check(&good), Ok(()));
+    let unknown = skip(&[("b", "covered by a, z: x"), ("c", "covered by a: x")]);
+    assert!(
+        check(&unknown)
+            .unwrap_err()
+            .contains("z is not a committed core golden")
+    );
+    let skipped = skip(&[("b", "covered by c: x"), ("c", "covered by a: x")]);
+    assert!(
+        check(&skipped)
+            .unwrap_err()
+            .contains("c is not a committed core golden")
+    );
+    // A committed golden that ends in an error (`e`), and one that is not
+    // `core` (`o`), cannot cover.
+    let mut more = rows.clone();
+    more.insert("e".to_string(), row("core", "-"));
+    more.insert("o".to_string(), row("refused", "LOAD-UNSUPPORTED-LAZY"));
+    let (committed, clean) = (owned(&["a", "e", "o"]), owned(&["a", "o"]));
+    let files = owned(&[
+        "a.agc",
+        "a.expected",
+        "a.agcb",
+        "e.agc",
+        "e.expected",
+        "e.agcb",
+        "o.agc",
+        "o.expected",
+        "o.agcb",
+    ]);
+    for cover in ["e", "o"] {
+        let s = skip(&[
+            ("b", &format!("covered by a, {cover}: x")),
+            ("c", "covered by a: x"),
+        ]);
+        let problem = table_problem(&more, &s, &committed, &clean, &files).unwrap_err();
+        assert!(
+            problem.contains(&format!("{cover} is not a committed core golden")),
+            "{problem}"
+        );
+    }
+    for reason in ["covered by a", "covered by : x", "covered by a: ", "a: x"] {
+        let bad = skip(&[("b", reason), ("c", "covered by a: x")]);
+        assert!(
+            check(&bad).unwrap_err().contains("not `covered by"),
+            "{reason}"
+        );
+    }
 }
 
 #[test]

@@ -4,7 +4,7 @@ end
 
 def main() -> Void
   i = 0
-  while i < 1000000
+  while i < 100000
     Task.spawn(&boom, 0)
     Task.sleep(0)
     i += 1

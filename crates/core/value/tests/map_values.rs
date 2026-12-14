@@ -155,43 +155,28 @@ fn nested(inner: Value) -> Value {
     map(&[(s("k"), inner)])
 }
 
+/// 100,000 levels; 1,000,000 in the weekly tier (`MICRO_SLOW=1`), as a soak.
 #[test]
-fn a_hundred_thousand_levels_print_compare_and_drop_on_a_small_stack() {
+fn deep_maps_print_compare_and_drop_on_a_small_stack() {
+    let depth = if micro_testkit::golden::slow_sweep() {
+        1_000_000
+    } else {
+        100_000
+    };
     thread::Builder::new()
         .stack_size(256 * 1024)
-        .spawn(|| {
-            let (a, b) = (deep(100_000, nested), deep(100_000, nested));
+        .spawn(move || {
+            let (a, b) = (deep(depth, nested), deep(depth, nested));
             assert_eq!(a.deep_equal(&b), Some(true));
-            assert_eq!(a.deep_equal(&deep(99_999, nested)), Some(false));
+            assert_eq!(a.deep_equal(&deep(depth - 1, nested)), Some(false));
             let t = text(&a);
             assert!(t.starts_with("{\"k\": {\"k\": "), "{}", &t[..40]);
             assert!(t.contains("0}}}}") && t.ends_with("}}}}"));
-            assert_eq!(t.len(), 100_000 * 7 + 1);
+            assert_eq!(t.len(), depth * 7 + 1);
             let sets = deep(50_000, |v| {
                 map(&[(s("s"), set(&[i(1)])), (s("v"), list(&[v]))])
             });
             drop(sets);
-            drop(a);
-            drop(b);
-        })
-        .unwrap()
-        .join()
-        .unwrap();
-}
-
-#[test]
-fn a_million_deep_map_drops_compares_and_prints_on_a_small_stack() {
-    thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(|| {
-            const DEPTH: usize = 1_000_000;
-            let (a, b) = (deep(DEPTH, nested), deep(DEPTH, nested));
-            assert_eq!(a.deep_equal(&b), Some(true));
-            assert_eq!(a.deep_equal(&deep(DEPTH - 1, nested)), Some(false));
-            let t = text(&a);
-            assert!(t.starts_with("{\"k\": {\"k\": "));
-            assert!(t.ends_with("}}}}"));
-            assert_eq!(t.len(), DEPTH * 7 + 1);
             drop(a);
             drop(b);
         })

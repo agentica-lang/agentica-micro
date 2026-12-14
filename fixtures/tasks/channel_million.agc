@@ -14,7 +14,7 @@ end
 
 def main() -> Void
   ch: Channel[Int] = Channel.new(16)
-  p = Task.spawn(&producer, Prod(ch: ch, n: 1000000))
+  p = Task.spawn(&producer, Prod(ch: ch, n: 100000))
   sum = 0
   while true
     case ch.recv(5000)

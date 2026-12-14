@@ -60,6 +60,28 @@ fn a_map_keeps_the_order_of_first_insertion() {
     }
 }
 
+/// A map literal with Bytes keys: a repeated key keeps its first place and
+/// takes the last value, and a read finds a key by its bytes.
+#[test]
+fn a_map_literal_takes_bytes_keys() {
+    let constants = [
+        K::Bytes(b"ab"),
+        K::Str("x"),
+        K::Bytes(b"cd"),
+        K::Str("y"),
+        K::Bytes(b"ab"),
+        K::Str("z"),
+        K::Bytes(b"cd"),
+    ];
+    let inspect = program(&constants, 3, &[op(INSPECT, 1, 1, 0)]);
+    // As the C VM of the pin prints `{"ab".bytes: "x", "cd".bytes: "y",
+    // "ab".bytes: "z"}.inspect`.
+    let text = r#"{<Bytes 2 6162>: \"z\", <Bytes 2 6364>: \"y\"}"#;
+    assert_eq!(inspect, format!("ok \"{text}\" steps=1"));
+    let read = program(&constants, 3, &[op(MAP_GET, 1, 1, 9)]);
+    assert_eq!(read, "ok \"y\" steps=1");
+}
+
 /// `MAP_GET R1 R1 R2`: the key is constant 2 in a map of constants 0 and 1.
 fn get(key: K) -> String {
     let constants = vec![K::Int(1), K::Str("one"), key];

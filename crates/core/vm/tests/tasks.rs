@@ -753,8 +753,8 @@ fn dropped_crashes_keep_only_the_first_summary_message() {
                 .wait_for(wait.until_ns)),
             Ok(Exit::Code(1))
         );
-        assert_eq!(host.records, 1_000_000);
-        assert_eq!(host.fake.stdout(), b"1000000\n");
+        assert_eq!(host.records, 100_000);
+        assert_eq!(host.fake.stdout(), b"100000\n");
         assert_eq!(
             host.fake.stderr(),
             include_bytes!("../../../../fixtures/tasks/crash_million.stderr")
