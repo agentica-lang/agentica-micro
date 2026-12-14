@@ -41,6 +41,9 @@
 - Run bytecode from Agentica 0.44.0. Recompile older programs.
 - Reject unknown host module calls at load time with exit 2 and the
   function name and arity. Unused declarations still work.
+- `String#length` no longer walks the text, and `at` and `slice` index an
+  ASCII String by byte and any other from the nearest known place, so a
+  loop over a String by index takes linear time.
 
 ### Fixed
 

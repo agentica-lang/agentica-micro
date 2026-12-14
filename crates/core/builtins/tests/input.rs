@@ -104,6 +104,7 @@ fn call(key: &str, stdin: &mut Stdin, host: &mut Host) -> Result<Value, String> 
             &mut Env {
                 program_name: "",
                 stdin,
+                cursor: &mut micro_value::TextCursor::default(),
             },
         ) {
             Outcome::Wait => {}
@@ -260,6 +261,7 @@ fn a_call_that_waits_keeps_the_bytes_read() {
             &mut Env {
                 program_name: "",
                 stdin: &mut stdin,
+                cursor: &mut micro_value::TextCursor::default(),
             },
         ) {
             Outcome::Wait => waits += 1,

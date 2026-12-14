@@ -339,7 +339,7 @@ fn scalar(value: &Value) -> bool {
             | Repr::Int(_)
             | Repr::Float(_)
             | Repr::String(_)
-            | Repr::OwnedString(_)
+            | Repr::OwnedString(..)
             | Repr::Bytes(_)
             | Repr::Range { .. }
     )
@@ -347,7 +347,7 @@ fn scalar(value: &Value) -> bool {
 
 fn same_kind(a: &Value, b: &Value) -> bool {
     match (&a.0, &b.0) {
-        (Repr::String(_) | Repr::OwnedString(_), Repr::String(_) | Repr::OwnedString(_)) => true,
+        (Repr::String(_) | Repr::OwnedString(..), Repr::String(_) | Repr::OwnedString(..)) => true,
         (x, y) => core::mem::discriminant(x) == core::mem::discriminant(y),
     }
 }

@@ -598,6 +598,44 @@ fn a_bytes_range_outside_fails_as_the_c_vm_does() {
     assert_eq!(out.stderr, fs::read(program("bytes-range.json")).unwrap());
 }
 
+/// `string-index.expected` is what the C VM of the pin prints for the program
+/// that `string_index_gen.py` writes: `length`, `at` and `slice` on random
+/// texts and on texts the program builds, walked in order, backwards and at
+/// random, and out of range in a task, whose crash message holds the code and
+/// the place.
+#[test]
+fn string_length_at_and_slice_match_the_c_vm() {
+    let path = program("string-index.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let expected = fs::read_to_string(program("string-index.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
+/// `while i < s.length ... s.at(i)` over 200,000 ASCII characters and 40,000
+/// of 2 to 4 bytes. The C VM of the pin takes 0.03 s and this one well under
+/// a second; a VM that walks the text from its start on each call takes
+/// about 20 s, and one without the cursor about 10 s.
+#[test]
+fn walking_a_string_by_index_takes_linear_time() {
+    let path = program("string-walk.agcb");
+    let start = std::time::Instant::now();
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    let took = start.elapsed();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        out.stdout,
+        fs::read(program("string-walk.expected")).unwrap()
+    );
+    assert!(took.as_secs_f64() < 5.0, "took {took:?}");
+}
+
 /// `ranges-lib.expected` is what the C VM of the pin prints: ranges as
 /// values, their text and equality, `for` over a range held in a variable,
 /// the ends of Int, and `to_a` at its limit.

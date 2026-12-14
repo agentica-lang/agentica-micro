@@ -12,7 +12,7 @@ use core::cmp::Ordering;
 use core::fmt::Write;
 
 use micro_diag::Code;
-use micro_value::{List, Value};
+use micro_value::{List, TextCursor, Value};
 
 use crate::{HEAP, Outcome, WRONG, convert};
 
@@ -108,50 +108,47 @@ fn is_blank(c: char) -> bool {
 }
 
 fn char_text(c: char) -> Outcome {
-    text(c.encode_utf8(&mut [0; 4]))
+    Value::try_string_of(c.encode_utf8(&mut [0; 4]), 1).map_or(HEAP, Outcome::Done)
 }
 
-/// One walk: the byte offsets of the characters and then the end of the
-/// string, so the offset of character `start` and of `start + length` are two
-/// `nth` calls, and a slice past the end runs the iterator out.
-fn slice(s: &str, start: i64, length: i64) -> Outcome {
+/// The characters `start..start + length` of `s`, by two cursor lookups.
+fn slice(s: &Value, start: i64, length: i64, cursor: &mut TextCursor) -> Option<Outcome> {
+    let (text, chars) = (s.as_str()?, s.chars()?);
     let bad_slice = || {
         let mut message = String::new();
         if message.try_reserve_exact(128).is_err() {
             return HEAP;
         }
-        let len = s.chars().count();
         let _ = write!(
             message,
-            "slice {start},{length} is outside a string of length {len}"
+            "slice {start},{length} is outside a string of length {chars}"
         );
         Outcome::FailAtWithText(Code::RuntimeIndexOutOfRange, 0, message)
     };
-    let (Ok(start), Ok(length)) = (usize::try_from(start), usize::try_from(length)) else {
-        return bad_slice();
+    let (Ok(from), Ok(count)) = (usize::try_from(start), usize::try_from(length)) else {
+        return Some(bad_slice());
     };
-    let mut offsets = s
-        .char_indices()
-        .map(|(at, _)| at)
-        .chain(core::iter::once(s.len()));
-    let Some(from) = offsets.nth(start) else {
-        return bad_slice();
+    let Some(end) = from.checked_add(count).filter(|end| *end <= chars) else {
+        return Some(bad_slice());
     };
-    let to = match length.checked_sub(1) {
-        None => from,
-        Some(more) => match offsets.nth(more) {
-            Some(to) => to,
-            None => return bad_slice(),
-        },
+    let (Some(from), Some(to)) = (cursor.offset(s, from), cursor.offset(s, end)) else {
+        return Some(WRONG);
     };
-    s.get(from..to).map_or(WRONG, text)
+    Some(text.get(from..to).map_or(WRONG, |part| {
+        Value::try_string_of(part, count).map_or(HEAP, Outcome::Done)
+    }))
 }
 
-fn at(s: &str, index: i64) -> Outcome {
-    usize::try_from(index)
-        .ok()
-        .and_then(|n| s.chars().nth(n))
-        .map_or(BAD_INDEX, char_text)
+fn at(s: &Value, index: i64, cursor: &mut TextCursor) -> Option<Outcome> {
+    let (text, chars) = (s.as_str()?, s.chars()?);
+    let Some(index) = usize::try_from(index).ok().filter(|i| *i < chars) else {
+        return Some(BAD_INDEX);
+    };
+    let c = cursor
+        .offset(s, index)
+        .and_then(|from| text.get(from..))
+        .and_then(|rest| rest.chars().next());
+    Some(c.map_or(WRONG, char_text))
 }
 
 /// The text of `s` with `map` applied to each character, in one exact
@@ -336,7 +333,7 @@ fn write_number_text(value: &Value) -> Outcome {
     Value::try_string(text).map_or(HEAP, Outcome::Done)
 }
 
-fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
+fn run(entry: Str, args: &[Value], cursor: &mut TextCursor) -> Option<Outcome> {
     Some(match (entry, args) {
         (Str::FromInt, [n]) => {
             n.as_int()?;
@@ -346,7 +343,7 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
             x.as_float()?;
             write_number_text(x)
         }
-        (Str::Length, [s]) => Outcome::Done(count(s.as_str()?.chars().count())),
+        (Str::Length, [s]) => Outcome::Done(count(s.chars()?)),
         (Str::Bytesize, [s]) => Outcome::Done(count(s.as_str()?.len())),
         (Str::Reverse, [s]) => reverse(s.as_str()?),
         (Str::Upcase, [s]) => upcase(s.as_str()?),
@@ -364,8 +361,8 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
         (Str::Join, [parts, sep]) => join(parts.as_list()?, sep.as_str()?),
         (Str::Code, [s]) => code(s.as_str()?),
         (Str::FromCode, [n]) => from_code(n.as_int()?),
-        (Str::At, [s, i]) => at(s.as_str()?, i.as_int()?),
-        (Str::Slice, [s, start, length]) => slice(s.as_str()?, start.as_int()?, length.as_int()?),
+        (Str::At, [s, i]) => at(s, i.as_int()?, cursor)?,
+        (Str::Slice, [s, start, length]) => slice(s, start.as_int()?, length.as_int()?, cursor)?,
         (Str::Compare, [a, b]) => Outcome::Done(order(a.as_str()?.cmp(b.as_str()?))),
         (Str::IndexOf, [a, b]) => {
             let (s, part) = (a.as_str()?, b.as_str()?);
@@ -381,6 +378,6 @@ fn run(entry: Str, args: &[Value]) -> Option<Outcome> {
     })
 }
 
-pub(crate) fn call(entry: Str, args: &[Value]) -> Outcome {
-    run(entry, args).unwrap_or(WRONG)
+pub(crate) fn call(entry: Str, args: &[Value], cursor: &mut TextCursor) -> Outcome {
+    run(entry, args, cursor).unwrap_or(WRONG)
 }

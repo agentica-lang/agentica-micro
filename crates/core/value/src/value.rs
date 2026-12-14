@@ -60,7 +60,9 @@ pub(crate) enum Repr {
     Void,
     #[cfg_attr(not(any(test, feature = "testkit")), allow(dead_code))]
     String(Rc<str>),
-    OwnedString(Rc<String>),
+    /// The text and its length in characters, counted once when the text is
+    /// made, so `length` is not a walk and an ASCII text indexes by byte.
+    OwnedString(Rc<String>, usize),
     Bytes(Rc<Vec<u8>>),
     List(Rc<DropNode<List>>),
     Map(Rc<DropNode<Map>>),
@@ -93,6 +95,10 @@ pub(crate) struct Closure {
 /// String is a count.
 #[derive(Debug, Clone)]
 pub struct Value(pub(crate) Repr);
+
+// 24 bytes: a Range's two Int and its flag, on 64-bit and 32-bit targets.
+// A String's pointer and count fit inside that.
+const _: () = assert!(size_of::<Value>() == 24);
 
 impl Value {
     pub fn int(n: i64) -> Self {
@@ -128,7 +134,23 @@ impl Value {
     }
 
     pub fn try_owned_string(text: String) -> Result<Self, TryReserveError> {
-        Ok(Self(Repr::OwnedString(try_rc(text)?)))
+        let chars = text.chars().count();
+        Self::try_owned_text(text, chars)
+    }
+
+    /// A String whose length in characters the caller already knows, as
+    /// for a slice or a concatenation, so the text is not walked again.
+    pub fn try_owned_text(text: String, chars: usize) -> Result<Self, TryReserveError> {
+        debug_assert_eq!(chars, text.chars().count());
+        Ok(Self(Repr::OwnedString(try_rc(text)?, chars)))
+    }
+
+    /// [`Value::try_string`] with the length in characters known.
+    pub fn try_string_of(s: &str, chars: usize) -> Result<Self, TryReserveError> {
+        let mut owned = String::new();
+        owned.try_reserve_exact(s.len())?;
+        owned.push_str(s);
+        Self::try_owned_text(owned, chars)
     }
 
     pub fn try_bytes(bytes: &[u8]) -> Result<Self, TryReserveError> {
@@ -305,7 +327,16 @@ impl Value {
     pub fn as_str(&self) -> Option<&str> {
         match &self.0 {
             Repr::String(s) => Some(s),
-            Repr::OwnedString(s) => Some(s),
+            Repr::OwnedString(s, _) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The length of a String in characters.
+    pub fn chars(&self) -> Option<usize> {
+        match &self.0 {
+            Repr::String(s) => Some(s.chars().count()),
+            Repr::OwnedString(_, chars) => Some(*chars),
             _ => None,
         }
     }
@@ -381,7 +412,7 @@ impl Value {
     pub fn byte_units(&self) -> usize {
         match &self.0 {
             Repr::String(s) => s.len() / 64,
-            Repr::OwnedString(s) => s.len() / 64,
+            Repr::OwnedString(s, _) => s.len() / 64,
             Repr::Bytes(b) => b.len() / 64,
             _ => 0,
         }
@@ -390,7 +421,7 @@ impl Value {
     pub fn equality_units(&self, other: &Self) -> usize {
         match (&self.0, &other.0) {
             (Repr::String(a), Repr::String(b)) if Rc::ptr_eq(a, b) => 0,
-            (Repr::OwnedString(a), Repr::OwnedString(b)) if Rc::ptr_eq(a, b) => 0,
+            (Repr::OwnedString(a, _), Repr::OwnedString(b, _)) if Rc::ptr_eq(a, b) => 0,
             (Repr::Bytes(a), Repr::Bytes(b)) if Rc::ptr_eq(a, b) => 0,
             (Repr::Bytes(a), Repr::Bytes(b)) if a.len() == b.len() => self.byte_units(),
             _ => match (self.as_str(), other.as_str()) {
@@ -402,7 +433,7 @@ impl Value {
 
     pub fn text_units(&self, debug: bool, written: usize) -> usize {
         match &self.0 {
-            Repr::String(_) | Repr::OwnedString(_) if debug => self.byte_units(),
+            Repr::String(_) | Repr::OwnedString(..) if debug => self.byte_units(),
             Repr::Struct(_) if !debug && self.is_error() => 0,
             Repr::List(_)
             | Repr::Map(_)
@@ -430,7 +461,7 @@ impl Value {
     ) -> Result<(), DebugError> {
         match &self.0 {
             Repr::String(s) => out.write_str(s)?,
-            Repr::OwnedString(s) => out.write_str(s)?,
+            Repr::OwnedString(s, _) => out.write_str(s)?,
             Repr::Bytes(bytes) => write!(out, "<Bytes {}>", bytes.len())?,
             Repr::Json(_) => write_json(self, out, units).map_err(|error| match error {
                 EncodeJsonError::Heap => DebugError::Heap,
@@ -484,7 +515,7 @@ impl Value {
             Repr::Nil => out.write_str("nil"),
             Repr::Void => Err(fmt::Error),
             Repr::String(s) => write_quoted(out, s),
-            Repr::OwnedString(s) => write_quoted(out, s),
+            Repr::OwnedString(s, _) => write_quoted(out, s),
             Repr::Bytes(bytes) => {
                 const PREVIEW: usize = 32;
                 write!(out, "<Bytes {}", bytes.len())?;

@@ -59,6 +59,7 @@ fn sorted(keys: &[Value]) -> Vec<i64> {
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
+        cursor: &mut micro_value::TextCursor::default(),
     };
     let Outcome::Start(mut machine) = link("List.sort_by", 2).unwrap().call(
         &[Value::try_list(items).unwrap(), function],
@@ -93,6 +94,7 @@ fn sort_direct(keys: &[Value]) -> Vec<Value> {
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
+        cursor: &mut micro_value::TextCursor::default(),
     };
     let Outcome::Done(list) = link("List.sort", 1).unwrap().call(
         &[Value::try_list(items).unwrap()],
@@ -150,6 +152,7 @@ fn list_sort_edges_and_errors() {
         let mut env = Env {
             program_name: "",
             stdin: &mut Stdin::default(),
+            cursor: &mut micro_value::TextCursor::default(),
         };
         link("List.sort", 1)
             .unwrap()

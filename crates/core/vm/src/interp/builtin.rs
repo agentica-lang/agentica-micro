@@ -139,6 +139,7 @@ impl Vm<'_> {
         let mut env = Env {
             program_name: &self.program_name,
             stdin: &mut self.stdin,
+            cursor: &mut self.cursor,
         };
         let mut units = 0;
         let outcome = if matches!(entry, Builtin::Input(_)) {

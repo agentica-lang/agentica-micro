@@ -8,7 +8,7 @@ use micro_builtins::{Builtin, ErrorKit, Stdin};
 use micro_diag::{Code, Diagnostic, Span};
 use micro_format::{Constant, IndexKind, Instr, LoadError, Op, Program};
 use micro_ports::Host;
-use micro_value::{List, StructType, Value};
+use micro_value::{List, StructType, TextCursor, Value};
 
 use crate::run::{Exit, Run, Status};
 
@@ -143,6 +143,7 @@ pub struct Vm<'a> {
     task_summary: Option<String>,
     args: Value,
     stdin: Stdin,
+    cursor: TextCursor,
     globals: Vec<Value>,
     state: task::State,
     scheduler: task::Scheduler,
@@ -270,6 +271,7 @@ impl<'a> Vm<'a> {
             )
             .map_err(|_| LoadError::TooMuchMemory)?,
             stdin,
+            cursor: TextCursor::default(),
             globals,
             state: task::State {
                 registers: file,

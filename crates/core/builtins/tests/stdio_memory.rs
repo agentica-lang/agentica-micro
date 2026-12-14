@@ -77,6 +77,7 @@ fn call(key: &str, args: &[Value], host: &mut CaptureHost) -> Outcome {
         &mut Env {
             program_name: "",
             stdin: &mut Stdin::default(),
+            cursor: &mut micro_value::TextCursor::default(),
         },
     )
 }

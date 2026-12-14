@@ -29,7 +29,7 @@ mod time;
 
 use micro_diag::Code;
 use micro_ports::Host;
-use micro_value::Value;
+use micro_value::{TextCursor, Value};
 
 pub use bytes::Byt;
 pub use float::Float;
@@ -114,6 +114,8 @@ pub struct Env<'a> {
     pub program_name: &'a str,
     /// The bytes of standard input that were read and not used.
     pub stdin: &'a mut Stdin,
+    /// Where the last String index was found, for `at` and `slice`.
+    pub cursor: &'a mut TextCursor,
 }
 
 /// What an entry returns.
@@ -242,7 +244,7 @@ impl Builtin {
         match self {
             Builtin::Int(entry) => int::call(entry, args),
             Builtin::Float(entry) => float::call(entry, args),
-            Builtin::Str(entry) => string::call(entry, args),
+            Builtin::Str(entry) => string::call(entry, args, env.cursor),
             Builtin::Bytes(entry) => bytes::call(entry, args, units),
             Builtin::Format(entry) => format::call(entry, args),
             Builtin::Input(entry) => input::call(entry, host, env.stdin),

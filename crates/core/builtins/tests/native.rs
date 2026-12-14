@@ -42,6 +42,7 @@ fn start(key: &str, args: &[Value]) -> Result<Machine, Outcome> {
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
+        cursor: &mut micro_value::TextCursor::default(),
     };
     match entry.call(args, &mut NoHost, &mut env) {
         Outcome::Start(machine) => Ok(machine),
@@ -361,6 +362,7 @@ fn a_call_with_the_wrong_number_of_arguments_is_a_wrong_tag() {
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
+        cursor: &mut micro_value::TextCursor::default(),
     };
     for (key, arity) in [("List.reduce", 3), ("Int.upto", 3), ("Int.downto", 3)] {
         let outcome =
