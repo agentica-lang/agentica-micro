@@ -17,6 +17,10 @@
   are reported by `Vm::take_cancelled()`, with the outcome a cancelled
   task never read. A resource in a completion comes back as one
   release; a cancel that reports it frees nothing.
+- The `micro-board` crate gives boards a `Serial` host module (open,
+  write, read with a timeout that parks the task, close), declared in
+  `boards/qemu/serial.agc`, and `micro_board::drive` to run a program
+  with it.
 
 ### Changed
 

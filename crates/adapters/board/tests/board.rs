@@ -1,4 +1,5 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
+#![allow(clippy::arithmetic_side_effects)]
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -11,18 +12,24 @@ use micro_vm::{Code, Exit, Vm};
 
 macro_rules! program {
     ($name:literal) => {
-        include_bytes!(concat!("../../../../fixtures/board/", $name, ".agcb"))
+        (
+            $name,
+            include_bytes!(concat!("../../../../fixtures/board/", $name, ".agcb")).as_slice(),
+        )
     };
 }
 
 const MS: u64 = 1_000_000;
 
-/// UART 0 and 1. Input bytes arrive at a time; `now_ns` follows the fake
-/// clock.
+/// UART 0 and 1. Input bytes arrive at a time, or, for `late`, once the
+/// UART has been asked for a byte `n` times (in the middle of a turn).
+/// `now_ns` follows the fake clock.
 #[derive(Default)]
 struct Wires {
     now_ns: u64,
     input: VecDeque<(u64, u8)>,
+    late: Option<(usize, &'static [u8])>,
+    receives: usize,
     sent: Vec<u8>,
     open: Vec<u32>,
 }
@@ -52,6 +59,13 @@ impl Wiring for Fake {
 
     fn receive(&mut self, number: u32) -> Option<u8> {
         let mut wires = self.0.borrow_mut();
+        wires.receives += 1;
+        if let Some((n, bytes)) = wires.late
+            && wires.receives >= n
+        {
+            wires.late = None;
+            wires.input.extend(bytes.iter().map(|b| (0, *b)));
+        }
         let now = wires.now_ns;
         match wires.input.front() {
             Some((at, _)) if number == 0 && *at <= now => wires.input.pop_front().map(|(_, b)| b),
@@ -60,18 +74,38 @@ impl Wiring for Fake {
     }
 }
 
-struct Run {
-    exit: Exit,
-    stdout: String,
-    wires: Wires,
-    /// Ports the VM never released.
-    left: usize,
-    now_ns: u64,
+struct Row {
+    program: (&'static str, &'static [u8]),
+    /// Bytes for UART 0 and the millisecond they arrive.
+    input: &'static [(u64, &'static [u8])],
+    late: Option<(usize, &'static [u8])>,
+    exit: i64,
+    stdout: &'static str,
+    sent: &'static [u8],
+    /// The fake clock at the end, in milliseconds, when it matters.
+    end_ms: Option<u64>,
 }
 
-fn run(bytes: &[u8], input: &[(u64, &[u8])]) -> Run {
-    let wires = Rc::new(RefCell::new(Wires::default()));
-    for (at, bytes) in input {
+const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Row {
+    Row {
+        program,
+        input: &[],
+        late: None,
+        exit: 0,
+        stdout,
+        sent: b"",
+        end_ms: None,
+    }
+}
+
+/// What a run gives: exit, stdout, the bytes sent, the clock in ms, and
+/// the UARTs and ports left open.
+fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize) {
+    let wires = Rc::new(RefCell::new(Wires {
+        late: row.late,
+        ..Wires::default()
+    }));
+    for (at, bytes) in row.input {
         let at = at * MS;
         wires
             .borrow_mut()
@@ -81,7 +115,7 @@ fn run(bytes: &[u8], input: &[(u64, &[u8])]) -> Run {
     let board = Board::new(Fake(wires.clone()));
     let mut host = FakeHost::new();
     let exit = board.with_functions(|registry| {
-        let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
+        let mut vm = Vm::load_with_registry(row.program.1, registry).expect("load");
         drive(&board, &mut vm, &mut host, |host, until, _| {
             let arrival = wires.borrow().input.front().map(|(at, _)| *at);
             let next = match (until, arrival) {
@@ -95,78 +129,135 @@ fn run(bytes: &[u8], input: &[(u64, &[u8])]) -> Run {
     });
     let left = board.close_all();
     drop(board);
-    Run {
+    let wires = Rc::try_unwrap(wires).ok().expect("one owner").into_inner();
+    let stdout = String::from_utf8(host.stdout().to_vec()).expect("utf-8");
+    (
         exit,
-        stdout: String::from_utf8(host.stdout().to_vec()).expect("utf-8"),
-        wires: Rc::try_unwrap(wires).ok().expect("one owner").into_inner(),
+        stdout,
+        wires.sent,
+        host.now_ns() / MS,
+        wires.open,
         left,
-        now_ns: host.now_ns(),
+    )
+}
+
+#[test]
+fn serial_programs() {
+    let rows = [
+        // A line in two pieces, echoed until the line is quiet for 200 ms.
+        Row {
+            input: &[(0, b"pi"), (5, b"ng\n")],
+            sent: b"ping\n",
+            end_ms: Some(205),
+            ..row(program!("echo"), "")
+        },
+        // Nothing pending: a timeout of 0 answers at once, 50 waits 50 ms;
+        // bad arguments and a second open are errors.
+        Row {
+            end_ms: Some(50),
+            ..row(
+                program!("timeout"),
+                "false\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse\n",
+            )
+        },
+        // A timeout of 0 answers without parking: main goes on first.
+        row(program!("order"), "false\nmain\nother\n"),
+        // A reader cancelled while waiting frees the port for the next read.
+        Row {
+            input: &[(20, b"xy")],
+            sent: b"xy",
+            ..row(program!("cancel"), "2\n")
+        },
+        // Bytes completed to a reader that is cancelled before it runs go
+        // to the next read.
+        Row {
+            late: Some((2, b"xy")),
+            sent: b"xy",
+            ..row(program!("race"), "2\n")
+        },
+        // Two such readers: their bytes come back in the order they came.
+        Row {
+            late: Some((5, b"ab")),
+            sent: b"ab",
+            ..row(program!("giveback"), "2\n")
+        },
+        // Reads waiting on one port get the bytes in order.
+        Row {
+            input: &[(5, b"a"), (10, b"b")],
+            sent: b"ab",
+            ..row(program!("queue"), "2\n1\nfalse\n")
+        },
+        // A byte that comes in the middle of a turn goes to the read that
+        // was waiting, not to a new read made in that turn.
+        Row {
+            late: Some((4, b"x")),
+            sent: b"x",
+            ..row(program!("midturn"), "false\n1\n")
+        },
+        // A read behind one that times out gets the next bytes.
+        Row {
+            input: &[(10, b"z")],
+            ..row(program!("between"), "false\ntrue\n")
+        },
+        // close ends a waiting read; a dropped port is released at the end
+        // of the turn, so it can be opened again after a sleep.
+        row(program!("close"), "false\nfalse\ntrue\ntrue\nfalse\ntrue\n"),
+        // A port closed with a read waiting can be opened again at once.
+        Row {
+            input: &[(20, b"ok")],
+            sent: b"ok",
+            ..row(program!("reopen"), "false\n2\n")
+        },
+        // A port held only by its read stays open until the read ends; once
+        // dropped it closes at the end of the turn, so opening it again in
+        // the same turn fails.
+        Row {
+            input: &[(10, b"q")],
+            ..row(program!("temp"), "true\nfalse\n")
+        },
+        // System.exit with a parked read and an open port.
+        Row {
+            exit: 3,
+            ..row(program!("exit"), "")
+        },
+    ];
+    let only = std::env::var("MICRO_CASE").ok();
+    let mut failures = Vec::new();
+    let mut ran = 0;
+    for row in rows
+        .iter()
+        .filter(|row| only.as_deref().is_none_or(|name| name == row.program.0))
+    {
+        ran += 1;
+        let (exit, stdout, sent, end_ms, open, left) = run(row);
+        let want_end = row.end_ms.unwrap_or(end_ms);
+        let got = (
+            exit,
+            stdout.as_str(),
+            sent.as_slice(),
+            end_ms,
+            open.len(),
+            left,
+        );
+        let want = (Exit::Code(row.exit), row.stdout, row.sent, want_end, 0, 0);
+        if got != want {
+            failures.push(format!("  {}: got {got:?}, want {want:?}", row.program.0));
+        }
     }
-}
-
-#[test]
-fn echo_reads_until_the_line_goes_quiet() {
-    let run = run(program!("echo"), &[(0, b"pi"), (5, b"ng\n")]);
-    assert_eq!(run.exit, Exit::Code(0));
-    assert_eq!(run.wires.sent, b"ping\n");
-    assert!(run.wires.open.is_empty(), "the port closed at exit");
-    assert_eq!(run.left, 0);
-    assert!(run.now_ns >= 205 * MS, "the last read waited 200 ms");
-}
-
-#[test]
-fn reads_with_nothing_pending_time_out_and_bad_arguments_are_errors() {
-    let run = run(program!("timeout"), &[]);
-    assert_eq!(run.exit, Exit::Code(0));
-    assert_eq!(
-        run.stdout,
-        "false\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse\n"
+    assert!(ran > 0, "no row named {only:?}");
+    assert!(
+        failures.is_empty(),
+        "{} rows failed:\n{}",
+        failures.len(),
+        failures.join("\n")
     );
-    assert_eq!(run.now_ns, 50 * MS);
-    assert!(run.wires.open.is_empty());
-    assert_eq!(run.left, 0);
-}
-
-#[test]
-fn a_cancelled_read_frees_the_port_for_the_next_one() {
-    let run = run(program!("cancel"), &[(20, b"xy")]);
-    assert_eq!(run.exit, Exit::Code(0));
-    assert_eq!(run.stdout, "2\n");
-    assert_eq!(run.wires.sent, b"xy");
-    assert_eq!(run.left, 0);
-}
-
-#[test]
-fn reads_waiting_on_one_port_get_the_bytes_in_order() {
-    let run = run(program!("queue"), &[(5, b"a"), (10, b"b")]);
-    assert_eq!(run.exit, Exit::Code(0));
-    assert_eq!(run.stdout, "2\n1\nfalse\n");
-    assert_eq!(run.wires.sent, b"ab");
-    assert_eq!(run.left, 0);
-}
-
-#[test]
-fn close_ends_a_waiting_read_and_a_dropped_port_is_released() {
-    let run = run(program!("close"), &[]);
-    assert_eq!(run.exit, Exit::Code(0));
-    assert_eq!(run.stdout, "false\nfalse\ntrue\ntrue\nfalse\ntrue\n");
-    assert!(run.wires.open.is_empty());
-    assert_eq!(run.left, 0);
-}
-
-#[test]
-fn exit_releases_ports_and_waiting_reads() {
-    let run = run(program!("exit"), &[]);
-    assert_eq!(run.exit, Exit::Code(3));
-    assert!(run.wires.open.is_empty());
-    assert_eq!(run.left, 0);
 }
 
 #[test]
 fn a_module_the_board_lacks_is_refused_at_load() {
     let board = Board::new(Fake(Rc::default()));
     let code = board.with_functions(|registry| {
-        Vm::load_with_registry(program!("radio"), registry)
+        Vm::load_with_registry(program!("radio").1, registry)
             .err()
             .map(|error| error.code())
     });

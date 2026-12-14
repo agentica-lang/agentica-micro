@@ -42,7 +42,8 @@ pub struct Board<W> {
 struct State<W> {
     wiring: W,
     now_ns: u64,
-    /// Ids and tickets come from counters and are never reused.
+    /// Port ids and read sequence numbers come from counters and are
+    /// never reused.
     next_id: u64,
     next_ticket: u64,
     ports: Vec<serial::Port>,
@@ -112,22 +113,30 @@ impl<W: Wiring> Board<W> {
         op(&mut state)
     }
 
-    /// Frees what the program has let go of: cancelled reads first, then
-    /// released ports.
-    fn settle(&self, vm: &mut Vm<'_>) {
+    /// Frees what the program has let go of: cancelled reads first, keeping
+    /// the bytes of a read the task never took for the port's next reads,
+    /// then released ports. `RUNTIME-HEAP-LIMIT` when such bytes find no
+    /// room.
+    fn settle(&self, vm: &mut Vm<'_>) -> Result<(), Diagnostic> {
         let cancelled = vm.take_cancelled();
         let releases = vm.take_releases();
         let mut state = self.state.borrow_mut();
-        state.reads.retain(|read| !cancelled.contains(&read.ticket));
+        for cancel in cancelled {
+            state.reads.retain(|read| read.ticket != cancel.ticket);
+            if let Some(Ok(HostValue::Bytes(bytes))) = cancel.outcome {
+                state.give_back(cancel.ticket, bytes)?;
+            }
+        }
         for release in releases {
             state.release(release);
         }
+        Ok(())
     }
 
     /// Completes the reads that have bytes, a closed port or a passed
-    /// deadline. Returns whether one completed, and the diagnostic of a
-    /// completion the VM had no memory for (the read keeps its outcome).
-    fn poll(&self, vm: &mut Vm<'_>, now_ns: u64) -> (bool, Option<Diagnostic>) {
+    /// deadline; `true` when a task woke. An error of `complete_host`
+    /// (none is expected for a byte outcome) ends the run.
+    fn poll(&self, vm: &mut Vm<'_>, now_ns: u64) -> Result<bool, Diagnostic> {
         let mut state = self.state.borrow_mut();
         state.now_ns = now_ns;
         state.poll(vm)
@@ -137,23 +146,18 @@ impl<W: Wiring> Board<W> {
         self.state.borrow_mut().now_ns = now_ns;
     }
 
-    /// The first deadline of a read still waiting for bytes.
+    /// The first deadline of a waiting read.
     fn next_deadline(&self) -> Option<u64> {
         let state = self.state.borrow();
-        state
-            .reads
-            .iter()
-            .filter(|read| read.ready.is_none())
-            .map(|read| read.deadline_ns)
-            .min()
+        state.reads.iter().map(|read| read.deadline_ns).min()
     }
 
-    /// Closes the ports the VM never released (a run that ended without
-    /// its releases) and returns how many there were.
+    /// Closes the ports the VM never released and returns how many there
+    /// were. `drive` calls it when it ends
+    /// a run early; after a normal end, a count above 0 is a leak.
     pub fn close_all(&self) -> usize {
         let mut state = self.state.borrow_mut();
         let left = state.ports.len();
-        state.reads.clear();
         for port in core::mem::take(&mut state.ports) {
             if port.open {
                 state.wiring.close_uart(port.number);
@@ -178,18 +182,6 @@ fn function<'a>(
 }
 
 impl<W: Wiring> State<W> {
-    fn mint(&mut self) -> u64 {
-        let id = self.next_id;
-        self.next_id = id.wrapping_add(1);
-        id
-    }
-
-    fn ticket(&mut self) -> u64 {
-        let ticket = self.next_ticket;
-        self.next_ticket = ticket.wrapping_add(1);
-        ticket
-    }
-
     fn release(&mut self, release: HostRelease) {
         if release.name == PORT {
             self.drop_port(release.id);

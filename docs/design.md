@@ -387,6 +387,12 @@ Status::Waiting(Wait)      nothing runs before until_ns or input
 Status::Finished(Exit)     main returned, or a diagnostic ended it
 ```
 
+A board with parking host calls runs `micro_board::drive` instead. After each
+turn it takes the cancelled calls, then the releases, then completes the calls
+that can complete; when it ends a run early (`Stuck` or a board failure) it
+calls `Board::close_all` first, and after a normal end a port still open is a
+leak.
+
 `run_to_end(vm, host, budget, wait)` is the one loop over `Vm::run`. `wait` is
 the one place that waits. It uses `poll_oneoff` on WASI (a call that waits for
 an event or a time), a light sleep on a board, and `thread::sleep` on a desktop.
