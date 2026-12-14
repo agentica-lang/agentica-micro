@@ -743,7 +743,7 @@ fn dropped_crashes_keep_only_the_first_summary_message() {
 
     let baseline = Counting::live();
     Counting::with_limit(64 * 1024, || {
-        let bytes = include_bytes!("../../../../fixtures/tasks/crash_million.agcb");
+        let bytes = include_bytes!("../../../../fixtures/tasks/crash_100k.agcb");
         let mut vm = Vm::load(bytes).unwrap();
         vm.set_json_diagnostics(true);
         let mut host = Sink::default();
@@ -757,7 +757,7 @@ fn dropped_crashes_keep_only_the_first_summary_message() {
         assert_eq!(host.fake.stdout(), b"100000\n");
         assert_eq!(
             host.fake.stderr(),
-            include_bytes!("../../../../fixtures/tasks/crash_million.stderr")
+            include_bytes!("../../../../fixtures/tasks/crash_100k.stderr")
         );
     });
     assert_eq!(Counting::live(), baseline);

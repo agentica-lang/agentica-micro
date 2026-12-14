@@ -68,7 +68,7 @@ unbounded empty?=false closed?=false
 
 #[test]
 fn a_hundred_thousand_values_leave_live_bytes_at_baseline() {
-    let bytes = include_bytes!("../../../../fixtures/tasks/channel_million.agcb");
+    let bytes = include_bytes!("../../../../fixtures/tasks/channel_100k.agcb");
     let start = Counting::live();
     let (peak, exit) = Counting::peak_of(|| {
         let mut vm = Vm::load(bytes).unwrap();
