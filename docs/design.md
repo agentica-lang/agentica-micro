@@ -200,15 +200,14 @@ releases between turns with `Vm::take_releases()` and frees its own
 state then. At the end of a run the VM also releases what any task,
 channel, frame, register or global still holds, except a resource
 returned as the program result. The table keeps room for one release
-per live slot and for one cancelled ticket per open host call; each
-callback reserves one more of both first. If converting a returned
+per live slot; each callback reserves one more first. If converting a returned
 resource fails before it reaches the table (`RUNTIME-HOST` for a wrong
 shape, or the heap limit), the VM still queues its release. Only the
 resource in the declared position counts: the first resource id of a
 value whose type holds one; any other id in a malformed value is never
-taken. So the heap limit loses neither. A drain
-moves the queue out; when the new list does not fit, it returns an
-empty list and the entries wait for the next drain.
+taken. So the heap limit loses no release. A drain moves the queue
+out; when the new list does not fit, it returns an empty list and the
+entries wait for the next drain.
 
 A parked call uses the scheduler's park path. `Pending(ticket)`
 sets the task's host wait and returns `Flow::Park`, so the call
@@ -226,7 +225,9 @@ returns `false`. When the table cannot take the resource it returns
 Two tasks on one ticket is a host bug and fails the second call with
 `RUNTIME-HOST`, and so does a parked call when the registry has no
 `on_cancel` hook: every accepted ticket is consumed or reported once,
-never dropped in silence. A host never reuses a ticket id (it takes them from a
+never dropped in silence. The refusal comes after the board callback
+ran, so install the hook before registering any function that can
+park. A host never reuses a ticket id (it takes them from a
 counter): the VM cancels a completed but unread outcome, and the host
 cannot tell when that outcome was read, so a reused id would make the
 cancel name the new call. Cancelling a parked task, or one whose

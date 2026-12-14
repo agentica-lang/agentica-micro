@@ -206,7 +206,9 @@ impl<'a> HostRegistry<'a> {
     /// The hook the VM calls inside `Vm::run`, at once, when the task of
     /// an open host call is cancelled or the run ends, before any later
     /// instruction. A function that returns `HostCall::Pending` needs it:
-    /// without it the call fails with `RUNTIME-HOST`. The hook must not
+    /// without it the call fails with `RUNTIME-HOST`. The refusal comes
+    /// after the board callback ran, so install the hook before
+    /// registering any function that can park. The hook must not
     /// panic (the unwind leaves `Vm::run` and that cancel is lost), must
     /// not allocate without bound (it shares the heap: reserve ahead),
     /// and cannot touch the VM (`run` holds it). The release of a

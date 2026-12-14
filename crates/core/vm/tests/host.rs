@@ -1387,27 +1387,22 @@ fn counted_read(reads: &std::cell::Cell<u64>, args: Vec<V>) -> Result<HostCall, 
 
 #[test]
 fn parking_without_a_hook_is_refused() {
-    let reads = std::cell::Cell::new(0);
-    let read = |args| counted_read(&reads, args);
-    let [read, wait] = reader_board(&read);
-    let functions = [
-        read,
-        wait,
-        HostFunction {
-            key: "Board.mark",
-            params: &[T::Int],
-            returns: HostReturn::Value(T::Int),
-            call: &|_| Ok(HostCall::Done(V::Int(1))),
-        },
-    ];
-    let mut vm = Vm::load_with_registry(program!("cancel-call"), HostRegistry::new(&functions))
-        .expect("load");
-    let mut host = FakeHost::new();
-    let exit = run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
-    assert!(
-        matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeHost),
-        "{exit:?}"
-    );
+    for (bytes, code) in [
+        (program!("park-main").as_slice(), Code::RuntimeHost),
+        (program!("park-task"), Code::RuntimeTaskCrashed),
+    ] {
+        let reads = std::cell::Cell::new(0);
+        let read = |args| counted_read(&reads, args);
+        let functions = reader_board(&read);
+        let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&functions)).expect("load");
+        let mut host = FakeHost::new();
+        let exit = run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
+        assert!(
+            matches!(exit, Exit::Failed(d) if d.code == code),
+            "{exit:?}"
+        );
+        assert_eq!(reads.get(), 1, "the callback ran once before the refusal");
+    }
 }
 
 #[test]
