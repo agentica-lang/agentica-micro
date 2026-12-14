@@ -119,10 +119,20 @@ had completed it but the task never read the outcome, its `outcome`
 gives that outcome back, so bytes taken from a device are not lost.
 The hook runs at once, inside `vm.run`, before the program's next host
 call, so it can put bytes back before another read takes newer ones.
-It cannot reach the VM. A resource in it is only a report: the VM
-still owns it, the program may still use it, and its one release may
-come before or after the cancel. Never free, reuse or keep a resource
-because its ticket was cancelled; wait for its release.
+A function that returns `HostCall::Pending` needs the hook: without it
+the call fails with `RUNTIME-HOST`.
+
+Keep the hook small. Do not panic in it: the panic leaves `vm.run` and
+that cancel is lost. Do not allocate without bound: it shares the
+heap, so reserve room ahead. It cannot reach the VM. Several cancels
+(one `Task.cancel` of a task tree, or the end of the run) come in no
+set order, so put data back by ticket or stream order. A VM dropped
+before it finishes reports nothing.
+
+A resource in a reported outcome is only a report: the VM still owns
+it, the program may still use it, and its one release always comes
+after the hook. Never free, reuse or keep a resource because its
+ticket was cancelled; wait for its release.
 
 ```rust
 let hook = |cancel: HostCancel| board.abandon(cancel);

@@ -160,7 +160,7 @@ fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
 impl<'a> Vm<'a> {
     /// The one way in for an adapter: bytes of an `.agcb`, never `format`.
     pub fn load(bytes: &'a [u8]) -> Result<Self, LoadError> {
-        Self::load_with_registry(bytes, micro_ports::HostRegistry::default())
+        Self::load_with_registry(bytes, micro_ports::HostRegistry::new(&[]))
     }
 
     #[allow(
@@ -198,7 +198,7 @@ impl<'a> Vm<'a> {
                 continue;
             }
             if let Some(function) = registry
-                .functions
+                .functions()
                 .iter()
                 .find(|f| f.key == b.key && u32::try_from(f.params.len()) == Ok(b.arity))
             {
@@ -255,7 +255,7 @@ impl<'a> Vm<'a> {
             constants,
             links,
             host_links,
-            on_cancel: registry.on_cancel,
+            on_cancel: registry.cancel_hook(),
             structs,
             variants,
             error_kit,

@@ -16,7 +16,7 @@ pub(super) const BAD: Code = Code::RuntimeHost;
 pub(super) const HEAP: Code = Code::RuntimeHeapLimit;
 
 pub(super) fn validate(registry: &HostRegistry<'_>) -> Result<(), LoadError> {
-    let mut entries = registry.functions.iter();
+    let mut entries = registry.functions().iter();
     while let Some(function) = entries.next() {
         let key = function.key;
         let arity = function.params.len();
@@ -305,14 +305,6 @@ impl Vm<'_> {
         self.resources.take_notices()
     }
 
-    /// Tells the host that the open call `ticket` is abandoned, with the
-    /// outcome its task never read.
-    pub(super) fn cancel_host(&self, ticket: u64, outcome: Option<Result<V, &'static str>>) {
-        if let Some(hook) = self.on_cancel {
-            hook(HostCancel { ticket, outcome });
-        }
-    }
-
     #[allow(clippy::disallowed_methods, reason = "one reserved slot per argument")]
     pub(super) fn host_call(
         &mut self,
@@ -342,6 +334,11 @@ impl Vm<'_> {
                 }
                 self.resources.reserve_call()?;
                 match (function.call)(args) {
+                    Ok(HostCall::Pending(_)) if self.on_cancel.is_none() => {
+                        self.note =
+                            Some("a parked host call needs the registry's on_cancel hook".into());
+                        return Err(BAD);
+                    }
                     Ok(HostCall::Pending(ticket)) => {
                         let resource = returned_resource(function.returns);
                         if !self.scheduler.park_host(active, ticket, resource)? {
@@ -393,5 +390,17 @@ impl Vm<'_> {
                 }
             }
         })
+    }
+}
+
+/// Tells the host that the open call `ticket` is abandoned, with the
+/// outcome its task never read.
+pub(super) fn report_cancel(
+    on_cancel: Option<&dyn Fn(HostCancel)>,
+    ticket: u64,
+    outcome: Option<Result<V, &'static str>>,
+) {
+    if let Some(hook) = on_cancel {
+        hook(HostCancel { ticket, outcome });
     }
 }

@@ -530,7 +530,7 @@ impl Scheduler {
 
     /// The ticket of each host call still open: parked, or completed but
     /// not yet consumed by its task.
-    pub(super) fn host_tickets(&self) -> impl Iterator<Item = u64> + '_ {
+    fn host_tickets(&self) -> impl Iterator<Item = u64> + '_ {
         self.slots
             .iter()
             .filter_map(|slot| host_ticket(slot.task.as_ref()?))
@@ -934,7 +934,11 @@ impl Vm<'_> {
         let task = self.scheduler.task(key)?;
         if let Some(ticket) = host_ticket(task) {
             let outcome = self.scheduler.task(key)?.host_outcome.take();
-            self.cancel_host(ticket, outcome.map(|stored| stored.outcome));
+            super::host::report_cancel(
+                self.on_cancel,
+                ticket,
+                outcome.map(|stored| stored.outcome),
+            );
         }
         let task = self.scheduler.task(key)?;
         task.host_outcome = None;
@@ -1220,9 +1224,9 @@ impl Vm<'_> {
     /// still held, except one returned as the program result. Frames and
     /// native spans stay for the failure report.
     pub(super) fn stop_tasks(&mut self) {
-        let hook = self.on_cancel.unwrap_or(&|_| {});
+        let on_cancel = self.on_cancel;
         for (ticket, outcome) in self.scheduler.take_host_waits() {
-            hook(micro_ports::HostCancel { ticket, outcome });
+            super::host::report_cancel(on_cancel, ticket, outcome);
         }
         self.state.registers.clear();
         for active in &mut self.state.natives {

@@ -972,8 +972,8 @@ fn a_completed_resource_is_released_once_accepted_and_kept_by_the_host_if_refuse
     let (mut refused, mut accepted_runs) = (0, 0);
     for slack in 0..2048 {
         minted.set(0);
-        let mut vm = Vm::load_with_registry(program!("done-heap"), HostRegistry::new(&functions))
-            .expect("load");
+        let registry = HostRegistry::new(&functions).on_cancel(&|_| {});
+        let mut vm = Vm::load_with_registry(program!("done-heap"), registry).expect("load");
         let mut host = FakeHost::new();
         let mut ballast = Vec::<u8>::new();
         let mut accepted = None;
@@ -1184,23 +1184,12 @@ fn a_completed_resource_is_held_until_its_last_copy_drops() {
 fn a_drain_that_does_not_fit_keeps_its_entries() {
     let board = Board::new();
     let functions = board.functions();
-    for (bytes, releases, tickets) in [
-        (program!("drop").as_slice(), vec![0, 1], vec![]),
-        (program!("park-cancel"), vec![], vec![0]),
-    ] {
-        let cancels = Cancels::new();
-        let hook = cancels.hook();
-        let registry = HostRegistry::new(&functions).on_cancel(&hook);
-        let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
-        let mut host = FakeHost::new();
-        while let Status::Yielded = vm.run(&mut host, 1000) {}
-        while board.take_pending().is_some() {}
-        Counting::with_limit(0, || assert!(vm.take_releases().is_empty()));
-        assert_eq!(sorted_ids(&vm.take_releases()), releases);
-        let cancelled = cancels.take();
-        assert!(cancelled.iter().all(|cancel| cancel.outcome.is_none()));
-        assert_eq!(cancelled_tickets(cancelled), tickets);
-    }
+    let mut vm =
+        Vm::load_with_registry(program!("drop"), HostRegistry::new(&functions)).expect("load");
+    let mut host = FakeHost::new();
+    while let Status::Yielded = vm.run(&mut host, 1000) {}
+    Counting::with_limit(0, || assert!(vm.take_releases().is_empty()));
+    assert_eq!(sorted_ids(&vm.take_releases()), vec![0, 1]);
 }
 
 fn drive_log(
@@ -1364,4 +1353,92 @@ fn the_host_hears_a_cancel_before_the_next_call_of_the_turn() {
         };
         assert_eq!(steps.take(), vec![Step::Cancel(cancel), Step::Mark]);
     }
+}
+
+type Call<'a> = &'a dyn Fn(Vec<V>) -> Result<HostCall, &'static str>;
+
+/// `Board.read(n)` parks on ticket 200 + n; `Board.wait` on ticket 100.
+fn reader_board<'a>(read: Call<'a>) -> [HostFunction<'a>; 2] {
+    [
+        HostFunction {
+            key: "Board.read",
+            params: &[T::Int],
+            returns: HostReturn::Value(T::Bytes),
+            call: read,
+        },
+        HostFunction {
+            key: "Board.wait",
+            params: &[],
+            returns: HostReturn::Value(T::Void),
+            call: &|_| Ok(HostCall::Pending(100)),
+        },
+    ]
+}
+
+fn counted_read(reads: &std::cell::Cell<u64>, args: Vec<V>) -> Result<HostCall, &'static str> {
+    match args.as_slice() {
+        [V::Int(n)] => {
+            reads.set(reads.get().saturating_add(1));
+            Ok(HostCall::Pending(n.unsigned_abs().saturating_add(200)))
+        }
+        _ => Err("expected a count"),
+    }
+}
+
+#[test]
+fn parking_without_a_hook_is_refused() {
+    let reads = std::cell::Cell::new(0);
+    let read = |args| counted_read(&reads, args);
+    let [read, wait] = reader_board(&read);
+    let functions = [
+        read,
+        wait,
+        HostFunction {
+            key: "Board.mark",
+            params: &[T::Int],
+            returns: HostReturn::Value(T::Int),
+            call: &|_| Ok(HostCall::Done(V::Int(1))),
+        },
+    ];
+    let mut vm = Vm::load_with_registry(program!("cancel-call"), HostRegistry::new(&functions))
+        .expect("load");
+    let mut host = FakeHost::new();
+    let exit = run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
+    assert!(
+        matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeHost),
+        "{exit:?}"
+    );
+}
+
+#[test]
+fn one_cancel_of_a_task_tree_reports_every_parked_read_once() {
+    let reads = std::cell::Cell::new(0);
+    let read = |args| counted_read(&reads, args);
+    let functions = reader_board(&read);
+    let cancels = Cancels::new();
+    let hook = cancels.hook();
+    let registry = HostRegistry::new(&functions).on_cancel(&hook);
+    let mut vm = Vm::load_with_registry(program!("cancel-tree"), registry).expect("load");
+    let mut host = FakeHost::new();
+    let mut seen = Vec::new();
+    loop {
+        let status = vm.run(&mut host, u32::MAX);
+        seen.extend(cancels.take());
+        match status {
+            Status::Yielded => {}
+            Status::Waiting(wait) if wait.host => {
+                assert_eq!(reads.get(), 2);
+                assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+            }
+            status => {
+                assert_eq!(status, Status::Finished(Exit::Code(0)));
+                break;
+            }
+        }
+    }
+    assert_eq!(host.stdout(), b"true\ncancelled\n");
+    assert!(seen.iter().all(|cancel| cancel.outcome.is_none()));
+    let mut tickets = cancelled_tickets(seen);
+    tickets.sort_unstable();
+    assert_eq!(tickets, vec![201, 202]);
 }

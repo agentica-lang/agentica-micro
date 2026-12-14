@@ -142,9 +142,9 @@ pub enum HostValue {
 
 /// How one host call ends. `Pending` parks the calling task until the
 /// adapter completes the ticket with `Vm::complete_host`; the registry's
-/// `on_cancel` hook hears if it is abandoned. Never reuse a ticket id (take it from a
-/// counter): a completed call can still be cancelled, with the outcome
-/// its task never read (`HostCancel`).
+/// `on_cancel` hook hears if it is abandoned. Never reuse a ticket id
+/// (take it from a counter): a completed call can still be cancelled,
+/// with the outcome its task never read (`HostCancel`).
 #[derive(Debug, PartialEq)]
 pub enum HostCall {
     Done(HostValue),
@@ -161,6 +161,8 @@ pub struct HostRelease {
 }
 
 /// A host call the VM abandoned: its task was cancelled or the run ended.
+/// Several cancels (one `Task.cancel` of a task tree, or the end of the
+/// run) may come in any order: put data back by ticket or stream order.
 /// `outcome` is what `Vm::complete_host` gave the ticket when the task
 /// never read it, so the host gets back data such as bytes it took from a
 /// device. A resource id in it is only a report: the VM still owns the
@@ -187,15 +189,10 @@ pub struct HostFunction<'a> {
 }
 
 /// What a board gives `Vm::load_with_registry`: its functions, and the
-/// hook that hears about every abandoned parked call. A board whose
-/// functions return `HostCall::Pending` sets the hook.
-#[derive(Default)]
+/// hook that hears about every abandoned parked call.
 pub struct HostRegistry<'a> {
-    pub functions: &'a [HostFunction<'a>],
-    /// Called at once, inside `Vm::run`, when the task of an open host
-    /// call is cancelled or the run ends, before any later instruction.
-    /// It cannot reach the VM.
-    pub on_cancel: Option<&'a dyn Fn(HostCancel)>,
+    functions: &'a [HostFunction<'a>],
+    on_cancel: Option<&'a dyn Fn(HostCancel)>,
 }
 
 impl<'a> HostRegistry<'a> {
@@ -206,11 +203,28 @@ impl<'a> HostRegistry<'a> {
         }
     }
 
+    /// The hook the VM calls inside `Vm::run`, at once, when the task of
+    /// an open host call is cancelled or the run ends, before any later
+    /// instruction. A function that returns `HostCall::Pending` needs it:
+    /// without it the call fails with `RUNTIME-HOST`. The hook must not
+    /// panic (the unwind leaves `Vm::run` and that cancel is lost), must
+    /// not allocate without bound (it shares the heap: reserve ahead),
+    /// and cannot touch the VM (`run` holds it). The release of a
+    /// resource in a reported outcome always comes after the hook. A VM
+    /// dropped before `Finished` reports nothing.
     pub fn on_cancel(self, hook: &'a dyn Fn(HostCancel)) -> Self {
         Self {
             on_cancel: Some(hook),
             ..self
         }
+    }
+
+    pub fn functions(&self) -> &'a [HostFunction<'a>] {
+        self.functions
+    }
+
+    pub fn cancel_hook(&self) -> Option<&'a dyn Fn(HostCancel)> {
+        self.on_cancel
     }
 }
 

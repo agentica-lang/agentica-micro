@@ -14,8 +14,8 @@
   one fails at load with `LOAD-HOST-NESTED-RESOURCE`.
 - A host function can park its task with `HostCall::Pending(ticket)`.
   The adapter wakes it later with `Vm::complete_host`. The registry's
-  `on_cancel` hook hears each cancelled wait at once, with the outcome
-  the task never read. A resource in a completion comes back as one
+  `on_cancel` hook, which parking needs, hears each cancelled wait at
+  once, with the outcome the task never read. A resource in a completion comes back as one
   release; a cancel that reports it frees nothing.
 
 ### Changed
