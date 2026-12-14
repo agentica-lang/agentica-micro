@@ -119,6 +119,105 @@ qemu-check:
     check 42 '' fixtures/qemu/exit.agcb
     check 70 $'before\n*RUNTIME-HEAP-LIMIT*' fixtures/cli/heap-growth.agcb 65536
 
+esp32s3_build := 'cargo build --locked --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc'
+# The ELF of the build, wherever cargo puts its target directory.
+esp32s3_elf := '"$(cargo metadata --locked --format-version 1 --no-deps | sed -n ' + "'" + 's/.*"target_directory":"\([^"]*\)".*/\1/p' + "'" + ')/xtensa-esp32s3-none-elf/release/micro-esp32s3"'
+
+# The ESP32-S3 board (crates/adapters/esp32s3): format, lint, host tests and
+# the badge image, with its size, which must fit the badge's 0x1e0000-byte
+# factory partition. Needs espup's `esp` toolchain.
+esp32s3:
+    #!/usr/bin/env bash
+    set -eu
+    [[ -f ${ESP_EXPORT:-$HOME/export-esp.sh} ]] && . "${ESP_EXPORT:-$HOME/export-esp.sh}"
+    if [[ -n ${MICRO_ESP32S3_PROGRAM:-} ]]; then
+        MICRO_ESP32S3_PROGRAM=$(cd {{quote(invocation_directory())}} && realpath -- "$MICRO_ESP32S3_PROGRAM")
+        export MICRO_ESP32S3_PROGRAM
+    fi
+    cd crates/adapters/esp32s3
+    cargo fmt -- --check
+    cargo clippy --locked --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc -- -D warnings
+    cargo clippy --locked --all-targets -- -D warnings
+    cargo test --locked
+    {{esp32s3_build}}
+    elf={{esp32s3_elf}}
+    if command -v espflash >/dev/null; then
+        espflash save-image --chip esp32s3 "$elf" target/app.bin
+        size=$(stat -c %s target/app.bin)
+        echo "app image: $size bytes"
+        if (( size > 0x1e0000 )); then
+            echo "the image does not fit the factory partition (0x1e0000 bytes)" >&2
+            exit 1
+        fi
+    else
+        echo "ELF: $(stat -c %s "$elf") bytes (espflash makes the app image)"
+    fi
+
+# Runs PROGRAM under Espressif's QEMU (`-machine esp32s3`, `ESP_QEMU` names
+# the binary) with HEAP bytes of heap. Writes its stdout and stderr to
+# target/qemu/ and exits with its code (local only).
+[no-exit-message]
+esp32s3-qemu-run PROGRAM HEAP="262144":
+    #!/usr/bin/env bash
+    set -eu
+    [[ -f ${ESP_EXPORT:-$HOME/export-esp.sh} ]] && . "${ESP_EXPORT:-$HOME/export-esp.sh}"
+    program=$(cd {{quote(invocation_directory())}} && realpath -- {{quote(PROGRAM)}})
+    heap={{quote(HEAP)}}
+    [[ $heap =~ ^[1-9][0-9]*$ ]] || { echo "Expected heap bytes" >&2; exit 1; }
+    cd crates/adapters/esp32s3
+    MICRO_ESP32S3_PROGRAM="$program" MICRO_ESP32S3_HEAP_BYTES="$heap" \
+        {{esp32s3_build}} --quiet --features qemu
+    mkdir -p target/qemu
+    out=target/qemu/out.txt err=target/qemu/err.txt
+    espflash save-image --chip esp32s3 --merge {{esp32s3_elf}} target/qemu/flash.bin >/dev/null 2>&1
+    : >"$out"; : >"$err"
+    "${ESP_QEMU:-qemu-system-xtensa}" -nographic -machine esp32s3 -monitor none \
+        -drive file=target/qemu/flash.bin,if=mtd,format=raw \
+        -serial "file:$out" -serial "file:$err" </dev/null >/dev/null 2>&1 &
+    qemu=$!
+    for _ in $(seq 600); do
+        grep -q -e '^agentica-micro: exit' -e '^agentica-micro: panic' "$err" && break
+        sleep 0.1
+    done
+    kill "$qemu" 2>/dev/null || true
+    wait "$qemu" 2>/dev/null || true
+    sed -i '0,/^agentica-micro: start$/d' "$out" "$err"
+    status=$(sed -n 's/^agentica-micro: exit \([0-9]*\) .*/\1/p' "$err")
+    report=$(grep -e '^agentica-micro: exit' -e '^agentica-micro: panic' "$err" || true)
+    sed -i '/^agentica-micro: exit/,$d' "$err"
+    cat "$out"; cat "$err" >&2
+    echo "$report" >&2
+    exit "${status:-124}"
+
+# The goldens of issue #16 and a heap-limit program under QEMU esp32s3.
+esp32s3-qemu-check:
+    #!/usr/bin/env bash
+    set -eu
+    fail=0
+    for name in arithmetic strings lists maps closures results task-basic channel-fifo json-round-trip; do
+        status=0
+        report=$(just esp32s3-qemu-run fixtures/conformance/$name.agcb 2>&1 >/dev/null) || status=$?
+        echo "${report##*$'\n'}"
+        python3 -I - "fixtures/conformance/$name.expected" "$status" \
+            crates/adapters/esp32s3/target/qemu/out.txt crates/adapters/esp32s3/target/qemu/err.txt <<'PY' || fail=1
+    import json, sys
+    want = json.load(open(sys.argv[1]))
+    got = (int(sys.argv[2]), open(sys.argv[3]).read(), open(sys.argv[4]).read())
+    expected = (want["exit"], "\n".join(want["stdout"]), "\n".join(want["stderr"]))
+    print(("PASS " if got == expected else "FAIL ") + sys.argv[1])
+    sys.exit(got != expected)
+    PY
+    done
+    status=0
+    just esp32s3-qemu-run fixtures/cli/heap-growth.agcb 65536 >/dev/null 2>&1 || status=$?
+    err=crates/adapters/esp32s3/target/qemu/err.txt
+    if [[ $status == 70 ]] && grep -q RUNTIME-HEAP-LIMIT "$err"; then
+        echo "PASS heap-growth (65536 bytes)"
+    else
+        echo "FAIL heap-growth: exit $status"; fail=1
+    fi
+    exit "$fail"
+
 site:
     make site
 

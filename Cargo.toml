@@ -15,6 +15,7 @@ members = [
     "crates/tests",
 ]
 exclude = [
+    "crates/adapters/esp32s3",
     "crates/adapters/qemu",
 ]
 

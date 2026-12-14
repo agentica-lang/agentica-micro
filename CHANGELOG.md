@@ -4,6 +4,10 @@
 
 ### Added
 
+- An ESP32-S3 image for the AVM badge (`crates/adapters/esp32s3`): one
+  embedded program, its output on the USB serial console, and the steps
+  to back up, flash and restore the badge. It also runs under
+  Espressif's QEMU.
 - Board adapters can register host module functions with
   `Vm::load_with_registry`. Calls accept and return scalars, lists, maps,
   optionals, results and non-generic structs and enums. Error results keep

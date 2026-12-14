@@ -11,17 +11,17 @@ belongs in the core or a port.
 | `native` (desktop, CI) | host | `thread::sleep` or poll | system allocator, counting wrapper |
 | `wasi` (first spike target; run under wasmtime) | `wasm32-wasip1` | `poll_oneoff` | same |
 | `browser` | `wasm32-unknown-unknown` | JS event loop: one turn, then `setTimeout` | same |
-| `esp32` | Xtensa (the `esp` toolchain) or RISC-V | light sleep until the deadline or a pin | static array under a global allocator |
+| `esp32s3` (the AVM badge) | `xtensa-esp32s3-none-elf` (the `esp` toolchain) | spin until the deadline | static array under counting `TlsfHeap` |
 | `pico` | `thumbv6m-none-eabi` (RP2040), `thumbv8m.main-none-eabihf` (RP2350) | `wfe` until the deadline | same |
 | `qemu` (local emulation) | `thumbv6m-none-eabi` on `mps2-an385` (Cortex-M3) | semihosting clock / virtual advance | static array under counting `TlsfHeap` |
 
 An adapter: reserves the region and installs the counting allocator that answers
-`Memory::available()` (the one place `unsafe` is allowed); builds a `Host`; gets
-the `.agcb` bytes; sets `max_steps`; calls `Vm::load`, then `run_to_end` with
-its own `wait`; maps `Exit` to the target's exit and prints a diagnostic's
-`code`. Start with a host that prints, to get `hello` running first. Put logic
-that cannot run on the host in a function over `Host`, tested with `FakeHost`,
-and keep the entry point thin.
+`Memory::available()` (`unsafe` is allowed there and in one more place, below);
+builds a `Host`; gets the `.agcb` bytes; sets `max_steps`; calls `Vm::load`,
+then `run_to_end` with its own `wait`; maps `Exit` to the target's exit and
+prints a diagnostic's `code`. Start with a host that prints, to get `hello`
+running first. Put logic that cannot run on the host in a function over `Host`,
+tested with `FakeHost`, and keep the entry point thin.
 
 A board with a HAL crate or special toolchain moves to its own workspace under
 `adapters/<board>/` (own `Cargo.toml` with `[workspace]`, `rust-toolchain.toml`,
@@ -33,6 +33,21 @@ flashing here.
 Every PR: `micro-vm` and `micro-value` build for `wasm32-wasip1` and for
 `thumbv6m-none-eabi` (no `std`: it proves the core is `no_std`). A core crate
 that `micro-vm` does not use yet is added to this list with its first code.
+
+## ESP32-S3
+
+`crates/adapters/esp32s3/` is its own workspace on `esp-hal` (pinned), built
+with espup's `esp` toolchain. `rust-toolchain.toml` can name only the channel
+(`esp`), not its version: CI and the site page pin espup and the toolchain.
+`cargo run` refuses to flash. Its panic handler is the second place `unsafe` is
+allowed: it opens the console again with `Peripherals::steal` to print where the
+panic came from. That is sound because the handler never returns, so the drivers
+made at boot never touch those peripherals again. `src/lib.rs` is the host over
+a `Serial` trait and `run`, tested on the host with `cargo test`;
+`src/firmware.rs` is the chip side. `just esp32s3` checks, tests and builds the
+badge image; `just esp32s3-qemu-check` runs goldens under Espressif's QEMU
+(`--features qemu`: console on UART0, stderr on UART1). The site page
+`microcontrollers.md` has the tools, the backup, the flash and the restore.
 
 ## Local QEMU emulation
 

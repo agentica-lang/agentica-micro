@@ -26,7 +26,7 @@ The core is `no_std`. It uses Rust without the standard library, and only
 `alloc`, the part that allows heap memory.
 
 ```text
-  adapters    native   wasi   browser   esp32   pico   board
+  adapters    native   wasi   browser   esp32s3   pico   board
   (outside)   one crate per target: a host, an entry point, the wait;
               board: the host modules that the boards share
                           | depend inward
@@ -724,7 +724,7 @@ when both versions match.
 
 ```text
 crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
-crates/adapters/{hosted,board,native,wasi,browser,esp32,pico}/
+crates/adapters/{hosted,board,native,wasi,browser,esp32s3,pico}/
 crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built
