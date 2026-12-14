@@ -3,7 +3,8 @@ use alloc::{string::String, vec::Vec};
 use micro_diag::{Code, Diagnostic};
 use micro_format::{LoadError, Program};
 use micro_ports::{
-    HostCall, HostFunction, HostRegistry, HostRelease, HostReturn, HostType as T, HostValue as V,
+    HostCall, HostCancel, HostFunction, HostRegistry, HostRelease, HostReturn, HostType as T,
+    HostValue as V,
 };
 use micro_value::Value;
 
@@ -264,7 +265,9 @@ impl Vm<'_> {
     /// Completes a parked host call. `true` when a task was waiting on
     /// the ticket; the outcome is converted as the callback's own. A
     /// resource in the outcome enters the table now, so it comes back
-    /// as exactly one release whether or not the task reads it. `false`
+    /// as exactly one release whether or not the task reads it. If the
+    /// task is cancelled before it reads the outcome, `take_cancelled`
+    /// hands the outcome back with the ticket. `false`
     /// for an unknown or completed ticket, or once the run has ended.
     /// `RUNTIME-HEAP-LIMIT` when the table cannot take the resource: the
     /// task stays parked and the host keeps it.
@@ -302,9 +305,10 @@ impl Vm<'_> {
         self.resources.take_notices()
     }
 
-    /// Tickets of host calls cancelled since the last drain, as for
-    /// `take_releases`.
-    pub fn take_cancelled(&mut self) -> Vec<u64> {
+    /// Host calls cancelled since the last drain, each with the outcome
+    /// `complete_host` gave it if its task never read it; as for
+    /// `take_releases` when the list does not fit.
+    pub fn take_cancelled(&mut self) -> Vec<HostCancel> {
         self.resources.take_cancelled()
     }
 
