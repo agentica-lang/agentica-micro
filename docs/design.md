@@ -223,13 +223,16 @@ already completed ticket, or any ticket once the run has ended,
 returns `false`. When the table cannot take the resource it returns
 `RUNTIME-HEAP-LIMIT`; the task stays parked and the host keeps it.
 Two tasks on one ticket is a host bug and fails the second call with
-`RUNTIME-HOST`. Cancelling a parked task, or one whose outcome is
-stored but not yet read (or the end of the run), drops the outcome
-and its held handle, removes the waiter and queues the ticket. A
-cancelled ticket only means "abandon the work": the host never frees
-a resource because of it. The adapter drains `Vm::take_cancelled()`
-between turns. `Wait` carries `host`
-when nothing runs but host waits. `run_to_end` reports `Stuck` for
+`RUNTIME-HOST`. A host never reuses a ticket id (it takes them from a
+counter): the VM queues a cancel for a completed but unread outcome,
+and the host cannot tell when that outcome was read, so a reused id
+would make the cancel name the new call. Cancelling a parked task,
+or one whose outcome is stored but not yet read (or the end of the
+run), drops the outcome and its held handle, removes the waiter and
+queues the ticket. A cancelled ticket only means "abandon the work":
+the host never frees a resource because of it. The adapter drains
+`Vm::take_cancelled()` between turns. `Wait` carries `host` when
+nothing runs but host waits. `run_to_end` reports `Stuck` for
 that case, because its wait closure cannot complete a ticket; an
 adapter with parking calls drives `Vm::run` itself and completes
 tickets from its event loop. One parked task does not block others:

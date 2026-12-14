@@ -809,7 +809,7 @@ fn a_completed_call_that_never_resumes_is_cancelled() {
 }
 
 #[test]
-fn a_completed_resource_is_not_lost_at_the_heap_limit() {
+fn a_completed_resource_is_released_once_accepted_and_kept_by_the_host_if_refused() {
     let minted = std::cell::Cell::new(0);
     let [open, wait] = open_and_wait();
     let functions = [
@@ -826,13 +826,14 @@ fn a_completed_resource_is_not_lost_at_the_heap_limit() {
         open,
         wait,
     ];
-    for slack in 0..256 {
+    let (mut refused, mut accepted_runs) = (0, 0);
+    for slack in 0..2048 {
         minted.set(0);
         let mut vm =
             Vm::load_with_registry(program!("done-heap"), HostRegistry(&functions)).expect("load");
         let mut host = FakeHost::new();
         let mut ballast = Vec::<u8>::new();
-        let mut accepted = false;
+        let mut accepted = None;
         Counting::with_limit(1 << 20, || {
             while let status @ (Status::Yielded | Status::Waiting(_)) = vm.run(&mut host, u32::MAX)
             {
@@ -843,16 +844,35 @@ fn a_completed_resource_is_not_lost_at_the_heap_limit() {
                     continue;
                 }
                 ballast = Vec::with_capacity(Counting::available().saturating_sub(slack));
-                accepted = vm.complete_host(200, Ok(V::Resource(99))).unwrap_or(false);
-                if !accepted {
+                let ok = vm.complete_host(200, Ok(V::Resource(99))).unwrap_or(false);
+                accepted = Some(ok);
+                if !ok {
                     break;
                 }
             }
         });
         drop(ballast);
-        let released = vm.take_releases().iter().any(|release| release.id == 99);
-        assert_eq!(accepted, released, "slack {slack}");
+        if accepted == Some(true) {
+            while let Status::Yielded | Status::Waiting(_) = vm.run(&mut host, u32::MAX) {}
+        }
+        let releases = vm.take_releases();
+        let released = releases.iter().filter(|release| release.id == 99).count();
+        match accepted {
+            Some(true) => {
+                accepted_runs += 1;
+                assert_eq!(released, 1, "slack {slack}");
+            }
+            Some(false) => {
+                refused += 1;
+                assert_eq!(released, 0, "slack {slack}");
+            }
+            None => panic!("slack {slack}: never completed"),
+        }
     }
+    assert!(
+        refused > 0 && accepted_runs > 0,
+        "{refused} {accepted_runs}"
+    );
 }
 
 #[test]
@@ -1036,4 +1056,102 @@ fn a_drain_that_does_not_fit_keeps_its_entries() {
         assert_eq!(sorted_ids(&vm.take_releases()), releases);
         assert_eq!(vm.take_cancelled(), tickets);
     }
+}
+
+fn drive_log(
+    bytes: &[u8],
+    functions: &[HostFunction<'_>],
+    log: &std::cell::RefCell<Vec<Event>>,
+    mut complete: impl FnMut(&mut Vm<'_>),
+) -> (Exit, Vec<u8>) {
+    let mut vm = Vm::load_with_registry(bytes, HostRegistry(functions)).expect("load");
+    let mut host = FakeHost::new();
+    loop {
+        let status = vm.run(&mut host, 1000);
+        let mut events = log.borrow_mut();
+        events.extend(vm.take_releases().iter().map(|r| Event::Release(r.id)));
+        events.extend(vm.take_cancelled().into_iter().map(Event::Cancel));
+        drop(events);
+        match status {
+            Status::Yielded => {}
+            Status::Waiting(wait) if wait.host => complete(&mut vm),
+            Status::Finished(exit) => return (exit, host.stdout().to_owned()),
+            status => panic!("{status:?}"),
+        }
+    }
+}
+
+#[test]
+fn completed_optional_resource_of_a_cancelled_task_is_released() {
+    let log = std::cell::RefCell::new(Vec::new());
+    let [_, wait] = open_and_wait();
+    let functions = [
+        HostFunction {
+            key: "Board.maybe",
+            params: &[],
+            returns: HostReturn::Value(T::Optional(&T::Resource("Counter"))),
+            call: &|_| Ok(HostCall::Pending(200)),
+        },
+        wait,
+    ];
+    let (exit, output) = drive_log(program!("maybe-cancel"), &functions, &log, |vm| {
+        assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+        let some = tree([N::Optional(true), N::Scalar(V::Resource(5))]);
+        assert!(vm.complete_host(200, Ok(some)).expect("maybe"));
+    });
+    let mut log = log.take();
+    log.sort_by_key(|event| matches!(event, Event::Release(_)));
+    assert_eq!(
+        (exit, output.as_slice()),
+        (Exit::Code(0), &b"cancelled\n"[..])
+    );
+    assert_eq!(log, vec![Event::Cancel(200), Event::Release(5)]);
+}
+
+#[test]
+fn exit_releases_a_completed_resource_main_never_read() {
+    let log = std::cell::RefCell::new(Vec::new());
+    let functions = open_and_wait();
+    let (exit, output) = drive_log(program!("exit-main"), &functions, &log, |vm| {
+        assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+        assert!(vm.complete_host(200, Ok(V::Resource(5))).expect("open"));
+    });
+    let mut log = log.take();
+    log.sort_by_key(|event| matches!(event, Event::Release(_)));
+    assert_eq!((exit, output.as_slice()), (Exit::Code(0), &b""[..]));
+    assert_eq!(log, vec![Event::Cancel(200), Event::Release(5)]);
+}
+
+/// Documented behavior: a cancel can name a ticket the host has already
+/// completed and handed out again, so hosts never reuse a ticket id.
+#[test]
+fn a_stale_cancel_names_a_reused_ticket() {
+    let log = std::cell::RefCell::new(Vec::new());
+    let [_, wait] = open_and_wait();
+    let functions = [
+        HostFunction {
+            key: "Board.read",
+            params: &[T::Int],
+            returns: HostReturn::Value(T::Int),
+            call: &|args| match args.as_slice() {
+                [V::Int(n)] => Ok(HostCall::Pending(n.unsigned_abs())),
+                _ => Err("expected a ticket"),
+            },
+        },
+        wait,
+    ];
+    let mut gaps = 0;
+    let mut cancelled_while_reparked = false;
+    let (exit, output) = drive_log(program!("ticket-reuse"), &functions, &log, |vm| {
+        gaps += 1;
+        if gaps == 1 {
+            assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+            assert!(vm.complete_host(1, Ok(V::Int(10))).expect("first read"));
+        } else {
+            cancelled_while_reparked = log.borrow().contains(&Event::Cancel(1));
+            assert!(vm.complete_host(1, Ok(V::Int(20))).expect("second read"));
+        }
+    });
+    assert_eq!((exit, output.as_slice()), (Exit::Code(0), &b"20\n"[..]));
+    assert!(cancelled_while_reparked, "{:?}", log.borrow());
 }

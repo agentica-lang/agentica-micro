@@ -98,8 +98,10 @@ several resources, return plain ids, or call once per resource.
 
 A callback that needs to wait for hardware (for example, bytes on a
 serial line) returns `HostCall::Pending(ticket)` with a ticket id of
-your choice instead of blocking. The calling task parks; other tasks
-keep running. When the event arrives, complete the call:
+your choice instead of blocking. Never reuse a ticket id: take it from
+a counter. A cancel can arrive after you completed a ticket, and it
+would name the new call if the id came back. The calling task parks;
+other tasks keep running. When the event arrives, complete the call:
 
 ```rust
 let done = vm.complete_host(ticket, Ok(HostValue::Bytes(bytes)))?;
@@ -114,11 +116,10 @@ as one release, as for a callback's return. If the waiting task is
 cancelled, even after you completed it but before it ran, the ticket
 appears in `vm.take_cancelled()`; abandon your pending work then. Never
 free a resource because its ticket was cancelled; wait for its release.
-Each turn may
-report `Wait.host` while tasks wait this way. `run_to_end` cannot
-complete tickets, so an adapter with waiting calls drives `vm.run`
-itself: run turns, poll your hardware, complete tickets, and drain
-releases and cancelled tickets between turns.
+Each turn may report `Wait.host` while tasks wait this way. `run_to_end`
+cannot complete tickets, so an adapter with waiting calls drives
+`vm.run` itself: run turns, poll your hardware, complete tickets, and
+drain releases and cancelled tickets between turns.
 
 ## Try a program in QEMU
 

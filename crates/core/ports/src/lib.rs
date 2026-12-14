@@ -141,7 +141,9 @@ pub enum HostValue {
 }
 
 /// How one host call ends. `Pending` parks the calling task until the
-/// adapter completes the ticket with `Vm::complete_host`.
+/// adapter completes the ticket with `Vm::complete_host`. Never reuse a
+/// ticket id (take it from a counter): a cancel of a completed call can
+/// arrive after the id would have been handed out again.
 #[derive(Debug, PartialEq)]
 pub enum HostCall {
     Done(HostValue),
