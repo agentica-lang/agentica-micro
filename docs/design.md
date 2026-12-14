@@ -206,8 +206,8 @@ shape, or the heap limit), the VM still queues its release. Only the
 resource in the declared position counts: the first resource id of a
 value whose type holds one; any other id in a malformed value is never
 taken. So the heap limit loses neither. A drain
-copies the queue out; when the copy does not fit, it returns an empty
-list and the entries wait for the next drain.
+moves the queue out; when the new list does not fit, it returns an
+empty list and the entries wait for the next drain.
 
 A parked call uses the scheduler's park path. `Pending(ticket)`
 sets the task's host wait and returns `Flow::Park`, so the call
@@ -230,11 +230,14 @@ would make the cancel name the new call. Cancelling a parked task,
 or one whose outcome is stored but not yet read (or the end of the
 run), removes the waiter and queues a `HostCancel` with the ticket and
 the stored outcome, so data such as bytes read from a device goes back
-to the host. The held handle drops, so a resource in that outcome still
-comes back as its one release. The queue keeps the room `reserve_call`
-made, and the room is checked before the outcome leaves the task. A
-cancelled ticket only means "abandon the work": the host never frees a
-resource because of it. The adapter drains `Vm::take_cancelled()`
+to the host. The queue already has room for every open ticket (each
+callback reserved it), at a cancel and at the end of the run alike. An
+unread outcome stays in VM memory, counted against the heap limit,
+until the host drains it. A resource id in that outcome is only a
+report: the VM still owns it, the program may still hold a copy, and
+its one release may come before or after the cancel. A cancelled
+ticket only means "abandon the work": the host never frees, reuses or
+keeps a resource because of it. The adapter drains `Vm::take_cancelled()`
 between turns. `Wait` carries `host` when
 nothing runs but host waits. `run_to_end` reports `Stuck` for
 that case, because its wait closure cannot complete a ticket; an

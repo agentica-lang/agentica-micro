@@ -214,12 +214,7 @@ impl Table {
         }
     }
 
-    /// Room for one more cancelled ticket, made before its outcome is
-    /// taken from the task.
-    pub(super) fn reserve_cancel(&mut self) -> Result<(), Code> {
-        self.cancelled.try_reserve(1).map_err(|_| HEAP)
-    }
-
+    /// Never allocates: `reserve_call` keeps room for every open ticket.
     #[allow(
         clippy::disallowed_methods,
         reason = "reserve_call keeps one slot per open host call"
@@ -229,7 +224,9 @@ impl Table {
         ticket: u64,
         outcome: Option<Result<HostValue, &'static str>>,
     ) -> Result<(), Code> {
-        self.reserve_cancel()?;
+        if self.cancelled.len() == self.cancelled.capacity() {
+            return Err(INTERNAL);
+        }
         self.cancelled.push(HostCancel { ticket, outcome });
         Ok(())
     }

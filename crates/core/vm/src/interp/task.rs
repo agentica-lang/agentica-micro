@@ -513,8 +513,6 @@ impl Scheduler {
         })
     }
 
-    /// The ticket of each host call still open: parked, or completed but
-    /// not yet consumed by its task.
     /// The ticket of every open host call, with the outcome a completed
     /// one holds, taken from its task (its held handle drops).
     fn take_host_waits(
@@ -530,6 +528,8 @@ impl Scheduler {
         })
     }
 
+    /// The ticket of each host call still open: parked, or completed but
+    /// not yet consumed by its task.
     pub(super) fn host_tickets(&self) -> impl Iterator<Item = u64> + '_ {
         self.slots
             .iter()
@@ -933,7 +933,6 @@ impl Vm<'_> {
     fn unlink_wait(&mut self, key: TaskKey, turn: &mut Turn) -> Result<(), Code> {
         let task = self.scheduler.task(key)?;
         if let Some(ticket) = host_ticket(task) {
-            self.resources.reserve_cancel()?;
             let outcome = self.scheduler.task(key)?.host_outcome.take();
             self.resources
                 .note_cancelled(ticket, outcome.map(|stored| stored.outcome))?;

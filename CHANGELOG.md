@@ -15,8 +15,8 @@
 - A host function can park its task with `HostCall::Pending(ticket)`.
   The adapter wakes it later with `Vm::complete_host`; cancelled waits
   are reported by `Vm::take_cancelled()`, with the outcome a cancelled
-  task never read. A resource in a completion comes back as a release,
-  never through a cancelled ticket.
+  task never read. A resource in a completion comes back as one
+  release; a cancel that reports it frees nothing.
 
 ### Changed
 

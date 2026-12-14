@@ -163,8 +163,10 @@ pub struct HostRelease {
 /// A host call the VM abandoned: its task was cancelled or the run ended.
 /// `outcome` is what `Vm::complete_host` gave the ticket when the task
 /// never read it, so the host gets back data such as bytes it took from a
-/// device. A resource in it still comes back as one `HostRelease`: never
-/// free it because of the cancel.
+/// device. A resource id in it is only a report: the VM still owns the
+/// id, the program may still use it, and its one `HostRelease` may come
+/// before or after this cancel. Never free, reuse or keep it because of
+/// the cancel.
 #[derive(Debug, PartialEq)]
 pub struct HostCancel {
     pub ticket: u64,

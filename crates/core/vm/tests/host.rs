@@ -783,44 +783,144 @@ fn open_and_wait<'a>() -> [HostFunction<'a>; 2] {
     ]
 }
 
+type Outcome = fn() -> Result<V, &'static str>;
+
 #[test]
 fn a_completed_call_that_never_resumes_is_cancelled() {
+    let outcomes: [(Outcome, Vec<u64>); 3] = [
+        (|| Err("boom"), vec![]),
+        (|| Ok(V::Bytes(vec![1, 2, 3])), vec![]),
+        (|| Ok(V::Resource(5)), vec![5]),
+    ];
     for (bytes, output) in [
         (program!("done-cancel").as_slice(), &b"cancelled\n"[..]),
         (program!("done-exit"), b"end\n"),
     ] {
-        let functions = open_and_wait();
-        let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
-        let mut host = FakeHost::new();
-        let mut releases = Vec::new();
-        let mut cancelled = Vec::new();
-        loop {
-            let status = vm.run(&mut host, 1000);
-            releases.extend(vm.take_releases());
-            cancelled.extend(vm.take_cancelled());
-            match status {
-                Status::Yielded => {}
-                Status::Waiting(wait) if wait.host => {
-                    assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
-                    assert!(vm.complete_host(200, Ok(V::Resource(5))).expect("open"));
-                }
-                status => {
-                    assert_eq!(status, Status::Finished(Exit::Code(0)));
-                    break;
+        for (outcome, released) in &outcomes {
+            let functions = open_and_wait();
+            let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+            let mut host = FakeHost::new();
+            let mut releases = Vec::new();
+            let mut cancelled = Vec::new();
+            loop {
+                let status = vm.run(&mut host, 1000);
+                releases.extend(vm.take_releases());
+                cancelled.extend(vm.take_cancelled());
+                match status {
+                    Status::Yielded => {}
+                    Status::Waiting(wait) if wait.host => {
+                        assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+                        assert!(vm.complete_host(200, outcome()).expect("open"));
+                    }
+                    status => {
+                        assert_eq!(status, Status::Finished(Exit::Code(0)));
+                        break;
+                    }
                 }
             }
+            assert_eq!(host.stdout(), output);
+            assert_eq!(&sorted_ids(&releases), released, "one release per resource");
+            assert_eq!(
+                cancelled,
+                vec![HostCancel {
+                    ticket: 200,
+                    outcome: Some(outcome())
+                }],
+                "the unread outcome comes back with its ticket"
+            );
         }
-        assert_eq!(host.stdout(), output);
-        assert_eq!(sorted_ids(&releases), vec![5], "one release, as before");
+    }
+}
+
+#[test]
+fn system_exit_hands_back_the_bytes_main_never_read() {
+    let functions = [
+        HostFunction {
+            key: "Board.create",
+            params: &[],
+            returns: HostReturn::Value(T::Resource("Counter")),
+            call: &|_| Ok(HostCall::Done(V::Resource(1))),
+        },
+        HostFunction {
+            key: "Board.current",
+            params: &[T::Resource("Counter")],
+            returns: HostReturn::Value(T::Int),
+            call: &|_| Ok(HostCall::Done(V::Int(0))),
+        },
+        HostFunction {
+            key: "Board.read",
+            params: &[T::Int],
+            returns: HostReturn::Value(T::Bytes),
+            call: &|_| Ok(HostCall::Pending(7)),
+        },
+    ];
+    let mut vm =
+        Vm::load_with_registry(program!("exit-parked"), HostRegistry(&functions)).expect("load");
+    let mut host = FakeHost::new();
+    let (mut releases, mut cancelled) = (Vec::new(), Vec::new());
+    let mut completed = false;
+    loop {
+        let status = vm.run(&mut host, 1);
+        releases.extend(vm.take_releases());
+        cancelled.extend(vm.take_cancelled());
+        completed |= !completed && vm.complete_host(7, Ok(V::Bytes(vec![9; 4]))).expect("read");
+        if let Status::Finished(exit) = status {
+            assert_eq!(exit, Exit::Code(0));
+            break;
+        }
+    }
+    assert!(completed);
+    assert_eq!(host.stdout(), b"");
+    assert_eq!(sorted_ids(&releases), vec![1]);
+    assert_eq!(
+        cancelled,
+        vec![HostCancel {
+            ticket: 7,
+            outcome: Some(Ok(V::Bytes(vec![9; 4])))
+        }]
+    );
+}
+
+#[test]
+fn a_held_outcome_is_never_lost_at_the_heap_limit() {
+    let functions = open_and_wait();
+    let mut failed = 0;
+    for slack in 0..1024 {
+        let mut vm = Vm::load_with_registry(program!("done-cancel"), HostRegistry(&functions))
+            .expect("load");
+        let mut host = FakeHost::new();
+        loop {
+            match vm.run(&mut host, u32::MAX) {
+                Status::Waiting(wait) if wait.host => break,
+                Status::Yielded => {}
+                status => panic!("{status:?}"),
+            }
+        }
+        assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+        assert!(vm.complete_host(200, Ok(V::Resource(5))).expect("open"));
+        let mut ballast = Vec::<u8>::new();
+        let status = Counting::with_limit(1 << 20, || {
+            ballast = Vec::with_capacity(Counting::available().saturating_sub(slack));
+            loop {
+                match vm.run(&mut host, u32::MAX) {
+                    Status::Yielded => {}
+                    status => break status,
+                }
+            }
+        });
+        drop(ballast);
+        failed += usize::from(matches!(status, Status::Finished(Exit::Failed(_))));
+        assert_eq!(sorted_ids(&vm.take_releases()), vec![5], "slack {slack}");
         assert_eq!(
-            cancelled,
+            vm.take_cancelled(),
             vec![HostCancel {
                 ticket: 200,
                 outcome: Some(Ok(V::Resource(5)))
             }],
-            "the unread outcome comes back with its ticket"
+            "slack {slack} {status:?}"
         );
     }
+    assert!(failed > 0, "no slack hit the limit");
 }
 
 #[test]

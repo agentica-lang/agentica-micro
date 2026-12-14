@@ -117,8 +117,11 @@ cancelled, or the run ends, the ticket appears in
 `vm.take_cancelled()` as a `HostCancel`; abandon your pending work then.
 If you had completed it but the task never read the outcome, its
 `outcome` gives that outcome back, so bytes taken from a device are not
-lost. Never free a resource because its ticket was cancelled, even one
-in that outcome; wait for its release.
+lost. Until you drain it, that outcome stays in VM memory and counts
+against the heap limit. A resource in it is only a report: the VM
+still owns it, the program may still use it, and its one release may
+come before or after the cancel. Never free, reuse or keep a resource
+because its ticket was cancelled; wait for its release.
 Each turn may report `Wait.host` while tasks wait this way. `run_to_end`
 cannot complete tickets, so an adapter with waiting calls drives
 `vm.run` itself: run turns, poll your hardware, complete tickets, and
