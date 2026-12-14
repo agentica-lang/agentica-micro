@@ -15,7 +15,7 @@ The core profile is the one of the pinned release's bytecode spec (§18.5.1) plu
 
 The conformance manifest records 497 golden programs and their expected results.
 
-The `core` class has 223 programs supported by the core profile.
+The `core` class has 223 programs supported by the core profile. Two of them are covered by other goldens and are not run.
 
 The `outside` class has 224 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, network, processes, and FFI.
 

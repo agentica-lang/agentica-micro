@@ -323,14 +323,21 @@ fn channel_heap_limit_and_self_cycle_reclamation() {
     assert_eq!(Counting::live(), baseline);
 }
 
+/// 100,000 channels; 1,000,000 in the weekly tier (`MICRO_SLOW=1`), as a soak.
+/// The peak does not grow with the count.
 #[test]
-fn a_hundred_thousand_channels_created_and_dropped_are_reclaimed() {
+fn channels_created_and_dropped_are_reclaimed() {
+    let count = if micro_testkit::golden::slow_sweep() {
+        1_000_000
+    } else {
+        100_000
+    };
     let bytes = file_with(
         &[("Channel.new", 0), ("Channel.send", 3)],
         &[
             K::Int(0),
             K::Int(1),
-            K::Int(100_000),
+            K::Int(count),
             K::Int(5000),
             K::Int(42),
         ],
@@ -370,7 +377,7 @@ fn a_hundred_thousand_channels_created_and_dropped_are_reclaimed() {
     });
     assert_eq!(exit, Ok(Exit::Code(0)));
     assert_eq!(Counting::live(), start);
-    assert!(peak < 512 * 1024, "live allocations peaked at {peak} bytes");
+    assert!(peak < 350 * 1024, "live allocations peaked at {peak} bytes");
 }
 
 #[test]

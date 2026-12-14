@@ -32,14 +32,17 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    (a new or changed golden gets a row with its reason and phase). Then
    recompile the `.agcb` that are committed, and refresh their `.agc` and
    `.expected` from the tag. Each `.expected` change must be explained by the
-   changelog. For each `covered` row of `SKIP`, diff its `.agc` between the
-   two tags; if it changed, check again that its covers run what it runs. Strip the upstream `@fixtures/vm/` prefix from expected paths
+   changelog. Strip the upstream `@fixtures/vm/` prefix from expected paths
    for files compiled by basename. Recompile the local goldens and the
    bytecode in `fixtures/{cli,tasks,qemu}` from each fixture directory. Keep
    `fixtures/cli/hello-043.agcb` at 0.43.0 for the version refusal check.
-5. If `vm/unicode_data.c` changed, rerun
+5. For each `covered` row of `SKIP`, diff the `.agc` and the `.expected`
+   between the two tags, of the covered golden and of each of its covers. If
+   one changed, check again that the covers still run what it runs, or commit
+   the golden and delete its row.
+6. If `vm/unicode_data.c` changed, rerun
    `python3 fixtures/builtins/print_ranges.py TAG_CHECKOUT/vm/unicode_data.c`
    and read the diff of `crates/core/value/src/print_ranges.rs`; run the check
    of `all-code-points.agc` (testing.md).
-6. `cargo test --workspace`. The PR body names both tags, what changed upstream,
+7. `cargo test --workspace`. The PR body names both tags, what changed upstream,
    and the goldens whose status changed.

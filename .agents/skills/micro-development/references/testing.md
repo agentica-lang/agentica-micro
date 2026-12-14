@@ -145,7 +145,8 @@ table test checks that each committed `.agcb` has the status of its row. A
 (`name`, `pending: phase N`, why), so nothing waits without a reason, or
 (`name`, `covered`, `covered by a, b: why`) when other goldens cover it: they
 run its lines, it exits 0 with no diagnostic, and its input (size, depth,
-turns, heap) is not its point. Each cover must be a committed golden. Two
+turns, heap) is not its point. Each cover must be a committed `core` golden
+that exits 0 with no diagnostic. Two
 runners take every committed golden: `crates/tests/tests/golden.rs` in process
 and `adapters/native/tests/conformance.rs` through the binary with `--json`.
 Both compare exit, diagnostic code, stdout and stderr (the in-process one also
@@ -168,7 +169,8 @@ and `.stdin` are supported; `.args` is a list of quoted strings in parentheses, 
 `\\`, `\"`, `\t`, `\n` and `\r` only, and no interpolation). The
 table test also wants `<name>.agc`, `.expected` and `.agcb` together, and no
 file whose `.agcb` is not committed. A SKIP reason is `builtin <pair of
-PROFILE>`, `opcode <name>`, `runs now; ...` or `known gap: ...`.
+PROFILE>`, `opcode <name>`, `runs now; ...`, `known gap: ...` or `covered by
+a, b: why`.
 To choose the goldens of a phase, compile the pin as in `upstream-sync.md`, copy
 the `.expected` of the tag next to the `.agcb` (`cp
 TAG_CHECKOUT/tests/fixtures/vm/*.expected $SCRATCH/`) and run

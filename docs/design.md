@@ -682,9 +682,9 @@ from it. The rows check these things:
 - live bytes return to the start after the error;
 - n and 2n pushes allocate under 2.5 times (a flat vector gives about 4), and
   the same holds for `Map.put`;
-- a million tasks that return their own references are reclaimed, a stale task
-  id is refused, and a million channels created and dropped are reclaimed;
-- a million-deep list drops, compares and prints on a small-stack thread.
+- 100,000 tasks that return their own references are reclaimed, a stale task
+  id is refused, and 100,000 channels created and dropped are reclaimed;
+- a 100,000-deep list drops, compares and prints on a small-stack thread.
 
 The heap sweep runs every committed golden in its own process, with its
 arguments and stdin. (A golden is a saved expected output.) The counting

@@ -1,3 +1,2 @@
-jit-block-calls	covered	covered by range-enumerable, list-callbacks, ranges, fn-alias-block: its loop is for the JIT and the collector, which micro has neither of
 jit-map-literals	covered	covered by map-delete-order, bytes-interpolated, error-named, maps: its loop is for the JIT and the collector; the Bytes key hash is in map_values.rs
 short-circuit-jumps	covered	covered by result-registers, struct-update-vectors: short circuits are conditional jumps, which every golden runs
