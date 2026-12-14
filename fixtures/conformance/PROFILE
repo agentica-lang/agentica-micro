@@ -1,4 +1,5 @@
-# The core profile of docs/vm/18-bytecode-format.md 18.5.1 of the pinned release: key/arity.
+# The core profile of docs/vm/18-bytecode-format.md 18.5.1 of the pinned release, then
+# the Bytes pairs that micro adds to it (issue #104): key/arity.
 puts/1
 IO.print/1
 IO.warn/1
@@ -161,3 +162,33 @@ Channel.empty?/1
 Time.now_ms/0
 Time.monotonic_ms/0
 Time.monotonic_ns/0
+Bytes.from_list/1
+Bytes.to_a/1
+Bytes.length/1
+Bytes.at/2
+Bytes.slice/3
+Bytes.take/2
+Bytes.drop/2
+Bytes.equal/2
+Bytes.plus/2
+Bytes.concat/1
+Bytes.concat.parts/1
+Bytes.concat.parts/2
+Bytes.concat.parts/3
+Bytes.concat.parts/4
+Bytes.concat.parts/5
+Bytes.concat.parts/6
+Bytes.concat.parts/7
+Bytes.concat.parts/8
+Bytes.index/3
+Bytes.to_i/3
+String.bytes/1
+String.from_bytes.bytes/1
+String.interpolated.bytes/1
+String.interpolated.bytes/2
+String.interpolated.bytes/3
+String.interpolated.bytes/4
+String.interpolated.bytes/5
+String.interpolated.bytes/6
+String.interpolated.bytes/7
+String.interpolated.bytes/8

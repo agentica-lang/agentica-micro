@@ -1,8 +1,11 @@
 use micro_value::{JsonNode, Value};
 
-use crate::{Builtin, Coll, Fmt, Input, Json, Lst, Outcome, Rng, Str};
+use crate::{Builtin, Coll, Fmt, Input, Json, Lst, Outcome, Rng, Str, bytes};
 
 pub(crate) fn sized(entry: Builtin) -> bool {
+    if let Builtin::Bytes(entry) = entry {
+        return bytes::sized(entry);
+    }
     matches!(
         entry,
         Builtin::Puts

@@ -1,0 +1,50 @@
+<Bytes 0>
+<Bytes 0>
+0
+true
+6
+195
+169
+[104, 195, 169, 108, 108, 111]
+[0, 127, 128, 255]
+<Bytes 4 007f80ff>
+[<Bytes 4 007f80ff>, <Bytes 0>]
+error("item 1 is 256, not a byte (0 to 255)", kind: "argument")
+item 0 is -1, not a byte (0 to 255)
+0
+[195, 169]
+[]
+[104, 195]
+6
+[108, 111]
+true
+true
+true
+false
+true
+6
+[0, 127, 128, 255]
+[0, 127, 128, 255, 0, 127, 128, 255]
+10
+0
+[0, 127, 128, 255]
+12
+14
+[110, 61, 52, 50, 32, 102, 61, 49, 46, 53, 32, 98, 61, 116, 114, 117, 101, 32, 115, 61, 120]
+15
+4
+ok(12)
+error("the bytes are not a decimal Int", kind: "number.parse")
+error("Int result is outside the 64-bit range", kind: "number.range")
+ok(7)
+some(8)
+none
+none
+none
+none
+ok("héllo")
+ok("")
+error("invalid or incomplete UTF-8", kind: "text.encoding")
+invalid or incomplete UTF-8
+false
+false

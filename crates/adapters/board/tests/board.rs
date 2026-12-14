@@ -231,6 +231,11 @@ fn serial_programs() {
                 "false\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse\n",
             )
         },
+        // A program builds the bytes it sends.
+        Row {
+            sent: b"hi 2\nok\n",
+            ..row(program!("hello"), "8\n")
+        },
         // A timeout of 0 answers without parking: main goes on first.
         row(program!("order"), "false\nmain\nother\n"),
         // A reader cancelled while waiting frees the port for the next read.

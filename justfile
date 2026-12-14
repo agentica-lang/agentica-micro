@@ -78,6 +78,7 @@ peers:
     python3 -I fixtures/builtins/json_peer.py
     python3 -I fixtures/builtins/format_peer.py
     python3 -I fixtures/builtins/sort_peer.py
+    python3 -I fixtures/builtins/bytes_peer.py
     git diff --exit-code -- fixtures/builtins
 
 qemu_command := 'qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin"'
@@ -125,6 +126,7 @@ qemu-check:
     check 0 $'false\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse' fixtures/board/gpio.agcb
     check 0 $'true\nfalse' fixtures/board/pins.agcb
     check 0 $'false\ntrue' fixtures/board/pinids.agcb
+    check 0 $'hi 2\nok\n8' fixtures/board/hello.agcb
     check 3 '' fixtures/board/exit.agcb
     check 2 'agentica-micro run: invalid bytecode: unknown builtin: Radio.send/1' fixtures/board/radio.agcb
 

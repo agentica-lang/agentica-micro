@@ -4,6 +4,9 @@
 
 ### Added
 
+- `Bytes` in the core profile: `String#bytes`, `Bytes.from_list`, `+`,
+  `concat`, `length`, `[i]`, `slice`, `take`, `drop`, `index`, `to_i`,
+  `to_a`, `==` and `String.from_bytes`, as the C VM of the pin gives them.
 - An ESP32-S3 image for the AVM badge (`crates/adapters/esp32s3`): one
   embedded program, its output on the USB serial console, and the steps
   to back up, flash and restore the badge. It also runs under

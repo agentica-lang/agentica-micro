@@ -108,6 +108,11 @@ Under `fixtures/`, found from the workspace root.
   pinned binary the same way. `sort.tsv` (`sort_peer.py`) is the order that
   `List.sort_by` gives for keys of each kind, ties and `NaN` included, from
   Python's stable `sorted`; `sort_memory.rs` counts the bytes of the sort.
+  `bytes.tsv` (`bytes_peer.py`) checks `Bytes.to_i` (sign, width, the ends of
+  Int, ranges), `Bytes.index` (a negative `from`) and `String.from_bytes`
+  (strict UTF-8) against Python's integers, `bytes.find` and its codec. A
+  Bytes charge is a turn unit, so its row is a `bytes-charges` turn count
+  from the pinned binary, not a step count.
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2
@@ -118,10 +123,11 @@ Under `fixtures/`, found from the workspace root.
   a failure in one frame only until the `stack` member (phase 5); a row that
   compares more than one frame cuts the line after the range. The plain form
   is pinned by its first line only. `fixtures/cli/flood.agc`,
-  `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc`, `maps-lib.agc` and the
+  `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc`, `maps-lib.agc`, the
   five `blocks-*.agc` (native builtins: output, step limits, a failing block,
-  the frame limit through `map`, the ends of the integers) are the programs of
-  the rows that are not goldens (compiled by the same recipe; the `.expected` files are what the
+  the frame limit through `map`, the ends of the integers) and the five
+  `bytes-*.agc` (entries, steps, turns, a range failure, the heap limit) are
+  the programs of the rows that are not goldens (compiled by the same recipe; the `.expected` files are what the
   pinned `agentica run` prints).
 
 ## Conformance tier

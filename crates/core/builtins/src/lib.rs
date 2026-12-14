@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+mod bytes;
 mod case_ignorable;
 mod convert;
 mod cost;
@@ -30,6 +31,7 @@ use micro_diag::Code;
 use micro_ports::Host;
 use micro_value::Value;
 
+pub use bytes::Byt;
 pub use float::Float;
 pub use format::Fmt;
 pub use input::{Input, Stdin};
@@ -71,6 +73,7 @@ pub enum Builtin {
     Int(Int),
     Float(Float),
     Str(Str),
+    Bytes(Byt),
     Format(Fmt),
     Input(Input),
     List(Lst),
@@ -188,6 +191,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| json::link(key, arity).map(Builtin::Json))
                 .or_else(|| float::link(key, arity).map(Builtin::Float))
                 .or_else(|| string::link(key, arity).map(Builtin::Str))
+                .or_else(|| bytes::link(key, arity).map(Builtin::Bytes))
                 .or_else(|| format::link(key, arity).map(Builtin::Format))
                 .or_else(|| input::link(key, arity).map(Builtin::Input))
                 .or_else(|| list::link(key, arity).map(Builtin::List))
@@ -239,6 +243,7 @@ impl Builtin {
             Builtin::Int(entry) => int::call(entry, args),
             Builtin::Float(entry) => float::call(entry, args),
             Builtin::Str(entry) => string::call(entry, args),
+            Builtin::Bytes(entry) => bytes::call(entry, args, units),
             Builtin::Format(entry) => format::call(entry, args),
             Builtin::Input(entry) => input::call(entry, host, env.stdin),
             Builtin::List(entry) => list::call(entry, args),

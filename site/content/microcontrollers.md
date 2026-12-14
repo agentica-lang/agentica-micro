@@ -190,7 +190,7 @@ The QEMU board ships two host modules, declared in `boards/qemu/serial.agc` and 
 - `Serial.close(port)` closes the port at once. A read waiting on it fails.
 - `Gpio.open(number)` returns a `Gpio.Pin`. On QEMU, pins 0 and 1 are the two user LEDs of the FPGA, so they are outputs only: `Gpio.set_output(pin, false)` fails. Call `Gpio.set_output(pin, true)` before `Gpio.write(pin, high)`; `Gpio.read(pin)` reads the level back.
 
-A port or pin also closes at the end of the turn in which the program drops its last copy, and when the program ends; a pin goes back to low. Opening a port or pin that is already open fails. The core profile has no `Bytes` builtins, so a program passes on the bytes it reads but cannot build or inspect them.
+A port or pin also closes at the end of the turn in which the program drops its last copy, and when the program ends; a pin goes back to low. Opening a port or pin that is already open fails. A program builds the bytes it sends with `"text".bytes`, `+` and `Bytes.from_list`, and reads the bytes it gets with `length`, `[i]`, `slice`, `index`, `to_i` and `String.from_bytes`.
 
 This program echoes what arrives on port 0 until the line is quiet for 200 ms, then lights LED 0:
 
