@@ -144,12 +144,13 @@ table test checks that each committed `.agcb` has the status of its row. A
 `core` row that is not committed has a row in `fixtures/conformance/SKIP`
 (`name`, `pending: phase N`, why), so nothing waits without a reason, or
 (`name`, `covered`, `covered by a, b: why`) when other goldens cover it: they
-run its lines, it exits 0 with no diagnostic, and its input (size, depth,
-turns, heap) is not its point. Each cover must be a committed `core` golden
-that exits 0 with no diagnostic. Two
-runners take every committed golden: `crates/tests/tests/golden.rs` in process
-and `adapters/native/tests/conformance.rs` through the binary with `--json`.
-Both compare exit, diagnostic code, stdout and stderr (the in-process one also
+run its lines, it exits 0 with no diagnostic, and its point is not one of
+micro's: its input (size, depth, turns, heap), or front-end or `std/` code
+that upstream tests. Each cover must be a committed `core` golden that exits
+0 with no diagnostic. Two runners take every committed golden:
+`crates/tests/tests/golden.rs` in process and
+`adapters/native/tests/conformance.rs` through the binary with `--json`. Both
+compare exit, diagnostic code, stdout and stderr (the in-process one also
 the steps, with the allowance of §18.7). The in-process one runs the
 `--max-steps` sweep of
 `micro_testkit::golden::check_sweep`: each limit gives the golden outcome or

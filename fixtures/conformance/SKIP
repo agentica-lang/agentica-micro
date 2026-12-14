@@ -1,2 +1,10 @@
+bdd-gherkin-outline	covered	covered by bdd-gherkin-arguments, map-delete-order, test-report-exit: std/bdd code; its bytecode uses only what the covers run
+bdd-gherkin-sections	covered	covered by bdd-gherkin-arguments: std/bdd code; its bytecode uses only what the cover runs
+bdd-match-resolve	covered	covered by bdd-gherkin-arguments, set-vectors, optionals: std/bdd code; its bytecode uses only what the covers run
+bdd-tags	covered	covered by test-report-exit, error-named, string-library: std/bdd code; its bytecode uses only what the covers run
+constants-alias	covered	covered by constants, struct-members: module linking is the front end; its bytecode uses only what the covers run
+default-params-modules	covered	covered by default-params: module linking is the front end; its bytecode uses only what the cover runs
 jit-map-literals	covered	covered by map-delete-order, bytes-interpolated, error-named, maps: its loop is for the JIT and the collector; the Bytes key hash is in map_values.rs
+same-basename	covered	covered by constants: module linking is the front end; its bytecode uses only what the cover runs
 short-circuit-jumps	covered	covered by result-registers, struct-update-vectors: short circuits are conditional jumps, which every golden runs
+test-report-run	covered	covered by test-report-exit, bdd-gherkin-arguments, maps: std/test code; its bytecode uses only what the covers run

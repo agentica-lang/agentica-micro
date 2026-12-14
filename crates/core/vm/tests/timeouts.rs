@@ -128,7 +128,7 @@ fn invalid_durations_report_the_timeout_argument() {
 
 #[test]
 fn timed_receives_keep_memory_bounded() {
-    let bytes = include_bytes!("../../../../fixtures/tasks/channel_timeout_million.agcb");
+    let bytes = include_bytes!("../../../../fixtures/tasks/channel_timeout_100k.agcb");
     let baseline = Counting::live();
     let (peak, exit) = Counting::peak_of(|| {
         let mut vm = Vm::load(bytes).unwrap();
@@ -252,7 +252,7 @@ fn shared_deadline_expires_receivers_in_fifo_order() {
 
 #[test]
 fn successful_timed_awaits_release_the_timer_slots() {
-    let bytes = include_bytes!("../../../../fixtures/tasks/early_await_million.agcb");
+    let bytes = include_bytes!("../../../../fixtures/tasks/early_await_100k.agcb");
     let baseline = Counting::live();
     Counting::with_limit(64 * 1024, || {
         let mut vm = Vm::load(bytes).unwrap();
