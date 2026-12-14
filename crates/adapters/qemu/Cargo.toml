@@ -14,6 +14,7 @@ cortex-m = { version = "=0.7.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "=0.7.7"
 cortex-m-semihosting = "=0.6.0"
 embedded-alloc = { version = "=0.7.0", default-features = false, features = ["tlsf"] }
+micro-board = { path = "../board" }
 micro-ports = { path = "../../core/ports" }
 micro-vm = { path = "../../core/vm" }
 

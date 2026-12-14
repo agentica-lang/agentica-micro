@@ -2,7 +2,8 @@
 
 An adapter implements the ports and owns the entry point, the wait and the
 memory region. It uses `micro-vm` and `micro-ports` only (load through
-`Vm::load`) and may dev-depend on `micro-testkit`. A platform crate (a HAL,
+`Vm::load`), plus `micro-board` for a board with its host modules (`qemu`), and
+may dev-depend on `micro-testkit`. A platform crate (a HAL,
 `wasm-bindgen`) belongs to the adapter. If logic is copied between adapters, it
 belongs in the core or a port.
 
@@ -60,6 +61,13 @@ Measures printed by `just qemu`:
 - binary size (ELF bytes and `size` sections: `.text`, `.data`, `.bss`)
 - `heap_left_after_load` (bytes remaining after `Vm::load` per sample)
 - `emulated_steps_per_sec` (steps/s under QEMU emulation, clearly emulated)
+
+A program run by `just qemu-run` gets the `Serial` and `Gpio` modules of
+`micro-board` (declared in `boards/qemu/`): `src/wiring.rs` maps them to the
+CMSDK UARTs and the FPGA user LEDs (QEMU leaves the CMSDK GPIO blocks
+unimplemented), and `micro_board::drive` replaces `run_to_end`. The third
+argument of `qemu-run` is a file for UART 0. A new board implements
+`micro_board::Wiring`; the module logic and its tests stay in `micro-board`.
 
 `MICRO_QEMU_HEAP_BYTES` overrides the static heap region size at compile time
 (default `524288`) to test heap-limit boundaries.

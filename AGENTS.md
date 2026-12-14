@@ -8,9 +8,9 @@ Architecture: `docs/design.md`.
 
 ```text
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
-crates/adapters/  hosted (shared std), board (no_std: the Serial host module
-                  of the boards), plus one crate per target: native wasi
-                  browser esp32s3 pico qemu
+crates/adapters/  hosted (shared std), board (no_std: the Serial and Gpio
+                  host modules of the boards), plus one crate per target:
+                  native wasi browser esp32s3 pico qemu
 boards/           the host module declarations (.agc) a board ships: qemu/
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
@@ -57,9 +57,10 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
 - Pure core: `crates/core/` has no `std`, `unsafe`, clock, files, stdio, threads
   or sleeps (`#![no_std]`, `#![forbid(unsafe_code)]`). The machine comes in
   through `micro-ports` traits. The core never waits: it returns a status.
-- Dependencies point inward: adapters use `vm` and `ports`; `vm` the other core
-  crates; `diag` and `ports` nothing; dev: `micro-testkit` only. The
-  architecture test enforces it; a new crate or edge changes it and the design.
+- Dependencies point inward: adapters use `vm` and `ports` (a board adapter,
+  such as `qemu`, also `micro-board`); `vm` the other core crates; `diag` and
+  `ports` nothing; dev: `micro-testkit` only. The architecture test enforces
+  it; a new crate or edge changes it and the design.
 - The loader trusts bytecode from the pinned compiler: a malformed or hostile
   `.agcb` is the problem of whoever made it. It checks only what keeps the VM
   from panicking or misbehaving, and returns a `LOAD-` error for it; any

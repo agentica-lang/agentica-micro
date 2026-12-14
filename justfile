@@ -80,7 +80,7 @@ peers:
     python3 -I fixtures/builtins/sort_peer.py
     git diff --exit-code -- fixtures/builtins
 
-qemu_command := 'qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin" </dev/null'
+qemu_command := 'qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin"'
 
 # Build and run the Cortex-M (thumbv6m-none-eabi) sample suite under QEMU (local only).
 qemu:
@@ -91,19 +91,21 @@ qemu:
     bin=crates/adapters/qemu/target/thumbv6m-none-eabi/release/micro-qemu
     echo "binary size (ELF): $(stat -c %s "$bin") bytes"
     size "$bin"
-    timeout 120 {{qemu_command}}
+    timeout 120 {{qemu_command}} </dev/null
 
+# INPUT, a file, is what QEMU's first serial line (Serial port 0) receives.
 [no-exit-message]
-qemu-run PROGRAM HEAP="524288":
+qemu-run PROGRAM HEAP="524288" INPUT="/dev/null":
     #!/usr/bin/env bash
     set -eu
     program=$(realpath -- {{quote(PROGRAM)}})
+    input=$(realpath -- {{quote(INPUT)}})
     heap={{quote(HEAP)}}
     [[ $heap =~ ^[1-9][0-9]*$ ]] || { echo "Expected heap bytes" >&2; exit 1; }
     cd crates/adapters/qemu
     MICRO_QEMU_PROGRAM="$program" MICRO_QEMU_HEAP_BYTES="$heap" cargo build --quiet --locked --release
     bin=target/thumbv6m-none-eabi/release/micro-qemu
-    exec timeout 120 {{qemu_command}}
+    exec timeout 120 {{qemu_command}} <"$input"
 
 qemu-check:
     #!/usr/bin/env bash
@@ -118,6 +120,13 @@ qemu-check:
     check 2 'agentica-micro run: invalid bytecode: built for another Agentica version' fixtures/cli/hello-043.agcb
     check 42 '' fixtures/qemu/exit.agcb
     check 70 $'before\n*RUNTIME-HEAP-LIMIT*' fixtures/cli/heap-growth.agcb 65536
+    check 0 ping fixtures/board/echo.agcb 524288 fixtures/board/echo.input
+    check 0 $'false\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse' fixtures/board/timeout.agcb
+    check 0 $'false\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse' fixtures/board/gpio.agcb
+    check 0 $'true\nfalse' fixtures/board/pins.agcb
+    check 0 $'false\ntrue' fixtures/board/pinids.agcb
+    check 3 '' fixtures/board/exit.agcb
+    check 2 'agentica-micro run: invalid bytecode: unknown builtin: Radio.send/1' fixtures/board/radio.agcb
 
 esp32s3_build := 'cargo build --locked --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc'
 # The ELF of the build, wherever cargo puts its target directory.

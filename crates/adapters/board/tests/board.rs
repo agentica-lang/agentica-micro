@@ -8,7 +8,7 @@ use std::rc::Rc;
 use micro_board::{Board, Wiring, drive};
 use micro_ports::Clock;
 use micro_testkit::{Counting, FakeHost};
-use micro_vm::{Code, Exit, Stuck, Vm};
+use micro_vm::{Code, Exit, Run, Status, Stuck, TURN_STEPS, Vm};
 
 #[global_allocator]
 static COUNTING: Counting = Counting;
@@ -34,9 +34,13 @@ struct Wires {
     input: VecDeque<(u64, u8)>,
     late: Option<(usize, &'static [u8])>,
     starve: Option<usize>,
+    /// The first allocation after the first ask for the pin count fails.
+    starve_pin: bool,
     receives: usize,
     sent: Vec<u8>,
     open: Vec<u32>,
+    /// The two output pins, one bit each, as QEMU's FPGA LEDs.
+    leds: u32,
 }
 
 struct Fake(Rc<RefCell<Wires>>);
@@ -80,6 +84,38 @@ impl Wiring for Fake {
             _ => None,
         }
     }
+
+    fn pin_count(&self) -> u32 {
+        if std::mem::take(&mut self.0.borrow_mut().starve_pin) {
+            Counting::fail_next();
+        }
+        2
+    }
+
+    fn direct(&mut self, _pin: u32, output: bool) -> Result<(), &'static str> {
+        if output {
+            Ok(())
+        } else {
+            Err("the pin is output only")
+        }
+    }
+
+    fn set_level(&mut self, pin: u32, high: bool) {
+        let mut wires = self.0.borrow_mut();
+        wires.leds = if high {
+            wires.leds | 1 << pin
+        } else {
+            wires.leds & !(1 << pin)
+        };
+    }
+
+    fn level(&self, pin: u32) -> bool {
+        self.0.borrow().leds & 1 << pin != 0
+    }
+
+    fn reset_pin(&mut self, pin: u32) {
+        self.set_level(pin, false);
+    }
 }
 
 struct Row {
@@ -96,6 +132,8 @@ struct Row {
     end_ms: Option<u64>,
     /// The first allocation after the n-th ask for a byte fails.
     starve: Option<usize>,
+    /// The first allocation after the first ask for the pin count fails.
+    starve_pin: bool,
 }
 
 const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Row {
@@ -109,16 +147,18 @@ const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Ro
         sent: b"",
         end_ms: None,
         starve: None,
+        starve_pin: false,
     }
 }
 
 /// What a run gives: exit, stdout, the bytes sent, the clock in ms, the
-/// UARTs and ports left open, and the most completed reads the board
-/// remembered at once.
-fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize, usize) {
+/// UARTs and resources left open, the most completed reads the board
+/// remembered at once, and the LEDs left on.
+fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize, usize, u32) {
     let wires = Rc::new(RefCell::new(Wires {
         late: row.late,
         starve: row.starve,
+        starve_pin: row.starve_pin,
         ..Wires::default()
     }));
     for (at, bytes) in row.input {
@@ -160,6 +200,7 @@ fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize, usize) {
         wires.open,
         left,
         held,
+        wires.leds,
     )
 }
 
@@ -281,6 +322,24 @@ fn serial_programs() {
             end_ms: Some(2),
             ..row(program!("starve"), "false\n")
         },
+        // Gpio: numbers outside 0..=1 fail, also past u32; a pin writes
+        // only once it is an output, reads back its level, and cannot go
+        // back to an input; a pin is opened once.
+        row(
+            program!("gpio"),
+            "false\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse\n",
+        ),
+        // A pin dropped when its task ends is released, which turns it
+        // off, and can be opened again.
+        row(program!("pins"), "true\nfalse\n"),
+        // A pin opened after another was released gets a new id, not the
+        // id of a pin still open.
+        row(program!("pinids"), "false\ntrue\n"),
+        // An open the board has no room to record fails and keeps nothing.
+        Row {
+            starve_pin: true,
+            ..row(program!("pinstarve"), "false\ntrue\n")
+        },
         // System.exit with a parked read and an open port.
         Row {
             exit: 3,
@@ -295,7 +354,7 @@ fn serial_programs() {
         .filter(|row| only.as_deref().is_none_or(|name| name == row.program.0))
     {
         ran += 1;
-        let (exit, stdout, sent, end_ms, open, left, held) = run(row);
+        let (exit, stdout, sent, end_ms, open, left, held, leds) = run(row);
         let want_end = row.end_ms.unwrap_or(end_ms);
         let got = (
             exit,
@@ -305,6 +364,7 @@ fn serial_programs() {
             open.len(),
             left,
             held <= 2,
+            leds,
         );
         let want = (
             Exit::Code(row.exit),
@@ -314,6 +374,7 @@ fn serial_programs() {
             0,
             0,
             true,
+            0,
         );
         if got != want {
             failures.push(format!("  {}: got {got:?}, want {want:?}", row.program.0));
@@ -340,7 +401,7 @@ fn a_module_the_board_lacks_is_refused_at_load() {
 }
 
 #[test]
-fn a_stuck_run_closes_its_ports() {
+fn a_stuck_run_closes_its_ports_and_resets_its_pins() {
     let wires = Rc::new(RefCell::new(Wires::default()));
     let board = Board::new(Fake(wires.clone()));
     let mut host = FakeHost::new();
@@ -350,5 +411,21 @@ fn a_stuck_run_closes_its_ports() {
     });
     assert_eq!(result, Err(Stuck));
     assert_eq!(wires.borrow().open, Vec::<u32>::new());
+    assert_eq!(wires.borrow().leds, 0);
     assert_eq!(board.close_all(), 0);
+}
+
+#[test]
+fn close_all_counts_what_a_dropped_vm_kept() {
+    let wires = Rc::new(RefCell::new(Wires::default()));
+    let board = Board::new(Fake(wires.clone()));
+    let mut host = FakeHost::new();
+    let status = board.with_functions(|registry| {
+        let mut vm = Vm::load_with_registry(program!("stuck").1, registry).expect("load");
+        vm.run(&mut host, TURN_STEPS)
+    });
+    assert!(matches!(status, Status::Waiting(_)), "{status:?}");
+    assert_eq!((wires.borrow().open.len(), wires.borrow().leds), (1, 1));
+    assert_eq!(board.close_all(), 2);
+    assert_eq!((wires.borrow().open.len(), wires.borrow().leds), (0, 0));
 }

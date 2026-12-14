@@ -60,7 +60,7 @@ them.
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native` and `wasi`). | vm, ports |
-| `micro-board` (`adapters/board`) | The `Serial` host module of the boards over a `Wiring` trait, and `drive`, the run loop that completes its parked reads. `no_std`. | vm, ports |
+| `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -408,7 +408,7 @@ hears cancelled reads through its `on_cancel` hook, at once, and puts their
 bytes back by stream position. After each turn `drive` takes the releases, then
 completes the calls that can complete; when it ends a run early (`Stuck` or a
 failure to complete a call) it calls `Board::close_all` first, and after a
-normal end a port still open is a leak.
+normal end a port or pin still open is a leak.
 
 `run_to_end(vm, host, budget, wait)` is the one loop over `Vm::run`. `wait` is
 the one place that waits. It uses `poll_oneoff` on WASI (a call that waits for

@@ -1,11 +1,13 @@
-//! The `Serial` host module of a board (`boards/qemu/serial.agc`) over a
-//! small `Wiring` trait, and `drive`, the loop that runs a program with it.
+//! The `Serial` and `Gpio` host modules of a board (`boards/qemu/*.agc`)
+//! over a small `Wiring` trait, and `drive`, the loop that runs a program
+//! with them.
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
 mod drive;
+mod gpio;
 mod serial;
 
 use alloc::vec::Vec;
@@ -25,10 +27,19 @@ pub trait Wiring {
     /// Hands one byte to the transmitter; `false` when it has no room.
     fn send(&mut self, number: u32, byte: u8) -> bool;
     fn receive(&mut self, number: u32) -> Option<u8>;
+    /// Pins are numbered from 0 to `pin_count() - 1`.
+    fn pin_count(&self) -> u32;
+    /// Makes the pin an output (`true`) or an input.
+    fn direct(&mut self, pin: u32, output: bool) -> Result<(), &'static str>;
+    fn set_level(&mut self, pin: u32, high: bool);
+    fn level(&self, pin: u32) -> bool;
+    /// Puts the pin back as the board starts, once the program let it go.
+    fn reset_pin(&mut self, pin: u32);
 }
 
-/// The resource type name the board gives the VM.
+/// The resource type names the board gives the VM.
 pub const PORT: &str = "Serial.Port";
+pub const PIN: &str = "Gpio.Pin";
 
 const ARGUMENTS: &str = "unexpected arguments";
 const NO_ROOM: &str = "the board is out of memory";
@@ -42,12 +53,13 @@ pub struct Board<W> {
 struct State<W> {
     wiring: W,
     now_ns: u64,
-    /// Port ids and read tickets come from counters and are
-    /// never reused.
+    /// Resource ids and read tickets come from counters and are never
+    /// reused.
     next_id: u64,
     next_ticket: u64,
     ports: Vec<serial::Port>,
     reads: Vec<serial::Read>,
+    pins: Vec<gpio::Pin>,
 }
 
 impl<W: Wiring> Board<W> {
@@ -60,22 +72,30 @@ impl<W: Wiring> Board<W> {
                 next_ticket: 0,
                 ports: Vec::new(),
                 reads: Vec::new(),
+                pins: Vec::new(),
             }),
         }
     }
 
-    /// Runs `body` with the registry of the `Serial` functions;
-    /// the VM that uses it lives inside `body`.
+    /// Runs `body` with the registry of the `Serial` and `Gpio`
+    /// functions; the VM that uses it lives inside `body`.
     pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
         static INT_INT: [HostType; 2] = [HostType::Int, HostType::Int];
         static PORT_BYTES: [HostType; 2] = [HostType::Resource(PORT), HostType::Bytes];
         static PORT_INT_INT: [HostType; 3] =
             [HostType::Resource(PORT), HostType::Int, HostType::Int];
         static ONE_PORT: [HostType; 1] = [HostType::Resource(PORT)];
+        static ONE_INT: [HostType; 1] = [HostType::Int];
+        static PIN_BOOL: [HostType; 2] = [HostType::Resource(PIN), HostType::Bool];
+        static ONE_PIN: [HostType; 1] = [HostType::Resource(PIN)];
         let serial_open = |args: Vec<HostValue>| self.call(|s| s.serial_open(&args));
         let serial_write = |args: Vec<HostValue>| self.call(|s| s.serial_write(&args));
         let serial_read = |args: Vec<HostValue>| self.call(|s| s.serial_read(&args));
         let serial_close = |args: Vec<HostValue>| self.call(|s| s.serial_close(&args));
+        let gpio_open = |args: Vec<HostValue>| self.call(|s| s.gpio_open(&args));
+        let gpio_set_output = |args: Vec<HostValue>| self.call(|s| s.gpio_set_output(&args));
+        let gpio_write = |args: Vec<HostValue>| self.call(|s| s.gpio_write(&args));
+        let gpio_read = |args: Vec<HostValue>| self.call(|s| s.gpio_read(&args));
         let functions = [
             function(
                 "Serial.open",
@@ -101,6 +121,30 @@ impl<W: Wiring> Board<W> {
                 HostReturn::Value(HostType::Void),
                 &serial_close,
             ),
+            function(
+                "Gpio.open",
+                &ONE_INT,
+                HostReturn::Result(HostType::Resource(PIN)),
+                &gpio_open,
+            ),
+            function(
+                "Gpio.set_output",
+                &PIN_BOOL,
+                HostReturn::Result(HostType::Void),
+                &gpio_set_output,
+            ),
+            function(
+                "Gpio.write",
+                &PIN_BOOL,
+                HostReturn::Result(HostType::Void),
+                &gpio_write,
+            ),
+            function(
+                "Gpio.read",
+                &ONE_PIN,
+                HostReturn::Result(HostType::Bool),
+                &gpio_read,
+            ),
         ];
         let cancel = |cancel: HostCancel| {
             if let Ok(mut state) = self.state.try_borrow_mut() {
@@ -118,8 +162,8 @@ impl<W: Wiring> Board<W> {
         op(&mut state)
     }
 
-    /// Closes the ports the program has let go of, and forgets the reads
-    /// whose task has taken the bytes.
+    /// Closes the ports and resets the pins the program has let go of, and
+    /// forgets the reads whose task has taken the bytes.
     fn settle(&self, vm: &mut Vm<'_>) {
         let releases = vm.take_releases();
         let mut state = self.state.borrow_mut();
@@ -153,16 +197,19 @@ impl<W: Wiring> Board<W> {
         state.reads.iter().map(|read| read.deadline_ns).min()
     }
 
-    /// Closes the ports the VM never released and returns how many there
-    /// were. `drive` calls it when it ends
-    /// a run early; after a normal end, a count above 0 is a leak.
+    /// Closes the ports and resets the pins the VM never released, and
+    /// returns how many there were. `drive` calls it when it ends a run
+    /// early; after a normal end, a count above 0 is a leak.
     pub fn close_all(&self) -> usize {
         let mut state = self.state.borrow_mut();
-        let left = state.ports.len();
+        let left = state.ports.len().saturating_add(state.pins.len());
         for port in core::mem::take(&mut state.ports) {
             if port.open {
                 state.wiring.close_uart(port.number);
             }
+        }
+        for pin in core::mem::take(&mut state.pins) {
+            state.wiring.reset_pin(pin.number);
         }
         left
     }
@@ -184,8 +231,17 @@ fn function<'a>(
 
 impl<W: Wiring> State<W> {
     fn release(&mut self, release: HostRelease) {
-        if release.name == PORT {
-            self.drop_port(release.id);
+        match release.name {
+            PORT => self.drop_port(release.id),
+            PIN => self.drop_pin(release.id),
+            _ => {}
         }
+    }
+
+    /// A new resource id.
+    fn mint(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = id.saturating_add(1);
+        id
     }
 }
