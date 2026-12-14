@@ -54,10 +54,12 @@ impl Console for Board<'_> {
         Ok(())
     }
 
+    /// Without a line of its own, stderr shares stdout's and flushes the
+    /// same way.
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
         match &mut self.err {
             Some(err) => err.write(bytes),
-            None => self.out.write(bytes),
+            None => self.write_stdout(bytes)?,
         }
         Ok(())
     }

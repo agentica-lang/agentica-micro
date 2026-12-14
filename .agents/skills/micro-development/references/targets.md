@@ -16,12 +16,12 @@ belongs in the core or a port.
 | `qemu` (local emulation) | `thumbv6m-none-eabi` on `mps2-an385` (Cortex-M3) | semihosting clock / virtual advance | static array under counting `TlsfHeap` |
 
 An adapter: reserves the region and installs the counting allocator that answers
-`Memory::available()` (the one place `unsafe` is allowed); builds a `Host`; gets
-the `.agcb` bytes; sets `max_steps`; calls `Vm::load`, then `run_to_end` with
-its own `wait`; maps `Exit` to the target's exit and prints a diagnostic's
-`code`. Start with a host that prints, to get `hello` running first. Put logic
-that cannot run on the host in a function over `Host`, tested with `FakeHost`,
-and keep the entry point thin.
+`Memory::available()` (`unsafe` is allowed there and in one more place, below);
+builds a `Host`; gets the `.agcb` bytes; sets `max_steps`; calls `Vm::load`,
+then `run_to_end` with its own `wait`; maps `Exit` to the target's exit and
+prints a diagnostic's `code`. Start with a host that prints, to get `hello`
+running first. Put logic that cannot run on the host in a function over `Host`,
+tested with `FakeHost`, and keep the entry point thin.
 
 A board with a HAL crate or special toolchain moves to its own workspace under
 `adapters/<board>/` (own `Cargo.toml` with `[workspace]`, `rust-toolchain.toml`,
@@ -39,8 +39,11 @@ that `micro-vm` does not use yet is added to this list with its first code.
 `crates/adapters/esp32s3/` is its own workspace on `esp-hal` (pinned), built
 with espup's `esp` toolchain. `rust-toolchain.toml` can name only the channel
 (`esp`), not its version: CI and the site page pin espup and the toolchain.
-`cargo run` refuses to flash. `src/lib.rs` is the host
-over a `Serial` trait and `run`, tested on the host with `cargo test`;
+`cargo run` refuses to flash. Its panic handler is the second place `unsafe` is
+allowed: it opens the console again with `Peripherals::steal` to print where the
+panic came from. That is sound because the handler never returns, so the drivers
+made at boot never touch those peripherals again. `src/lib.rs` is the host over
+a `Serial` trait and `run`, tested on the host with `cargo test`;
 `src/firmware.rs` is the chip side. `just esp32s3` checks, tests and builds the
 badge image; `just esp32s3-qemu-check` runs goldens under Espressif's QEMU
 (`--features qemu`: console on UART0, stderr on UART1). The site page

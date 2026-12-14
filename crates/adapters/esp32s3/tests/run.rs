@@ -124,5 +124,7 @@ fn the_board_flushes_at_a_newline_and_before_a_wait() {
     }
     board.wait_until(0);
     flushes.push(*line.1.borrow());
-    assert_eq!(flushes, [0, 1, 1, 2]);
+    board.write_stderr(b"error\n").expect("stderr");
+    flushes.push(*line.1.borrow());
+    assert_eq!(flushes, [0, 1, 1, 2, 3]);
 }

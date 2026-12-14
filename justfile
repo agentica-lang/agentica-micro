@@ -120,6 +120,8 @@ qemu-check:
     check 70 $'before\n*RUNTIME-HEAP-LIMIT*' fixtures/cli/heap-growth.agcb 65536
 
 esp32s3_build := 'cargo build --locked --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc'
+# The ELF of the build, wherever cargo puts its target directory.
+esp32s3_elf := '"$(cargo metadata --locked --format-version 1 --no-deps | sed -n ' + "'" + 's/.*"target_directory":"\([^"]*\)".*/\1/p' + "'" + ')/xtensa-esp32s3-none-elf/release/micro-esp32s3"'
 
 # The ESP32-S3 board (crates/adapters/esp32s3): format, lint, host tests and
 # the badge image, with its size, which must fit the badge's 0x1e0000-byte
@@ -129,7 +131,7 @@ esp32s3:
     set -eu
     [[ -f ${ESP_EXPORT:-$HOME/export-esp.sh} ]] && . "${ESP_EXPORT:-$HOME/export-esp.sh}"
     if [[ -n ${MICRO_ESP32S3_PROGRAM:-} ]]; then
-        MICRO_ESP32S3_PROGRAM=$(realpath -- "$MICRO_ESP32S3_PROGRAM")
+        MICRO_ESP32S3_PROGRAM=$(cd {{quote(invocation_directory())}} && realpath -- "$MICRO_ESP32S3_PROGRAM")
         export MICRO_ESP32S3_PROGRAM
     fi
     cd crates/adapters/esp32s3
@@ -138,7 +140,7 @@ esp32s3:
     cargo clippy --locked --all-targets -- -D warnings
     cargo test --locked
     {{esp32s3_build}}
-    elf=target/xtensa-esp32s3-none-elf/release/micro-esp32s3
+    elf={{esp32s3_elf}}
     if command -v espflash >/dev/null; then
         espflash save-image --chip esp32s3 "$elf" target/app.bin
         size=$(stat -c %s target/app.bin)
@@ -159,7 +161,7 @@ esp32s3-qemu-run PROGRAM HEAP="262144":
     #!/usr/bin/env bash
     set -eu
     [[ -f ${ESP_EXPORT:-$HOME/export-esp.sh} ]] && . "${ESP_EXPORT:-$HOME/export-esp.sh}"
-    program=$(realpath -- {{quote(PROGRAM)}})
+    program=$(cd {{quote(invocation_directory())}} && realpath -- {{quote(PROGRAM)}})
     heap={{quote(HEAP)}}
     [[ $heap =~ ^[1-9][0-9]*$ ]] || { echo "Expected heap bytes" >&2; exit 1; }
     cd crates/adapters/esp32s3
@@ -167,22 +169,21 @@ esp32s3-qemu-run PROGRAM HEAP="262144":
         {{esp32s3_build}} --quiet --features qemu
     mkdir -p target/qemu
     out=target/qemu/out.txt err=target/qemu/err.txt
-    espflash save-image --chip esp32s3 --merge \
-        target/xtensa-esp32s3-none-elf/release/micro-esp32s3 target/qemu/flash.bin >/dev/null 2>&1
+    espflash save-image --chip esp32s3 --merge {{esp32s3_elf}} target/qemu/flash.bin >/dev/null 2>&1
     : >"$out"; : >"$err"
     "${ESP_QEMU:-qemu-system-xtensa}" -nographic -machine esp32s3 -monitor none \
         -drive file=target/qemu/flash.bin,if=mtd,format=raw \
         -serial "file:$out" -serial "file:$err" </dev/null >/dev/null 2>&1 &
     qemu=$!
     for _ in $(seq 600); do
-        grep -q '^agentica-micro: exit' "$err" && break
+        grep -q -e '^agentica-micro: exit' -e '^agentica-micro: panic' "$err" && break
         sleep 0.1
     done
     kill "$qemu" 2>/dev/null || true
     wait "$qemu" 2>/dev/null || true
     sed -i '0,/^agentica-micro: start$/d' "$out" "$err"
     status=$(sed -n 's/^agentica-micro: exit \([0-9]*\) .*/\1/p' "$err")
-    report=$(grep '^agentica-micro: exit' "$err" || true)
+    report=$(grep -e '^agentica-micro: exit' -e '^agentica-micro: panic' "$err" || true)
     sed -i '/^agentica-micro: exit/,$d' "$err"
     cat "$out"; cat "$err" >&2
     echo "$report" >&2

@@ -232,9 +232,10 @@ Read the whole flash twice and compare. The first read leaves the chip in its bo
 esptool --chip esp32s3 --port $PORT --after no-reset read-flash 0 ALL badge-full.bin
 esptool --chip esp32s3 --port $PORT --before no-reset read-flash 0 ALL badge-check.bin
 cmp badge-full.bin badge-check.bin
+stat -c %s badge-full.bin
 ```
 
-`cmp` must print nothing. If it reports a difference, `cmp -l badge-full.bin badge-check.bin | head` lists the byte positions, counted from 1. Positions from 36,865 to 61,440 only (`0x9000` to `0xf000`) are NVS that the badge wrote between the reads: run both reads again. Any other difference: stop, and check the cable and the port. Keep `badge-full.bin` somewhere safe.
+Each read prints `Detected flash size: 4MB`, and `stat` prints 4194304. If not, stop: this is not the badge these steps are for. `cmp` must print nothing. If it reports a difference, `cmp -l badge-full.bin badge-check.bin | head` lists the byte positions, counted from 1. Positions from 36,865 to 61,440 only (`0x9000` to `0xf000`) are NVS that the badge wrote between the reads: run both reads again. Any other difference: stop, and check the cable and the port. Keep `badge-full.bin` somewhere safe.
 
 ### Check before you write
 
@@ -255,7 +256,7 @@ These checks only read. Stop at the first one that fails, and do not flash.
    esptool --chip esp32s3 image-info badge-factory.bin
    ```
 
-3. Secure boot and flash encryption are off. With either on, the chip would refuse or garble a plain image.
+3. Secure boot and flash encryption are off: the report must have the lines `Secure Boot: Disabled` and `Flash Encryption: Disabled`. With either on, the chip would refuse or garble a plain image.
 
    ```sh
    esptool --chip esp32s3 --port $PORT get-security-info

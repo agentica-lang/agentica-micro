@@ -131,6 +131,11 @@ jobs:
             crates/adapters/esp32s3/target
           key: ${{ runner.os }}-esp32s3-${{ hashFiles('crates/adapters/esp32s3/Cargo.lock') }}
 
+      # The runner image is part of the key: the cached tools link
+      # against its libraries.
+      - id: image
+        run: echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
+
       # The Xtensa toolchain is Espressif's. rust-toolchain.toml can only
       # name its channel ("esp"), so the versions are pinned here.
       - id: esp-tools
@@ -141,15 +146,13 @@ jobs:
             ~/.cargo/bin/espflash
             ~/.rustup/toolchains/esp
             ~/export-esp.sh
-          key: ${{ runner.os }}-esp-tools-espup-0.19.0-esp-1.100.0.0-espflash-4.7.0
+          key: ${{ runner.os }}-${{ steps.image.outputs.os }}-esp-tools-espup-0.19.0-esp-1.100.0.0-espflash-4.7.0
 
       - name: Install the esp toolchain and espflash
         if: steps.esp-tools.outputs.cache-hit != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libudev-dev pkg-config
           cargo install espup --version 0.19.0 --locked
           espup install --toolchain-version 1.100.0.0 --targets esp32s3
           cargo install espflash --version 4.7.0 --locked
