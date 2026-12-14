@@ -122,11 +122,16 @@ qemu-check:
 esp32s3_build := 'cargo build --locked --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc'
 
 # The ESP32-S3 board (crates/adapters/esp32s3): format, lint, host tests and
-# the badge image, with its size. Needs espup's `esp` toolchain (local only).
+# the badge image, with its size, which must fit the badge's 0x1e0000-byte
+# factory partition. Needs espup's `esp` toolchain.
 esp32s3:
     #!/usr/bin/env bash
     set -eu
     [[ -f ${ESP_EXPORT:-$HOME/export-esp.sh} ]] && . "${ESP_EXPORT:-$HOME/export-esp.sh}"
+    if [[ -n ${MICRO_ESP32S3_PROGRAM:-} ]]; then
+        MICRO_ESP32S3_PROGRAM=$(realpath -- "$MICRO_ESP32S3_PROGRAM")
+        export MICRO_ESP32S3_PROGRAM
+    fi
     cd crates/adapters/esp32s3
     cargo fmt -- --check
     cargo clippy --locked --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc -- -D warnings
@@ -136,7 +141,12 @@ esp32s3:
     elf=target/xtensa-esp32s3-none-elf/release/micro-esp32s3
     if command -v espflash >/dev/null; then
         espflash save-image --chip esp32s3 "$elf" target/app.bin
-        echo "app image: $(stat -c %s target/app.bin) bytes"
+        size=$(stat -c %s target/app.bin)
+        echo "app image: $size bytes"
+        if (( size > 0x1e0000 )); then
+            echo "the image does not fit the factory partition (0x1e0000 bytes)" >&2
+            exit 1
+        fi
     else
         echo "ELF: $(stat -c %s "$elf") bytes (espflash makes the app image)"
     fi

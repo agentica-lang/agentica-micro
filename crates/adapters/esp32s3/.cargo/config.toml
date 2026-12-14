@@ -1,5 +1,7 @@
 [target.xtensa-esp32s3-none-elf]
-runner = "espflash flash --monitor --chip esp32s3"
+# No flashing runner: `espflash flash` rewrites the bootloader and the
+# partition table and deletes the badge's data partitions.
+runner = ["sh", "-c", "echo 'cargo run does not flash; write target/app.bin at 0x10000 with esptool (see the Microcontrollers page)' >&2; exit 1", "--"]
 rustflags = [
   "-C", "link-arg=-nostartfiles",
   "-C", "link-arg=-Tlinkall.x",

@@ -37,7 +37,9 @@ that `micro-vm` does not use yet is added to this list with its first code.
 ## ESP32-S3
 
 `crates/adapters/esp32s3/` is its own workspace on `esp-hal` (pinned), built
-with espup's `esp` toolchain (`rust-toolchain.toml`). `src/lib.rs` is the host
+with espup's `esp` toolchain. `rust-toolchain.toml` can name only the channel
+(`esp`), not its version: CI and the site page pin espup and the toolchain.
+`cargo run` refuses to flash. `src/lib.rs` is the host
 over a `Serial` trait and `run`, tested on the host with `cargo test`;
 `src/firmware.rs` is the chip side. `just esp32s3` checks, tests and builds the
 badge image; `just esp32s3-qemu-check` runs goldens under Espressif's QEMU

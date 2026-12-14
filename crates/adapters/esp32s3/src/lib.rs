@@ -1,5 +1,5 @@
 //! The ESP32-S3 board (the AVM badge): the host the VM sees and the run of
-//! the embedded program. The firmware (`main.rs`) supplies the hardware.
+//! the embedded program. The firmware (`firmware.rs`) supplies the hardware.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -39,8 +39,13 @@ impl Memory for Board<'_> {
 }
 
 impl Console for Board<'_> {
+    /// A line goes out at its newline: USB-Serial-JTAG sends only a full
+    /// 64-byte FIFO or a flush.
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
         self.out.write(bytes);
+        if bytes.contains(&b'\n') {
+            self.out.flush();
+        }
         Ok(())
     }
 
@@ -63,8 +68,10 @@ impl Console for Board<'_> {
 }
 
 impl Board<'_> {
-    /// Waits, spinning, until the clock reaches `until_ns`.
-    pub fn wait_until(&self, until_ns: u64) {
+    /// Flushes the output, then waits, spinning, until the clock reaches
+    /// `until_ns`.
+    pub fn wait_until(&mut self, until_ns: u64) {
+        self.flush();
         while self.now_ns() < until_ns {
             core::hint::spin_loop();
         }

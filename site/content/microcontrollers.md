@@ -186,11 +186,11 @@ For the release build targeting `thumbv6m-none-eabi`, the firmware text is 321,1
 
 ## ESP32-S3 badge
 
-The first board is the AVM badge: an ESP32-S3 with 512 KiB of SRAM and a USB-C port that is the chip's USB serial console. The adapter is `crates/adapters/esp32s3`, a workspace of its own on `esp-hal` 1.3.0. It embeds one `.agcb`, gives the VM a 256 KiB static heap, reads the clock from the system timer, and spins until each deadline. It writes program output and errors to the USB serial console, then a last line such as `agentica-micro: exit 0 steps=131 heap=262144B free_after_load=255097B us=74656`. After that it waits until the next reset. A panic halts the chip.
+The first board is the AVM badge: an ESP32-S3 with 512 KiB of SRAM, 4 MB of flash and a USB-C port that is the chip's USB serial console. The adapter is `crates/adapters/esp32s3`, a workspace of its own on `esp-hal` 1.3.0. It embeds one `.agcb`, gives the VM a 256 KiB static heap, reads the clock from the system timer, and spins until each deadline. It writes program output and errors to the USB serial console. That console sends only full 64-byte blocks, so the board flushes at each newline and before each wait. Last comes a line such as `agentica-micro: exit 0 steps=131 heap=262144B free_after_load=255097B us=74656`, then the board waits until the next reset. A panic prints `agentica-micro: panic at FILE:LINE` and halts the chip.
 
 ### Tools
 
-The build needs Espressif's Xtensa toolchain (espup 0.19.0, toolchain 1.100.0.0) and espflash 4.7.0. The backup, flash and restore steps use esptool 5.7.0.
+The build needs Espressif's Xtensa toolchain (espup 0.19.0, toolchain 1.100.0.0) and espflash 4.7.0. The backup, flash and restore steps use esptool 5.7.0. The crate's `rust-toolchain.toml` names the `esp` channel but cannot pin its version, so install these versions.
 
 ```sh
 cargo install espup --version 0.19.0 --locked
@@ -202,29 +202,64 @@ pip install esptool==5.7.0
 
 ### Build
 
-`just esp32s3` checks, tests and builds the badge image, `crates/adapters/esp32s3/target/app.bin`, and prints its size. Set `MICRO_ESP32S3_PROGRAM` to the `.agcb` to embed (the default prints `hello`) and `MICRO_ESP32S3_HEAP_BYTES` to the heap size:
+`just esp32s3` checks, tests and builds the badge image, `crates/adapters/esp32s3/target/app.bin`, and prints its size. It fails when the image does not fit the badge's factory partition (1,920 KiB). Set `MICRO_ESP32S3_PROGRAM` to the `.agcb` to embed (the default prints `hello`) and `MICRO_ESP32S3_HEAP_BYTES` to the heap size:
 
 ```sh
-MICRO_ESP32S3_PROGRAM=$PWD/hello.agcb just esp32s3
+MICRO_ESP32S3_PROGRAM=hello.agcb just esp32s3
 ```
 
-With the hello program the image is 421,344 bytes. The badge's factory partition holds 1,920 KiB.
+With the hello program the image is about 500 KB.
 
-### Back up the badge first
+### Before you flash
 
-The badge ships with its own firmware (AtomVM). Its NVS partition, at `0x9000` (24 KiB), holds the owner's profile, collected badges and Wi-Fi credentials. The steps below never write it. Read the whole flash to a file before the first flash, and keep the file.
+The badge ships with its own firmware: the AtomVM virtual machine in the factory partition and the badge app in data partitions after it. Flashing this image replaces AtomVM, so the badge app does not run until you restore it. The NVS partition, at `0x9000` (24 KiB), holds the owner's profile, collected badges and Wi-Fi credentials. The steps below never write it.
 
-Plug the badge in; it shows up as a serial port such as `/dev/ttyACM0`. If esptool cannot connect, hold BOOT, press RESET, and release BOOT. Ask for the flash size, then read that many bytes (here 16 MiB):
+Write only the app image at `0x10000`. Never use `cargo run` (it refuses), `espflash flash`, or a merged image from `espflash save-image --merge`: they write a bootloader at `0x0` and a partition table at `0x8000`, which deletes the badge app's partitions. Never erase the flash.
+
+The badge shows up as a serial port. Its stable name is under `/dev/serial/by-id/`:
 
 ```sh
-PORT=/dev/ttyACM0
-esptool --chip esp32s3 --port $PORT flash-id
-esptool --chip esp32s3 --port $PORT read-flash 0 0x1000000 badge-full.bin
-esptool --chip esp32s3 --port $PORT read-flash 0 0x1000000 badge-check.bin
-sha256sum badge-full.bin badge-check.bin
+PORT=$(ls /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*)
 ```
 
-The two sums must match. Keep `badge-full.bin` somewhere safe.
+esptool resets the chip over the USB serial port by itself, and the backup below shows that this works. If your board has BOOT and RESET buttons and esptool cannot connect, hold BOOT, press RESET, and release BOOT.
+
+### Back up the badge
+
+Read the whole flash twice and compare. The first read leaves the chip in its bootloader, so the badge app cannot write NVS between the two reads:
+
+```sh
+esptool --chip esp32s3 --port $PORT --after no-reset read-flash 0 ALL badge-full.bin
+esptool --chip esp32s3 --port $PORT --before no-reset read-flash 0 ALL badge-check.bin
+cmp badge-full.bin badge-check.bin
+```
+
+`cmp` must print nothing. If it reports a difference, `cmp -l badge-full.bin badge-check.bin | head` lists the byte positions, counted from 1. Positions from 36,865 to 61,440 only (`0x9000` to `0xf000`) are NVS that the badge wrote between the reads: run both reads again. Any other difference: stop, and check the cable and the port. Keep `badge-full.bin` somewhere safe.
+
+### Check before you write
+
+These checks only read. Stop at the first one that fails, and do not flash.
+
+1. The partition table, at `0x8000`, is the badge's. The sum must be `0043600bbb3a138775fd00e8982bd83d000b0a2ee852c84282d7540e046494c4`; the table lists `nvs`, `phy_init`, `factory` (at `0x10000`, size `0x1e0000`), `boot.avm`, `updater.avm` and `main.avm`.
+
+   ```sh
+   dd if=badge-full.bin of=badge-table.bin bs=4096 skip=8 count=1
+   head -c 3072 badge-table.bin | sha256sum
+   espflash partition-table --to-csv badge-table.bin
+   ```
+
+2. The factory slice of the backup, which the restore writes back, is a valid app image: `image-info` must report a valid checksum and a valid validation hash.
+
+   ```sh
+   dd if=badge-full.bin of=badge-factory.bin bs=4096 skip=16 count=480
+   esptool --chip esp32s3 image-info badge-factory.bin
+   ```
+
+3. Secure boot and flash encryption are off. With either on, the chip would refuse or garble a plain image.
+
+   ```sh
+   esptool --chip esp32s3 --port $PORT get-security-info
+   ```
 
 ### Flash
 
@@ -235,24 +270,37 @@ esptool --chip esp32s3 --port $PORT write-flash 0x10000 crates/adapters/esp32s3/
 espflash monitor --port $PORT
 ```
 
-The monitor shows the program's output after a reset. Never write at address `0x0` with a merged image, and never erase the whole flash: both would destroy NVS.
+The monitor shows the program's output after the reset.
 
 ### Restore the original firmware
 
-Write back the factory partition from the backup (`0x10000` to `0x1f0000`):
+Write the factory partition back from the backup, read it again and compare. `cmp` must print nothing:
 
 ```sh
-dd if=badge-full.bin of=badge-factory.bin bs=4096 skip=16 count=480
 esptool --chip esp32s3 --port $PORT write-flash 0x10000 badge-factory.bin
+esptool --chip esp32s3 --port $PORT read-flash 0x10000 0x1e0000 badge-factory-check.bin
+cmp badge-factory.bin badge-factory-check.bin
+espflash monitor --port $PORT
 ```
 
-If anything else went wrong, write back everything except NVS: the bootloader and partition table (`0x0` to `0x9000`) and the rest from `0xf000`.
+The monitor shows the AtomVM banner, then `Badge: starting`.
+
+If anything else went wrong, write back everything except NVS: the bootloader and partition table (`0x0` to `0x9000`) and the rest from `0xf000`. The `keep` options write the bootloader exactly as it was read:
 
 ```sh
 dd if=badge-full.bin of=badge-head.bin bs=4096 count=9
 dd if=badge-full.bin of=badge-tail.bin bs=4096 skip=15
-esptool --chip esp32s3 --port $PORT write-flash 0x0 badge-head.bin 0xf000 badge-tail.bin
+esptool --chip esp32s3 --port $PORT write-flash --flash-mode keep --flash-freq keep --flash-size keep 0x0 badge-head.bin 0xf000 badge-tail.bin
 ```
+
+Only if NVS itself is damaged, write it back from the backup as a last resort:
+
+```sh
+dd if=badge-full.bin of=badge-nvs.bin bs=4096 skip=9 count=6
+esptool --chip esp32s3 --port $PORT write-flash 0x9000 badge-nvs.bin
+```
+
+If the backup is lost, NVS cannot be recovered. To bring the badge app back, run `mix badge.base --vm-only` in the badge's own repository: it writes its AtomVM build at `0x10000` and its `boot.avm`.
 
 ### QEMU
 

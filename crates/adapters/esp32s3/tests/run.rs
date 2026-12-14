@@ -105,5 +105,24 @@ fn the_board_routes_output_and_reads_its_clock() {
     }
     assert_eq!(out.0.take(), b"aba");
     assert_eq!(err.0.take(), b"b");
-    assert_eq!(*out.1.borrow(), 2);
+}
+
+#[test]
+fn the_board_flushes_at_a_newline_and_before_a_wait() {
+    let line = Line::default();
+    let mut out = &line;
+    let mut board = Board {
+        out: &mut out,
+        err: None,
+        now_us: || 0,
+        free: || 0,
+    };
+    let mut flushes = Vec::new();
+    for bytes in [&b"tick"[..], b"\n", b"no newline"] {
+        board.write_stdout(bytes).expect("stdout");
+        flushes.push(*line.1.borrow());
+    }
+    board.wait_until(0);
+    flushes.push(*line.1.borrow());
+    assert_eq!(flushes, [0, 1, 1, 2]);
 }

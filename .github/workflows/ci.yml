@@ -131,17 +131,33 @@ jobs:
             crates/adapters/esp32s3/target
           key: ${{ runner.os }}-esp32s3-${{ hashFiles('crates/adapters/esp32s3/Cargo.lock') }}
 
-      # The Xtensa toolchain is Espressif's, pinned here and in the
-      # workspace's rust-toolchain.toml (channel "esp").
-      - name: Install the esp toolchain
+      # The Xtensa toolchain is Espressif's. rust-toolchain.toml can only
+      # name its channel ("esp"), so the versions are pinned here.
+      - id: esp-tools
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/bin/espup
+            ~/.cargo/bin/espflash
+            ~/.rustup/toolchains/esp
+            ~/export-esp.sh
+          key: ${{ runner.os }}-esp-tools-espup-0.19.0-esp-1.100.0.0-espflash-4.7.0
+
+      - name: Install the esp toolchain and espflash
+        if: steps.esp-tools.outputs.cache-hit != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev pkg-config
           cargo install espup --version 0.19.0 --locked
           espup install --toolchain-version 1.100.0.0 --targets esp32s3
+          cargo install espflash --version 4.7.0 --locked
 
-      - name: Check, test and build the badge image
-        run: ESP_EXPORT=$HOME/export-esp.sh just esp32s3
+      - name: Check, test and build the badge image, and check its size
+        run: |
+          command -v espflash
+          ESP_EXPORT=$HOME/export-esp.sh just esp32s3
 
   slow:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

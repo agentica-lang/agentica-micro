@@ -21,12 +21,9 @@ mod console {
     /// host listening, a write times out and its bytes are dropped.
     pub struct Usb(UsbSerialJtag<'static, Blocking>);
 
-    pub fn open(p: Peripherals) -> (Usb, Option<Usb>) {
+    pub fn open(p: Peripherals) -> Option<(Usb, Option<Usb>)> {
         let usb = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Config::default());
-        match usb {
-            Ok(usb) => (Usb(usb), None),
-            Err(_) => panic!("no USB serial port"),
-        }
+        Some((Usb(usb.ok()?), None))
     }
 
     impl micro_esp32s3::Serial for Usb {
@@ -55,14 +52,14 @@ mod console {
     /// QEMU's first and second serial lines.
     pub struct Line(Uart<'static, Blocking>);
 
-    pub fn open(p: Peripherals) -> (Line, Option<Line>) {
-        let open = |uart| match uart {
-            Ok(uart) => uart,
-            Err(_) => panic!("no UART"),
-        };
-        let out = open(Uart::new(p.UART0, Config::default())).with_tx(p.GPIO43);
-        let err = open(Uart::new(p.UART1, Config::default())).with_tx(p.GPIO17);
-        (Line(out), Some(Line(err)))
+    pub fn open(p: Peripherals) -> Option<(Line, Option<Line>)> {
+        let out = Uart::new(p.UART0, Config::default())
+            .ok()?
+            .with_tx(p.GPIO43);
+        let err = Uart::new(p.UART1, Config::default())
+            .ok()?
+            .with_tx(p.GPIO17);
+        Some((Line(out), Some(Line(err))))
     }
 
     impl micro_esp32s3::Serial for Line {
@@ -99,7 +96,9 @@ impl core::fmt::Write for Text<'_> {
 fn main() -> ! {
     heap::init();
     let peripherals = esp_hal::init(esp_hal::Config::default());
-    let (mut out, mut err) = console::open(peripherals);
+    let Some((mut out, mut err)) = console::open(peripherals) else {
+        panic!("no console");
+    };
     let start = now_us();
     out.write(b"agentica-micro: start\n");
     if let Some(err) = &mut err {
@@ -131,8 +130,30 @@ fn main() -> ! {
     }
 }
 
+/// Prints where the panic came from on a console opened again, then halts.
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    // SAFETY: this handler never returns, so the drivers made at boot never
+    // touch these peripherals again.
+    let peripherals = unsafe { esp_hal::peripherals::Peripherals::steal() };
+    if let Some((mut out, mut err)) = console::open(peripherals) {
+        let line: &mut dyn Serial = match &mut err {
+            Some(err) => err,
+            None => &mut out,
+        };
+        match info.location() {
+            Some(at) => {
+                let _ = writeln!(
+                    Text(line),
+                    "agentica-micro: panic at {}:{}",
+                    at.file(),
+                    at.line()
+                );
+            }
+            None => line.write(b"agentica-micro: panic\n"),
+        }
+        line.flush();
+    }
     loop {
         core::hint::spin_loop();
     }
