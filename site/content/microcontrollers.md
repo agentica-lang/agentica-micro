@@ -134,6 +134,12 @@ it, the program may still use it, and its one release always comes
 after the hook. Never free, reuse or keep a resource because its
 ticket was cancelled; wait for its release.
 
+The VM never tells you when a task reads its outcome. If you keep
+something per completed ticket, check `vm.host_open(ticket)` between
+turns: it is `true` while the call is parked or its outcome is unread,
+and `false` once it was read, cancelled or the run ended. Drop what you
+kept once it is `false`.
+
 ```rust
 let hook = |cancel: HostCancel| board.abandon(cancel);
 let registry = HostRegistry::new(&functions).on_cancel(&hook);

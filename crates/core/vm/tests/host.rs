@@ -1437,3 +1437,57 @@ fn one_cancel_of_a_task_tree_reports_every_parked_read_once() {
     tickets.sort_unstable();
     assert_eq!(tickets, vec![201, 202]);
 }
+
+#[test]
+fn a_ticket_is_open_while_parked_or_unread() {
+    let waits = std::cell::Cell::new(100_u64);
+    let functions = [
+        HostFunction {
+            key: "Board.read",
+            params: &[T::Int],
+            returns: HostReturn::Value(T::Bytes),
+            call: &|args| match args.as_slice() {
+                [V::Int(n)] => Ok(HostCall::Pending(n.unsigned_abs().saturating_add(200))),
+                _ => Err("expected a count"),
+            },
+        },
+        HostFunction {
+            key: "Board.wait",
+            params: &[],
+            returns: HostReturn::Value(T::Void),
+            call: &|_| {
+                waits.set(waits.get().saturating_add(1));
+                Ok(HostCall::Pending(waits.get()))
+            },
+        },
+    ];
+    let registry = HostRegistry::new(&functions).on_cancel(&|_| {});
+    let mut vm = Vm::load_with_registry(program!("open-ticket"), registry).expect("load");
+    let mut host = FakeHost::new();
+    let mut turn = |vm: &mut Vm<'_>| loop {
+        match vm.run(&mut host, u32::MAX) {
+            Status::Yielded => {}
+            status => break status,
+        }
+    };
+    let open = |vm: &Vm<'_>| -> Vec<u64> {
+        [101, 102, 201, 202, 203, 999]
+            .into_iter()
+            .filter(|ticket| vm.host_open(*ticket))
+            .collect()
+    };
+    assert!(matches!(turn(&mut vm), Status::Waiting(w) if w.host));
+    assert_eq!(open(&vm), vec![101, 201, 202, 203], "parked");
+    assert!(
+        vm.complete_host(201, Ok(V::Bytes(b"a".to_vec())))
+            .expect("read")
+    );
+    assert!(vm.complete_host(101, Ok(V::Void)).expect("wait"));
+    assert_eq!(open(&vm), vec![101, 201, 202, 203], "completed, unread");
+    assert!(matches!(turn(&mut vm), Status::Waiting(w) if w.host));
+    assert_eq!(open(&vm), vec![102, 203], "read, cancelled");
+    assert!(vm.complete_host(102, Ok(V::Void)).expect("wait"));
+    assert_eq!(turn(&mut vm), Status::Finished(Exit::Code(0)));
+    assert_eq!(open(&vm), Vec::<u64>::new(), "run ended");
+    assert_eq!(host.stdout(), b"true\nend\n");
+}

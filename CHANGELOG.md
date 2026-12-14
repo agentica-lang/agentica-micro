@@ -18,6 +18,8 @@
   once, with the outcome the task never read. A resource in a
   completion comes back as one release; a cancel that reports it frees
   nothing.
+- `Vm::host_open(ticket)` tells a board whether a parked or completed
+  host call is still open, so it can drop what it keeps per ticket.
 
 ### Changed
 
