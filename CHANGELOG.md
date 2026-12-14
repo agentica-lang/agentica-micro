@@ -18,6 +18,10 @@
   once, with the outcome the task never read. A resource in a
   completion comes back as one release; a cancel that reports it frees
   nothing.
+- The `micro-board` crate gives boards a `Serial` host module (open,
+  write, read with a timeout that parks the task, close), declared in
+  `boards/qemu/serial.agc`, and `micro_board::drive` to run a program
+  with it.
 - `Vm::host_open(ticket)` tells a board whether a parked or completed
   host call is still open, so it can drop what it keeps per ticket.
 
