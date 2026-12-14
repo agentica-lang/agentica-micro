@@ -58,7 +58,8 @@ Run `just qemu` to try the Cortex-M samples in QEMU. To embed one compiled
 program instead, run `just qemu-run fixtures/qemu/hello.agcb`. An optional
 second argument sets the static heap in bytes (default 524288). The program
 writes through semihosting, reads EOF on stdin and sets QEMU's exit status.
-Run `just qemu-check` to check output, exit status and the heap limit locally.
+`just qemu-check` checks output, exit status and the heap limit; CI runs it
+too. It needs the pinned Agentica release as `agentica` (or in `AGENTICA`).
 
 The roadmap is [#1]. The plan and the owner's decisions are in [#6].
 

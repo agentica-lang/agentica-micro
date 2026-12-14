@@ -460,6 +460,20 @@ fn program(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// `just qemu-check` keeps its own copies of these programs, next to its
+/// expected files; they must stay the same bytes as the ones here.
+#[test]
+fn the_qemu_copies_match_the_cli_programs() {
+    for name in ["hello-043.agcb", "heap-growth.agc", "heap-growth.agcb"] {
+        let copy = program("../qemu").join(name);
+        assert_eq!(
+            fs::read(copy).unwrap(),
+            fs::read(program(name)).unwrap(),
+            "{name}"
+        );
+    }
+}
+
 /// `lists-text.expected` is what the C VM of the pin prints for the program:
 /// the text and the equality of nested lists, strings with escapes, Floats.
 #[test]

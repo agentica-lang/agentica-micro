@@ -162,6 +162,76 @@ jobs:
           command -v espflash
           ESP_EXPORT=$HOME/export-esp.sh just esp32s3
 
+  qemu:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the toolchain
+        run: |
+          rustup --version
+          rustup toolchain install --no-self-update
+          rustc --version
+          cargo --version
+
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: "1.21.0"
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+          qemu-system-arm --version
+
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            crates/adapters/qemu/target
+          key: ${{ runner.os }}-qemu-${{ hashFiles('crates/adapters/qemu/Cargo.lock', 'rust-toolchain.toml') }}
+
+      # The checks are Agentica tests, run by the release this VM is pinned to.
+      - id: pin
+        run: |
+          version=$(sed -n 's/^pub const AGENTICA_VERSION: &str = "\(.*\)";$/\1/p' crates/core/format/src/version.rs)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - id: agentica
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/agentica
+          key: ${{ runner.os }}-agentica-${{ steps.pin.outputs.version }}-linux-x86_64
+
+      - name: Install the pinned Agentica release
+        if: steps.agentica.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.pin.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="agentica-$VERSION-linux-x86_64.tar.gz"
+          base="https://github.com/agentica-lang/agentica/releases/download/$VERSION"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$name"
+          curl -fsSLO "$base/SHA256SUMS"
+          grep " $name\$" SHA256SUMS | sha256sum -c -
+          mkdir -p ~/agentica
+          tar -xzf "$name" -C ~/agentica --strip-components=1
+
+      - name: QEMU checks
+        env:
+          VERSION: ${{ steps.pin.outputs.version }}
+        run: |
+          export PATH="$HOME/agentica/bin:$PATH"
+          test "$(agentica --version)" = "$VERSION"
+          just qemu-check
+
   slow:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

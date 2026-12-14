@@ -54,7 +54,7 @@ badge image; `just esp32s3-qemu-check` runs goldens under Espressif's QEMU
 
 `just qemu` builds `crates/adapters/qemu/` (`thumbv6m-none-eabi`) and runs it
 under `qemu-system-arm -cpu cortex-m3 -machine mps2-an385` with semihosting
-(local only, never in CI). `mps2-an385` provides 4 MiB Flash and 4 MiB SRAM,
+(local only). `mps2-an385` provides 4 MiB Flash and 4 MiB SRAM,
 which fits the VM, embedded `.agcb` fixtures, and the static heap region.
 
 Measures printed by `just qemu`:
@@ -71,6 +71,18 @@ argument of `qemu-run` is a file for UART 0. A new board implements
 
 `MICRO_QEMU_HEAP_BYTES` overrides the static heap region size at compile time
 (default `524288`) to test heap-limit boundaries.
+
+`just qemu-check` and `just esp32s3-qemu-check` are Agentica tests in
+`checks/`, run by the pinned Agentica release (`agentica test`; `AGENTICA`
+names its binary). Each row runs `just qemu-run` (or `esp32s3-qemu-run`)
+through `Process` and compares the exit code, stdout and stderr with
+`NAME.expected`, `NAME.stderr` and `NAME.exit` next to the program (the last
+two only when not empty and 0), or with the JSON golden of
+`fixtures/conformance/`. A new program with a `NAME.expected` needs a row:
+a test fails when the files and the rows differ. CI's `qemu` job runs `just
+qemu-check` with `qemu-system-arm` from apt and the release named in
+`crates/core/format/src/version.rs` (checked against its `SHA256SUMS`);
+`just esp32s3-qemu-check` stays local only.
 
 ## A physical board
 

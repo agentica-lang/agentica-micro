@@ -81,6 +81,10 @@ peers:
     python3 -I fixtures/builtins/bytes_peer.py
     git diff --exit-code -- fixtures/builtins
 
+# The pinned Agentica release (crates/core/format/src/version.rs), which runs
+# the checks written in Agentica.
+agentica := env_var_or_default('AGENTICA', 'agentica')
+
 qemu_command := 'qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin"'
 
 # Build and run the Cortex-M (thumbv6m-none-eabi) sample suite under QEMU (local only).
@@ -108,31 +112,16 @@ qemu-run PROGRAM HEAP="524288" INPUT="/dev/null":
     bin=target/thumbv6m-none-eabi/release/micro-qemu
     exec timeout 120 {{qemu_command}} <"$input"
 
-qemu-check:
-    #!/usr/bin/env bash
-    set -eu
-    check() {
-        local output status=0
-        output=$(timeout 120 just qemu-run "${@:3}" 2>&1) || status=$?
-        printf '%s\n' "$output"
-        [[ $status == "$1" && $output == $2 ]]
-    }
-    check 0 hello fixtures/qemu/hello.agcb
-    check 2 'agentica-micro run: invalid bytecode: built for another Agentica version' fixtures/cli/hello-043.agcb
-    check 42 '' fixtures/qemu/exit.agcb
-    check 70 $'before\n*RUNTIME-HEAP-LIMIT*' fixtures/cli/heap-growth.agcb 65536
-    check 0 ping fixtures/board/echo.agcb 524288 fixtures/board/echo.input
-    check 0 $'false\nfalse\nfalse\nfalse\nfalse\nfalse\nfalse' fixtures/board/timeout.agcb
-    check 0 $'false\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse' fixtures/board/gpio.agcb
-    check 0 $'true\nfalse' fixtures/board/pins.agcb
-    check 0 $'false\ntrue' fixtures/board/pinids.agcb
-    check 0 $'true\ntrue\ntrue\ntrue\ntrue\n\[true\]\ntrue\n\[true\]\ntrue\n12' fixtures/board/release.agcb
-    check 0 $'3\ntrue\ntrue\ntrue\ntrue' fixtures/board/releasecap.agcb
-    check 0 $'true\ntrue\n8' fixtures/board/releasetop.agcb
-    check 0 $'4\n12' fixtures/board/releasetail.agcb
-    check 0 $'hi 2\nok\n8' fixtures/board/hello.agcb
-    check 3 '' fixtures/board/exit.agcb
-    check 2 'agentica-micro run: invalid bytecode: unknown builtin: Radio.send/1' fixtures/board/radio.agcb
+# Fails unless `agentica` is the pinned release, as CI checks.
+_agentica-pin:
+    test "$({{agentica}} --version)" = "$(sed -n 's/^pub const AGENTICA_VERSION: &str = "\(.*\)";$/\1/p' crates/core/format/src/version.rs)"
+
+# Runs each program of fixtures/qemu and fixtures/board under QEMU and
+# compares it with the files next to it (checks/qemu_test.agc), locally and
+# in CI. Needs the pinned Agentica release as `agentica`, or its path in
+# AGENTICA.
+qemu-check: _agentica-pin
+    {{agentica}} test checks/qemu_test.agc --test-timeout-ms 600000
 
 esp32s3_build := 'cargo build --locked --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc'
 # The ELF of the build, wherever cargo puts its target directory.
@@ -204,34 +193,11 @@ esp32s3-qemu-run PROGRAM HEAP="262144":
     echo "$report" >&2
     exit "${status:-124}"
 
-# The goldens of issue #16 and a heap-limit program under QEMU esp32s3.
-esp32s3-qemu-check:
-    #!/usr/bin/env bash
-    set -eu
-    fail=0
-    for name in arithmetic strings lists maps closures results task-basic channel-fifo json-round-trip; do
-        status=0
-        report=$(just esp32s3-qemu-run fixtures/conformance/$name.agcb 2>&1 >/dev/null) || status=$?
-        echo "${report##*$'\n'}"
-        python3 -I - "fixtures/conformance/$name.expected" "$status" \
-            crates/adapters/esp32s3/target/qemu/out.txt crates/adapters/esp32s3/target/qemu/err.txt <<'PY' || fail=1
-    import json, sys
-    want = json.load(open(sys.argv[1]))
-    got = (int(sys.argv[2]), open(sys.argv[3]).read(), open(sys.argv[4]).read())
-    expected = (want["exit"], "\n".join(want["stdout"]), "\n".join(want["stderr"]))
-    print(("PASS " if got == expected else "FAIL ") + sys.argv[1])
-    sys.exit(got != expected)
-    PY
-    done
-    status=0
-    just esp32s3-qemu-run fixtures/cli/heap-growth.agcb 65536 >/dev/null 2>&1 || status=$?
-    err=crates/adapters/esp32s3/target/qemu/err.txt
-    if [[ $status == 70 ]] && grep -q RUNTIME-HEAP-LIMIT "$err"; then
-        echo "PASS heap-growth (65536 bytes)"
-    else
-        echo "FAIL heap-growth: exit $status"; fail=1
-    fi
-    exit "$fail"
+# The goldens of issue #16 and a heap-limit program under QEMU esp32s3
+# (checks/esp32s3_qemu_test.agc). Needs ESP_QEMU and the pinned Agentica
+# release, as for qemu-check.
+esp32s3-qemu-check: _agentica-pin
+    {{agentica}} test checks/esp32s3_qemu_test.agc --test-timeout-ms 600000
 
 site:
     make site
