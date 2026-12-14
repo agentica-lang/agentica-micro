@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-14
+
 ### Added
 
 - `Bytes` in the core profile: `String#bytes`, `Bytes.from_list`, `+`,
@@ -9,8 +11,9 @@
   `to_a`, `==` and `String.from_bytes`, as the C VM of the pin gives them.
 - An ESP32-S3 image for the AVM badge (`crates/adapters/esp32s3`): one
   embedded program, its output on the USB serial console, and the steps
-  to back up, flash and restore the badge. It also runs under
-  Espressif's QEMU.
+  to back up, flash and restore the badge. It is checked in Espressif's
+  QEMU (`just esp32s3-qemu-check`, local only). It has not run on real
+  hardware yet (#16).
 - Board adapters can register host module functions with
   `Vm::load_with_registry`. Calls accept and return scalars, lists, maps,
   optionals, results and non-generic structs and enums. Error results keep
@@ -51,6 +54,11 @@
   a return, a tail call or into `map`), not when the caller next writes
   over that register.
 
+### Known limits
+
+- The ESP32-S3 badge build is checked in QEMU only. The run on real
+  hardware is pending (#16).
+
 ## [0.1.1] - 2026-12-12
 
 ### Fixed
@@ -74,7 +82,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.1.1...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.2.0...HEAD
+[0.2.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.1.1...0.2.0
 [0.1.1]:
   https://github.com/agentica-lang/agentica-micro/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/agentica-lang/agentica-micro/releases/tag/0.1.0
