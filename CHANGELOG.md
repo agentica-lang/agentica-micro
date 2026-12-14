@@ -42,6 +42,12 @@
 - Reject unknown host module calls at load time with exit 2 and the
   function name and arity. Unused declarations still work.
 
+### Fixed
+
+- A resource that a function held is freed when the function returns (by
+  a return, a tail call or into `map`), not when the caller next writes
+  over that register.
+
 ## [0.1.1] - 2026-12-12
 
 ### Fixed

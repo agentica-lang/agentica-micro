@@ -126,6 +126,10 @@ qemu-check:
     check 0 $'false\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\nfalse' fixtures/board/gpio.agcb
     check 0 $'true\nfalse' fixtures/board/pins.agcb
     check 0 $'false\ntrue' fixtures/board/pinids.agcb
+    check 0 $'true\ntrue\ntrue\ntrue\ntrue\n\[true\]\ntrue\n\[true\]\ntrue\n12' fixtures/board/release.agcb
+    check 0 $'3\ntrue\ntrue\ntrue\ntrue' fixtures/board/releasecap.agcb
+    check 0 $'true\ntrue\n8' fixtures/board/releasetop.agcb
+    check 0 $'4\n12' fixtures/board/releasetail.agcb
     check 0 $'hi 2\nok\n8' fixtures/board/hello.agcb
     check 3 '' fixtures/board/exit.agcb
     check 2 'agentica-micro run: invalid bytecode: unknown builtin: Radio.send/1' fixtures/board/radio.agcb
