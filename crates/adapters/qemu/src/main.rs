@@ -5,15 +5,18 @@ extern crate alloc;
 
 mod heap;
 mod host;
+mod wiring;
 
 use core::panic::PanicInfo;
 
 use cortex_m_rt::entry;
 use cortex_m_semihosting::{debug, hprintln};
+use micro_board::{Board, drive};
 use micro_ports::Memory;
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
 use crate::host::{QemuHost, clock_cs};
+use crate::wiring::QemuWiring;
 
 struct Sample {
     name: &'static str,
@@ -237,9 +240,16 @@ fn execute(vm: &mut Vm, host: &mut QemuHost) -> Exit {
 }
 
 fn run_program(bytes: &'static [u8]) -> ! {
-    let code = match Vm::load(bytes) {
+    let board = Board::new(QemuWiring);
+    let code = board.with_functions(|registry| match Vm::load_with_registry(bytes, registry) {
         Ok(mut vm) => {
-            let exit = execute(&mut vm, &mut QemuHost::new());
+            let mut host = QemuHost::new();
+            let exit = drive(&board, &mut vm, &mut host, |host, until, listening| {
+                if let (Some(until), false) = (until, listening) {
+                    host.advance_to(until);
+                }
+            })
+            .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
             if let Exit::Failed(d) = &exit {
                 cortex_m_semihosting::heprint!("{}", vm.diagnostic_text(d));
             }
@@ -249,7 +259,13 @@ fn run_program(bytes: &'static [u8]) -> ! {
             cortex_m_semihosting::heprintln!("agentica-micro run: invalid bytecode: {error}");
             2
         }
-    };
+    });
+    let left = board.close_all();
+    if left != 0 {
+        cortex_m_semihosting::heprintln!(
+            "agentica-micro run: {left} board resources were not released"
+        );
+    }
     const SYS_EXIT_EXTENDED: usize = 0x20;
     let args = [
         debug::Exception::ApplicationExit as u32,

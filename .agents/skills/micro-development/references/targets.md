@@ -61,6 +61,13 @@ Measures printed by `just qemu`:
 - `heap_left_after_load` (bytes remaining after `Vm::load` per sample)
 - `emulated_steps_per_sec` (steps/s under QEMU emulation, clearly emulated)
 
+A program run by `just qemu-run` gets the `Serial` and `Gpio` modules of
+`micro-board` (declared in `boards/qemu/`): `src/wiring.rs` maps them to the
+CMSDK UARTs and the FPGA user LEDs (QEMU leaves the CMSDK GPIO blocks
+unimplemented), and `micro_board::drive` replaces `run_to_end`. The third
+argument of `qemu-run` is a file for UART 0. A new board implements
+`micro_board::Wiring`; the module logic and its tests stay in `micro-board`.
+
 `MICRO_QEMU_HEAP_BYTES` overrides the static heap region size at compile time
 (default `524288`) to test heap-limit boundaries.
 

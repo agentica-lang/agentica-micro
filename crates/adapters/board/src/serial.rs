@@ -66,8 +66,7 @@ impl<W: Wiring> State<W> {
         }
         self.ports.try_reserve(1).map_err(|_| NO_ROOM)?;
         self.wiring.open_uart(number, baud)?;
-        let id = self.next_id;
-        self.next_id = id.saturating_add(1);
+        let id = self.mint();
         self.ports.push(Port {
             id,
             number,

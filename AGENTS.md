@@ -8,9 +8,9 @@ Architecture: `docs/design.md`.
 
 ```text
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
-crates/adapters/  hosted (shared std), board (no_std: the Serial host module
-                  of the boards), plus one crate per target: native wasi
-                  browser esp32s3 pico qemu
+crates/adapters/  hosted (shared std), board (no_std: the Serial and Gpio
+                  host modules of the boards), plus one crate per target:
+                  native wasi browser esp32s3 pico qemu
 boards/           the host module declarations (.agc) a board ships: qemu/
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
