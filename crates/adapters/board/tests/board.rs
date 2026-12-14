@@ -346,6 +346,12 @@ fn serial_programs() {
             program!("release"),
             "true\ntrue\ntrue\ntrue\ntrue\n[true]\ntrue\n[true]\ntrue\n12\n",
         ),
+        // The edges of the clear: the last register under the floor, the
+        // last register of a frame replaced by a tail call, and a turn that
+        // ends before the tail callee writes over the replaced frame.
+        row(program!("releasecap"), "3\ntrue\ntrue\ntrue\ntrue\n"),
+        row(program!("releasetop"), "true\ntrue\n8\n"),
+        row(program!("releasetail"), "4\n12\n"),
         // An open the board has no room to record fails and keeps nothing.
         Row {
             starve_pin: true,
