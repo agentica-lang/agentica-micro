@@ -7,7 +7,7 @@ default-params-modules	covered	covered by default-params: module linking is the 
 doc-comments	covered	covered by test-report-exit, bdd-gherkin-arguments: doc comments are the front end; its bytecode uses only what the covers run
 generic-type-aliases	covered	covered by json-node, constants: type aliases are the front end; its bytecode uses only what the covers run
 heredoc	covered	covered by optionals, string-library, list-callbacks: heredocs are the front end; its bytecode uses only what the covers run
-imports-reexport	covered	covered by optionals, constants: re-exports are module linking in the front end; its bytecode uses only what the covers run
+imports-reexport	covered	covered by imports-named, optionals, constants: imports-named runs its two functions of one name from two modules and the function value; the re-export is front end and is not in the bytecode
 jit-map-literals	covered	covered by map-delete-order, bytes-interpolated, error-named, maps: its loop is for the JIT and the collector; the Bytes key hash is in map_values.rs
 one-line-def	covered	covered by lambdas: one-line defs are the front end; its bytecode uses only what the cover runs
 same-basename	covered	covered by imports-named, constants: module linking is the front end; imports-named has two functions of one name from two modules, but no two blocks of one name
