@@ -8,12 +8,16 @@ Architecture: `docs/design.md`.
 
 ```text
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
-crates/adapters/  hosted (shared std), plus one crate per target: native wasi browser esp32 pico
+crates/adapters/  hosted (shared std), board (no_std: the Serial host module
+                  of the boards), plus one crate per target: native wasi
+                  browser esp32 pico qemu
+boards/           the host module declarations (.agc) a board ships: qemu/
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
 fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
                   builtins/ (grids from Python peers),
-                  cli/ (files of the command line tests), conformance/ (the
+                  cli/ (files of the command line tests), board/ (programs
+                  of the board modules), conformance/ (the
                   manifest and skip list of the goldens, and the ones that
                   pass)
 .agents/skills/   micro-development: recipes in references/
@@ -30,7 +34,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace                                 # under ~30 s on runner
 cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value
-cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value  # no std
+cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board  # no std
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
 
