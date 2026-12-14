@@ -30,9 +30,15 @@ def produce(job: Job) -> Int
   c = (("x" * 2999) + "z").bytes
   l = List.repeat(7, 300)
   parts = [b, b, b]
+  k = "k" * 640
+  j = JSON.parse("{\"#{k}1\": 1, \"#{k}2\": [1, 2], \"#{k}3\": \"#{k}\"}").unwrap!
   i = 0
   while i < 300
-    _ = ch.send(step(kind, a, b, c, l, parts), 0)
+    if kind == 8
+      _ = ch.send("#{j}".bytes.length, 0)
+    else
+      _ = ch.send(step(kind, a, b, c, l, parts), 0)
+    end
     i += 1
   end
   return i
@@ -64,7 +70,7 @@ end
 
 def main() -> Void
   kind = 0
-  while kind < 8
+  while kind < 9
     puts(batches(kind))
     kind += 1
   end

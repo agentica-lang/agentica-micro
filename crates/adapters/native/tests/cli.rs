@@ -550,12 +550,11 @@ fn bytes_entries_end_turns_as_the_c_vm_does() {
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }
 
-/// A `to_i` range outside the bytes fails as the C VM of the pin does: the
-/// same `--json` line, its message naming the call.
 /// `bytes-charges.expected` is what the C VM of the pin prints with one
 /// scheduler: the turns of a task that calls one charged entry 300 times,
 /// for `==`, a found `index`, `to_i`, `String.from_bytes`, `to_a`,
-/// `from_list`, an interpolated `.bytes` and `Bytes.concat` of a list.
+/// `from_list`, an interpolated `.bytes` of a list, `Bytes.concat` of a list
+/// and an interpolated `.bytes` of a JSON value.
 #[test]
 fn each_bytes_charge_ends_turns_as_the_c_vm_does() {
     let path = program("bytes-charges.agcb");
@@ -568,6 +567,8 @@ fn each_bytes_charge_ends_turns_as_the_c_vm_does() {
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
 }
 
+/// A `to_i` range outside the bytes fails as the C VM of the pin does: the
+/// same `--json` line, its message naming the call.
 #[test]
 fn a_bytes_range_outside_fails_as_the_c_vm_does() {
     let path = program("bytes-range.agcb");
