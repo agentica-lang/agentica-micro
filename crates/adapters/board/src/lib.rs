@@ -118,13 +118,20 @@ impl<W: Wiring> Board<W> {
         op(&mut state)
     }
 
-    /// Closes the ports the program has let go of.
+    /// Closes the ports the program has let go of, and forgets the reads
+    /// whose task has taken the bytes.
     fn settle(&self, vm: &mut Vm<'_>) {
         let releases = vm.take_releases();
         let mut state = self.state.borrow_mut();
         for release in releases {
             state.release(release);
         }
+        state.forget_taken(vm);
+    }
+
+    /// How many completed reads the board still remembers.
+    pub fn held(&self) -> usize {
+        self.state.borrow().held()
     }
 
     /// Completes the reads that have bytes, a closed port or a passed

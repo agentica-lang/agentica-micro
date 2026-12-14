@@ -79,6 +79,8 @@ struct Row {
     /// Bytes for UART 0 and the millisecond they arrive.
     input: &'static [(u64, &'static [u8])],
     late: Option<(usize, &'static [u8])>,
+    /// This many bytes of `x`, one each millisecond from 1 ms.
+    drip: u64,
     exit: i64,
     stdout: &'static str,
     sent: &'static [u8],
@@ -91,6 +93,7 @@ const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Ro
         program,
         input: &[],
         late: None,
+        drip: 0,
         exit: 0,
         stdout,
         sent: b"",
@@ -98,9 +101,10 @@ const fn row(program: (&'static str, &'static [u8]), stdout: &'static str) -> Ro
     }
 }
 
-/// What a run gives: exit, stdout, the bytes sent, the clock in ms, and
-/// the UARTs and ports left open.
-fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize) {
+/// What a run gives: exit, stdout, the bytes sent, the clock in ms, the
+/// UARTs and ports left open, and the most completed reads the board
+/// remembered at once.
+fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize, usize) {
     let wires = Rc::new(RefCell::new(Wires {
         late: row.late,
         ..Wires::default()
@@ -112,8 +116,12 @@ fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize) {
             .input
             .extend(bytes.iter().map(|b| (at, *b)));
     }
+    for at in 1..=row.drip {
+        wires.borrow_mut().input.push_back((at * MS, b'x'));
+    }
     let board = Board::new(Fake(wires.clone()));
     let mut host = FakeHost::new();
+    let mut held = 0;
     let exit = board.with_functions(|registry| {
         let mut vm = Vm::load_with_registry(row.program.1, registry).expect("load");
         drive(&board, &mut vm, &mut host, |host, until, _| {
@@ -122,6 +130,7 @@ fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+            held = held.max(board.held());
             host.wait_for(next);
             wires.borrow_mut().now_ns = host.now_ns();
         })
@@ -138,6 +147,7 @@ fn run(row: &Row) -> (Exit, String, Vec<u8>, u64, Vec<u32>, usize) {
         host.now_ns() / MS,
         wires.open,
         left,
+        held,
     )
 }
 
@@ -149,6 +159,14 @@ fn serial_programs() {
             input: &[(0, b"pi"), (5, b"ng\n")],
             sent: b"ping\n",
             end_ms: Some(205),
+            ..row(program!("echo"), "")
+        },
+        // An echo of 300 bytes that come one per millisecond: the board
+        // forgets each read once its task has the bytes.
+        Row {
+            drip: 300,
+            sent: &[b'x'; 300],
+            end_ms: Some(500),
             ..row(program!("echo"), "")
         },
         // Nothing pending: a timeout of 0 answers at once, 50 waits 50 ms;
@@ -174,6 +192,14 @@ fn serial_programs() {
             late: Some((2, b"xy")),
             sent: b"xy",
             ..row(program!("race"), "2\n")
+        },
+        // The same when another task's turn comes between the completion
+        // and the cancel: the board keeps the read's place while its task
+        // has not taken the bytes.
+        Row {
+            late: Some((2, b"xy")),
+            sent: b"xy",
+            ..row(program!("longrace"), "2\n")
         },
         // Two such readers: their bytes come back in the order they came.
         Row {
@@ -250,7 +276,7 @@ fn serial_programs() {
         .filter(|row| only.as_deref().is_none_or(|name| name == row.program.0))
     {
         ran += 1;
-        let (exit, stdout, sent, end_ms, open, left) = run(row);
+        let (exit, stdout, sent, end_ms, open, left, held) = run(row);
         let want_end = row.end_ms.unwrap_or(end_ms);
         let got = (
             exit,
@@ -259,8 +285,17 @@ fn serial_programs() {
             end_ms,
             open.len(),
             left,
+            held <= 2,
         );
-        let want = (Exit::Code(row.exit), row.stdout, row.sent, want_end, 0, 0);
+        let want = (
+            Exit::Code(row.exit),
+            row.stdout,
+            row.sent,
+            want_end,
+            0,
+            0,
+            true,
+        );
         if got != want {
             failures.push(format!("  {}: got {got:?}, want {want:?}", row.program.0));
         }

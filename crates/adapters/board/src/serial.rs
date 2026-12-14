@@ -227,6 +227,18 @@ impl<W: Wiring> State<W> {
         port.stash.insert(at, Span { start, bytes });
     }
 
+    /// Drops the records of completed reads that are no longer open: their
+    /// task took the bytes, so no cancel can give them back.
+    pub(crate) fn forget_taken(&mut self, vm: &Vm<'_>) {
+        for port in &mut self.ports {
+            port.held.retain(|held| vm.host_open(held.ticket));
+        }
+    }
+
+    pub(crate) fn held(&self) -> usize {
+        self.ports.iter().map(|port| port.held.len()).sum()
+    }
+
     pub(crate) fn drop_port(&mut self, id: u64) {
         if let Some(index) = self.ports.iter().position(|port| port.id == id) {
             let port = self.ports.swap_remove(index);
