@@ -96,8 +96,8 @@ pub(crate) struct Closure {
 #[derive(Debug, Clone)]
 pub struct Value(pub(crate) Repr);
 
-// Three words on a 64-bit host: a String keeps its count beside its pointer.
-#[cfg(target_pointer_width = "64")]
+// 24 bytes: a Range's two Int and its flag, on 64-bit and 32-bit targets.
+// A String's pointer and count fit inside that.
 const _: () = assert!(size_of::<Value>() == 24);
 
 impl Value {
@@ -141,6 +141,7 @@ impl Value {
     /// A String whose length in characters the caller already knows, as
     /// for a slice or a concatenation, so the text is not walked again.
     pub fn try_owned_text(text: String, chars: usize) -> Result<Self, TryReserveError> {
+        debug_assert_eq!(chars, text.chars().count());
         Ok(Self(Repr::OwnedString(try_rc(text)?, chars)))
     }
 

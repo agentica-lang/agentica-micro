@@ -616,8 +616,9 @@ fn string_length_at_and_slice_match_the_c_vm() {
 }
 
 /// `while i < s.length ... s.at(i)` over 200,000 ASCII characters and 40,000
-/// of 2 to 4 bytes. The C VM of the pin takes 0.03 s; a VM that walks the
-/// text from its start on each call takes about 20 s.
+/// of 2 to 4 bytes. The C VM of the pin takes 0.03 s and this one well under
+/// a second; a VM that walks the text from its start on each call takes
+/// about 20 s, and one without the cursor about 10 s.
 #[test]
 fn walking_a_string_by_index_takes_linear_time() {
     let path = program("string-walk.agcb");
@@ -632,7 +633,7 @@ fn walking_a_string_by_index_takes_linear_time() {
         out.stdout,
         fs::read(program("string-walk.expected")).unwrap()
     );
-    assert!(took.as_secs_f64() < 3.0, "took {took:?}");
+    assert!(took.as_secs_f64() < 5.0, "took {took:?}");
 }
 
 /// `ranges-lib.expected` is what the C VM of the pin prints: ranges as

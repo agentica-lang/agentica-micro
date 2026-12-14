@@ -350,9 +350,9 @@ String is indexed by character, not by byte. A String keeps its length in
 characters beside its pointer, counted once when it is made (a slice or a
 concatenation adds up the counts it has), so `length` does not walk the text.
 `at` and `slice` index an ASCII String by byte. Any other String walks from its
-start, its end or the last index found, whichever is nearest, as the C VM does.
-That last index is one per VM, held weakly, so a loop over a String in order
-walks each character once. `code` and `reverse` walk the text. `bytesize` is its
+start, its end or the last index found, whichever is nearest. The C VM keeps
+that last index per task; micro keeps one per VM, held weakly. Either way a loop
+over a String in order walks each character once. `code` and `reverse` walk the text. `bytesize` is its
 byte count. `compare` orders strings
 by bytes. That is the order of the code points (the numbers of the characters),
 not the order of UTF-16 units. A negative index or length is an error. It is not
