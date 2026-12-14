@@ -27,8 +27,10 @@ tested with `FakeHost`, and keep the entry point thin.
 A board with a HAL crate or special toolchain moves to its own workspace under
 `adapters/<board>/` (own `Cargo.toml` with `[workspace]`, `rust-toolchain.toml`,
 `Cargo.lock`; path dependencies on the core; release profile `panic = "abort"`
-and `overflow-checks = true`). The root `Cargo.toml` lists it in `exclude`, the
-architecture test follows, and a CI job builds it with its toolchain. Document
+and `overflow-checks = true`). The root `Cargo.toml` lists it in `exclude`; the
+architecture test adds it to `EXCLUDED`, with its platform crates as
+`EXTERNAL` rows of that crate, and `just test` fetches its sources (the test
+runs `cargo tree` offline). A CI job builds it with its toolchain. Document
 flashing here.
 
 Every PR: `micro-vm` and `micro-value` build for `wasm32-wasip1` and for

@@ -90,7 +90,9 @@ The dependency rule is in `AGENTS.md`. Only `micro-builtins` uses `libm`. It is
 a math library written in pure Rust, for targets with no system math library. It
 provides the exponential, logarithm and trigonometric functions. The
 architecture test runs `cargo tree --target all --all-features`. It lists every
-dependency, including ones behind a target or a feature. It checks that
+dependency, including ones behind a target or a feature. It reads the
+excluded board crates the same way, through their manifests; their platform
+crates are `EXTERNAL` rows of those crates only. It checks that
 `#![no_std]` and `#![forbid(unsafe_code)]` appear as whole lines. It also checks
 that every crate under `crates/` is a workspace member or excluded. CI builds
 `micro-vm` for `thumbv6m-none-eabi`, a target with no `std`.

@@ -1,6 +1,8 @@
 //! The dependency rule of the workspace (docs/design.md, section 2). The graph
 //! comes from `cargo tree --target all --all-features`, so a dependency behind a
 //! target, a feature or a table is seen. A crate missing from `RULES` fails.
+//! The crates the workspace excludes (`EXCLUDED`, each its own workspace) are
+//! read the same way, through their manifests.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -29,7 +31,22 @@ const RULES: &[(&str, &str, &[&str])] = &[
 ];
 
 /// Outside crates, as (crate that uses it, name). The policy is in AGENTS.md.
-const EXTERNAL: &[(&str, &str)] = &[("micro-builtins", "libm")];
+/// The platform crates of a board adapter are allowed for that crate only.
+#[rustfmt::skip]
+const EXTERNAL: &[(&str, &str)] = &[
+    ("micro-builtins", "libm"),
+    ("micro-esp32s3", "critical-section"),
+    ("micro-esp32s3", "embedded-alloc"),
+    ("micro-esp32s3", "esp-bootloader-esp-idf"),
+    ("micro-esp32s3", "esp-hal"),
+    ("micro-qemu", "cortex-m"),
+    ("micro-qemu", "cortex-m-rt"),
+    ("micro-qemu", "cortex-m-semihosting"),
+    ("micro-qemu", "embedded-alloc"),
+];
+
+/// The crates with a workspace of their own, which the root excludes.
+const EXCLUDED: &[&str] = &["crates/adapters/esp32s3", "crates/adapters/qemu"];
 
 /// Every crate of a workspace with its folder and its direct dependencies.
 type Graph = BTreeMap<String, (String, Vec<String>)>;
@@ -42,8 +59,15 @@ fn root() -> PathBuf {
 }
 
 /// `--offline` needs the sources of every target's crates in the cargo home:
-/// run `cargo fetch --locked` once when a crate for one target only appears.
+/// run `cargo fetch --locked` once when a crate for one target only appears
+/// (`just test` fetches those of the excluded crates).
 fn graph(workspace: &Path, kinds: &str) -> Graph {
+    graph_of(workspace, None, kinds)
+}
+
+/// The graph of the workspace in `dir`, or of the one of `manifest` (run from
+/// `dir`, so folders are under `dir` too).
+fn graph_of(dir: &Path, manifest: Option<&Path>, kinds: &str) -> Graph {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let args = [
         "tree",
@@ -53,9 +77,15 @@ fn graph(workspace: &Path, kinds: &str) -> Graph {
         "--target",
         "all",
     ];
-    let out = Command::new(cargo)
-        .current_dir(workspace)
-        .args(args)
+    let mut command = Command::new(cargo);
+    if let Some(manifest) = manifest {
+        command.arg("tree").arg("--manifest-path").arg(manifest);
+        command.args(&args[1..]);
+    } else {
+        command.args(args);
+    }
+    let out = command
+        .current_dir(dir)
         .args([
             "--all-features",
             "--prefix",
@@ -73,7 +103,7 @@ fn graph(workspace: &Path, kinds: &str) -> Graph {
     );
     let (text, prefix) = (
         String::from_utf8_lossy(&out.stdout),
-        workspace.to_str().unwrap_or(""),
+        dir.to_str().unwrap_or(""),
     );
     let mut graph = Graph::new();
     let mut current = String::new();
@@ -124,6 +154,25 @@ fn violations(prod: &Graph, dev: &Graph) -> Vec<String> {
 #[test]
 fn the_workspace_follows_the_dependency_rule() {
     let found = violations(&graph(&root(), "normal,build"), &graph(&root(), "dev"));
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+#[test]
+fn the_excluded_crates_follow_the_dependency_rule() {
+    let manifest = fs::read_to_string(root().join("Cargo.toml")).expect("Cargo.toml");
+    assert_eq!(
+        workspace_lists(&manifest).1,
+        EXCLUDED,
+        "EXCLUDED is the root's exclude"
+    );
+    let (mut prod, mut dev) = (Graph::new(), Graph::new());
+    for folder in EXCLUDED {
+        let manifest = root().join(folder).join("Cargo.toml");
+        prod.extend(graph_of(&root(), Some(&manifest), "normal,build"));
+        dev.extend(graph_of(&root(), Some(&manifest), "dev"));
+    }
+    assert_eq!(prod.len(), EXCLUDED.len(), "{prod:?}");
+    let found = violations(&prod, &dev);
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
