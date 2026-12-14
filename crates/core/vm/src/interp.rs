@@ -24,6 +24,7 @@ mod object;
 mod place;
 mod range;
 mod report;
+mod resource;
 mod result;
 mod scalar;
 mod task;
@@ -145,6 +146,7 @@ pub struct Vm<'a> {
     state: task::State,
     scheduler: task::Scheduler,
     channels: channel::ChannelTable,
+    resources: resource::Table,
     steps: u64,
     max_steps: Option<u64>,
     exit: Option<Exit>,
@@ -275,6 +277,7 @@ impl<'a> Vm<'a> {
             },
             scheduler: task::Scheduler::new()?,
             channels: channel::ChannelTable::new()?,
+            resources: resource::Table::new()?,
             steps: 0,
             max_steps: None,
             exit: None,

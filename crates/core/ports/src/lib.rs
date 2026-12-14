@@ -96,6 +96,10 @@ pub enum HostType {
     Result(&'static HostType),
     Struct(&'static str, &'static [HostType]),
     Enum(&'static str, &'static [(&'static str, &'static [HostType])]),
+    /// An opaque host resource type. The name is the adapter's; qualify
+    /// it ("Board.Counter") when two modules declare the same short name.
+    /// A return type holds it bare or under Optional and Result only.
+    Resource(&'static str),
     Int,
     Int8,
     Int16,
@@ -129,6 +133,30 @@ pub enum HostValue {
     String(String),
     Bytes(Vec<u8>),
     Void,
+    /// A host resource. The callback mints the id; the VM echoes it back
+    /// on later calls and in release notices. Returning a live id again
+    /// shares its handle: one release comes after the last copy drops.
+    /// Reuse an id only after its release is drained.
+    Resource(u64),
+}
+
+/// How one host call ends. `Pending` parks the calling task until the
+/// adapter completes the ticket with `Vm::complete_host`. Never reuse a
+/// ticket id (take it from a counter): a cancel of a completed call can
+/// arrive after the id would have been handed out again.
+#[derive(Debug, PartialEq)]
+pub enum HostCall {
+    Done(HostValue),
+    Pending(u64),
+}
+
+/// One resource whose last program copy is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostRelease {
+    /// The declared resource type name.
+    pub name: &'static str,
+    /// The host id from `HostValue::Resource`.
+    pub id: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -141,7 +169,7 @@ pub struct HostFunction<'a> {
     pub key: &'a str,
     pub params: &'a [HostType],
     pub returns: HostReturn,
-    pub call: &'a dyn Fn(Vec<HostValue>) -> Result<HostValue, &'static str>,
+    pub call: &'a dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>,
 }
 
 #[derive(Default)]

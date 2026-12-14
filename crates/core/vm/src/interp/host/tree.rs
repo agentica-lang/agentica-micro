@@ -1,4 +1,4 @@
-use super::{BAD, HEAP, T, Turn, V, Vm, argument, returned};
+use super::{BAD, HEAP, T, Turn, V, Vm};
 use alloc::vec::Vec;
 use micro_diag::Code;
 use micro_ports::{HostNode as Node, HostTree};
@@ -57,7 +57,7 @@ impl Vm<'_> {
 
     pub(super) fn to_host(&self, value: &Value, ty: T, turn: &mut Turn) -> Result<V, Code> {
         if !compound(ty) {
-            return argument(value, ty);
+            return self.argument(value, ty);
         }
         let mut tree = HostTree::default();
         let mut work = Vec::new();
@@ -129,7 +129,7 @@ impl Vm<'_> {
                     children(&mut work, items, fields)?;
                     Node::Variant(name, tag)
                 }
-                _ => Node::Scalar(argument(v, ty)?),
+                _ => Node::Scalar(self.argument(v, ty)?),
             };
             tree.try_push(node).map_err(|_| HEAP)?;
         }
@@ -166,9 +166,9 @@ enum Shape {
 }
 
 impl Vm<'_> {
-    pub(super) fn host_value(&self, value: V, ty: T, turn: &mut Turn) -> Result<Value, Code> {
+    pub(super) fn host_value(&mut self, value: V, ty: T, turn: &mut Turn) -> Result<Value, Code> {
         let V::Compound(tree) = value else {
-            return returned(value, ty);
+            return self.returned(value, ty);
         };
         if !compound(ty) {
             return Err(BAD);
@@ -239,7 +239,7 @@ impl Vm<'_> {
                             schedule(&mut work, Shape::Variant(index), fields)?;
                         }
                         (_, Node::Scalar(value)) if !matches!(ty, T::Void) => {
-                            let value = returned(value, ty)?;
+                            let value = self.returned(value, ty)?;
                             turn.charge(value.byte_units());
                             push(&mut values, value)?;
                         }

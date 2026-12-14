@@ -89,6 +89,19 @@ fn function_of(v: &Value) -> Result<(), Outcome> {
 }
 
 impl Machine {
+    /// Drops the program values the machine holds, at the end of a run;
+    /// the machine never runs again.
+    pub fn release(&mut self) {
+        self.function = Value::nil();
+        self.held = Value::nil();
+        self.kept = Vec::new();
+        self.run = Run::Count {
+            cur: 0,
+            last: 0,
+            more: false,
+        };
+    }
+
     fn start(kind: Nat, args: &[Value]) -> Result<Self, Outcome> {
         let (subject, function, init) = match (kind, args) {
             (Nat::Reduce, [list, init, function]) => (list, function, init.clone()),

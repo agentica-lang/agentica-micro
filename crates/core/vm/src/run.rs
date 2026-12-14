@@ -14,6 +14,8 @@ pub enum Status {
 pub struct Wait {
     pub until_ns: Option<u64>,
     pub stdin: bool,
+    /// A task is parked on a host call (`Vm::complete_host` wakes it).
+    pub host: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +45,9 @@ pub trait Run<H: Host> {
 }
 
 /// Runs turns until the program ends. `wait` is the one place that waits: an
-/// adapter sleeps or polls, a test moves the fake clock.
+/// adapter sleeps or polls, a test moves the fake clock. A run that waits
+/// only on host calls is `Stuck` here, because `wait` cannot complete a
+/// ticket; an adapter with parking calls drives `Vm::run` itself.
 pub fn run_to_end<H: Host>(
     vm: &mut impl Run<H>,
     host: &mut H,

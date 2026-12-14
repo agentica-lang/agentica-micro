@@ -8,4 +8,4 @@ pub mod hex;
 
 pub use cases::{Case, check_cases, hex_cases};
 pub use counting::Counting;
-pub use fake_host::{FakeHost, StdinEvent};
+pub use fake_host::{Board, FakeHost, StdinEvent};

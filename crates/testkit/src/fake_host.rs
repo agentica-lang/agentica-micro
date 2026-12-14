@@ -1,7 +1,12 @@
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
-use micro_ports::{Clock, CoarseClock, Console, Memory, StdinRead, WriteError};
+use micro_ports::{
+    Clock, CoarseClock, Console, HostCall, HostFunction, HostReturn, HostType, HostValue, Memory,
+    StdinRead, WriteError,
+};
 
 use crate::counting::Counting;
 
@@ -58,7 +63,7 @@ impl FakeHost {
             key: "Board.echo",
             params,
             returns: micro_ports::HostReturn::Value(ty),
-            call: &|mut args| args.pop().ok_or("missing argument"),
+            call: &|mut args| args.pop().map(HostCall::Done).ok_or("missing argument"),
         }
     }
 
@@ -126,6 +131,168 @@ impl FakeHost {
 
     pub fn stderr(&self) -> &[u8] {
         &self.stderr
+    }
+}
+
+#[derive(Default)]
+struct BoardState {
+    counters: Vec<i64>,
+    serial: VecDeque<u8>,
+    next_ticket: u64,
+    pending: Vec<u64>,
+}
+
+/// A test host module: a counter resource (`Board.create`, `Board.bump`,
+/// `Board.current`) and a parking serial read (`Board.read`). Tests feed
+/// serial bytes with `feed_serial` and complete tickets with
+/// `Vm::complete_host`.
+pub struct Board {
+    state: Rc<RefCell<BoardState>>,
+    create: Box<dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>>,
+    bump: Box<dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>>,
+    current: Box<dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>>,
+    read: Box<dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>>,
+    total: Box<dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>>,
+}
+
+fn counter(
+    state: &Rc<RefCell<BoardState>>,
+    args: &[HostValue],
+) -> Result<(u64, usize), &'static str> {
+    let [HostValue::Resource(id)] = args else {
+        return Err("expected a counter");
+    };
+    let index = usize::try_from(*id).map_err(|_| "unknown counter")?;
+    state
+        .borrow()
+        .counters
+        .get(index)
+        .map(|_| (*id, index))
+        .ok_or("unknown counter")
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Board {
+    pub fn new() -> Self {
+        let state = Rc::new(RefCell::new(BoardState::default()));
+        let create_state = state.clone();
+        let bump_state = state.clone();
+        let current_state = state.clone();
+        let read_state = state.clone();
+        Self {
+            state,
+            create: Box::new(move |_| {
+                let mut board = create_state.borrow_mut();
+                let id = u64::try_from(board.counters.len()).map_err(|_| "too many counters")?;
+                board.counters.push(0);
+                Ok(HostCall::Done(HostValue::Resource(id)))
+            }),
+            bump: Box::new(move |args| {
+                let [HostValue::Resource(_), HostValue::Int(by)] = args.as_slice() else {
+                    return Err("expected a counter and an increment");
+                };
+                let (_, index) = counter(&bump_state, &args[..1])?;
+                let mut board = bump_state.borrow_mut();
+                let slot = board.counters.get_mut(index).ok_or("unknown counter")?;
+                *slot = slot.checked_add(*by).ok_or("counter overflow")?;
+                Ok(HostCall::Done(HostValue::Int(*slot)))
+            }),
+            current: Box::new(move |args| {
+                let (_, index) = counter(&current_state, &args)?;
+                let board = current_state.borrow();
+                let value = *board.counters.get(index).ok_or("unknown counter")?;
+                Ok(HostCall::Done(HostValue::Int(value)))
+            }),
+            read: Box::new(move |args| {
+                let [HostValue::Int(n)] = args.as_slice() else {
+                    return Err("expected a byte count");
+                };
+                let want = usize::try_from(*n).map_err(|_| "bad byte count")?;
+                let mut board = read_state.borrow_mut();
+                if board.serial.len() >= want {
+                    let bytes: Vec<u8> = board.serial.drain(..want).collect();
+                    return Ok(HostCall::Done(HostValue::Bytes(bytes)));
+                }
+                let ticket = board.next_ticket;
+                board.next_ticket = board.next_ticket.saturating_add(1);
+                board.pending.push(ticket);
+                Ok(HostCall::Pending(ticket))
+            }),
+            total: Box::new(move |args| {
+                let [HostValue::Bytes(bytes)] = args.as_slice() else {
+                    return Err("expected bytes");
+                };
+                let total = bytes.iter().fold(0i64, |sum, byte| sum + i64::from(*byte));
+                Ok(HostCall::Done(HostValue::Int(total)))
+            }),
+        }
+    }
+
+    pub fn functions(&self) -> [HostFunction<'_>; 5] {
+        static RESOURCE: HostType = HostType::Resource("Counter");
+        static BUMP_PARAMS: [HostType; 2] = [HostType::Resource("Counter"), HostType::Int];
+        static ONE_RESOURCE: [HostType; 1] = [HostType::Resource("Counter")];
+        static READ_PARAMS: [HostType; 1] = [HostType::Int];
+        static TOTAL_PARAMS: [HostType; 1] = [HostType::Bytes];
+        [
+            HostFunction {
+                key: "Board.create",
+                params: &[],
+                returns: HostReturn::Value(RESOURCE),
+                call: &*self.create,
+            },
+            HostFunction {
+                key: "Board.bump",
+                params: &BUMP_PARAMS,
+                returns: HostReturn::Value(HostType::Int),
+                call: &*self.bump,
+            },
+            HostFunction {
+                key: "Board.current",
+                params: &ONE_RESOURCE,
+                returns: HostReturn::Value(HostType::Int),
+                call: &*self.current,
+            },
+            HostFunction {
+                key: "Board.read",
+                params: &READ_PARAMS,
+                returns: HostReturn::Value(HostType::Bytes),
+                call: &*self.read,
+            },
+            HostFunction {
+                key: "Board.total",
+                params: &TOTAL_PARAMS,
+                returns: HostReturn::Value(HostType::Int),
+                call: &*self.total,
+            },
+        ]
+    }
+
+    /// Bytes the serial read will find.
+    pub fn feed_serial(&self, bytes: &[u8]) {
+        self.state.borrow_mut().serial.extend(bytes);
+    }
+
+    /// Pops up to `n` fed bytes; the value a test completes a read with.
+    pub fn take_serial(&self, n: usize) -> Vec<u8> {
+        let mut board = self.state.borrow_mut();
+        let n = n.min(board.serial.len());
+        board.serial.drain(..n).collect()
+    }
+
+    /// The oldest ticket a parked read is waiting on, removed from the list.
+    pub fn take_pending(&self) -> Option<u64> {
+        let mut board = self.state.borrow_mut();
+        if board.pending.is_empty() {
+            None
+        } else {
+            Some(board.pending.remove(0))
+        }
     }
 }
 

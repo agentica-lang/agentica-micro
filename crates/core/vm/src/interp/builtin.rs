@@ -33,9 +33,9 @@ impl Vm<'_> {
         let builtin = self.program.builtins.get(index).ok_or(INTERNAL)?;
         let Some(entry) = *self.links.get(index).ok_or(INTERNAL)? else {
             if let Some(Some(function)) = self.host_links.get(index) {
-                let value = self.host_call(function, base.saturating_add(a), turn)?;
-                *self.register_mut(base, a)? = value;
-                return Ok(Flow::Next);
+                return self
+                    .host_call(function, base.saturating_add(a), turn)
+                    .map_err(Into::into);
             }
             let mut sink = Sink {
                 text: String::new(),

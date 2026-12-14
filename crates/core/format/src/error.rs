@@ -187,6 +187,11 @@ pub enum LoadError {
         key: alloc::string::String,
         arity: usize,
     },
+    /// A host function returns a resource inside a list, map, struct
+    /// or enum payload.
+    HostNestedResource {
+        key: alloc::string::String,
+    },
     UnknownBuiltin {
         key: alloc::string::String,
         arity: u32,
@@ -269,6 +274,7 @@ impl LoadError {
             Self::AgenticaVersion => Code::LoadAgenticaVersion,
             Self::AmbiguousHostType { .. } => Code::LoadAmbiguousHostType,
             Self::HostConflict { .. } => Code::LoadHostConflict,
+            Self::HostNestedResource { .. } => Code::LoadHostNestedResource,
             Self::UnknownBuiltin { .. } => Code::LoadUnknownBuiltin,
             Self::FileTooLarge => Code::LoadFileTooLarge,
             Self::TooMuchMemory => Code::LoadTooMuchMemory,
@@ -336,6 +342,9 @@ impl fmt::Display for LoadError {
             Self::AmbiguousHostType { name } => write!(f, "ambiguous host type: {name}"),
             Self::HostConflict { key, arity } => {
                 write!(f, "conflicting host registration: {key}/{arity}")
+            }
+            Self::HostNestedResource { key } => {
+                write!(f, "host function returns a nested resource: {key}")
             }
             Self::UnknownBuiltin { key, arity } => write!(f, "unknown builtin: {key}/{arity}"),
             Self::AgenticaVersion => f.write_str("built for another Agentica version"),
