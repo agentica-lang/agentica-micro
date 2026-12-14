@@ -133,7 +133,7 @@ def main() -> Void
 end
 ```
 
-Compile it with Agentica 0.44.0-beta.1, then build and run the firmware
+Compile it with Agentica 0.44.0, then build and run the firmware
 with the bytecode embedded.
 
 ```sh
