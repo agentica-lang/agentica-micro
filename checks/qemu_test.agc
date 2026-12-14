@@ -37,15 +37,20 @@ end
 
 def run(row: Row) -> Result[Check.Outcome]
   args = ["qemu-run", row.program, row.heap.to_s, row.input]
-  p = try Process.spawn_captured("just", args)
+  p = try Process.spawn_captured("just", args, Process.Options(pgroup: true))
+  got = finish(p, row.program)
+  Process.close(p)
+  got
+end
+
+# The outcome of a captured run. A timeout or a failed wait is an error; the
+# caller closes the process, and with it its process group, either way.
+def finish(p: Process, program: String) -> Result[Check.Outcome]
   case Process.output(p, RUN_MS)
     ok(out) ->
       exit = try Process.wait(p, 10000)
-      Process.close(p)
       ok(Check.Outcome(exit: exit, stdout: out.stdout, stderr: out.stderr))
-    error(e) ->
-      Process.close(p)
-      error("#{row.program}: #{e.message}")
+    error(e) -> error("#{program}: #{e.message}")
   end
 end
 

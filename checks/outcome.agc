@@ -33,8 +33,12 @@ struct Golden
   stderr: List[String]
 end
 
+# The text of the file, or `missing` when there is no such file. Any other
+# failure (a file that cannot be read) is an error.
 def beside(path: String, missing: String) -> Result[String]
-  return ok(missing) if not File.stat(path, 1000).ok?
-
-  File.read_text(path, 1000)
+  case File.read_text(path, 1000)
+    ok(text) -> ok(text)
+    error(e) if e.kind == "io.not_found" -> ok(missing)
+    error(e) -> error(e)
+  end
 end

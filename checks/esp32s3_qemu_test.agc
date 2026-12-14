@@ -22,17 +22,25 @@ SAVED = "crates/adapters/esp32s3/target/qemu"
 RUN_MS = 300000
 
 def run(program: String, heap: Int) -> Result[Check.Outcome]
-  p = try Process.spawn_captured("just", ["esp32s3-qemu-run", program, heap.to_s])
+  args = ["esp32s3-qemu-run", program, heap.to_s]
+  p = try Process.spawn_captured("just", args, Process.Options(pgroup: true))
+  exit = finish(p, program)
+  Process.close(p)
+  ok(
+    Check.Outcome(
+      exit: try exit,
+      stdout: try File.read_text("#{SAVED}/out.txt", 1000),
+      stderr: try File.read_text("#{SAVED}/err.txt", 1000),
+    ),
+  )
+end
+
+# The exit code of a run. A timeout or a failed wait is an error; the caller
+# closes the process, and with it its process group, either way.
+def finish(p: Process, program: String) -> Result[Int]
   case Process.output(p, RUN_MS)
-    ok(_) ->
-      exit = try Process.wait(p, 10000)
-      Process.close(p)
-      stdout = try File.read_text("#{SAVED}/out.txt", 1000)
-      stderr = try File.read_text("#{SAVED}/err.txt", 1000)
-      ok(Check.Outcome(exit: exit, stdout: stdout, stderr: stderr))
-    error(e) ->
-      Process.close(p)
-      error("#{program}: #{e.message}")
+    ok(_) -> Process.wait(p, 10000)
+    error(e) -> error("#{program}: #{e.message}")
   end
 end
 

@@ -212,7 +212,9 @@ jobs:
         if: steps.agentica.outputs.cache-hit != 'true'
         env:
           VERSION: ${{ steps.pin.outputs.version }}
+        shell: bash
         run: |
+          set -euo pipefail
           name="agentica-$VERSION-linux-x86_64.tar.gz"
           base="https://github.com/agentica-lang/agentica/releases/download/$VERSION"
           cd "$RUNNER_TEMP"

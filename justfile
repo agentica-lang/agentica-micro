@@ -112,10 +112,15 @@ qemu-run PROGRAM HEAP="524288" INPUT="/dev/null":
     bin=target/thumbv6m-none-eabi/release/micro-qemu
     exec timeout 120 {{qemu_command}} <"$input"
 
+# Fails unless `agentica` is the pinned release, as CI checks.
+_agentica-pin:
+    test "$({{agentica}} --version)" = "$(sed -n 's/^pub const AGENTICA_VERSION: &str = "\(.*\)";$/\1/p' crates/core/format/src/version.rs)"
+
 # Runs each program of fixtures/qemu and fixtures/board under QEMU and
-# compares it with the files next to it (checks/qemu_test.agc). Needs the
-# pinned Agentica release as `agentica`, or its path in AGENTICA.
-qemu-check:
+# compares it with the files next to it (checks/qemu_test.agc), locally and
+# in CI. Needs the pinned Agentica release as `agentica`, or its path in
+# AGENTICA.
+qemu-check: _agentica-pin
     {{agentica}} test checks/qemu_test.agc --test-timeout-ms 600000
 
 esp32s3_build := 'cargo build --locked --release --target xtensa-esp32s3-none-elf -Zbuild-std=core,alloc'
@@ -191,7 +196,7 @@ esp32s3-qemu-run PROGRAM HEAP="262144":
 # The goldens of issue #16 and a heap-limit program under QEMU esp32s3
 # (checks/esp32s3_qemu_test.agc). Needs ESP_QEMU and the pinned Agentica
 # release, as for qemu-check.
-esp32s3-qemu-check:
+esp32s3-qemu-check: _agentica-pin
     {{agentica}} test checks/esp32s3_qemu_test.agc --test-timeout-ms 600000
 
 site:
