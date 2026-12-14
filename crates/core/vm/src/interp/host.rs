@@ -298,6 +298,15 @@ impl Vm<'_> {
         Ok(true)
     }
 
+    /// `true` while the host call `ticket` is open: parked, or completed
+    /// but not yet read by its task. `false` once the task read it, was
+    /// cancelled or the run ended, and for a ticket the VM never saw. A
+    /// board drops what it keeps for a ticket once it is closed. Reads
+    /// only, never allocates; it walks the tasks.
+    pub fn host_open(&self, ticket: u64) -> bool {
+        self.scheduler.host_tickets().any(|open| open == ticket)
+    }
+
     /// Resources whose last program copy has gone since the last drain.
     /// When the copy does not fit in the heap the list is empty and the
     /// notices wait for the next call.
