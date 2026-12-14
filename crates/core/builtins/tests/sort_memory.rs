@@ -53,6 +53,7 @@ fn start(limit: Option<usize>) -> Outcome {
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
+        cursor: &mut micro_value::TextCursor::default(),
     };
     let call = || {
         link("List.sort_by", 2).unwrap().call(
@@ -131,6 +132,7 @@ fn list_sort_reserves_its_vectors_and_a_full_heap_is_an_error() {
         let mut env = Env {
             program_name: "",
             stdin: &mut Stdin::default(),
+            cursor: &mut micro_value::TextCursor::default(),
         };
         let entry = link("List.sort", 1).unwrap();
         let mut run = || entry.call(arg, &mut NoHost, &mut env);

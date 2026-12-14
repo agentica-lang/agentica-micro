@@ -48,6 +48,7 @@ fn start(key: &str, args: &[Value]) -> Outcome {
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
+        cursor: &mut micro_value::TextCursor::default(),
     };
     link(key, 2).unwrap().call(args, &mut NoHost, &mut env)
 }

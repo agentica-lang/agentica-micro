@@ -1,0 +1,327 @@
+0 0 true 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,1 is outside a string of length 0
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 0
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,1 is outside a string of length 0
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 0
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 0
+1 2 true ß
+0 ß 1 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,2 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 1
+ß ß
+5 5 true 0 a0a
+0 a 5 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 5,1 is outside a string of length 5
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 5
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,6 is outside a string of length 5
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 5
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 5
+a a
+   0
+   
+   0
+0 0
+40 40 true aa0zaaa a0z0zzzazzaaazz000za0z0aza0 0aa 
+0   40 
+7 z 33  aa0 0a
+14 0 26  aa0 0aza0z0az
+21 a 19  aa0 0aza0z0az000zzaa
+28 0 12  aa0 0aza0z0az000zzaaazzazzz
+35 a 5  aa0 0aza0z0az000zzaaazzazzz0z0a aa
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 40,1 is outside a string of length 40
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 40
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,41 is outside a string of length 40
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 40
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 40
+a azzazzz0z0a a
+a azzazzz0z0a 
+   aaaz0
+a a
+a a
+z zzazzz0z0a
+z zz
+a a0 0az
+0 000zzaaazzazzz0z0a aaaz0
+a aa
+z zzazzz0z0
+0 
+7 18 true €́é～中̈€
+0 € 7 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 7,1 is outside a string of length 7
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 7
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,8 is outside a string of length 7
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 7
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 7
+€ 
+̈ 
+̈ 
+中 中～é
+é 
+̈ ̈中～
+～ ～é́
+60 104 true   ́0ź̈  0€～zzäz é̈ßz ñz̈ñ a€ßß ñaazaßz€0ñ𐍈̈中aé～̈ñ̈a中中0 é～～
+0 ～ 60 
+7 a 53 ～～é 0中中
+14 中 46 ～～é 0中中äñ̈～éa
+21 ß 39 ～～é 0中中äñ̈～éa中̈𐍈ñ0€z
+28 ß 32 ～～é 0中中äñ̈～éa中̈𐍈ñ0€zßazaañ 
+35 z 25 ～～é 0中中äñ̈～éa中̈𐍈ñ0€zßazaañ ßß€a ñ̈
+42   18 ～～é 0中中äñ̈～éa中̈𐍈ñ0€zßazaañ ßß€a ñ̈zñ zß̈é
+49 € 11 ～～é 0中中äñ̈～éa中̈𐍈ñ0€zßazaañ ßß€a ñ̈zñ zß̈é z̈azz～
+56 0 4 ～～é 0中中äñ̈～éa中̈𐍈ñ0€zßazaañ ßß€a ñ̈zñ zß̈é z̈azz～€0  ̈́z
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 60,1 is outside a string of length 60
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 60
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,61 is outside a string of length 60
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 60
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 60
+é éa中̈𐍈ñ0€zßazaañ ßß€a ñ
+ñ ñ0€zßazaañ ßß€a ñ̈zñ zß̈é z̈azz～€0  ̈́z0́
+ñ ñ0€zßazaañ ßß€a ñ̈zñ zß̈é 
+   ñ̈
+ß ßß€a ñ̈zñ 
+ñ ñ0€zßaz
+€ €zßazaañ ßß€a 
+̈ ̈zñ zß̈é z̈azz
+ñ ñ̈～éa中̈𐍈ñ0€zßaz
+   
+ñ ñ̈zñ zß̈é z̈azz～€0 
+～ ～～é 0中中äñ̈～éa中̈𐍈ñ0€zßazaañ ßß€a ñ̈zñ zß̈
+90 101 true 00 zz az 000～z     a中 a0a0 za0 0 0a0aazñ zza0aazzz zz0zz a€azaa z00 z0000aza0a0a0ßa z  zz😀
+0 😀 90 
+7 a 83 😀zz  z 
+14 a 76 😀zz  z aß0a0a0
+21 z 69 😀zz  z aß0a0a0aza0000
+28 a 62 😀zz  z aß0a0a0aza0000z 00z a
+35 z 55 😀zz  z aß0a0a0aza0000z 00z aaza€a z
+42 z 48 😀zz  z aß0a0a0aza0000z 00z aaza€a zz0zz zz
+49   41 😀zz  z aß0a0a0aza0000z 00z aaza€a zz0zz zzzaa0azz
+56 0 34 😀zz  z aß0a0a0aza0000z 00z aaza€a zz0zz zzzaa0azz ñzaa0a
+63   27 😀zz  z aß0a0a0aza0000z 00z aaza€a zz0zz zzzaa0azz ñzaa0a0 0 0az
+70 a 20 😀zz  z aß0a0a0aza0000z 00z aaza€a zz0zz zzzaa0azz ñzaa0a0 0 0az 0a0a 中
+77 ～ 13 😀zz  z aß0a0a0aza0000z 00z aaza€a zz0zz zzzaa0azz ñzaa0a0 0 0az 0a0a 中a     z
+84   6 😀zz  z aß0a0a0aza0000z 00z aaza€a zz0zz zzzaa0azz ñzaa0a0 0 0az 0a0a 中a     z～000 za
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 90,1 is outside a string of length 90
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 90
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,91 is outside a string of length 90
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 90
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 90
+z zzaa0azz ñzaa0a0 0 0az 0a0
+0 0a0aza0000z 00z aaza€a 
+   aaza€a zz0zz zzzaa0azz
+a a0a0 0 0az 0a0a 中a     z～000 za zz 00
+   00
+a a0000z 00z aaza€a zz0zz zzzaa0azz ñzaa0a0 0 0az 0a0a 中a     z～
+0 0a0a0aza0000z 00z aaza€a z
+0 0 0az 0a0a 中a
+0 
+0 
+a aza€a zz0zz zzzaa0azz 
+0 00z 00z aaza€a zz0zz zzzaa0azz ñzaa0a0 0 0az 0a0a 中a  
+33 87 true é中́中̈～ 𐍈é̈ñ́～ß😀中 中0̈😀é𐍈😀ß～中～中中̈€😀
+0 😀 33 
+7 ～ 26 😀€̈中中～中
+14 0 19 😀€̈中中～中～ß😀𐍈é😀̈
+21 ́ 12 😀€̈中中～中～ß😀𐍈é😀̈0中 中😀ß～
+28 ̈ 5 😀€̈中中～中～ß😀𐍈é😀̈0中 中😀ß～́ñ̈é𐍈 ～
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 33,1 is outside a string of length 33
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 33
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,34 is outside a string of length 33
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 33
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 33
+́ ́中é
+é é
+́ 
+   ～̈中́
+é é😀̈0中 
+中 中～ß😀𐍈é😀̈0中 
+́ ́
+中 中～ß😀𐍈é😀̈0中 中😀ß～
+中 中
+ß ß～́ñ̈é𐍈 ～
+𐍈 𐍈é😀̈
+é é𐍈 ～̈中́中é
+6 7 true 0 a0aß
+0 ß 6 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 6,1 is outside a string of length 6
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 6
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,7 is outside a string of length 6
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 6
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 6
+12 23 true €́é～中̈€0 a0a
+0 a 12 
+7 中 5 a0a 0€̈
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 12,1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,13 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 12
+12 23 true 0 a0a€́é～中̈€
+0 € 12 
+7 a 5 €̈中～é́€
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 12,1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,13 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 12
+20 40 true aßz€0ñ𐍈̈中aé～̈ñ̈a中中0 
+0   20 
+7 ̈ 13  0中中äñ
+14 ñ 6  0中中äñ̈～éa中̈𐍈
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 20,1 is outside a string of length 20
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 20
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,21 is outside a string of length 20
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 20
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 20
+1 3 true ～
+0 ～ 1 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,2 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 1
+9 16 true 中0 é～～0 a
+0 a 9 
+7 0 2 a 0～～é 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9,1 is outside a string of length 9
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 9
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,10 is outside a string of length 9
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 9
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 9
+64 104 true   ́0Ź̈  0€～ZZÄZ É̈SSZ ÑZ̈Ñ A€SSSS ÑAAZASSZ€0Ñ𐍈̈中AÉ～̈Ñ̈A中中0 É～～
+0 ～ 64 
+7 A 57 ～～É 0中中
+14 中 50 ～～É 0中中ÄÑ̈～ÉA
+21 S 43 ～～É 0中中ÄÑ̈～ÉA中̈𐍈Ñ0€Z
+28   36 ～～É 0中中ÄÑ̈～ÉA中̈𐍈Ñ0€ZSSAZAAÑ
+35   29 ～～É 0中中ÄÑ̈～ÉA中̈𐍈Ñ0€ZSSAZAAÑ SSSS€A
+42 S 22 ～～É 0中中ÄÑ̈～ÉA中̈𐍈Ñ0€ZSSAZAAÑ SSSS€A Ñ̈ZÑ Z
+49 A 15 ～～É 0中中ÄÑ̈～ÉA中̈𐍈Ñ0€ZSSAZAAÑ SSSS€A Ñ̈ZÑ ZSS̈É Z̈
+56   8 ～～É 0中中ÄÑ̈～ÉA中̈𐍈Ñ0€ZSSAZAAÑ SSSS€A Ñ̈ZÑ ZSS̈É Z̈AZZ～€0 
+63   1 ～～É 0中中ÄÑ̈～ÉA中̈𐍈Ñ0€ZSSAZAAÑ SSSS€A Ñ̈ZÑ ZSS̈É Z̈AZZ～€0  ̈́Z0́ 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 64,1 is outside a string of length 64
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 64
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,65 is outside a string of length 64
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 64
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 64
+90 101 true 😀zz  z aß0a0a0aza0000z 00z aaza€a zz0zz zzzaa0azz ñzaa0a0 0 0az 0a0a 中a     z～000 za zz 00
+0 0 90 
+7 z 83 00 zz a
+14   76 00 zz az 000～z
+21   69 00 zz az 000～z     a中
+28 a 62 00 zz az 000～z     a中 a0a0 z
+35 0 55 00 zz az 000～z     a中 a0a0 za0 0 0a
+42 z 48 00 zz az 000～z     a中 a0a0 za0 0 0a0aazñ z
+49 z 41 00 zz az 000～z     a中 a0a0 za0 0 0a0aazñ zza0aazz
+56   34 00 zz az 000～z     a中 a0a0 za0 0 0a0aazñ zza0aazzz zz0zz
+63   27 00 zz az 000～z     a中 a0a0 za0 0 0a0aazñ zza0aazzz zz0zz a€azaa
+70 0 20 00 zz az 000～z     a中 a0a0 za0 0 0a0aazñ zza0aazzz zz0zz a€azaa z00 z0
+77 a 13 00 zz az 000～z     a中 a0a0 za0 0 0a0aazñ zza0aazzz zz0zz a€azaa z00 z0000aza0
+84 z 6 00 zz az 000～z     a中 a0a0 za0 0 0a0aazñ zza0aazzz zz0zz a€azaa z00 z0000aza0a0a0ßa 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 90,1 is outside a string of length 90
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 90
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,91 is outside a string of length 90
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 90
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 90
+21 54 true €́é～中̈€€́é～中̈€€́é～中̈€
+0 € 21 
+7 € 14 €̈中～é́€
+14 € 7 €̈中～é́€€̈中～é́€
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 21,1 is outside a string of length 21
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 21
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,22 is outside a string of length 21
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 21
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 21
+12 23 true €́é～中̈€0 a0a
+0 a 12 
+7 中 5 a0a 0€̈
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 12,1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,13 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 12
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 12
+1 3 true ～
+0 ～ 1 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:14:20: string index is out of range
+ok 
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice -1,1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 0,2 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 1,-1 is outside a string of length 1
+error task crashed: RUNTIME-INDEX-OUT-OF-RANGE at string-index.agc:12:15: slice 9223372036854775807,9223372036854775807 is outside a string of length 1

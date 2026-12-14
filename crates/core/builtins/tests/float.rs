@@ -42,6 +42,7 @@ fn outcome(key: &str, args: &[Value]) -> Outcome {
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
+        cursor: &mut micro_value::TextCursor::default(),
     };
     entry.call(args, &mut NoHost, &mut env)
 }
@@ -203,6 +204,7 @@ fn a_wrong_kind_is_an_internal_error() {
             &mut Env {
                 program_name: "",
                 stdin: &mut Stdin::default(),
+                cursor: &mut micro_value::TextCursor::default(),
             },
         ) {
             Outcome::Fail(code) => assert_eq!(code.as_str(), "RUNTIME-INTERNAL", "{key}"),

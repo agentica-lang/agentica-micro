@@ -60,6 +60,7 @@ fn call(key: &str, args: &[Value]) -> Outcome {
         &mut Env {
             program_name: "",
             stdin: &mut Stdin::default(),
+            cursor: &mut micro_value::TextCursor::default(),
         },
     )
 }

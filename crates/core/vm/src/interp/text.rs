@@ -16,17 +16,27 @@ impl Vm<'_> {
             .ok_or(WRONG_TAG)
     }
 
+    fn chars(&self, base: usize, r: u16) -> Result<usize, Fault> {
+        self.register(base, usize::from(r))?
+            .chars()
+            .ok_or(WRONG_TAG)
+    }
+
     pub(super) fn text(&mut self, i: Instr, base: usize) -> Result<usize, Fault> {
         let (value, units) = match i.op {
             Op::Concat => {
                 let (x, y) = (self.string(base, i.b)?, self.string(base, i.c)?);
+                let chars = self
+                    .chars(base, i.b)?
+                    .saturating_add(self.chars(base, i.c)?);
                 let mut joined = String::new();
                 joined
                     .try_reserve_exact(x.len().saturating_add(y.len()))
                     .map_err(|_| Code::RuntimeHeapLimit)?;
                 joined.push_str(x);
                 joined.push_str(y);
-                let value = Value::try_owned_string(joined).map_err(|_| Code::RuntimeHeapLimit)?;
+                let value =
+                    Value::try_owned_text(joined, chars).map_err(|_| Code::RuntimeHeapLimit)?;
                 let units = value.byte_units();
                 (value, units)
             }

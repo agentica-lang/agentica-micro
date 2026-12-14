@@ -55,6 +55,7 @@ fn call(key: &str, args: &[Value]) -> Seen {
     let mut env = Env {
         program_name: "",
         stdin: &mut Stdin::default(),
+        cursor: &mut micro_value::TextCursor::default(),
     };
     match entry.call(args, &mut NoHost, &mut env) {
         Outcome::Done(value) => Seen::Int(value.as_int().unwrap()),

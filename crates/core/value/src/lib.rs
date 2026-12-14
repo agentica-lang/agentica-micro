@@ -20,6 +20,7 @@ mod quote;
 mod resource;
 mod result;
 mod task;
+mod text;
 mod value;
 mod walk;
 
@@ -34,5 +35,6 @@ pub use quote::write_quoted;
 pub use resource::{ResourceKey, ResourceReleases};
 pub use result::write_halt_text;
 pub use task::{TaskKey, TaskRef, TaskReleases};
+pub use text::TextCursor;
 pub use value::Value;
 pub use walk::DebugError;

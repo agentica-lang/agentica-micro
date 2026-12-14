@@ -88,6 +88,7 @@ fn the_grid_agrees_with_the_python_peer() {
         let mut env = Env {
             program_name: "",
             stdin: &mut Stdin::default(),
+            cursor: &mut micro_value::TextCursor::default(),
         };
         let seen = peer_text(entry.call(&args, &mut NoHost, &mut env));
         assert_eq!(seen, f[4], "{line}");

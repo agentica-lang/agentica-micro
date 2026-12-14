@@ -44,6 +44,7 @@ fn run(op: &str, s: &str) -> String {
         &mut Env {
             program_name: "",
             stdin: &mut Stdin::default(),
+            cursor: &mut micro_value::TextCursor::default(),
         },
     ) {
         Outcome::Done(v) => v.as_str().unwrap().to_string(),
