@@ -1,5 +1,4 @@
 use alloc::vec::Vec;
-use core::mem;
 
 use micro_diag::Code;
 use micro_format::LoadError;
@@ -18,10 +17,13 @@ struct Entry {
 struct Slot {
     generation: u64,
     entry: Option<Entry>,
+    handles: usize,
 }
 
-/// The host resource table: one slot per live resource, freed at the
-/// turn boundary after its last program copy drops.
+/// The host resource table: one slot per live (name, id), freed at the
+/// turn boundary after its last program copy drops. `notices` keeps room
+/// for one release per live slot and `cancelled` for one ticket per host
+/// wait, so neither is lost at the heap limit.
 pub(super) struct Table {
     slots: Vec<Slot>,
     free: Vec<usize>,
@@ -42,11 +44,56 @@ impl Table {
         })
     }
 
+    fn live(&self) -> usize {
+        self.slots.len().saturating_sub(self.free.len())
+    }
+
+    /// Room, before a callback runs, for the release of one resource it
+    /// may mint and the ticket of one more host wait.
+    pub(super) fn reserve_call(&mut self, waits: usize) -> Result<(), Code> {
+        self.notices
+            .try_reserve(self.live().saturating_add(1))
+            .map_err(|_| HEAP)?;
+        self.cancelled
+            .try_reserve(waits.saturating_add(1))
+            .map_err(|_| HEAP)
+    }
+
+    /// A handle for the host resource `id`. A live (name, id) shares its
+    /// slot, so the host hears one release after the last copy drops.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the notice slot is reserved before the push"
+    )]
+    pub(super) fn insert(&mut self, name: &'static str, id: u64) -> Result<Value, Code> {
+        let shared = self.slots.iter().position(|slot| {
+            slot.entry
+                .is_some_and(|entry| entry.name == name && entry.id == id)
+        });
+        if let Some(index) = shared {
+            let slot = self.slots.get_mut(index).ok_or(INTERNAL)?;
+            let handles = slot.handles.checked_add(1).ok_or(INTERNAL)?;
+            let key = ResourceKey {
+                index,
+                generation: slot.generation,
+            };
+            let handle = Value::try_resource(key, name, &self.releases).map_err(|_| HEAP)?;
+            slot.handles = handles;
+            return Ok(handle);
+        }
+        self.notices
+            .try_reserve(self.live().saturating_add(1))
+            .map_err(|_| HEAP)?;
+        self.insert_new(name, id).inspect_err(|_| {
+            self.notices.push(HostRelease { name, id });
+        })
+    }
+
     #[allow(
         clippy::disallowed_methods,
         reason = "free list reserves one position per slot"
     )]
-    pub(super) fn insert(&mut self, name: &'static str, id: u64) -> Result<Value, Code> {
+    fn insert_new(&mut self, name: &'static str, id: u64) -> Result<Value, Code> {
         let new = self.free.last().is_none();
         let index = self.free.last().copied().unwrap_or(self.slots.len());
         let generation = self
@@ -65,6 +112,7 @@ impl Table {
         let slot = Slot {
             generation,
             entry: Some(Entry { name, id }),
+            handles: 1,
         };
         if new {
             self.slots.push(slot);
@@ -90,17 +138,27 @@ impl Table {
         Ok(entry.id)
     }
 
+    /// Never allocates: `insert` reserved the notice and free-list room.
     #[allow(
         clippy::disallowed_methods,
         reason = "one notice slot and free-list entry per reclaimed slot"
     )]
     pub(super) fn reclaim(&mut self) -> Result<(), Code> {
-        while let Some(key) = self.releases.pop() {
+        loop {
+            let Some(key) = self.releases.pop() else {
+                return Ok(());
+            };
             let slot = self.slots.get_mut(key.index).ok_or(INTERNAL)?;
             if slot.generation != key.generation || slot.entry.is_none() {
                 return Err(INTERNAL);
             }
-            self.notices.try_reserve(1).map_err(|_| HEAP)?;
+            slot.handles = slot.handles.checked_sub(1).ok_or(INTERNAL)?;
+            if slot.handles != 0 {
+                continue;
+            }
+            if self.notices.len() == self.notices.capacity() {
+                return Err(INTERNAL);
+            }
             let entry = slot.entry.take().ok_or(INTERNAL)?;
             self.notices.push(HostRelease {
                 name: entry.name,
@@ -108,7 +166,6 @@ impl Table {
             });
             self.free.push(key.index);
         }
-        Ok(())
     }
 
     #[allow(clippy::disallowed_methods, reason = "one slot reserved per ticket")]
@@ -119,11 +176,11 @@ impl Table {
     }
 
     pub(super) fn take_notices(&mut self) -> Vec<HostRelease> {
-        mem::take(&mut self.notices)
+        drain_reserved(&mut self.notices)
     }
 
     pub(super) fn take_cancelled(&mut self) -> Vec<u64> {
-        mem::take(&mut self.cancelled)
+        drain_reserved(&mut self.cancelled)
     }
 
     pub(super) fn stop(&mut self) {
@@ -131,6 +188,18 @@ impl Table {
         self.free.clear();
         while self.releases.pop().is_some() {}
     }
+}
+
+/// Copies the queue out and keeps its reserved room; when the copy does
+/// not fit, the queue stays for the next drain.
+fn drain_reserved<T: Copy>(queue: &mut Vec<T>) -> Vec<T> {
+    let mut out = Vec::new();
+    if out.try_reserve_exact(queue.len()).is_err() {
+        return Vec::new();
+    }
+    out.extend_from_slice(queue);
+    queue.clear();
+    out
 }
 
 #[cfg(test)]

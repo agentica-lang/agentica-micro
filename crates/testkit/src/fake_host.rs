@@ -280,7 +280,9 @@ impl Board {
 
     /// Pops up to `n` fed bytes; the value a test completes a read with.
     pub fn take_serial(&self, n: usize) -> Vec<u8> {
-        self.state.borrow_mut().serial.drain(..n).collect()
+        let mut board = self.state.borrow_mut();
+        let n = n.min(board.serial.len());
+        board.serial.drain(..n).collect()
     }
 
     /// The oldest ticket a parked read is waiting on, removed from the list.

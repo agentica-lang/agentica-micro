@@ -18,6 +18,12 @@ pub(super) struct Active {
     span: u32,
 }
 
+impl Active {
+    pub(super) fn release(&mut self) {
+        self.machine.release();
+    }
+}
+
 /// A fault raised from the span of the call: an offset is from that span.
 fn at(span: u32, fault: Fault) -> Fault {
     match fault.at {

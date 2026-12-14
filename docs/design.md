@@ -177,19 +177,23 @@ adapter's; qualify it ("Board.Counter") when two modules declare the
 same short name, because the bytecode has no resource type record.
 `HostValue::Resource(id)` carries the host's own `u64` id for one
 resource: the callback mints it, the VM echoes it back on later
-calls. The VM keeps one slot per live resource (section 5), stamped
-with the declared name. Converting an argument checks the slot, its
-generation and the name; a stale handle or a different resource type
-is `RUNTIME-HOST`, never a panic. The checker refuses `==`, `to_s`,
+calls. The VM keeps one slot per live (name, id) (section 5), stamped
+with the declared name; an id returned again while live shares its
+slot, so the host hears one release after the last copy of either.
+Converting an argument checks the slot, its generation and the name;
+a stale handle or a different resource type is `RUNTIME-HOST`, never
+a panic. The checker refuses `==`, `to_s`,
 interpolation and JSON encoding of resources, so those paths never
 see one from a compiled program; a resource value prints as its
 type name in angle brackets, like a task or channel. Dropping the
 last program copy queues the slot at the next turn boundary; the VM
 frees it and queues a `HostRelease { name, id }`. The adapter drains
 releases between turns with `Vm::take_releases()` and frees its own
-state then. At the end of a run the VM also releases what the
-registers and globals still hold, except a resource returned as the
-program result.
+state then. At the end of a run the VM also releases what any task,
+channel, frame, register or global still holds, except a resource
+returned as the program result. The table reserves room for one
+release per live slot and, before each callback, for one more slot
+and one more cancelled ticket, so the heap limit loses neither.
 
 A parked call uses the scheduler's park path. `Pending(ticket)`
 sets the task's host wait and returns `Flow::Park`, so the call
@@ -197,7 +201,8 @@ instruction retries when the task wakes. The adapter finishes the
 call with `Vm::complete_host(ticket, outcome)`; the outcome is
 stored in the task slot and consumed by the retry, converted as the
 callback's own answer, so the callback runs once. An unknown or
-already completed ticket returns `false`. Two tasks parking on one
+already completed ticket, or any ticket once the run has ended,
+returns `false`. Two tasks parking on one
 ticket is a host bug and fails the second call with `RUNTIME-HOST`.
 Cancelling a parked task (or the end of the run) drops the stored
 outcome, removes the waiter and queues the ticket; the adapter

@@ -483,25 +483,16 @@ impl Scheduler {
     }
 
     pub(super) fn host_waiting(&self) -> bool {
-        self.slots.iter().any(|slot| {
-            matches!(
-                slot.task.as_ref().and_then(|task| task.parked),
-                Some(Parked::Host { .. })
-            )
-        })
+        self.host_tickets().next().is_some()
     }
 
-    #[allow(clippy::disallowed_methods, reason = "one slot reserved per ticket")]
-    pub(super) fn host_tickets(&self) -> Vec<u64> {
-        let mut tickets = Vec::new();
-        for slot in &self.slots {
-            if let Some(Parked::Host { ticket }) = slot.task.as_ref().and_then(|task| task.parked)
-                && tickets.try_reserve(1).is_ok()
-            {
-                tickets.push(ticket);
-            }
-        }
-        tickets
+    pub(super) fn host_tickets(&self) -> impl Iterator<Item = u64> + '_ {
+        self.slots.iter().filter_map(
+            |slot| match slot.task.as_ref().and_then(|task| task.parked) {
+                Some(Parked::Host { ticket }) => Some(ticket),
+                _ => None,
+            },
+        )
     }
 
     fn await_cycle(
@@ -692,9 +683,15 @@ impl Scheduler {
     }
 
     fn stop(&mut self) {
-        for slot in &self.slots {
-            if let Some(task) = &slot.task {
+        for slot in &mut self.slots {
+            if let Some(task) = &mut slot.task {
                 task.identity.settle();
+                task.state = State::default();
+                task.owner = None;
+                task.completion = None;
+                task.parked = None;
+                task.host_outcome = None;
+                task.channel = super::channel::ChannelWait::default();
             }
         }
         self.slots.truncate(1);
@@ -893,6 +890,9 @@ impl Vm<'_> {
     }
 
     fn unlink_wait(&mut self, key: TaskKey, turn: &mut Turn) -> Result<(), Code> {
+        if let Some(Parked::Host { ticket }) = self.scheduler.task(key)?.parked {
+            self.resources.note_cancelled(ticket)?;
+        }
         let parked = self.scheduler.task(key)?.parked.take();
         self.scheduler.disarm(key);
         match parked {
@@ -907,9 +907,8 @@ impl Vm<'_> {
                     })?;
             }
             Some(Parked::Sleep | Parked::Channel) => {}
-            Some(Parked::Host { ticket }) => {
+            Some(Parked::Host { .. }) => {
                 self.scheduler.task(key)?.host_outcome = None;
-                self.resources.note_cancelled(ticket)?;
             }
         }
         self.channels.cancel_wait(
@@ -1175,17 +1174,23 @@ impl Vm<'_> {
         )
     }
 
+    /// Ends the run: cancels host waits and releases every resource
+    /// still held, except one returned as the program result. Frames and
+    /// native spans stay for the failure report.
     pub(super) fn stop_tasks(&mut self) {
         for ticket in self.scheduler.host_tickets() {
             let _ = self.resources.note_cancelled(ticket);
         }
         self.state.registers.clear();
+        for active in &mut self.state.natives {
+            active.release();
+        }
         for global in &mut self.globals {
             *global = Value::void();
         }
-        let _ = self.resources.reclaim();
         self.scheduler.stop();
         self.channels.stop();
+        let _ = self.resources.reclaim();
         self.resources.stop();
     }
 }

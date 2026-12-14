@@ -53,7 +53,7 @@ structs and enums. Use nested types in the signature. For example,
 readings, build the list header followed by its values.
 
 ```rust
-use micro_ports::{HostNode, HostTree, HostValue};
+use micro_ports::{HostCall, HostNode, HostTree, HostValue};
 
 fn readings(a: i64, b: i64) -> Result<HostCall, &'static str> {
     let mut tree = HostTree::try_with_capacity(3).map_err(|_| "no room")?;
@@ -85,6 +85,8 @@ hand it back. When the last program copy of a resource drops, the VM
 queues a `HostRelease { name, id }`. Drain it between turns with
 `vm.take_releases()` and free your state for that id. Passing a stale
 id or a resource of another type fails the call with `RUNTIME-HOST`.
+Returning an id that is still live shares it: one release comes after
+the last copy drops.
 
 ### Calls that wait
 

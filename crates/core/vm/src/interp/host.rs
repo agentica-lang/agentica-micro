@@ -179,6 +179,9 @@ impl Vm<'_> {
         ticket: u64,
         outcome: Result<V, &'static str>,
     ) -> Result<bool, Diagnostic> {
+        if self.exit.is_some() {
+            return Ok(false);
+        }
         self.scheduler
             .complete_hosted(ticket, outcome)
             .map_err(Diagnostic::new)
@@ -217,9 +220,12 @@ impl Vm<'_> {
                     turn.charge(value.byte_units());
                     args.push(self.to_host(value, *ty, turn)?);
                 }
+                let waits = self.scheduler.host_tickets().count();
+                self.resources.reserve_call(waits)?;
                 match (function.call)(args) {
                     Ok(HostCall::Pending(ticket)) => {
                         if !self.scheduler.park_host(active, ticket)? {
+                            self.note = Some("another task is parked on this host ticket".into());
                             return Err(BAD);
                         }
                         return Ok(Flow::Park);

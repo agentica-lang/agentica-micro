@@ -133,7 +133,8 @@ pub enum HostValue {
     Bytes(Vec<u8>),
     Void,
     /// A host resource. The callback mints the id; the VM echoes it back
-    /// on later calls and in release notices.
+    /// on later calls and in release notices. Returning a live id again
+    /// shares its handle: one release comes after the last copy drops.
     Resource(u64),
 }
 
