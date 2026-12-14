@@ -14,8 +14,9 @@
   one fails at load with `LOAD-HOST-NESTED-RESOURCE`.
 - A host function can park its task with `HostCall::Pending(ticket)`.
   The adapter wakes it later with `Vm::complete_host`; cancelled waits
-  are reported by `Vm::take_cancelled()`. A resource in a completion
-  comes back as a release, never through a cancelled ticket.
+  are reported by `Vm::take_cancelled()`, with the outcome a cancelled
+  task never read. A resource in a completion comes back as a release,
+  never through a cancelled ticket.
 
 ### Changed
 

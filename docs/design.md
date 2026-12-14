@@ -228,10 +228,14 @@ counter): the VM queues a cancel for a completed but unread outcome,
 and the host cannot tell when that outcome was read, so a reused id
 would make the cancel name the new call. Cancelling a parked task,
 or one whose outcome is stored but not yet read (or the end of the
-run), drops the outcome and its held handle, removes the waiter and
-queues the ticket. A cancelled ticket only means "abandon the work":
-the host never frees a resource because of it. The adapter drains
-`Vm::take_cancelled()` between turns. `Wait` carries `host` when
+run), removes the waiter and queues a `HostCancel` with the ticket and
+the stored outcome, so data such as bytes read from a device goes back
+to the host. The held handle drops, so a resource in that outcome still
+comes back as its one release. The queue keeps the room `reserve_call`
+made, and the room is checked before the outcome leaves the task. A
+cancelled ticket only means "abandon the work": the host never frees a
+resource because of it. The adapter drains `Vm::take_cancelled()`
+between turns. `Wait` carries `host` when
 nothing runs but host waits. `run_to_end` reports `Stuck` for
 that case, because its wait closure cannot complete a ticket; an
 adapter with parking calls drives `Vm::run` itself and completes

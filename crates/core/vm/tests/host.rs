@@ -2,8 +2,8 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use micro_ports::{
-    HostCall, HostFunction, HostNode as N, HostRegistry, HostRelease, HostReturn, HostTree,
-    HostType as T, HostValue as V,
+    HostCall, HostCancel, HostFunction, HostNode as N, HostRegistry, HostRelease, HostReturn,
+    HostTree, HostType as T, HostValue as V,
 };
 use micro_testkit::{Board, Counting, FakeHost};
 use micro_vm::{Code, Exit, HEAP_MARGIN, LoadError, Run, Status, Vm, run_to_end};
@@ -495,7 +495,7 @@ fn drive_board_in(
         }
     });
     let releases = vm.take_releases();
-    let cancelled = vm.take_cancelled();
+    let cancelled = cancelled_tickets(vm.take_cancelled());
     for ticket in &cancelled {
         assert!(!vm.complete_host(*ticket, Ok(V::Void)).expect("late"));
     }
@@ -584,6 +584,10 @@ fn one_parked_task_does_not_block_another() {
         Ok(V::Bytes(board.take_serial(2)))
     });
     assert_eq!(output, Ok(b"7\n241\n".to_vec()));
+}
+
+fn cancelled_tickets(cancelled: Vec<HostCancel>) -> Vec<u64> {
+    cancelled.into_iter().map(|cancel| cancel.ticket).collect()
 }
 
 fn sorted_ids(releases: &[HostRelease]) -> Vec<u64> {
@@ -692,7 +696,11 @@ fn no_release_or_cancelled_ticket_is_lost_at_the_heap_limit() {
             let ids: Vec<u64> = (0..minted.get()).collect();
             assert_eq!(sorted_ids(&releases), ids, "slack {room}");
             let tickets = if parked.get() { vec![9] } else { vec![] };
-            assert_eq!(vm.take_cancelled(), tickets, "slack {room}");
+            assert_eq!(
+                cancelled_tickets(vm.take_cancelled()),
+                tickets,
+                "slack {room}"
+            );
         }
     }
 }
@@ -755,7 +763,7 @@ fn two_tasks_parked_on_one_ticket_name_the_ticket() {
     assert!(
         matches!(host.notices.as_slice(), [notice] if String::from_utf8_lossy(notice).contains("ticket"))
     );
-    assert_eq!(vm.take_cancelled(), vec![5]);
+    assert_eq!(cancelled_tickets(vm.take_cancelled()), vec![5]);
 }
 
 fn open_and_wait<'a>() -> [HostFunction<'a>; 2] {
@@ -803,8 +811,15 @@ fn a_completed_call_that_never_resumes_is_cancelled() {
             }
         }
         assert_eq!(host.stdout(), output);
-        assert_eq!(sorted_ids(&releases), vec![5]);
-        assert_eq!(cancelled, vec![200]);
+        assert_eq!(sorted_ids(&releases), vec![5], "one release, as before");
+        assert_eq!(
+            cancelled,
+            vec![HostCancel {
+                ticket: 200,
+                outcome: Some(Ok(V::Resource(5)))
+            }],
+            "the unread outcome comes back with its ticket"
+        );
     }
 }
 
@@ -999,7 +1014,11 @@ fn shared_completion(bytes: &[u8], id: u64) -> (Vec<u8>, Vec<Event>) {
         let status = vm.run(&mut host, 1000);
         let mut events = log.borrow_mut();
         events.extend(vm.take_releases().iter().map(|r| Event::Release(r.id)));
-        events.extend(vm.take_cancelled().into_iter().map(Event::Cancel));
+        events.extend(
+            cancelled_tickets(vm.take_cancelled())
+                .into_iter()
+                .map(Event::Cancel),
+        );
         drop(events);
         match status {
             Status::Yielded => {}
@@ -1054,7 +1073,9 @@ fn a_drain_that_does_not_fit_keeps_its_entries() {
             assert!(vm.take_cancelled().is_empty());
         });
         assert_eq!(sorted_ids(&vm.take_releases()), releases);
-        assert_eq!(vm.take_cancelled(), tickets);
+        let cancelled = vm.take_cancelled();
+        assert!(cancelled.iter().all(|cancel| cancel.outcome.is_none()));
+        assert_eq!(cancelled_tickets(cancelled), tickets);
     }
 }
 
@@ -1070,7 +1091,11 @@ fn drive_log(
         let status = vm.run(&mut host, 1000);
         let mut events = log.borrow_mut();
         events.extend(vm.take_releases().iter().map(|r| Event::Release(r.id)));
-        events.extend(vm.take_cancelled().into_iter().map(Event::Cancel));
+        events.extend(
+            cancelled_tickets(vm.take_cancelled())
+                .into_iter()
+                .map(Event::Cancel),
+        );
         drop(events);
         match status {
             Status::Yielded => {}
