@@ -22,9 +22,9 @@ struct Slot {
 
 /// The host resource table: one slot per live (name, id), freed at the
 /// turn boundary after its last program copy drops. `notices` keeps room
-/// for one release per live slot and per stored host outcome, and
-/// `cancelled` for one ticket per open host call, so neither is lost at
-/// the heap limit.
+/// for one release per live slot (a completed host outcome holds its
+/// resource in a slot) and `cancelled` for one ticket per open host
+/// call, so neither is lost at the heap limit.
 pub(super) struct Table {
     slots: Vec<Slot>,
     free: Vec<usize>,
@@ -51,19 +51,13 @@ impl Table {
         self.slots.len().saturating_sub(self.free.len())
     }
 
-    /// Room for one release per live slot and `extra` more: each stored
-    /// host outcome, plus the call about to run, may bring one resource.
-    pub(super) fn reserve_notices(&mut self, extra: usize) -> Result<(), Code> {
-        self.notices
-            .try_reserve(self.live().saturating_add(extra))
-            .map_err(|_| HEAP)
-    }
-
     /// Room, before a callback runs, for the release of the one resource
     /// its return may hold and the ticket of every open host call plus
     /// this one.
-    pub(super) fn reserve_call(&mut self, tickets: usize, outcomes: usize) -> Result<(), Code> {
-        self.reserve_notices(outcomes.saturating_add(1))?;
+    pub(super) fn reserve_call(&mut self, tickets: usize) -> Result<(), Code> {
+        self.notices
+            .try_reserve(self.live().saturating_add(1))
+            .map_err(|_| HEAP)?;
         self.cancelled
             .try_reserve(tickets.saturating_add(1))
             .map_err(|_| HEAP)
@@ -79,7 +73,7 @@ impl Table {
     /// never took, unless the same (name, id) is live here.
     #[allow(
         clippy::disallowed_methods,
-        reason = "reserve_notices made the room before the call"
+        reason = "reserve_call made the room before the call"
     )]
     pub(super) fn release_unclaimed(&mut self, name: &'static str, id: u64) {
         if self.live_slot(name, id).is_none() && self.notices.try_reserve(1).is_ok() {
@@ -95,32 +89,50 @@ impl Table {
         })
     }
 
-    /// A handle for the host resource `id`. A live (name, id) shares its
-    /// slot, so the host hears one release after the last copy drops.
+    /// A handle for the host resource `id` a conversion takes. A live
+    /// (name, id) shares its slot, so the host hears one release after
+    /// the last copy drops. If the table cannot take a new id, its
+    /// release is queued at once.
     #[allow(
         clippy::disallowed_methods,
         reason = "the notice slot is reserved before the push"
     )]
     pub(super) fn insert(&mut self, name: &'static str, id: u64) -> Result<Value, Code> {
-        self.inserts = self.inserts.wrapping_add(1);
-        let shared = self.live_slot(name, id);
-        if let Some(index) = shared {
-            let slot = self.slots.get_mut(index).ok_or(INTERNAL)?;
-            let handles = slot.handles.checked_add(1).ok_or(INTERNAL)?;
+        self.place(name, id).map_err(|(code, unowned)| {
+            if unowned {
+                self.notices.push(HostRelease { name, id });
+            }
+            code
+        })
+    }
+
+    /// A handle for the host resource `id` of a completed host call. On
+    /// failure nothing is queued: the host keeps the id.
+    pub(super) fn hold(&mut self, name: &'static str, id: u64) -> Result<Value, Code> {
+        self.place(name, id).map_err(|(code, _)| code)
+    }
+
+    /// The error carries whether the new slot failed after its notice
+    /// room was reserved, so the id is owned by no one.
+    fn place(&mut self, name: &'static str, id: u64) -> Result<Value, (Code, bool)> {
+        if let Some(index) = self.live_slot(name, id) {
+            self.inserts = self.inserts.wrapping_add(1);
+            let slot = self.slots.get_mut(index).ok_or((INTERNAL, false))?;
+            let handles = slot.handles.checked_add(1).ok_or((INTERNAL, false))?;
             let key = ResourceKey {
                 index,
                 generation: slot.generation,
             };
-            let handle = Value::try_resource(key, name, &self.releases).map_err(|_| HEAP)?;
+            let handle =
+                Value::try_resource(key, name, &self.releases).map_err(|_| (HEAP, false))?;
             slot.handles = handles;
             return Ok(handle);
         }
         self.notices
             .try_reserve(self.live().saturating_add(1))
-            .map_err(|_| HEAP)?;
-        self.insert_new(name, id).inspect_err(|_| {
-            self.notices.push(HostRelease { name, id });
-        })
+            .map_err(|_| (HEAP, false))?;
+        self.inserts = self.inserts.wrapping_add(1);
+        self.insert_new(name, id).map_err(|code| (code, true))
     }
 
     #[allow(

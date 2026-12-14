@@ -803,7 +803,7 @@ fn a_completed_call_that_never_resumes_is_cancelled() {
             }
         }
         assert_eq!(host.stdout(), output);
-        assert!(releases.is_empty());
+        assert_eq!(sorted_ids(&releases), vec![5]);
         assert_eq!(cancelled, vec![200]);
     }
 }
@@ -851,8 +851,7 @@ fn a_completed_resource_is_not_lost_at_the_heap_limit() {
         });
         drop(ballast);
         let released = vm.take_releases().iter().any(|release| release.id == 99);
-        let cancelled = vm.take_cancelled().contains(&200);
-        assert!(!accepted || released || cancelled, "slack {slack}");
+        assert_eq!(accepted, released, "slack {slack}");
     }
 }
 
@@ -939,5 +938,102 @@ fn a_returned_resource_that_fails_conversion_is_released() {
             assert_eq!(output, expected);
         }
         assert_eq!(vm.take_releases(), seven, "slack {room}");
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Event {
+    Bump(u64),
+    Release(u64),
+    Cancel(u64),
+}
+
+fn shared_completion(bytes: &[u8], id: u64) -> (Vec<u8>, Vec<Event>) {
+    let log = std::cell::RefCell::new(Vec::new());
+    let [open, wait] = open_and_wait();
+    let functions = [
+        HostFunction {
+            key: "Board.create",
+            params: &[],
+            returns: HostReturn::Value(T::Resource("Counter")),
+            call: &|_| Ok(HostCall::Done(V::Resource(5))),
+        },
+        open,
+        wait,
+        HostFunction {
+            key: "Board.bump",
+            params: &[T::Resource("Counter"), T::Int],
+            returns: HostReturn::Value(T::Int),
+            call: &|args| match args.as_slice() {
+                [V::Resource(id), V::Int(by)] => {
+                    log.borrow_mut().push(Event::Bump(*id));
+                    Ok(HostCall::Done(V::Int(*by)))
+                }
+                _ => Err("expected a counter and an increment"),
+            },
+        },
+    ];
+    let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+    let mut host = FakeHost::new();
+    loop {
+        let status = vm.run(&mut host, 1000);
+        let mut events = log.borrow_mut();
+        events.extend(vm.take_releases().iter().map(|r| Event::Release(r.id)));
+        events.extend(vm.take_cancelled().into_iter().map(Event::Cancel));
+        drop(events);
+        match status {
+            Status::Yielded => {}
+            Status::Waiting(wait) if wait.host => {
+                assert!(vm.complete_host(100, Ok(V::Void)).expect("wait"));
+                assert!(vm.complete_host(200, Ok(V::Resource(id))).expect("open"));
+            }
+            status => {
+                assert_eq!(status, Status::Finished(Exit::Code(0)));
+                break;
+            }
+        }
+    }
+    (host.stdout().to_owned(), log.take())
+}
+
+#[test]
+fn a_completed_resource_is_held_until_its_last_copy_drops() {
+    let released_once_after_use = |events: &[Event], id| {
+        let releases: Vec<usize> = (0..events.len())
+            .filter(|&i| events[i] == Event::Release(id))
+            .collect();
+        let last_bump = events.iter().rposition(|event| *event == Event::Bump(id));
+        matches!(releases.as_slice(), [at] if last_bump.is_none_or(|bump| bump < *at))
+    };
+    let (output, events) = shared_completion(program!("share-done"), 5);
+    assert_eq!(output, b"2\n1\n");
+    assert!(released_once_after_use(&events, 5), "{events:?}");
+    for id in [5, 9] {
+        let (output, events) = shared_completion(program!("share-cancel"), id);
+        assert_eq!(output, b"2\n");
+        assert!(released_once_after_use(&events, 5), "{events:?}");
+        assert!(released_once_after_use(&events, id), "{events:?}");
+        assert!(events.contains(&Event::Cancel(200)), "{events:?}");
+    }
+}
+
+#[test]
+fn a_drain_that_does_not_fit_keeps_its_entries() {
+    let board = Board::new();
+    let functions = board.functions();
+    for (bytes, releases, tickets) in [
+        (program!("drop").as_slice(), vec![0, 1], vec![]),
+        (program!("park-cancel"), vec![], vec![0]),
+    ] {
+        let mut vm = Vm::load_with_registry(bytes, HostRegistry(&functions)).expect("load");
+        let mut host = FakeHost::new();
+        while let Status::Yielded = vm.run(&mut host, 1000) {}
+        while board.take_pending().is_some() {}
+        Counting::with_limit(0, || {
+            assert!(vm.take_releases().is_empty());
+            assert!(vm.take_cancelled().is_empty());
+        });
+        assert_eq!(sorted_ids(&vm.take_releases()), releases);
+        assert_eq!(vm.take_cancelled(), tickets);
     }
 }

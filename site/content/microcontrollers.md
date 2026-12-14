@@ -108,10 +108,13 @@ let done = vm.complete_host(ticket, Ok(HostValue::Bytes(bytes)))?;
 `complete_host` returns `false` for an unknown or already completed
 ticket. An `Err` outcome answers the call as a callback error would.
 If the VM is out of memory it returns `RUNTIME-HEAP-LIMIT`; the call
-stays pending and you keep the outcome. If the waiting task is
+stays pending and you keep the outcome. A resource you complete a call
+with is the VM's once `complete_host` returns `true`: you get it back
+as one release, as for a callback's return. If the waiting task is
 cancelled, even after you completed it but before it ran, the ticket
-appears in `vm.take_cancelled()`; abandon your pending work then, and
-free any resource you completed it with. Each turn may
+appears in `vm.take_cancelled()`; abandon your pending work then. Never
+free a resource because its ticket was cancelled; wait for its release.
+Each turn may
 report `Wait.host` while tasks wait this way. `run_to_end` cannot
 complete tickets, so an adapter with waiting calls drives `vm.run`
 itself: run turns, poll your hardware, complete tickets, and drain

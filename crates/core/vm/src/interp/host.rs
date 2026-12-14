@@ -99,26 +99,31 @@ fn visit_children(ty: T, nested: bool, seen: &mut Seen) -> Result<bool, LoadErro
     Ok(false)
 }
 
-/// The resource a host return hands over, if its declared type has one:
-/// the type name and the first id in the value.
-fn claimed(returns: HostReturn, value: &V) -> Option<(&'static str, u64)> {
+/// The resource type a return hands over: bare or under Optional and
+/// Result, the only places a resource may sit in a return.
+fn returned_resource(returns: HostReturn) -> Option<&'static str> {
     let mut ty = returned_type(returns);
-    let name = loop {
+    loop {
         match ty {
-            T::Resource(name) => break name,
+            T::Resource(name) => return Some(name),
             T::Optional(item) | T::Result(item) => ty = *item,
             _ => return None,
         }
-    };
-    let id = match value {
+    }
+}
+
+/// The first resource id in a returned value. Only the resource in the
+/// declared position counts; a malformed value may hold others, which
+/// the VM never takes.
+fn returned_id(value: &V) -> Option<u64> {
+    match value {
         V::Resource(id) => Some(*id),
         V::Compound(tree) => tree.nodes().iter().find_map(|node| match node {
             micro_ports::HostNode::Scalar(V::Resource(id)) => Some(*id),
             _ => None,
         }),
         _ => None,
-    }?;
-    Some((name, id))
+    }
 }
 
 fn records(program: &Program<'_>, name: &'static str, arity: usize) -> impl Iterator<Item = usize> {
@@ -257,12 +262,12 @@ impl Vm<'_> {
     }
 
     /// Completes a parked host call. `true` when a task was waiting on
-    /// the ticket; the outcome is converted as the callback's own.
-    /// `false` for an unknown or completed ticket, or once the run has
-    /// ended. `RUNTIME-HEAP-LIMIT` when the VM cannot reserve room to
-    /// release a resource in the outcome: the task stays parked and the
-    /// host keeps what it was handing over. A ticket completed with
-    /// `true` that later shows in `take_cancelled` was dropped unread.
+    /// the ticket; the outcome is converted as the callback's own. A
+    /// resource in the outcome enters the table now, so it comes back
+    /// as exactly one release whether or not the task reads it. `false`
+    /// for an unknown or completed ticket, or once the run has ended.
+    /// `RUNTIME-HEAP-LIMIT` when the table cannot take the resource: the
+    /// task stays parked and the host keeps it.
     pub fn complete_host(
         &mut self,
         ticket: u64,
@@ -271,15 +276,21 @@ impl Vm<'_> {
         if self.exit.is_some() {
             return Ok(false);
         }
-        let Some(key) = self.scheduler.host_parked(ticket) else {
+        let Some((key, resource)) = self.scheduler.host_parked(ticket) else {
             return Ok(false);
         };
-        let outcomes = self.scheduler.host_outcomes();
-        self.resources
-            .reserve_notices(outcomes.saturating_add(1))
-            .map_err(Diagnostic::new)?;
+        let id = outcome.as_ref().ok().and_then(returned_id);
+        let held = match (resource, id) {
+            (Some(name), Some(id)) => Some(self.resources.hold(name, id).map_err(Diagnostic::new)?),
+            _ => None,
+        };
+        let outcome = super::task::HostOutcome {
+            ticket,
+            outcome,
+            held,
+        };
         self.scheduler
-            .complete_hosted(key, ticket, outcome)
+            .complete_hosted(key, outcome)
             .map_err(Diagnostic::new)?;
         Ok(true)
     }
@@ -305,8 +316,12 @@ impl Vm<'_> {
         turn: &mut Turn,
     ) -> Result<Flow, Code> {
         let active = self.scheduler.active_key()?;
+        let mut held = None;
         let outcome = match self.scheduler.take_host_outcome(active)? {
-            Some(outcome) => outcome,
+            Some(stored) => {
+                held = stored.held;
+                stored.outcome
+            }
             None => {
                 let params = function.params;
                 let registers = self
@@ -321,11 +336,11 @@ impl Vm<'_> {
                     args.push(self.to_host(value, *ty, turn)?);
                 }
                 let tickets = self.scheduler.host_tickets().count();
-                let outcomes = self.scheduler.host_outcomes();
-                self.resources.reserve_call(tickets, outcomes)?;
+                self.resources.reserve_call(tickets)?;
                 match (function.call)(args) {
                     Ok(HostCall::Pending(ticket)) => {
-                        if !self.scheduler.park_host(active, ticket)? {
+                        let resource = returned_resource(function.returns);
+                        if !self.scheduler.park_host(active, ticket, resource)? {
                             self.note = Some("another task is parked on this host ticket".into());
                             return Err(BAD);
                         }
@@ -336,10 +351,8 @@ impl Vm<'_> {
                 }
             }
         };
-        let claim = outcome
-            .as_ref()
-            .ok()
-            .and_then(|value| claimed(function.returns, value));
+        let claim =
+            returned_resource(function.returns).zip(outcome.as_ref().ok().and_then(returned_id));
         let inserts = self.resources.inserts();
         let value = self.host_outcome(outcome, function.returns, turn);
         if let (Err(_), Some((name, id))) = (&value, claim)
@@ -347,6 +360,7 @@ impl Vm<'_> {
         {
             self.resources.release_unclaimed(name, id);
         }
+        drop(held);
         *self.register_mut(0, start).map_err(|fault| fault.code)? = value?;
         Ok(Flow::Next)
     }

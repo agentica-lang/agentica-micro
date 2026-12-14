@@ -33,11 +33,18 @@ pub(super) struct State {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Parked {
-    Await { target: TaskKey, timed: bool },
+    Await {
+        target: TaskKey,
+        timed: bool,
+    },
     Channel,
     Sleep,
     Stdin,
-    Host { ticket: u64 },
+    /// `resource` is the resource type the call returns, if any.
+    Host {
+        ticket: u64,
+        resource: Option<&'static str>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -158,13 +165,22 @@ pub(super) struct TaskSlot {
     timer_index: Option<usize>,
     await_timed_out: bool,
     pub(super) channel: super::channel::ChannelWait,
-    host_outcome: Option<(u64, Result<HostValue, &'static str>)>,
+    host_outcome: Option<HostOutcome>,
+}
+
+/// A completed host call its task has not read yet. `held` keeps the
+/// resource of the outcome in the table until the task reads it or the
+/// outcome drops.
+pub(super) struct HostOutcome {
+    pub(super) ticket: u64,
+    pub(super) outcome: Result<HostValue, &'static str>,
+    pub(super) held: Option<Value>,
 }
 
 fn host_ticket(task: &TaskSlot) -> Option<u64> {
     match (task.parked, &task.host_outcome) {
-        (Some(Parked::Host { ticket }), _) => Some(ticket),
-        (_, Some((ticket, _))) => Some(*ticket),
+        (Some(Parked::Host { ticket, .. }), _) => Some(ticket),
+        (_, Some(outcome)) => Some(outcome.ticket),
         _ => None,
     }
 }
@@ -448,40 +464,43 @@ impl Scheduler {
         Ok(())
     }
 
-    pub(super) fn park_host(&mut self, key: TaskKey, ticket: u64) -> Result<bool, Code> {
+    pub(super) fn park_host(
+        &mut self,
+        key: TaskKey,
+        ticket: u64,
+        resource: Option<&'static str>,
+    ) -> Result<bool, Code> {
         if self.host_tickets().any(|taken| taken == ticket) {
             return Ok(false);
         }
-        self.task(key)?.parked = Some(Parked::Host { ticket });
+        self.task(key)?.parked = Some(Parked::Host { ticket, resource });
         Ok(true)
     }
 
-    pub(super) fn take_host_outcome(
-        &mut self,
-        key: TaskKey,
-    ) -> Result<Option<Result<HostValue, &'static str>>, Code> {
-        Ok(self
-            .task(key)?
-            .host_outcome
-            .take()
-            .map(|(_, outcome)| outcome))
+    pub(super) fn take_host_outcome(&mut self, key: TaskKey) -> Result<Option<HostOutcome>, Code> {
+        Ok(self.task(key)?.host_outcome.take())
     }
 
-    /// The task parked on `ticket`, if any.
-    pub(super) fn host_parked(&self, ticket: u64) -> Option<TaskKey> {
+    /// The task parked on `ticket` and the resource type its call returns.
+    pub(super) fn host_parked(&self, ticket: u64) -> Option<(TaskKey, Option<&'static str>)> {
         self.slots.iter().find_map(|slot| {
             let task = slot.task.as_ref()?;
-            (task.parked == Some(Parked::Host { ticket })).then_some(task.identity.key())
+            match task.parked {
+                Some(Parked::Host {
+                    ticket: parked,
+                    resource,
+                }) if parked == ticket => Some((task.identity.key(), resource)),
+                _ => None,
+            }
         })
     }
 
     pub(super) fn complete_hosted(
         &mut self,
         key: TaskKey,
-        ticket: u64,
-        outcome: Result<HostValue, &'static str>,
+        outcome: HostOutcome,
     ) -> Result<(), Code> {
-        self.task(key)?.host_outcome = Some((ticket, outcome));
+        self.task(key)?.host_outcome = Some(outcome);
         self.wake(key)
     }
 
@@ -492,18 +511,6 @@ impl Scheduler {
                 Some(Parked::Host { .. })
             )
         })
-    }
-
-    /// Completed host outcomes that no task has consumed yet.
-    pub(super) fn host_outcomes(&self) -> usize {
-        self.slots
-            .iter()
-            .filter(|slot| {
-                slot.task
-                    .as_ref()
-                    .is_some_and(|task| task.host_outcome.is_some())
-            })
-            .count()
     }
 
     /// The ticket of each host call still open: parked, or completed but

@@ -199,11 +199,13 @@ releases between turns with `Vm::take_releases()` and frees its own
 state then. At the end of a run the VM also releases what any task,
 channel, frame, register or global still holds, except a resource
 returned as the program result. The table keeps room for one release
-per live slot and per stored outcome, and for one cancelled ticket per
-open host call; each callback and each completion reserves one more
-first. If converting a returned resource fails before it reaches the
-table (`RUNTIME-HOST` for a wrong shape, or the heap limit), the VM
-still queues its release. So the heap limit loses neither. A drain
+per live slot and for one cancelled ticket per open host call; each
+callback reserves one more of both first. If converting a returned
+resource fails before it reaches the table (`RUNTIME-HOST` for a wrong
+shape, or the heap limit), the VM still queues its release. Only the
+resource in the declared position counts: the first resource id of a
+value whose type holds one; any other id in a malformed value is never
+taken. So the heap limit loses neither. A drain
 copies the queue out; when the copy does not fit, it returns an empty
 list and the entries wait for the next drain.
 
@@ -212,16 +214,21 @@ sets the task's host wait and returns `Flow::Park`, so the call
 instruction retries when the task wakes. The adapter finishes the
 call with `Vm::complete_host(ticket, outcome)`; the outcome is
 stored in the task slot and consumed by the retry, converted as the
-callback's own answer, so the callback runs once. An unknown or
+callback's own answer, so the callback runs once. The park records
+the call's resource type, and a resource in the outcome enters the
+table when `complete_host` accepts it (sharing a live slot), held
+beside the outcome until the task reads it. So it comes back as
+exactly one release whatever happens to the task. An unknown or
 already completed ticket, or any ticket once the run has ended,
-returns `false`. When the VM cannot reserve room for the outcome's
-release it returns `RUNTIME-HEAP-LIMIT`; the task stays parked and
-the host keeps what it was handing over. Two tasks on one ticket is
-a host bug and fails the second call with `RUNTIME-HOST`.
-Cancelling a parked task, or one whose outcome is stored but not yet
-read (or the end of the run), drops the outcome, removes the waiter
-and queues the ticket, so the host frees what the outcome held; the
-adapter drains `Vm::take_cancelled()` between turns. `Wait` carries `host`
+returns `false`. When the table cannot take the resource it returns
+`RUNTIME-HEAP-LIMIT`; the task stays parked and the host keeps it.
+Two tasks on one ticket is a host bug and fails the second call with
+`RUNTIME-HOST`. Cancelling a parked task, or one whose outcome is
+stored but not yet read (or the end of the run), drops the outcome
+and its held handle, removes the waiter and queues the ticket. A
+cancelled ticket only means "abandon the work": the host never frees
+a resource because of it. The adapter drains `Vm::take_cancelled()`
+between turns. `Wait` carries `host`
 when nothing runs but host waits. `run_to_end` reports `Stuck` for
 that case, because its wait closure cannot complete a ticket; an
 adapter with parking calls drives `Vm::run` itself and completes
