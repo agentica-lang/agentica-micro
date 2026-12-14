@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use micro_diag::Code;
 use micro_format::LoadError;
-use micro_ports::{HostCancel, HostRelease, HostValue};
+use micro_ports::HostRelease;
 use micro_value::{ResourceKey, ResourceReleases, Value};
 
 use super::INTERNAL;
@@ -23,14 +23,12 @@ struct Slot {
 /// The host resource table: one slot per live (name, id), freed at the
 /// turn boundary after its last program copy drops. `notices` keeps room
 /// for one release per live slot (a completed host outcome holds its
-/// resource in a slot) and `cancelled` for one ticket per open host
-/// call, so neither is lost at the heap limit.
+/// resource in a slot), so none is lost at the heap limit.
 pub(super) struct Table {
     slots: Vec<Slot>,
     free: Vec<usize>,
     releases: ResourceReleases,
     notices: Vec<HostRelease>,
-    cancelled: Vec<HostCancel>,
     inserts: u64,
 }
 
@@ -42,7 +40,6 @@ impl Table {
             free: Vec::new(),
             releases,
             notices: Vec::new(),
-            cancelled: Vec::new(),
             inserts: 0,
         })
     }
@@ -52,14 +49,10 @@ impl Table {
     }
 
     /// Room, before a callback runs, for the release of the one resource
-    /// its return may hold and the ticket of every open host call plus
-    /// this one.
-    pub(super) fn reserve_call(&mut self, tickets: usize) -> Result<(), Code> {
+    /// its return may hold.
+    pub(super) fn reserve_call(&mut self) -> Result<(), Code> {
         self.notices
             .try_reserve(self.live().saturating_add(1))
-            .map_err(|_| HEAP)?;
-        self.cancelled
-            .try_reserve(tickets.saturating_add(1))
             .map_err(|_| HEAP)
     }
 
@@ -214,29 +207,8 @@ impl Table {
         }
     }
 
-    /// Never allocates: `reserve_call` keeps room for every open ticket.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "reserve_call keeps one slot per open host call"
-    )]
-    pub(super) fn note_cancelled(
-        &mut self,
-        ticket: u64,
-        outcome: Option<Result<HostValue, &'static str>>,
-    ) -> Result<(), Code> {
-        if self.cancelled.len() == self.cancelled.capacity() {
-            return Err(INTERNAL);
-        }
-        self.cancelled.push(HostCancel { ticket, outcome });
-        Ok(())
-    }
-
     pub(super) fn take_notices(&mut self) -> Vec<HostRelease> {
         drain_reserved(&mut self.notices)
-    }
-
-    pub(super) fn take_cancelled(&mut self) -> Vec<HostCancel> {
-        drain_reserved(&mut self.cancelled)
     }
 
     pub(super) fn stop(&mut self) {

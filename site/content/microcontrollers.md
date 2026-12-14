@@ -35,7 +35,7 @@ let functions = [HostFunction {
         _ => Err("expected a pin number"),
     },
 }];
-let vm = Vm::load_with_registry(bytes, HostRegistry(&functions))?;
+let vm = Vm::load_with_registry(bytes, HostRegistry::new(&functions))?;
 ```
 
 Here `read_pin` returns `Result<bool, &'static str>` without blocking.
@@ -113,19 +113,36 @@ If the VM is out of memory it returns `RUNTIME-HEAP-LIMIT`; the call
 stays pending and you keep the outcome. A resource you complete a call
 with is the VM's once `complete_host` returns `true`: you get it back
 as one release, as for a callback's return. If the waiting task is
-cancelled, or the run ends, the ticket appears in
-`vm.take_cancelled()` as a `HostCancel`; abandon your pending work then.
-If you had completed it but the task never read the outcome, its
-`outcome` gives that outcome back, so bytes taken from a device are not
-lost. Until you drain it, that outcome stays in VM memory and counts
-against the heap limit. A resource in it is only a report: the VM
-still owns it, the program may still use it, and its one release may
-come before or after the cancel. Never free, reuse or keep a resource
-because its ticket was cancelled; wait for its release.
+cancelled, or the run ends, the VM calls the `on_cancel` hook of the
+registry with a `HostCancel`; abandon your pending work then. If you
+had completed it but the task never read the outcome, its `outcome`
+gives that outcome back, so bytes taken from a device are not lost.
+The hook runs at once, inside `vm.run`, before the program's next host
+call, so it can put bytes back before another read takes newer ones.
+A function that returns `HostCall::Pending` needs the hook: without it
+the call fails with `RUNTIME-HOST`.
+
+Keep the hook small. Do not panic in it: the panic leaves `vm.run` and
+that cancel is lost. Do not allocate without bound: it shares the
+heap, so reserve room ahead. It cannot reach the VM. Several cancels
+(one `Task.cancel` of a task tree, or the end of the run) come in no
+set order, so put data back by ticket or stream order. A VM dropped
+before it finishes reports nothing.
+
+A resource in a reported outcome is only a report: the VM still owns
+it, the program may still use it, and its one release always comes
+after the hook. Never free, reuse or keep a resource because its
+ticket was cancelled; wait for its release.
+
+```rust
+let hook = |cancel: HostCancel| board.abandon(cancel);
+let registry = HostRegistry::new(&functions).on_cancel(&hook);
+```
+
 Each turn may report `Wait.host` while tasks wait this way. `run_to_end`
 cannot complete tickets, so an adapter with waiting calls drives
 `vm.run` itself: run turns, poll your hardware, complete tickets, and
-drain releases and cancelled tickets between turns.
+drain releases between turns.
 
 ## Try a program in QEMU
 
