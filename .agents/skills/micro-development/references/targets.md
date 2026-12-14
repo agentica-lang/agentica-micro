@@ -48,3 +48,24 @@ Measures printed by `just qemu`:
 
 `MICRO_QEMU_HEAP_BYTES` overrides the static heap region size at compile time
 (default `524288`) to test heap-limit boundaries.
+
+## A physical board
+
+Do this when a board is real hardware, above all one that is borrowed: what is
+on its flash is not ours.
+
+1. **Back up first.** `espflash read-flash 0 ALL` (the whole chip; never a
+   hard-coded size, the board may be 4 MB, not 16 MiB). Keep the dump.
+2. **Pre-flight, read-only.** Parse the dumped partition table and stop on any
+   difference from what the PR expects. Check the restore slice with
+   `espflash image-info` and the chip with `get-security-info`. Nothing is
+   written until all three pass.
+3. **Never a runner or tool that writes the bootloader or the partition
+   table.** No `espflash flash` as the cargo runner, no merged image: they
+   rewrite `0x0` and `0x8000` and delete the owner's data partitions. Write
+   only the app slice.
+4. **Verify the restore.** Write the backup slice back, read it again and
+   compare the bytes, before you call the board returned.
+5. **Flush stdout before every wait or sleep** on a buffered console such as
+   USB-Serial-JTAG: it sends only when its 64-byte FIFO fills, so output comes
+   in bursts. QEMU's UART does not show this, so a QEMU run cannot prove it.

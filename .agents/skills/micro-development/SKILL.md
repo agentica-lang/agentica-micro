@@ -62,8 +62,9 @@ one target appears.
 
 | `references/` | When |
 |---|---|
-| `testing.md` | any test: fixtures, loader, opcode, memory, scheduler, conformance rows |
-| `targets.md` | an adapter, a board, a build target |
+| `testing.md` | any test: fixtures, loader, opcode, memory, scheduler, conformance rows, mutants |
+| `host-calls.md` | a host call that parks (`Pending`, cancel, tickets), a board host module (serial, GPIO, radio) |
+| `targets.md` | an adapter, a board (flashing a physical one too), a build target |
 | `upstream-sync.md` | moving the pin to a new Agentica release |
 
 PRs follow the `dev-workflow` skill. One cohesive change per PR; a PR that
