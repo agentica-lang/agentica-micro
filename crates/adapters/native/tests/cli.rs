@@ -511,8 +511,8 @@ fn bytes_entries_print_as_the_c_vm_does() {
 }
 
 /// `bytes-cost.agcb` runs in 114 steps on the C VM of the pin
-/// (`--max-steps` 113 stops it): the Bytes entries charge for the bytes
-/// they copy, scan and parse as it does.
+/// (`--max-steps` 113 stops it). Steps count instructions only: what the
+/// Bytes entries charge for their bytes ends turns, which the next tests see.
 #[test]
 fn bytes_entries_cost_the_steps_of_the_c_vm() {
     let path = program("bytes-cost.agcb");
@@ -552,6 +552,22 @@ fn bytes_entries_end_turns_as_the_c_vm_does() {
 
 /// A `to_i` range outside the bytes fails as the C VM of the pin does: the
 /// same `--json` line, its message naming the call.
+/// `bytes-charges.expected` is what the C VM of the pin prints with one
+/// scheduler: the turns of a task that calls one charged entry 300 times,
+/// for `==`, a found `index`, `to_i`, `String.from_bytes`, `to_a`,
+/// `from_list`, an interpolated `.bytes` and `Bytes.concat` of a list.
+#[test]
+fn each_bytes_charge_ends_turns_as_the_c_vm_does() {
+    let path = program("bytes-charges.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let expected = fs::read_to_string(program("bytes-charges.expected")).unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+}
+
 #[test]
 fn a_bytes_range_outside_fails_as_the_c_vm_does() {
     let path = program("bytes-range.agcb");
@@ -979,7 +995,8 @@ const HEAP_LIMIT_REPORT: &str =
     "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n";
 
 /// A join of Bytes, and the `.bytes` of an interpolation, that the heap
-/// cannot hold stop the run with `RUNTIME-HEAP-LIMIT`, not an abort.
+/// cannot hold stop the run with `RUNTIME-HEAP-LIMIT`, not an abort. The
+/// `.bytes` of three 40000-byte parts copies once: 200128 bytes are enough.
 #[test]
 fn a_bytes_join_past_the_heap_limit_exits_70() {
     let path = program("bytes-heap.agcb");
@@ -991,6 +1008,12 @@ fn a_bytes_join_past_the_heap_limit_exits_70() {
         assert_eq!(out.stdout, b"before\n");
         assert_eq!(out.stderr, HEAP_LIMIT_REPORT.as_bytes());
     }
+    let out = run(
+        &["run", "--max-heap", "200128", "--", path, "three", "parts"],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"before\n120000\n");
 }
 
 #[test]

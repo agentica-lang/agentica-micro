@@ -271,24 +271,33 @@ fn from_bytes(data: &[u8]) -> Outcome {
     }
 }
 
-fn interpolated(parts: &[Value]) -> Outcome {
-    let mut joined = Vec::new();
-    for part in parts {
-        let printed;
-        let text = match part.as_str() {
-            Some(text) => text,
-            None => match crate::stdio::text_of(part, &mut 0) {
-                Ok(text) => {
-                    printed = text;
-                    printed.as_str()
-                }
+/// The texts of the parts first, then one copy of their total, as C does.
+fn interpolated(parts: &[Value], units: &mut usize) -> Outcome {
+    let mut printed: [String; 8] = Default::default();
+    if parts.len() > printed.len() {
+        return WRONG;
+    }
+    let mut total = 0usize;
+    for (part, slot) in parts.iter().zip(printed.iter_mut()) {
+        if part.as_str().is_none() {
+            match crate::stdio::text_of(part, units) {
+                Ok(text) => *slot = text,
                 Err(outcome) => return outcome,
-            },
-        };
-        if joined.try_reserve(text.len()).is_err() {
-            return HEAP;
+            }
+            *units = units.saturating_add(part.text_units(false, slot.len()));
         }
-        joined.extend_from_slice(text.as_bytes());
+        let len = part.as_str().map_or(slot.len(), str::len);
+        let Some(sum) = total.checked_add(len) else {
+            return HEAP;
+        };
+        total = sum;
+    }
+    let mut joined = Vec::new();
+    if joined.try_reserve_exact(total).is_err() {
+        return HEAP;
+    }
+    for (part, slot) in parts.iter().zip(printed.iter()) {
+        joined.extend_from_slice(part.as_str().unwrap_or(slot).as_bytes());
     }
     done(joined)
 }
@@ -344,7 +353,12 @@ pub(crate) fn call(entry: Byt, args: &[Value], units: &mut usize) -> Outcome {
             _ => WRONG,
         },
         Byt::Equal => match (bytes(0), bytes(1)) {
-            (Some(a), Some(b)) => Outcome::Done(Value::bool(a == b)),
+            (Some(a), Some(b)) => {
+                if a.len() == b.len() && !core::ptr::eq(a.as_ptr(), b.as_ptr()) {
+                    *units = units.saturating_add(byte_work(a.len()));
+                }
+                Outcome::Done(Value::bool(a == b))
+            }
             _ => WRONG,
         },
         Byt::Plus | Byt::Parts => join(args.iter()),
@@ -376,6 +390,6 @@ pub(crate) fn call(entry: Byt, args: &[Value], units: &mut usize) -> Outcome {
             .and_then(Value::as_str)
             .map_or(WRONG, |text| copied(text.as_bytes())),
         Byt::FromBytes => bytes(0).map_or(WRONG, from_bytes),
-        Byt::Interpolated => interpolated(args),
+        Byt::Interpolated => interpolated(args, units),
     }
 }

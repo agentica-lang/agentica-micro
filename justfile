@@ -78,6 +78,7 @@ peers:
     python3 -I fixtures/builtins/json_peer.py
     python3 -I fixtures/builtins/format_peer.py
     python3 -I fixtures/builtins/sort_peer.py
+    python3 -I fixtures/builtins/bytes_peer.py
     git diff --exit-code -- fixtures/builtins
 
 qemu_command := 'qemu-system-arm -cpu cortex-m3 -machine mps2-an385 -nographic -semihosting-config enable=on,target=native -kernel "$bin"'

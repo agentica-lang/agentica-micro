@@ -108,6 +108,11 @@ Under `fixtures/`, found from the workspace root.
   pinned binary the same way. `sort.tsv` (`sort_peer.py`) is the order that
   `List.sort_by` gives for keys of each kind, ties and `NaN` included, from
   Python's stable `sorted`; `sort_memory.rs` counts the bytes of the sort.
+  `bytes.tsv` (`bytes_peer.py`) checks `Bytes.to_i` (sign, width, the ends of
+  Int, ranges), `Bytes.index` (a negative `from`) and `String.from_bytes`
+  (strict UTF-8) against Python's integers, `bytes.find` and its codec. A
+  Bytes charge is a turn unit, so its row is a `bytes-charges` turn count
+  from the pinned binary, not a step count.
 - **Command line:** a row of `adapters/native/tests/cli.rs` is the arguments,
   the exit code and a text of stderr; its files are the `.hex` rows of
   `fixtures/cli/`, or the `.agcb` of `fixtures/conformance/` for a run. Exit 2
