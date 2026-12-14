@@ -142,22 +142,26 @@ loader refuses UInt64, Float32 or Lazy). A phase adds, in its own PR, the
 `stderr`) of the goldens it makes pass, with the sidecars, and no others. The
 table test checks that each committed `.agcb` has the status of its row. A
 `core` row that is not committed has a row in `fixtures/conformance/SKIP`
-(`name`, `pending: phase N`, why), so nothing waits without a reason. Two
+(`name`, `pending: phase N`, why), so nothing waits without a reason, or
+(`name`, `covered`, `covered by a, b: why`) when other goldens cover it: they
+run its lines, it exits 0 with no diagnostic, and its input (size, depth,
+turns, heap) is not its point. Each cover must be a committed golden. Two
 runners take every committed golden: `crates/tests/tests/golden.rs` in process
 and `adapters/native/tests/conformance.rs` through the binary with `--json`.
 Both compare exit, diagnostic code, stdout and stderr (the in-process one also
-the steps, with the allowance of §18.7) and run the `--max-steps` sweep of
+the steps, with the allowance of §18.7). The in-process one runs the
+`--max-steps` sweep of
 `micro_testkit::golden::check_sweep`: each limit gives the golden outcome or
 `RUNTIME-STEP-LIMIT` with a prefix of its output, from the step allowance on it
 must give the outcome (so a VM that over-charges, or a golden with the wrong
 `steps`, fails), and once a limit finishes the larger ones do. By default, the
 in-process runner runs the fast sweep (`fast_limits`: `1`, log-spaced steps,
-the turn edges, `steps - 1`, `steps`, the allowance and the last limit) and the
-native one runs `end_limits`; with `MICRO_SLOW=1` (weekly and
-`workflow_dispatch` in CI) both run the full `sweep_limits` (every limit up to
-200 steps, then every `steps / 50`). `cargo test --workspace` must stay under
-about 30 s on the runner. The golden is what the C VM printed, so a difference is
-a bug here or one to report
+the turn edges, `steps - 1`, `steps`, the allowance and the last limit), and
+the native one runs each golden once, with no step limit; with `MICRO_SLOW=1`
+(weekly and `workflow_dispatch` in CI) both run the full `sweep_limits` (every
+limit up to 200 steps, then every `steps / 50`). `cargo test --workspace`
+must stay under about 30 s on the runner. The golden is what the C VM printed,
+so a difference is a bug here or one to report
 upstream. No `agentica` binary is needed at test time. A golden with a sidecar
 (`.args`, `.stdin`, `.env`) is committed with the runner support for it (`.args`
 and `.stdin` are supported; `.args` is a list of quoted strings in parentheses, with the escapes

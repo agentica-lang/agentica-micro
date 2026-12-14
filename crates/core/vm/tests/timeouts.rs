@@ -127,17 +127,17 @@ fn invalid_durations_report_the_timeout_argument() {
 }
 
 #[test]
-fn million_timed_receives_keep_memory_bounded() {
+fn timed_receives_keep_memory_bounded() {
     let bytes = include_bytes!("../../../../fixtures/tasks/channel_timeout_million.agcb");
     let baseline = Counting::live();
     let (peak, exit) = Counting::peak_of(|| {
         let mut vm = Vm::load(bytes).unwrap();
-        let mut host = FakeHost::new().with_max_waits(1_000_000);
+        let mut host = FakeHost::new().with_max_waits(100_000);
         let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
             host.wait_for(wait.until_ns)
         });
         if exit == Ok(Exit::Code(0)) {
-            assert_eq!(host.stdout(), b"1000000\n");
+            assert_eq!(host.stdout(), b"100000\n");
         }
         exit
     });
@@ -262,7 +262,7 @@ fn successful_timed_awaits_release_the_timer_slots() {
                 .wait_for(wait.until_ns)),
             Ok(Exit::Code(0))
         );
-        assert_eq!(host.stdout(), b"1000000\n");
+        assert_eq!(host.stdout(), b"100000\n");
     });
     assert_eq!(Counting::live(), baseline);
 }

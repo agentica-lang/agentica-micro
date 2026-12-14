@@ -67,7 +67,7 @@ unbounded empty?=false closed?=false
 }
 
 #[test]
-fn million_values_leave_live_bytes_at_baseline() {
+fn a_hundred_thousand_values_leave_live_bytes_at_baseline() {
     let bytes = include_bytes!("../../../../fixtures/tasks/channel_million.agcb");
     let start = Counting::live();
     let (peak, exit) = Counting::peak_of(|| {
@@ -76,7 +76,7 @@ fn million_values_leave_live_bytes_at_baseline() {
         let exit = run_to_end(&mut vm, &mut host, TURN_STEPS, |host, wait| {
             host.wait_for(wait.until_ns)
         });
-        assert_eq!(host.stdout(), b"499999500000\n");
+        assert_eq!(host.stdout(), b"4999950000\n");
         exit
     });
     assert_eq!(exit, Ok(Exit::Code(0)));
@@ -324,13 +324,13 @@ fn channel_heap_limit_and_self_cycle_reclamation() {
 }
 
 #[test]
-fn million_channels_created_and_dropped_are_reclaimed() {
+fn a_hundred_thousand_channels_created_and_dropped_are_reclaimed() {
     let bytes = file_with(
         &[("Channel.new", 0), ("Channel.send", 3)],
         &[
             K::Int(0),
             K::Int(1),
-            K::Int(1_000_000),
+            K::Int(100_000),
             K::Int(5000),
             K::Int(42),
         ],

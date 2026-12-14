@@ -264,7 +264,8 @@ fn every_golden_has_the_status_of_its_row() {
 }
 
 /// `fixtures/conformance/SKIP`: `name<TAB>pending: phase N<TAB>reason` for the
-/// `core` goldens that are not committed yet.
+/// `core` goldens that are not committed yet, and `name<TAB>covered<TAB>covered
+/// by a, b: why` for those that other committed goldens cover.
 fn skip() -> BTreeMap<String, Row> {
     let text = fs::read_to_string(folder().join("SKIP")).unwrap();
     text.lines()
@@ -294,6 +295,20 @@ fn reason_is_checkable(reason: &str) -> bool {
         .any(|p| reason.strip_prefix(p).is_some_and(|rest| !rest.is_empty()))
 }
 
+/// A `covered` reason, `covered by a, b: why`: every cover is a committed
+/// golden, so it cannot point at one that is gone or skipped itself.
+fn covers(reason: &str, committed: &BTreeSet<String>) -> Result<(), String> {
+    let (names, _why) = reason
+        .strip_prefix("covered by ")
+        .and_then(|rest| rest.split_once(": "))
+        .filter(|(names, why)| !names.is_empty() && !why.is_empty())
+        .ok_or_else(|| format!("not `covered by a, b: why`: {reason}"))?;
+    match names.split(", ").find(|cover| !committed.contains(*cover)) {
+        Some(cover) => Err(format!("{cover} is not a committed golden")),
+        None => Ok(()),
+    }
+}
+
 /// The first thing wrong with the table of goldens, given the manifest, the
 /// skip list, the committed names and the file names of the folder.
 fn table_problem(
@@ -308,6 +323,10 @@ fn table_problem(
         }
         if committed.contains(name) {
             return Err(format!("{name} is skipped and committed"));
+        }
+        if phase == "covered" {
+            covers(reason, committed).map_err(|e| format!("{name}: {e}"))?;
+            continue;
         }
         let number = phase.strip_prefix("pending: phase ").unwrap_or_default();
         if !matches!(number, "3" | "4" | "5" | "6" | "7" | "8") {
@@ -395,6 +414,49 @@ fn every_core_golden_is_committed_or_waits_for_a_phase() {
     assert!(bad(&rows, &ok_skip, &a, &orphan).contains("b.args has no .agcb"));
     let not_core = BTreeMap::from([("c".to_string(), row("pending: phase 3", "runs now; x"))]);
     assert!(bad(&rows, &not_core, &a, &files).contains("not a core row"));
+}
+
+#[test]
+fn a_covered_golden_names_committed_covers() {
+    let owned =
+        |names: &[&str]| -> BTreeSet<String> { names.iter().map(|n| n.to_string()).collect() };
+    let row = |status: &str, reason: &str| (status.to_string(), reason.to_string());
+    let rows = BTreeMap::from([
+        ("a".to_string(), row("core", "-")),
+        ("b".to_string(), row("core", "-")),
+        ("c".to_string(), row("core", "-")),
+    ]);
+    let (a, files) = (owned(&["a"]), owned(&["a.agc", "a.expected", "a.agcb"]));
+    let skip = |rows: &[(&str, &str)]| -> BTreeMap<String, Row> {
+        rows.iter()
+            .map(|(name, reason)| (name.to_string(), row("covered", reason)))
+            .collect()
+    };
+    let check = |s: &BTreeMap<String, Row>| table_problem(&rows, s, &a, &files);
+    let good = skip(&[
+        ("b", "covered by a: same lines"),
+        ("c", "covered by a, a: x"),
+    ]);
+    assert_eq!(check(&good), Ok(()));
+    let unknown = skip(&[("b", "covered by a, z: x"), ("c", "covered by a: x")]);
+    assert!(
+        check(&unknown)
+            .unwrap_err()
+            .contains("z is not a committed golden")
+    );
+    let skipped = skip(&[("b", "covered by c: x"), ("c", "covered by a: x")]);
+    assert!(
+        check(&skipped)
+            .unwrap_err()
+            .contains("c is not a committed golden")
+    );
+    for reason in ["covered by a", "covered by : x", "covered by a: ", "a: x"] {
+        let bad = skip(&[("b", reason), ("c", "covered by a: x")]);
+        assert!(
+            check(&bad).unwrap_err().contains("not `covered by"),
+            "{reason}"
+        );
+    }
 }
 
 #[test]
