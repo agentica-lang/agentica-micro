@@ -340,6 +340,12 @@ fn serial_programs() {
         // A pin opened after another was released gets a new id, not the
         // id of a pin still open.
         row(program!("pinids"), "false\ntrue\n"),
+        // A pin opened in a function is free again once the function
+        // returns: by a return, a tail call, or into `map`.
+        row(
+            program!("release"),
+            "true\ntrue\ntrue\ntrue\ntrue\n[true]\ntrue\n[true]\ntrue\n12\n",
+        ),
         // An open the board has no room to record fails and keeps nothing.
         Row {
             starve_pin: true,

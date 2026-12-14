@@ -544,7 +544,14 @@ impl<'a> Vm<'a> {
             let value = mem::replace(self.register_mut(base, a.saturating_add(n))?, Value::nil());
             *self.register_mut(base, n)? = value;
         }
-        let floor = self.top()?.floor;
+        let (floor, old) = {
+            let frame = self.top()?;
+            (frame.floor, self.registers_of(frame.function)?)
+        };
+        self.clear(
+            base.saturating_add(params),
+            base.saturating_add(old).min(floor),
+        );
         self.state
             .registers
             .truncate(floor.max(base.saturating_add(params)));
@@ -554,6 +561,19 @@ impl<'a> Vm<'a> {
         frame.pc = 0;
         frame.tail = true;
         Ok(())
+    }
+
+    fn registers_of(&self, function: usize) -> Result<usize, Fault> {
+        let callee = self.program.functions.get(function).ok_or(INTERNAL)?;
+        Ok(usize::try_from(callee.registers).map_err(|_| INTERNAL)?)
+    }
+
+    /// Sets the registers `[from, to)` to nil: a frame that ends inside the
+    /// caller's window must not keep its values (and resources) alive there.
+    fn clear(&mut self, from: usize, to: usize) {
+        if let Some(slots) = self.state.registers.get_mut(from..to) {
+            slots.fill(Value::nil());
+        }
     }
 
     fn ret<H: Host>(
@@ -571,6 +591,11 @@ impl<'a> Vm<'a> {
             self.state.result = Some(value);
             return Ok(Flow::Done);
         }
+        let registers = self.registers_of(done.function)?;
+        self.clear(
+            done.base,
+            done.base.saturating_add(registers).min(done.floor),
+        );
         *self.state.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
         self.state.registers.truncate(done.floor);
         if self.state.frames.last().is_some_and(|f| f.native) {
