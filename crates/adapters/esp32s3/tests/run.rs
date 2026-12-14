@@ -1,0 +1,109 @@
+#![allow(clippy::expect_used, clippy::panic)]
+
+use std::cell::RefCell;
+
+use micro_esp32s3::{Board, Serial, run};
+use micro_ports::{Clock, Console};
+use micro_testkit::{Counting, FakeHost};
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+macro_rules! fixture {
+    ($path:literal) => {
+        include_bytes!(concat!("../../../../fixtures/", $path)).as_slice()
+    };
+}
+
+/// A program, its heap limit, exit code, stdout, and the diagnostic code
+/// that stderr must name.
+type Row = (
+    &'static str,
+    &'static [u8],
+    Option<usize>,
+    i32,
+    &'static str,
+    Option<&'static str>,
+);
+
+#[test]
+fn the_board_runs_a_program_to_its_exit_code() {
+    let rows: [Row; 4] = [
+        (
+            "hello",
+            fixture!("qemu/hello.agcb"),
+            None,
+            0,
+            "hello\n",
+            None,
+        ),
+        ("exit", fixture!("qemu/exit.agcb"), None, 42, "", None),
+        ("old", fixture!("cli/hello-043.agcb"), None, 2, "", None),
+        (
+            "heap",
+            fixture!("cli/heap-growth.agcb"),
+            Some(65_536),
+            70,
+            "before\n",
+            Some("RUNTIME-HEAP-LIMIT"),
+        ),
+    ];
+    let only = std::env::var("MICRO_CASE").ok();
+    let mut ran = 0;
+    for (name, bytes, limit, exit, stdout, code) in rows {
+        if only.as_deref().is_some_and(|case| case != name) {
+            continue;
+        }
+        ran += 1;
+        let mut host = FakeHost::new();
+        let got = Counting::with_limit(limit.unwrap_or(usize::MAX), || {
+            run(bytes, &mut host, |host, until| host.wait_for(Some(until))).code
+        });
+        assert_eq!(got, exit, "{name}");
+        if !stdout.is_empty() {
+            assert_eq!(String::from_utf8_lossy(host.stdout()), stdout, "{name}");
+        }
+        let stderr = String::from_utf8_lossy(host.stderr());
+        assert_eq!(
+            code.is_some_and(|code| stderr.contains(code)),
+            code.is_some(),
+            "{name}: {stderr}"
+        );
+    }
+    assert!(ran > 0, "no row named {only:?}");
+}
+
+#[derive(Default)]
+struct Line(RefCell<Vec<u8>>, RefCell<usize>);
+
+impl Serial for &Line {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.borrow_mut().extend_from_slice(bytes);
+    }
+
+    fn flush(&mut self) {
+        *self.1.borrow_mut() += 1;
+    }
+}
+
+#[test]
+fn the_board_routes_output_and_reads_its_clock() {
+    let (out, err) = (Line::default(), Line::default());
+    let (mut o, mut e) = (&out, &err);
+    for split in [false, true] {
+        let mut board = Board {
+            out: &mut o,
+            err: if split { Some(&mut e) } else { None },
+            now_us: || 7,
+            free: || 99,
+        };
+        board.write_stdout(b"a").expect("stdout");
+        board.write_stderr(b"b").expect("stderr");
+        board.flush_stdout().expect("flush");
+        assert_eq!(board.now_ns(), 7000);
+        board.wait_until(7000);
+    }
+    assert_eq!(out.0.take(), b"aba");
+    assert_eq!(err.0.take(), b"b");
+    assert_eq!(*out.1.borrow(), 2);
+}

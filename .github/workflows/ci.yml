@@ -111,6 +111,38 @@ jobs:
           just size
           just wasi-size
 
+  esp32s3:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: "1.21.0"
+
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            crates/adapters/esp32s3/target
+          key: ${{ runner.os }}-esp32s3-${{ hashFiles('crates/adapters/esp32s3/Cargo.lock') }}
+
+      # The Xtensa toolchain is Espressif's, pinned here and in the
+      # workspace's rust-toolchain.toml (channel "esp").
+      - name: Install the esp toolchain
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cargo install espup --version 0.19.0 --locked
+          espup install --toolchain-version 1.100.0.0 --targets esp32s3
+
+      - name: Check, test and build the badge image
+        run: ESP_EXPORT=$HOME/export-esp.sh just esp32s3
+
   slow:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "micro-esp32s3"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "Apache-2.0"
+
+[features]
+# Console on UART0 (and stderr on UART1) for Espressif's QEMU. On the badge
+# UART0's pins drive the IR LED, so the default console is USB-Serial-JTAG.
+qemu = []
+
+[dependencies]
+micro-ports = { path = "../../core/ports" }
+micro-vm = { path = "../../core/vm" }
+
+[target.'cfg(target_arch = "xtensa")'.dependencies]
+critical-section = "=1.2.0"
+embedded-alloc = { version = "=0.7.0", default-features = false, features = ["tlsf"] }
+esp-bootloader-esp-idf = { version = "=0.7.0", features = ["esp32s3"] }
+esp-hal = { version = "=1.3.0", features = ["esp32s3", "unstable"] }
+
+[dev-dependencies]
+micro-testkit = { path = "../../testkit" }
+
+[[bin]]
+name = "micro-esp32s3"
+test = false
+
+[profile.dev]
+opt-level = 1
+panic = "abort"
+overflow-checks = true
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+panic = "abort"
+overflow-checks = true
+lto = true
+
+# esp-hal needs level 2 for the code that runs while the flash cache is off.
+[profile.dev.package.esp-hal]
+opt-level = 2
+
+[profile.release.package.esp-hal]
+opt-level = 2
