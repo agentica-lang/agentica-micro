@@ -143,37 +143,39 @@ loader refuses UInt64, Float32 or Lazy). A phase adds, in its own PR, the
 table test checks that each committed `.agcb` has the status of its row. A
 `core` row that is not committed has a row in `fixtures/conformance/SKIP`
 (`name`, `pending: phase N`, why), so nothing waits without a reason, or
-(`name`, `covered`, `covered by a, b: why`) when other goldens cover it: they
-run its lines, it exits 0 with no diagnostic, and its point is not one of
-micro's: its input (size, depth, turns, heap), or front-end or `std/` code
-that upstream tests. Each cover must be a committed `core` golden that exits
-0 with no diagnostic. Two runners take every committed golden:
-`crates/tests/tests/golden.rs` in process and
-`adapters/native/tests/conformance.rs` through the binary with `--json`. Both
-compare exit, diagnostic code, stdout and stderr (the in-process one also
-the steps, with the allowance of §18.7). The in-process one runs the
-`--max-steps` sweep of
-`micro_testkit::golden::check_sweep`: each limit gives the golden outcome or
-`RUNTIME-STEP-LIMIT` with a prefix of its output, from the step allowance on it
-must give the outcome (so a VM that over-charges, or a golden with the wrong
-`steps`, fails), and once a limit finishes the larger ones do. By default, the
-in-process runner runs the fast sweep (`fast_limits`: `1`, log-spaced steps,
-the turn edges, `steps - 1`, `steps`, the allowance and the last limit), and
-the native one runs each golden once, with no step limit; with `MICRO_SLOW=1`
-(weekly and `workflow_dispatch` in CI) both run the full `sweep_limits` (every
-limit up to 200 steps, then every `steps / 50`). `cargo test --workspace`
-must stay under about 30 s on the runner. The golden is what the C VM printed,
-so a difference is a bug here or one to report
-upstream. No `agentica` binary is needed at test time. A golden with a sidecar
-(`.args`, `.stdin`, `.env`) is committed with the runner support for it (`.args`
-and `.stdin` are supported; `.args` is a list of quoted strings in parentheses, with the escapes
-`\\`, `\"`, `\t`, `\n` and `\r` only, and no interpolation). The
+(`name`, `covered`, `covered by a, b: why`) when other goldens cover it.
+Such a golden meets two rules:
+
+- other goldens run its lines, and it exits 0 with no diagnostic;
+- its point is not one of micro's: its input (size, depth, turns, heap), or
+  front-end or `std/` code that upstream tests.
+
+Each cover must be a committed `core` golden that exits 0 with no diagnostic.
+
+Two runners take every committed golden: `crates/tests/tests/golden.rs` in
+process and `adapters/native/tests/conformance.rs` through the binary with
+`--json`. Both compare exit, diagnostic code, stdout and stderr (the in-process
+one also the steps, with the allowance of §18.7). The in-process one runs the
+`--max-steps` sweep of `micro_testkit::golden::check_sweep`: each limit gives
+the golden outcome or `RUNTIME-STEP-LIMIT` with a prefix of its output, from the
+step allowance on it must give the outcome (so a VM that over-charges, or a
+golden with the wrong `steps`, fails), and once a limit finishes the larger ones
+do. By default, the in-process runner runs the fast sweep (`fast_limits`: `1`,
+log-spaced steps, the turn edges, `steps - 1`, `steps`, the allowance and the
+last limit), and the native one runs each golden once, with no step limit; with
+`MICRO_SLOW=1` (weekly and `workflow_dispatch` in CI) both run the full
+`sweep_limits` (every limit up to 200 steps, then every `steps / 50`). `cargo
+test --workspace` must stay under about 30 s on the runner. The golden is what
+the C VM printed, so a difference is a bug here or one to report upstream. No
+`agentica` binary is needed at test time. A golden with a sidecar (`.args`,
+`.stdin`, `.env`) is committed with the runner support for it (`.args` and
+`.stdin` are supported; `.args` is a list of quoted strings in parentheses, with
+the escapes `\\`, `\"`, `\t`, `\n` and `\r` only, and no interpolation). The
 table test also wants `<name>.agc`, `.expected` and `.agcb` together, and no
 file whose `.agcb` is not committed. A SKIP reason is `builtin <pair of
-PROFILE>`, `opcode <name>`, `runs now; ...`, `known gap: ...` or `covered by
-a, b: why`.
-To choose the goldens of a phase, compile the pin as in `upstream-sync.md`, copy
-the `.expected` of the tag next to the `.agcb` (`cp
+PROFILE>`, `opcode <name>`, `runs now; ...`, `known gap: ...` or `covered by a,
+b: why`. To choose the goldens of a phase, compile the pin as in
+`upstream-sync.md`, copy the `.expected` of the tag next to the `.agcb` (`cp
 TAG_CHECKOUT/tests/fixtures/vm/*.expected $SCRATCH/`) and run
 `MICRO_GOLDEN_DIR=$SCRATCH cargo test -p micro-tests --test golden --
 --nocapture` (an absolute path; not in CI): it prints `pass` or `FAIL` per
