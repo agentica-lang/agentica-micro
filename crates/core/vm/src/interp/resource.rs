@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use micro_diag::Code;
 use micro_format::LoadError;
-use micro_ports::HostRelease;
+use micro_ports::{HostCancel, HostRelease, HostValue};
 use micro_value::{ResourceKey, ResourceReleases, Value};
 
 use super::INTERNAL;
@@ -30,7 +30,7 @@ pub(super) struct Table {
     free: Vec<usize>,
     releases: ResourceReleases,
     notices: Vec<HostRelease>,
-    cancelled: Vec<u64>,
+    cancelled: Vec<HostCancel>,
     inserts: u64,
 }
 
@@ -214,10 +214,20 @@ impl Table {
         }
     }
 
-    #[allow(clippy::disallowed_methods, reason = "one slot reserved per ticket")]
-    pub(super) fn note_cancelled(&mut self, ticket: u64) -> Result<(), Code> {
-        self.cancelled.try_reserve(1).map_err(|_| HEAP)?;
-        self.cancelled.push(ticket);
+    /// Never allocates: `reserve_call` keeps room for every open ticket.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "reserve_call keeps one slot per open host call"
+    )]
+    pub(super) fn note_cancelled(
+        &mut self,
+        ticket: u64,
+        outcome: Option<Result<HostValue, &'static str>>,
+    ) -> Result<(), Code> {
+        if self.cancelled.len() == self.cancelled.capacity() {
+            return Err(INTERNAL);
+        }
+        self.cancelled.push(HostCancel { ticket, outcome });
         Ok(())
     }
 
@@ -225,7 +235,7 @@ impl Table {
         drain_reserved(&mut self.notices)
     }
 
-    pub(super) fn take_cancelled(&mut self) -> Vec<u64> {
+    pub(super) fn take_cancelled(&mut self) -> Vec<HostCancel> {
         drain_reserved(&mut self.cancelled)
     }
 
@@ -236,15 +246,15 @@ impl Table {
     }
 }
 
-/// Copies the queue out and keeps its reserved room; when the copy does
-/// not fit, the queue stays for the next drain.
-fn drain_reserved<T: Copy>(queue: &mut Vec<T>) -> Vec<T> {
+/// Moves the queue out and keeps its reserved room; when the new list
+/// does not fit, the queue stays for the next drain.
+#[allow(clippy::disallowed_methods, reason = "the room is reserved above")]
+fn drain_reserved<T>(queue: &mut Vec<T>) -> Vec<T> {
     let mut out = Vec::new();
     if out.try_reserve_exact(queue.len()).is_err() {
         return Vec::new();
     }
-    out.extend_from_slice(queue);
-    queue.clear();
+    out.append(queue);
     out
 }
 
