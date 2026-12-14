@@ -9,7 +9,10 @@ fmt-check:
 lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings
 
+# The architecture test reads the excluded crates offline: fetch their sources.
 test:
+    cargo fetch --locked --manifest-path crates/adapters/qemu/Cargo.toml
+    cargo fetch --locked --manifest-path crates/adapters/esp32s3/Cargo.toml
     cargo test --locked --workspace
 
 # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves the core is no_std + alloc.
