@@ -181,6 +181,27 @@ fn serial_programs() {
             sent: b"ab",
             ..row(program!("giveback"), "2\n")
         },
+        // A read that took given-back bytes and is cancelled puts them
+        // back before the rest.
+        Row {
+            late: Some((5, b"ab")),
+            sent: b"ab",
+            ..row(program!("restash"), "2\n")
+        },
+        // A cancelled read's bytes come before newer bytes even when the
+        // next read is made in the turn of the cancel.
+        Row {
+            late: Some((2, b"xy")),
+            sent: b"xy",
+            ..row(program!("sameturn"), "1\n1\n")
+        },
+        // Given-back bytes split by a byte another task took are read in
+        // two pieces, never across the gap.
+        Row {
+            late: Some((6, b"abc")),
+            sent: b"ac",
+            ..row(program!("gap"), "true\n1\n1\n")
+        },
         // Reads waiting on one port get the bytes in order.
         Row {
             input: &[(5, b"a"), (10, b"b")],

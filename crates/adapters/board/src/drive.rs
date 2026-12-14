@@ -4,13 +4,11 @@ use micro_vm::{Exit, Run, Status, Stuck, TURN_STEPS, Vm};
 use crate::{Board, Wiring};
 
 /// Runs the program to its end with the board's modules, as `run_to_end`
-/// does, and also completes parked reads. After each turn it takes the
-/// cancelled reads, then the released ports, then completes what can
-/// complete. `idle(host, until_ns, listening)` is the one place that
+/// does, and also completes parked reads. After each turn it closes the
+/// released ports, then completes what can complete. `idle(host, until_ns, listening)` is the one place that
 /// waits: until `until_ns` at most, and while `listening` only briefly,
 /// since a UART byte may come at any time. A run it ends early (`Stuck`,
-/// or a failure of the board such as `RUNTIME-HEAP-LIMIT`) gets
-/// `Board::close_all` first.
+/// or a failure to complete a read) gets `Board::close_all` first.
 pub fn drive<W: Wiring, H: Host>(
     board: &Board<W>,
     vm: &mut Vm<'_>,
@@ -24,9 +22,7 @@ pub fn drive<W: Wiring, H: Host>(
     loop {
         board.set_now(host.now_ns());
         let status = vm.run(host, TURN_STEPS);
-        if let Err(diagnostic) = board.settle(vm) {
-            return end(Ok(Exit::Failed(diagnostic)));
-        }
+        board.settle(vm);
         let wait = match status {
             Status::Finished(exit) => return Ok(exit),
             Status::Yielded => match board.poll(vm, host.now_ns()) {

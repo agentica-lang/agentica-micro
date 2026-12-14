@@ -12,6 +12,8 @@ host module Serial
   # Waits up to `timeout_ms` for 1 to `max` bytes; an error when none came.
   # A timeout of 0 only looks.
   # Reads waiting on one port get the bytes in the order they were made.
+  # The bytes of a read whose task is cancelled before it takes them go
+  # back, in stream order, to the next reads.
   def read(port: Port, max: Int, timeout_ms: Int) -> Result[Bytes]
 
   # Closes the port at once; a read waiting on it fails. A port whose last

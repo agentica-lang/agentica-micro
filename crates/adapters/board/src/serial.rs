@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
-use micro_ports::{HostCall, HostValue};
-use micro_vm::{Code, Diagnostic, Vm};
+use micro_ports::{HostCall, HostCancel, HostValue};
+use micro_vm::{Diagnostic, Vm};
 
 use crate::{ARGUMENTS, Call, NO_ROOM, State, Wiring};
 
@@ -18,14 +18,24 @@ pub(crate) struct Port {
     pub(crate) number: u32,
     /// `Serial.close` ran; the entry stays until the VM releases the id.
     pub(crate) open: bool,
-    /// Bytes of reads the VM gave back on cancel, by ticket: they came
-    /// off the UART first, so the next reads get them first.
-    stash: Vec<Returned>,
+    /// How many bytes came off the UART: the stream offset of the next.
+    taken: u64,
+    /// Bytes of cancelled reads, by stream offset: the next reads get
+    /// them first.
+    stash: Vec<Span>,
+    /// Where the bytes of each completed read start, until the VM tells
+    /// their fate. `stash` has room for one span per entry here.
+    held: Vec<Held>,
 }
 
-struct Returned {
-    ticket: u64,
+struct Span {
+    start: u64,
     bytes: Vec<u8>,
+}
+
+struct Held {
+    ticket: u64,
+    start: u64,
 }
 
 /// A parked `Serial.read`.
@@ -70,7 +80,9 @@ impl<W: Wiring> State<W> {
             id,
             number,
             open: true,
+            taken: 0,
             stash: Vec::new(),
+            held: Vec::new(),
         });
         Ok(HostCall::Done(HostValue::Resource(id)))
     }
@@ -101,7 +113,7 @@ impl<W: Wiring> State<W> {
             .map_err(|_| "the timeout must not be negative")?
             .saturating_mul(1_000_000);
         if !self.reads.iter().any(|read| read.port == id) {
-            let bytes = self.take(id, max);
+            let (_, bytes) = self.take(id, max);
             if !bytes.is_empty() {
                 return Ok(HostCall::Done(HostValue::Bytes(bytes)));
             }
@@ -136,52 +148,83 @@ impl<W: Wiring> State<W> {
         Ok(HostCall::Done(HostValue::Void))
     }
 
-    /// Up to `max` bytes the open port `id` has now: given-back bytes
-    /// first, then the UART. Room is made before a byte leaves either.
-    fn take(&mut self, id: u64, max: usize) -> Vec<u8> {
-        let Some(port) = self.ports.iter_mut().find(|p| p.id == id && p.open) else {
-            return Vec::new();
-        };
+    /// Up to `max` bytes the port `id` has now and the stream
+    /// offset of the first: from the stash while its spans follow on,
+    /// else from the UART, never both. Room is made before a byte leaves either.
+    fn take(&mut self, id: u64, max: usize) -> (u64, Vec<u8>) {
         let mut bytes = Vec::new();
-        while let Some(first) = port.stash.first_mut() {
-            let n = first.bytes.len().min(max.saturating_sub(bytes.len()));
-            if n == 0 || bytes.try_reserve(n).is_err() {
-                return bytes;
+        let Some(port) = self.ports.iter_mut().find(|p| p.id == id) else {
+            return (0, bytes);
+        };
+        if let Some(first) = port.stash.first() {
+            let start = first.start;
+            let mut next = start;
+            while let Some(span) = port.stash.first_mut()
+                && span.start == next
+            {
+                let n = span.bytes.len().min(max.saturating_sub(bytes.len()));
+                if n == 0 || bytes.try_reserve(n).is_err() {
+                    break;
+                }
+                bytes.extend(span.bytes.drain(..n));
+                next = next.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+                span.start = next;
+                if span.bytes.is_empty() {
+                    port.stash.remove(0);
+                }
             }
-            bytes.extend(first.bytes.drain(..n));
-            if first.bytes.is_empty() {
-                port.stash.remove(0);
-            }
+            return (start, bytes);
         }
+        let start = port.taken;
         while bytes.len() < max && bytes.try_reserve(1).is_ok() {
             let Some(byte) = self.wiring.receive(port.number) else {
                 break;
             };
             bytes.push(byte);
         }
-        bytes
+        port.taken = start.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        (start, bytes)
     }
 
-    /// Keeps the bytes of a cancelled read for the next reads of its port,
-    /// in ticket order. `RUNTIME-HEAP-LIMIT` when there is no room for them.
-    pub(crate) fn give_back(&mut self, ticket: u64, bytes: Vec<u8>) -> Result<(), Diagnostic> {
-        let id = ticket >> SEQUENCE_BITS;
-        let Some(port) = self.ports.iter_mut().find(|p| p.id == id && p.open) else {
-            return Ok(());
+    /// Room to remember one more completed read of `id` and to stash its
+    /// bytes if it is cancelled.
+    fn reserve_held(&mut self, id: u64) -> bool {
+        let Some(port) = self.ports.iter_mut().find(|p| p.id == id) else {
+            return true;
         };
-        if bytes.is_empty() {
-            return Ok(());
+        let spans = port.stash.len().saturating_add(port.held.len());
+        port.held.try_reserve(1).is_ok()
+            && port
+                .stash
+                .try_reserve(spans.saturating_add(1).saturating_sub(port.stash.len()))
+                .is_ok()
+    }
+
+    /// Hears a cancelled read: forgets it, and puts the bytes its task
+    /// never took back in the stash at their place in the stream.
+    /// Allocates nothing: the room was made when the read completed.
+    pub(crate) fn cancel(&mut self, cancel: HostCancel) {
+        self.reads.retain(|read| read.ticket != cancel.ticket);
+        let id = cancel.ticket >> SEQUENCE_BITS;
+        let Some(port) = self.ports.iter_mut().find(|p| p.id == id) else {
+            return;
+        };
+        let Some(index) = port.held.iter().position(|h| h.ticket == cancel.ticket) else {
+            return;
+        };
+        let start = port.held.swap_remove(index).start;
+        let Some(Ok(HostValue::Bytes(bytes))) = cancel.outcome else {
+            return;
+        };
+        if bytes.is_empty() || port.stash.len() == port.stash.capacity() {
+            return;
         }
-        port.stash
-            .try_reserve(1)
-            .map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
         let at = port
             .stash
             .iter()
-            .position(|returned| returned.ticket > ticket)
+            .position(|span| span.start > start)
             .unwrap_or(port.stash.len());
-        port.stash.insert(at, Returned { ticket, bytes });
-        Ok(())
+        port.stash.insert(at, Span { start, bytes });
     }
 
     pub(crate) fn drop_port(&mut self, id: u64) {
@@ -206,10 +249,10 @@ impl<W: Wiring> State<W> {
             let earlier = self.reads.get(..index).unwrap_or_default();
             let behind = earlier.iter().any(|read| read.port == port);
             let open = self.ports.iter().any(|p| p.id == port && p.open);
-            let bytes = if open && !behind {
+            let (start, bytes) = if open && !behind && self.reserve_held(port) {
                 self.take(port, max)
             } else {
-                Vec::new()
+                (0, Vec::new())
             };
             let outcome = if !open {
                 Err(CLOSED)
@@ -222,7 +265,15 @@ impl<W: Wiring> State<W> {
                 continue;
             };
             self.reads.remove(index);
-            moved |= vm.complete_host(ticket, outcome)?;
+            let bytes = outcome.is_ok();
+            let woke = vm.complete_host(ticket, outcome)?;
+            if woke
+                && bytes
+                && let Some(port) = self.ports.iter_mut().find(|p| p.id == port)
+            {
+                port.held.push(Held { ticket, start });
+            }
+            moved |= woke;
         }
         Ok(moved)
     }

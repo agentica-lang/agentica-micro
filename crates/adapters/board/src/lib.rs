@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use micro_ports::{
-    HostCall, HostFunction, HostRegistry, HostRelease, HostReturn, HostType, HostValue,
+    HostCall, HostCancel, HostFunction, HostRegistry, HostRelease, HostReturn, HostType, HostValue,
 };
 use micro_vm::{Diagnostic, Vm};
 
@@ -102,7 +102,12 @@ impl<W: Wiring> Board<W> {
                 &serial_close,
             ),
         ];
-        body(HostRegistry(&functions))
+        let cancel = |cancel: HostCancel| {
+            if let Ok(mut state) = self.state.try_borrow_mut() {
+                state.cancel(cancel);
+            }
+        };
+        body(HostRegistry::new(&functions).on_cancel(&cancel))
     }
 
     fn call(&self, op: impl FnOnce(&mut State<W>) -> Call) -> Call {
@@ -113,24 +118,13 @@ impl<W: Wiring> Board<W> {
         op(&mut state)
     }
 
-    /// Frees what the program has let go of: cancelled reads first, keeping
-    /// the bytes of a read the task never took for the port's next reads,
-    /// then released ports. `RUNTIME-HEAP-LIMIT` when such bytes find no
-    /// room.
-    fn settle(&self, vm: &mut Vm<'_>) -> Result<(), Diagnostic> {
-        let cancelled = vm.take_cancelled();
+    /// Closes the ports the program has let go of.
+    fn settle(&self, vm: &mut Vm<'_>) {
         let releases = vm.take_releases();
         let mut state = self.state.borrow_mut();
-        for cancel in cancelled {
-            state.reads.retain(|read| read.ticket != cancel.ticket);
-            if let Some(Ok(HostValue::Bytes(bytes))) = cancel.outcome {
-                state.give_back(cancel.ticket, bytes)?;
-            }
-        }
         for release in releases {
             state.release(release);
         }
-        Ok(())
     }
 
     /// Completes the reads that have bytes, a closed port or a passed
