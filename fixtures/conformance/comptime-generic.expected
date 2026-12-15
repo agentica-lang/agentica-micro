@@ -1,0 +1,15 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 152,
+  "stdout": [
+    "name=Ana age+1=31",
+    "label=n value+1=8",
+    "label=s value=t",
+    "name=Bo,age+1=2",
+    "1",
+    "1",
+    ""
+  ],
+  "stderr": []
+}
