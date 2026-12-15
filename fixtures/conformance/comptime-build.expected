@@ -1,0 +1,21 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 282,
+  "stdout": [
+    "user Ana 41 true",
+    "user Bo 7 false",
+    "point 42",
+    "error",
+    "error",
+    "read a",
+    "read b",
+    "read c",
+    "triple 6",
+    "read a",
+    "read b",
+    "error",
+    ""
+  ],
+  "stderr": []
+}

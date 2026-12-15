@@ -1,0 +1,28 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 3212,
+  "stdout": [
+    "name=ann;age=41;score=1.5;admin=true;nick=an;ratio=1e+16",
+    "name=ñandú|x;age=-3;score=-0.0;admin=false;rank=7;flag=false",
+    "3:ann2:413:1.54:true2:an~5:1e+16~",
+    "7:ñandú|x2:-33:0.05:false~1:7~5:false",
+    "ok: 3:ann2:413:1.54:true2:an~5:1e+16~",
+    "ok: 7:ñandú|x2:-33:0.05:false~1:7~5:false",
+    "ok: 1:c1:24:0.255:false~~~~",
+    "error: the field name is missing",
+    "error: the field age: cannot convert \"two\" to Int",
+    "error: the field admin: cannot convert \"yes\" to Bool",
+    "error: the field rank: cannot convert \"x\" to Int",
+    "error: the field score: cannot convert \"x\" to Float",
+    "error: the field ratio: cannot convert \"x\" to Float",
+    "error: the field flag: cannot convert \"maybe\" to Bool",
+    "ok: 1:c1:26:1000.04:true~~17:123456789012345.04:true",
+    "3:a|b1:c",
+    "1:a3:b|c",
+    "3:1:a0:",
+    "0:3:1:a",
+    ""
+  ],
+  "stderr": []
+}

@@ -1,0 +1,19 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 249,
+  "stdout": [
+    "name=Ana age=30 admin=true",
+    "name:3 age+1=31 admin?true",
+    "label:n,value:7",
+    "name label",
+    "name value",
+    "age label",
+    "age value",
+    "admin label",
+    "admin value",
+    "12",
+    ""
+  ],
+  "stderr": []
+}

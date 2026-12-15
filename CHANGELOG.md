@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Run bytecode from Agentica 0.45.0 (the format is the same, 6). Recompile
+  programs made with 0.44.0.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
