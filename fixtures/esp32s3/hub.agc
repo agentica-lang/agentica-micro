@@ -296,6 +296,9 @@ def draw_logo(x: Int, y: Int, scale: Int) -> Void
       end
       col = col + 1
     end
+    if current != "."
+      Screen.rect(x + start * scale, y + row_i * scale, (col - start) * scale, scale, logo_color(current)).unwrap!()
+    end
     row_i = row_i + 1
   end
 end
@@ -530,7 +533,12 @@ def text_menu() -> Void
         puts("Flash: 4 MB")
       "2" ->
         puts("type something:")
-        puts("echo: #{clean(IO.gets!())}")
+        echo_line = clean(IO.gets!())
+        while echo_line != "q"
+          puts("echo: #{echo_line}")
+          puts("type something:")
+          echo_line = clean(IO.gets!())
+        end
       "3" -> spin_demo()
       "4" -> gif_demo()
       "5" ->

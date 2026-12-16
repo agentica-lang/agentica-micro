@@ -40,7 +40,9 @@ host module Screen
   def present() -> Result[Void]
 
   # Polls the badge keyboard once: the byte of a key going down,
-  # or -1 when no key is down. Never waits. The arrow keys
-  # report 28 (left), 29 (right), 30 (up) and 31 (down).
+  # or -1 when no key is down. Never waits, and polling spends
+  # the key: a GIF playing does not stop, and the next `next`
+  # will not see it. The arrow keys report 28 (left), 29 (right),
+  # 30 (up) and 31 (down).
   def key() -> Int
 end

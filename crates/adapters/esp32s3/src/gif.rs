@@ -353,6 +353,10 @@ impl<'a> Gif<'a> {
             }
             row
         };
+        // A stream that runs out before the frame is complete
+        // (no end code and not enough pixels) is malformed, not
+        // a short frame.
+        let mut done = false;
         while let Some(code) = bits.code(code_size) {
             if code == clear {
                 reset(&mut self.prefix, &mut self.suffix);
@@ -362,6 +366,7 @@ impl<'a> Gif<'a> {
                 continue;
             }
             if code == eoi {
+                done = true;
                 break;
             }
             // The entry this code names; the KwKwK case (code is
@@ -401,8 +406,11 @@ impl<'a> Gif<'a> {
             // the stack and emitted in reverse. The KwKwK case
             // (code is the entry just added) is the previous
             // string plus its first symbol, also pushed reversed.
-            let kwkwk = code >= next;
-            let mut at = if kwkwk { previous? } else { code };
+            // After the entry above was added, `next` has moved
+            // past `code` even in the KwKwK case, and walking
+            // `code`'s chain (through the new entry) spells the
+            // string out, so no special case is needed here.
+            let mut at = code;
             let mut deep = 0usize;
             loop {
                 *self.stack.get_mut(deep)? = *self.suffix.get(at as usize)?;
@@ -428,15 +436,13 @@ impl<'a> Gif<'a> {
             for &index in &mut reversed {
                 emit(index, &mut emitted);
             }
-            if kwkwk {
-                emit(first, &mut emitted);
-            }
             previous = Some(code);
             if emitted >= total {
+                done = true;
                 break;
             }
         }
-        Some(())
+        done.then_some(())
     }
 }
 

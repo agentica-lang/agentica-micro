@@ -301,6 +301,7 @@ impl Console for Board<'_> {
                 was
             });
             if playing {
+                inner.clip = None;
                 if let Some(slot) = buf.get_mut(filled) {
                     *slot = b'\n';
                 }
@@ -561,6 +562,9 @@ fn screen_text(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
 fn screen_present(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
     if !args.is_empty() {
         return Err(ARGUMENTS);
+    }
+    if !inner.draw {
+        return Err("draw mode is off");
     }
     let Some(panel) = inner.panel.as_deref_mut() else {
         return Err("no screen here");

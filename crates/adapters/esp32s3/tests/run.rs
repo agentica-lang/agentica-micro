@@ -277,7 +277,7 @@ fn the_screen_module_lifecycle() {
         (
             "draw mode on a line without a panel",
             false,
-            "mode-draw-error\nmode-bogus-error\nopen-ok\nopen-again-error\nline-error\nrect-error\ntext-error\npresent-ok\nnext-key\nnext-after-key-error\nclose-twice-ok\nopen-close-ok\n",
+            "mode-draw-error\nmode-bogus-error\nopen-ok\nopen-again-error\nline-error\nrect-error\ntext-error\npresent-error\nnext-key\nnext-after-key-error\nclose-twice-ok\nopen-close-ok\n",
         ),
     ];
     let only = std::env::var("MICRO_CASE").ok();

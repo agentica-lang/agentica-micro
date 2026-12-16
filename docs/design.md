@@ -60,7 +60,7 @@ them.
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native` and `wasi`). | vm, ports |
-| `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
+| `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -624,7 +624,12 @@ values). This section covers the run. The loader has its own budget (section 4).
   hold each other's handles, and channels whose buffers hold their own
   handles can keep their entries alive. Reference counting cannot collect
   these cycles. The `--max-heap` limit bounds them, and VM exit frees them.
-- **The allocator is the counter.** Each target reserves one fixed region. Its
+- **The allocator is the counter.** Each target reserves one fixed region.
+  (The ESP32-S3 badge is the exception: large allocations (>= 32 KiB, the
+  panel canvas and the GIF buffers) route to a second allocator over
+  PSRAM, counted separately; the VM's reported free bytes stay the
+  internal heap's, so the heap limit keeps guarding what most
+  allocations use.) Its
   allocator knows the live bytes, which are the bytes in use now. On a board,
   the allocator is a global allocator over a static array. It uses first fit
   (the first free block that is big enough) to start. Size-class pools

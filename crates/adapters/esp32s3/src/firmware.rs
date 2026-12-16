@@ -26,7 +26,7 @@ mod console {
 
     use embedded_graphics::Drawable as _;
     use embedded_graphics::mono_font::{MonoTextStyle, ascii::FONT_6X10};
-    use embedded_graphics::pixelcolor::{Rgb565, RgbColor as _};
+    use embedded_graphics::pixelcolor::{IntoStorage as _, Rgb565, RgbColor as _};
     use embedded_graphics::prelude::{DrawTarget as _, Point, Size};
     use embedded_graphics::primitives::{Line, Primitive as _, PrimitiveStyle, Rectangle};
     use embedded_graphics::text::Text;
@@ -244,15 +244,11 @@ mod console {
 
     impl micro_esp32s3::Serial for Out {
         fn write(&mut self, bytes: &[u8]) {
-            // Draw commands for the panel are not console text: keep
-            // them off the USB line (only the reports go there).
-            let drawing = self
-                .screen
-                .as_ref()
-                .is_some_and(|screen| screen.borrow().draw);
-            if !drawing {
-                self.usb.write(bytes);
-            }
+            // USB always hears the console text, even in draw
+            // mode, so a diagnostic after a draw-mode failure is
+            // not lost; the panel itself drops it (see
+            // `write_text`).
+            self.usb.write(bytes);
             if let Some(screen) = &self.screen {
                 screen.borrow_mut().write_text(bytes);
             }
@@ -480,17 +476,9 @@ mod console {
                 return;
             };
             let width = (x1u - x0u + 1) as usize;
-            // Rgb565 wraps its u16 storage directly; go through the
-            // raw words (per-pixel trait conversion measured ~39 ms).
-            // SAFETY: `Rgb565` is a `#[repr(transparent)]` newtype
-            // over `u16` in the pinned embedded-graphics, so the
-            // two slices share layout, length and alignment; the
-            // const assert pins the size half of that.
-            const {
-                assert!(core::mem::size_of::<Rgb565>() == core::mem::size_of::<u16>());
-                assert!(core::mem::align_of::<Rgb565>() == core::mem::align_of::<u16>());
-            }
-            let raw: &[u16] = unsafe { &*(*canvas as *const [Rgb565] as *const [u16]) };
+            // Per-pixel storage conversion: the SPI transfer of
+            // the same row dwarfs it, and no unsafe cast is needed.
+            let raw: &[Rgb565] = canvas;
             let staging = &mut self.staging[..];
             for row in y0u..=y1u {
                 let start = row as usize * 320 + x0u as usize;
@@ -506,7 +494,7 @@ mod console {
                         .iter_mut()
                         .zip(line[..n].iter())
                     {
-                        let bytes = src.to_be_bytes();
+                        let bytes = src.into_storage().to_be_bytes();
                         dst[0] = bytes[0];
                         dst[1] = bytes[1];
                     }
@@ -542,6 +530,7 @@ mod console {
         /// Ends the GIF player: blank panel, text cursor at top.
         fn stop(&mut self) {
             self.gif = None;
+            self.gif_delay = None;
             self.dirty = None;
             self.presented = None;
             self.fill_canvas(Rgb565::BLACK);
@@ -565,6 +554,7 @@ mod console {
                 }
                 // Draw mode takes the panel over from the GIF.
                 self.gif = None;
+                self.gif_delay = None;
                 self.draw = true;
                 self.fps_frames = 0;
                 self.fps_window_us = 0;
@@ -584,6 +574,7 @@ mod console {
                 }
                 self.draw = false;
                 self.gif = None;
+                self.gif_delay = None;
                 self.dirty = None;
                 self.presented = None;
                 self.fill_canvas(Rgb565::BLACK);
@@ -619,6 +610,10 @@ mod console {
         /// milliseconds (20 ms floor so a zero-delay file cannot
         /// spin the panel as fast as it can blit).
         fn next_gif_frame(&mut self) -> Option<u32> {
+            if self.gif.is_none() {
+                self.gif_delay = None;
+                return None;
+            }
             if let Some(delay) = self.gif_delay.take() {
                 return Some(delay);
             }
@@ -944,8 +939,9 @@ mod console {
 
     /// The matrix scanner. A reading must hold steady for 15 ms before
     /// it counts as a press; the key must be released before the next
-    /// press counts (no auto-repeat). Readings with more than a key
-    /// plus a shift held are dropped, which also rejects ghosts.
+    /// press counts (no auto-repeat). A reading is kept only while
+    /// at most two keys are held (key plus shift, or a chord);
+    /// more is dropped, which also rejects ghosts.
     pub struct Keyboard {
         rows: [Output<'static>; 6],
         cols: [Input<'static>; 13],
@@ -1180,7 +1176,14 @@ fn main() -> ! {
     // Back to the start: on the badge the program ending (for example
     // `q` in the hub) restarts the chip into it again, instead of
     // sitting in a spin loop. The exit line above is already out.
+    // Under QEMU the runner kills the emulator on that line, so
+    // resetting there could race a second boot banner in; spin.
+    #[cfg(not(feature = "qemu"))]
     esp_hal::system::software_reset();
+    #[cfg(feature = "qemu")]
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 /// Prints where the panic came from on a console opened again, then halts.
