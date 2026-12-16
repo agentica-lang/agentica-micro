@@ -10,7 +10,9 @@ truth for the `Screen` calls.
 
 Needs espup's `esp` toolchain (see the crate's
 `rust-toolchain.toml`), espflash (for the app image and its
-size gate) and esptool to flash:
+size gate) and esptool to flash. Pin their versions and
+source `~/export-esp.sh` as in the site's Tools steps; the
+toolchain file names only the `esp` channel:
 
 ```sh
 just esp32s3   # fmt check, clippy, host tests, Xtensa build
@@ -20,7 +22,8 @@ Back up the badge and run the site's "Before you flash"
 checks first. Then flash:
 
 ```sh
-esptool --chip esp32s3 --port <port> write-flash 0x10000 \
+PORT=$(ls /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_*)
+esptool --chip esp32s3 --port $PORT write-flash 0x10000 \
   crates/adapters/esp32s3/target/app.bin
 ```
 
@@ -31,6 +34,6 @@ embed; `build.rs` copies it, default the hub fixture) and
 to PSRAM — see design.md section 5).
 
 When the embedded program ends, the firmware prints an
-`exit` line and resets the chip (not under the `qemu`
-feature, where stdin is at end-of-input and `Screen` acts as
-the hosted stubs).
+`exit` line and resets the chip. Under the `qemu` feature it
+prints the line and spins instead; stdin is at end-of-input
+and `Screen` has no panel.
