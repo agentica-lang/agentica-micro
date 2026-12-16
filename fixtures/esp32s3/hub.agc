@@ -15,8 +15,8 @@ def clean(text: String) -> String
 end
 
 # Point of the rotating square/triangle at `rad` radians and
-# `radius` from the panel centre (160, 116), as the firmware's
-# draw-through-stdout commands expect.
+# `radius` from the panel centre (160, 116), drawn through the
+# Screen module.
 def corner_x(rad: Float, radius: Int) -> Int = 160 + (Math.cos(rad) * radius.to_f).to_i!()
 
 def corner_y(rad: Float, radius: Int) -> Int = 116 + (Math.sin(rad) * radius.to_f).to_i!()

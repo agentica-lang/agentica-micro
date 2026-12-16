@@ -49,6 +49,7 @@ static PSRAM_INNER: TlsfHeap = TlsfHeap::empty();
 static PSRAM_START: AtomicUsize = AtomicUsize::new(0);
 static PSRAM_END: AtomicUsize = AtomicUsize::new(0);
 static PSRAM_READY: AtomicBool = AtomicBool::new(false);
+static PSRAM_CAPACITY: AtomicUsize = AtomicUsize::new(0);
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -78,6 +79,7 @@ pub fn init_psram((start, size): (*mut u8, usize)) {
     // the driver, called once before it is used for allocations.
     unsafe { PSRAM_INNER.init(aligned, size) };
     PSRAM_START.store(aligned, Ordering::Relaxed);
+    PSRAM_CAPACITY.store(size, Ordering::Relaxed);
     PSRAM_END.store(aligned + size, Ordering::Relaxed);
     PSRAM_READY.store(true, Ordering::Release);
 }
@@ -88,15 +90,19 @@ fn in_psram(block: *mut u8) -> bool {
         && (block as usize) < PSRAM_END.load(Ordering::Relaxed)
 }
 
+fn capacity() -> usize {
+    HEAP_BYTES.saturating_add(PSRAM_CAPACITY.load(Ordering::Relaxed))
+}
+
 pub fn available() -> usize {
-    critical_section::with(|cs| HEAP_BYTES.saturating_sub(LIVE.borrow(cs).get()))
+    critical_section::with(|cs| capacity().saturating_sub(LIVE.borrow(cs).get()))
 }
 
 fn reserve(bytes: usize) -> bool {
     critical_section::with(|cs| {
         let live = LIVE.borrow(cs);
         match live.get().checked_add(bytes) {
-            Some(next) if next <= HEAP_BYTES => {
+            Some(next) if next <= capacity() => {
                 live.set(next);
                 true
             }
@@ -115,14 +121,19 @@ fn release(bytes: usize) {
 struct Counting;
 
 // SAFETY: every call goes to a `TlsfHeap` chosen by the block's address
-// range; the wrapper only counts the internal heap's bytes.
+// range; the wrapper counts the live bytes of both heaps together.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.size() >= LARGE && PSRAM_READY.load(Ordering::Acquire) {
+        if layout.size() >= LARGE
+            && PSRAM_READY.load(Ordering::Acquire)
+            && reserve(layout.size())
+        {
             // SAFETY: the caller gives a valid layout and the PSRAM
             // heap was initialized before this flag was set.
             let block = unsafe { PSRAM_INNER.alloc(layout) };
-            if !block.is_null() {
+            if block.is_null() {
+                release(layout.size());
+            } else {
                 return block;
             }
         }
@@ -142,6 +153,7 @@ unsafe impl GlobalAlloc for Counting {
             // SAFETY: the caller gives a live block of `PSRAM_INNER`
             // (its address is inside the range handed to it).
             unsafe { PSRAM_INNER.dealloc(block, layout) };
+            release(layout.size());
             return;
         }
         // SAFETY: the caller gives a live internal block and its layout.
@@ -151,9 +163,23 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let moved = if in_psram(block) {
-            // SAFETY: the caller gives a live block, its layout and a
-            // valid new size, in the heap the address belongs to.
-            unsafe { PSRAM_INNER.realloc(block, layout, new_size) }
+            let growth = new_size.saturating_sub(layout.size());
+            if growth > 0 && !reserve(growth) {
+                ptr::null_mut()
+            } else {
+                // SAFETY: the caller gives a live block, its layout and a
+                // valid new size, in the heap the address belongs to.
+                let moved = unsafe { PSRAM_INNER.realloc(block, layout, new_size) };
+                let freed = if moved.is_null() {
+                    growth
+                } else {
+                    layout.size().saturating_sub(new_size)
+                };
+                if freed > 0 {
+                    release(freed);
+                }
+                moved
+            }
         } else {
             let growth = new_size.saturating_sub(layout.size());
             if growth > 0 && !reserve(growth) {

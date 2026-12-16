@@ -10,24 +10,30 @@ host module Screen
   def open() -> Result[Clip]
 
   # Shows the next frame and returns its delay in milliseconds,
-  # or -1 when any key is down (the key stops the playback).
+  # or -1 when any key is down or the GIF ended. A key stops the
+  # playback and closes the clip, so a later `next` fails.
   def next(clip: Clip) -> Result[Int]
 
   # Stops the playback and clears the screen.
   def close(clip: Clip) -> Void
 
-  # Switches how stdout is read: "draw" takes panel commands
-  # (`L`, `R`, `F`, ...) on a cleared canvas, "text" clears the
-  # panel and takes ordinary text again. Any other name fails.
+  # Switches to the cleared panel canvas ("draw") or back to
+  # ordinary text on the panel ("text"). While in draw mode
+  # stdout is dropped; drawing goes through this module. Any
+  # other name fails, as does "draw" with no panel to draw on.
   def mode(name: String) -> Result[Void]
 
-  # Draws a line of the given width in a packed RGB565 color.
+  # Draws a line of the given width (clamped to 1..16) in a
+  # packed RGB565 color (clamped to 0..65535). Coordinates are
+  # clamped to -512..1024; off-panel drawing is clipped.
   def line(x1: Int, y1: Int, x2: Int, y2: Int, color: Int, width: Int) -> Result[Void]
 
-  # Draws a filled rectangle in a packed RGB565 color.
+  # Draws a filled rectangle in a packed RGB565 color, with the
+  # same clamping as `line` (sizes to 0..1024).
   def rect(x: Int, y: Int, w: Int, h: Int, color: Int) -> Result[Void]
 
-  # Draws text at a panel position in a packed RGB565 color.
+  # Draws text at a panel position in a packed RGB565 color,
+  # with the same clamping as `line`.
   def text(x: Int, y: Int, color: Int, text: String) -> Result[Void]
 
   # Shows what was drawn since the last present.

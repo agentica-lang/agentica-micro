@@ -315,6 +315,9 @@ impl<'a> Gif<'a> {
         interlaced: bool,
         transparent: Option<u8>,
     ) -> Option<()> {
+        if !(2..=8).contains(&minimum) {
+            return None;
+        }
         let clear = 1u16 << minimum;
         let eoi = clear + 1;
         let (width, total) = (self.width as usize, w as usize * h as usize);
@@ -362,13 +365,15 @@ impl<'a> Gif<'a> {
                     at = *self.prefix.get(at as usize)?;
                 }
                 *self.suffix.get(at as usize)?
-            } else {
+            } else if code == next {
                 let prev = previous?;
                 let mut at = prev;
                 while *self.prefix.get(at as usize)? != u16::MAX {
                     at = *self.prefix.get(at as usize)?;
                 }
                 *self.suffix.get(at as usize)?
+            } else {
+                return None;
             };
             if let Some(prev) = previous
                 && (next as usize) < MAX_CODE

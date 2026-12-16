@@ -16,7 +16,7 @@ use micro_ports::{
     Clock, Console, Host, HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue,
     Memory, StdinRead, WriteError,
 };
-use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
+use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to_end};
 
 /// The GIF decoder the firmware plays on the panel.
 pub mod gif;
@@ -28,12 +28,13 @@ pub trait Serial {
     /// Called while the board waits for input, so a line with a screen
     /// can animate. The default line does nothing here.
     fn tick(&mut self) {}
-    /// Whether a spin demo (started by a form feed on the line) runs.
-    fn spinning(&self) -> bool {
+    /// Whether the GIF player is running on the line: a key read
+    /// while it plays stops it and is spent doing so.
+    fn playing(&self) -> bool {
         false
     }
-    /// Ends the spin demo and clears the screen.
-    fn stop_spin(&mut self) {}
+    /// Stops the GIF player and clears the screen.
+    fn stop_playing(&mut self) {}
     /// Opens the embedded GIF for the `Screen` module: shows the
     /// first frame. `false` where the line has no screen player.
     fn gif_open(&mut self) -> bool {
@@ -46,11 +47,14 @@ pub trait Serial {
     }
     /// Stops the GIF player and clears the screen.
     fn gif_close(&mut self) {}
-    /// Puts the line in draw mode (`Screen.mode("draw")`): stdout
-    /// lines become panel commands.
-    fn enter_draw(&mut self) {}
+    /// Puts the line in draw mode (`Screen.mode("draw")`);
+    /// `false` where the line has no panel to draw on.
+    fn enter_draw(&mut self) -> bool {
+        false
+    }
     /// Leaves draw mode (`Screen.mode("text")`): the panel
-    /// clears and stdout is text again.
+    /// clears and stdout is text again. While in draw mode
+    /// stdout is dropped; drawing goes through this module.
     fn exit_draw(&mut self) {}
     /// Draws a line on the canvas for `Screen.line`; `false`
     /// where the line has no screen to draw on.
@@ -88,6 +92,59 @@ pub trait Keys {
 /// The badge panel size, landscape.
 pub const PANEL_W: usize = 320;
 pub const PANEL_H: usize = 240;
+
+/// The inclusive box a present streams, and the box remembered
+/// for the next one: the stream covers the union of what this
+/// frame drew (`dirty`) and what the panel still shows from
+/// the last frame (`presented`), but the remembered box is
+/// only this frame's content, so the streamed area shrinks
+/// back down as soon as a frame draws less. With neither, the
+/// whole panel streams.
+/// An inclusive panel box: `(x0, y0, x1, y1)`.
+pub type PanelBox = (i32, i32, i32, i32);
+
+pub fn stream_box(
+    dirty: Option<PanelBox>,
+    presented: Option<PanelBox>,
+) -> (PanelBox, Option<PanelBox>) {
+    let stream = match (dirty, presented) {
+        (Some(d), Some(p)) => (d.0.min(p.0), d.1.min(p.1), d.2.max(p.2), d.3.max(p.3)),
+        (Some(d), None) => d,
+        (None, Some(p)) => p,
+        (None, None) => (0, 0, PANEL_W as i32 - 1, PANEL_H as i32 - 1),
+    };
+    (stream, dirty)
+}
+
+#[cfg(test)]
+mod stream_box_tests {
+    use super::stream_box;
+
+    #[test]
+    fn stream_box_cases() {
+        let full = (0, 0, 319, 239);
+        let small = (10, 10, 20, 20);
+        let cases = [
+            ((None, None), (full, None)),
+            ((Some(small), None), (small, Some(small))),
+            ((None, Some(small)), (small, None)),
+            (
+                (Some(small), Some((0, 0, 100, 100))),
+                ((0, 0, 100, 100), Some(small)),
+            ),
+        ];
+        for ((dirty, presented), expected) in cases {
+            assert_eq!(stream_box(dirty, presented), expected);
+        }
+        // Shrinking: after a full first frame, a small second
+        // frame streams the union once, then only itself.
+        let (_, remembered) = stream_box(Some(full), None);
+        let (stream, remembered) = stream_box(Some(small), remembered);
+        assert_eq!(stream, full);
+        let (stream, _) = stream_box(Some(small), remembered);
+        assert_eq!(stream, small);
+    }
+}
 
 /// An offscreen panel in RAM: drawing here is plain memory writes
 /// (no SPI transactions), and the firmware blits it by rows. The
@@ -261,15 +318,15 @@ impl Console for Board<'_> {
             let Some(byte) = byte else {
                 break;
             };
-            // Any key ends the spin demo at once and is spent doing
-            // so: the screen stops and clears, the key is neither
-            // echoed nor passed on (it must not act as a hub command
-            // such as `q` or `3`), and a bare newline is queued so a
-            // reader blocked on a line — the hub at its menu prompt
-            // or in its demo loop — wakes with an empty line and
-            // shows the menu.
-            if inner.out.spinning() {
-                inner.out.stop_spin();
+            // Any key ends the GIF playback at once and is spent
+            // doing so: the screen stops and clears, the key is
+            // neither echoed nor passed on (it must not act as a
+            // hub command such as `q` or `3`), and a bare newline
+            // is queued so a reader blocked on a line — the hub
+            // at its menu prompt or in its demo loop — wakes with
+            // an empty line and shows the menu.
+            if inner.out.playing() {
+                inner.out.stop_playing();
                 if let Some(slot) = buf.get_mut(filled) {
                     *slot = b'\n';
                 }
@@ -387,8 +444,10 @@ fn screen_open(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     Ok(HostCall::Done(HostValue::Resource(id)))
 }
 
-/// Shows the next frame and returns its delay in milliseconds, or
-/// -1 when any key is down (the key is spent stopping playback).
+/// Shows the next frame and returns its delay in milliseconds,
+/// or -1 when any key is down or the GIF has ended. A key stops
+/// the playback here: the clip is closed and the screen cleared,
+/// so a later `next` on it fails rather than resuming.
 fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
     clip_arg(inner, args)?;
     // The frame's display time starts now, not when the decode
@@ -400,6 +459,8 @@ fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
         .as_mut()
         .is_some_and(|keys| keys.next_byte().is_some());
     if keyed {
+        inner.out.gif_close();
+        inner.clip = None;
         return Ok(HostCall::Done(HostValue::Int(-1)));
     }
     match inner.out.gif_next() {
@@ -408,7 +469,7 @@ fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
             let left = ms.saturating_sub(spent.min(u64::from(u32::MAX)) as u32);
             Ok(HostCall::Done(HostValue::Int(i64::from(left))))
         }
-        None => Err("the gif ended"),
+        None => Ok(HostCall::Done(HostValue::Int(-1))),
     }
 }
 
@@ -517,7 +578,11 @@ fn screen_mode(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
         return Err(ARGUMENTS);
     };
     match mode.as_str() {
-        "draw" => inner.out.enter_draw(),
+        "draw" => {
+            if !inner.out.enter_draw() {
+                return Err("no screen here");
+            }
+        }
         "text" => inner.out.exit_draw(),
         _ => return Err("unknown mode"),
     }
@@ -653,12 +718,36 @@ pub fn run_with_screen(
         }
     };
     let free_after_load = board.available();
-    let exit = run_to_end(&mut vm, board, TURN_STEPS, |board, w| {
-        if let Some(until) = w.until_ns {
-            wait(board, until);
+    // Drive the VM turn by turn (as `run_to_end` does) so a clip
+    // the program lets go of without closing is stopped here:
+    // after every turn, drain the releases and close a Clip
+    // whose last copy is gone.
+    let exit = loop {
+        let status = vm.run(board, TURN_STEPS);
+        for release in vm.take_releases() {
+            if release.name == CLIP {
+                let _ = Board::call(&board.inner, |i| {
+                    if i.clip == Some(release.id) {
+                        i.out.gif_close();
+                        i.clip = None;
+                    }
+                    Ok(HostCall::Done(HostValue::Void))
+                });
+            }
         }
-    })
-    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+        match status {
+            Status::Yielded => {}
+            Status::Waiting(w) if w.until_ns.is_none() && !w.stdin => {
+                break Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)));
+            }
+            Status::Waiting(w) => {
+                if let Some(until) = w.until_ns {
+                    wait(board, until);
+                }
+            }
+            Status::Finished(exit) => break exit,
+        }
+    };
     if let Exit::Failed(d) = &exit {
         let _ = board.write_stderr(vm.diagnostic_text(d).as_bytes());
     }

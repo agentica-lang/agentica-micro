@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use micro_esp32s3::{Board, Keys, Serial, run};
+use micro_esp32s3::{Board, Keys, PanelBox, Serial, run};
 use micro_ports::{Clock, Console, StdinRead};
 use micro_testkit::{Counting, FakeHost};
 
@@ -139,11 +139,11 @@ impl Serial for &SpinLine {
 
     fn flush(&mut self) {}
 
-    fn spinning(&self) -> bool {
+    fn playing(&self) -> bool {
         *self.spinning.borrow()
     }
 
-    fn stop_spin(&mut self) {
+    fn stop_playing(&mut self) {
         *self.spinning.borrow_mut() = false;
         *self.stops.borrow_mut() += 1;
     }
@@ -189,6 +189,154 @@ fn any_key_exits_the_spin_demo_into_the_hub_menu() {
     assert_eq!(&buf[..1], b"a");
     assert_eq!(*out.written.borrow(), b"a".to_vec());
     assert_eq!(*out.stops.borrow(), 0);
+}
+
+#[derive(Default)]
+struct ScreenLine {
+    written: RefCell<Vec<u8>>,
+    draw: bool,
+    gif: bool,
+    closes: RefCell<usize>,
+    line: RefCell<Vec<(PanelBox, u32, u32)>>,
+    rect: RefCell<Vec<(PanelBox, u32)>>,
+}
+
+impl Serial for &ScreenLine {
+    fn write(&mut self, bytes: &[u8]) {
+        self.written.borrow_mut().extend_from_slice(bytes);
+    }
+
+    fn flush(&mut self) {}
+
+    fn gif_open(&mut self) -> bool {
+        self.gif
+    }
+
+    fn gif_next(&mut self) -> Option<u32> {
+        Some(40)
+    }
+
+    fn gif_close(&mut self) {
+        *self.closes.borrow_mut() += 1;
+    }
+
+    fn enter_draw(&mut self) -> bool {
+        self.draw
+    }
+
+    fn draw_line(
+        &mut self,
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+        color: u32,
+        width: u32,
+    ) -> bool {
+        self.line.borrow_mut().push(((x1, y1, x2, y2), color, width));
+        true
+    }
+
+    fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) -> bool {
+        self.rect.borrow_mut().push(((x, y, w, h), color));
+        true
+    }
+
+    fn draw_text(&mut self, _x: i32, _y: i32, _color: u32, _text: &str) -> bool {
+        true
+    }
+
+    fn present_frame(&mut self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn the_screen_module_lifecycle() {
+    let rows: [(&str, bool, &str); 2] = [
+        (
+            "draw mode on a line with a panel",
+            true,
+            "mode-draw-ok\nmode-bogus-error\nopen-ok\nopen-again-error\ndraw-ok\nnext-key\nnext-after-key-error\n",
+        ),
+        (
+            "draw mode on a line without a panel",
+            false,
+            "mode-draw-error\nmode-bogus-error\nopen-ok\nopen-again-error\ndraw-ok\nnext-key\nnext-after-key-error\n",
+        ),
+    ];
+    let only = std::env::var("MICRO_CASE").ok();
+    let mut ran = 0;
+    for (name, draw, stdout) in rows {
+        if only.as_deref().is_some_and(|case| case != name) {
+            continue;
+        }
+        ran += 1;
+        let line = ScreenLine {
+            draw,
+            gif: true,
+            ..ScreenLine::default()
+        };
+        let mut out_ref = &line;
+        let mut keys = OneKey(Some(b'x'));
+        let mut board = Board::new(&mut out_ref, None, Some(&mut keys), || 0, || 1_000_000_000);
+        let outcome = Counting::with_limit(usize::MAX, || {
+            micro_esp32s3::run_with_screen(
+                fixture!("esp32s3/screen_probe.agcb"),
+                &mut board,
+                |_, _| {},
+            )
+        });
+        assert_eq!(
+            outcome.code, 0,
+            "{name}: {}",
+            String::from_utf8_lossy(&line.written.borrow())
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&line.written.borrow()),
+            stdout,
+            "{name}"
+        );
+        // A key stops playback host-side: the player closed once.
+        assert_eq!(*line.closes.borrow(), 1, "{name}");
+        // Out-of-range draws are clamped, not rejected.
+        assert_eq!(
+            *line.line.borrow(),
+            vec![((-512, 1024, 3, 4), 0xFFFF, 16)],
+            "{name}"
+        );
+        assert_eq!(*line.rect.borrow(), vec![((0, 0, 1024, 0), 0xFFFF)], "{name}");
+    }
+    assert!(ran > 0, "no row named {only:?}");
+}
+
+struct SliceKeys<'a>(&'a [u8], usize);
+
+impl Keys for SliceKeys<'_> {
+    fn next_byte(&mut self) -> Option<u8> {
+        let byte = *self.0.get(self.1)?;
+        self.1 += 1;
+        Some(byte)
+    }
+}
+
+#[test]
+fn the_hub_falls_back_to_the_text_menu_without_a_screen() {
+    // The hosted stub shapes: `Screen.mode("draw")` and
+    // `Screen.open` fail, so the hub's `main` takes the text
+    // menu; `5` quits it.
+    let line = ScreenLine::default();
+    let mut out_ref = &line;
+    let mut keys = SliceKeys(b"5\n", 0);
+    let mut board = Board::new(&mut out_ref, None, Some(&mut keys), || 0, || 1_000_000_000);
+    let outcome = Counting::with_limit(usize::MAX, || {
+        micro_esp32s3::run_with_screen(fixture!("esp32s3/hub.agcb"), &mut board, |_, _| {})
+    });
+    assert_eq!(outcome.code, 0);
+    let written = line.written.borrow();
+    let stdout = String::from_utf8_lossy(&written);
+    assert!(stdout.contains("== AGENTICA MICRO HUB =="), "{stdout}");
+    assert!(stdout.contains("bye"), "{stdout}");
 }
 
 #[test]

@@ -1,0 +1,5 @@
+rick-roll-rick-ashley.gif: a resized frame sequence from the
+music video "Rick Astley - Never Gonna Give You Up" (1987),
+resized to 160x190 for the badge GIF player test/demo. No
+license is claimed here; replace this asset if redistribution
+terms require it.

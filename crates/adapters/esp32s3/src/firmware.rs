@@ -17,7 +17,7 @@ const GIF: &[u8] = include_bytes!("../../../../assets/rick-roll-rick-ashley.gif"
 #[cfg(not(feature = "qemu"))]
 mod console {
     use alloc::boxed::Box;
-    use alloc::vec;
+    use alloc::vec::Vec;
 
     use super::{Canvas, GIF};
     use micro_esp32s3::gif::Gif;
@@ -25,12 +25,12 @@ mod console {
     use embedded_graphics::Drawable as _;
     use embedded_graphics::mono_font::{
         MonoTextStyle,
-        ascii::{FONT_6X10, FONT_8X13},
+        ascii::FONT_6X10,
     };
     use embedded_graphics::pixelcolor::{Rgb565, RgbColor as _};
     use embedded_graphics::prelude::{DrawTarget as _, Point, Size};
     use embedded_graphics::primitives::{
-        Circle, Line, Primitive as _, PrimitiveStyle, Rectangle, Triangle,
+        Line, Primitive as _, PrimitiveStyle, Rectangle,
     };
     use embedded_graphics::text::Text;
     use embedded_hal::delay::DelayNs as _;
@@ -186,19 +186,16 @@ mod console {
         }
 
         fn tick(&mut self) {
-            if let Some(screen) = &mut self.screen {
-                screen.tick();
-            }
             self.drain_report();
         }
 
-        fn spinning(&self) -> bool {
+        fn playing(&self) -> bool {
             self.screen
                 .as_ref()
-                .is_some_and(|screen| screen.spinning || screen.gif.is_some())
+                .is_some_and(|screen| screen.gif.is_some())
         }
 
-        fn stop_spin(&mut self) {
+        fn stop_playing(&mut self) {
             if let Some(screen) = &mut self.screen {
                 screen.stop();
             }
@@ -220,10 +217,10 @@ mod console {
             }
         }
 
-        fn enter_draw(&mut self) {
-            if let Some(screen) = &mut self.screen {
-                screen.set_draw_mode(true);
-            }
+        fn enter_draw(&mut self) -> bool {
+            self.screen
+                .as_mut()
+                .is_some_and(|screen| screen.set_draw_mode(true))
         }
 
         fn exit_draw(&mut self) {
@@ -291,17 +288,9 @@ mod console {
         canvas: Option<&'static mut [Rgb565]>,
         x: i32,
         y: i32,
-        spinning: bool,
-        angle: u32,
-        last_frame_us: u64,
         fps_frames: u64,
         fps_window_us: u64,
         fps: u32,
-        t_clear_us: u64,
-        t_draw_us: u64,
-        t_shapes_us: u64,
-        t_text_us: u64,
-        t_blit_us: u64,
         report: Option<(u32, u64, u64)>,
         /// Draw mode (`Screen.mode("draw")`): stdout is not
         /// console text, so bytes arriving here are dropped.
@@ -310,11 +299,12 @@ mod console {
         /// Inclusive bbox of everything drawn since the last
         /// present, for dirty-rectangle streaming.
         dirty: Option<(i32, i32, i32, i32)>,
-        /// The rectangle the last present streamed. The canvas is
-        /// cleared whole each frame, so the panel still shows the
-        /// previous frame outside the new box: each present must
-        /// cover the union of both, or stale pixels linger until
-        /// the shape's box sweeps over them again.
+        /// What the last frame drew. The canvas is cleared whole
+        /// each frame, so the panel still shows the previous
+        /// frame outside the new box: each present streams the
+        /// union of both (`stream_box` in the library), but
+        /// remembers only the new content, so the streamed area
+        /// shrinks back down once a frame draws less.
         presented: Option<(i32, i32, i32, i32)>,
         /// The embedded GIF player, while a `Screen` clip is
         /// open; any key stops it, like the spin demo.
@@ -399,17 +389,9 @@ mod console {
                 canvas: None,
                 x: 8,
                 y: 8,
-                spinning: false,
-                angle: 0,
-                last_frame_us: 0,
                 fps_frames: 0,
                 fps_window_us: 0,
                 fps: 0,
-                t_clear_us: 0,
-                t_draw_us: 0,
-                t_shapes_us: 0,
-                t_text_us: 0,
-                t_blit_us: 0,
                 report: None,
                 draw: false,
                 last_flush_us: 0,
@@ -419,10 +401,18 @@ mod console {
             })
         }
 
-        fn ensure_canvas(&mut self) {
+        fn alloc_canvas() -> Option<&'static mut [Rgb565]> {
+            let mut canvas = Vec::new();
+            canvas.try_reserve_exact(320 * 240).ok()?;
+            canvas.resize(320 * 240, Rgb565::BLACK);
+            Some(Box::leak(canvas.into_boxed_slice()))
+        }
+
+        fn ensure_canvas(&mut self) -> bool {
             if self.canvas.is_none() {
-                self.canvas = Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
+                self.canvas = Self::alloc_canvas();
             }
+            self.canvas.is_some()
         }
 
         fn fill_canvas(&mut self, color: Rgb565) {
@@ -527,9 +517,8 @@ mod console {
             }
         }
 
-        /// Ends the spin demo: blank panel, text cursor at the top.
+        /// Ends the GIF player: blank panel, text cursor at top.
         fn stop(&mut self) {
-            self.spinning = false;
             self.gif = None;
             self.fill_canvas(Rgb565::BLACK);
             self.present_rect(0, 0, 320, 240);
@@ -542,17 +531,19 @@ mod console {
         /// on, the canvas clears and stdout bytes are dropped
         /// (the module draws); off, the panel clears and stdout
         /// is text again.
-        fn set_draw_mode(&mut self, on: bool) {
+        fn set_draw_mode(&mut self, on: bool) -> bool {
             if on {
                 if self.draw {
-                    return;
+                    return true;
+                }
+                if !self.ensure_canvas() {
+                    return false;
                 }
                 self.draw = true;
                 self.fps_frames = 0;
                 self.fps_window_us = 0;
                 self.fps = 0;
                 self.last_flush_us = 0;
-                self.ensure_canvas();
                 if let Some(slice) = &mut self.canvas {
                     slice.fill(Rgb565::BLACK);
                 }
@@ -560,9 +551,10 @@ mod console {
                 self.dirty = None;
                 self.presented = None;
                 self.bl.set_low();
+                true
             } else {
                 if !self.draw {
-                    return;
+                    return true;
                 }
                 self.draw = false;
                 self.gif = None;
@@ -573,13 +565,16 @@ mod console {
                 self.x = 8;
                 self.y = 8;
                 self.bl.set_low();
+                true
             }
         }
 
         /// Opens the embedded GIF for the `Screen` module and
         /// shows its first frame.
         fn open_gif(&mut self) -> bool {
-            self.ensure_canvas();
+            if !self.ensure_canvas() {
+                return false;
+            }
             let Some(mut gif) = Gif::new(GIF) else {
                 return false;
             };
@@ -649,149 +644,6 @@ mod console {
                 }
             }
             self.dirty = Some((ox, oy, ox + dw - 1, oy + dh - 1));
-        }
-
-        /// Advances the spin demo when its frame is due (called while
-        /// the board waits for a key). A form feed on stdout starts
-        /// it; any key ends it (see `Board::read_stdin`).
-        fn tick(&mut self) {
-            if !self.spinning {
-                return;
-            }
-            let now = esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros();
-            if now.saturating_sub(self.last_frame_us) < 33_000 {
-                return;
-            }
-            self.last_frame_us = now;
-            self.frame();
-            self.angle = self.angle.wrapping_add(5);
-            self.fps_frames += 1;
-            if self.fps_window_us == 0 {
-                self.fps_window_us = now;
-            } else if now.saturating_sub(self.fps_window_us) >= 2_000_000 {
-                let elapsed = now.saturating_sub(self.fps_window_us);
-                self.fps = (self.fps_frames * 1_000_000 / elapsed) as u32;
-                self.fps_frames = 0;
-                self.fps_window_us = now;
-                self.report = Some((
-                    self.fps,
-                    (self.t_clear_us + self.t_draw_us + self.t_blit_us) / 1000,
-                    self.t_blit_us / 1000,
-                ));
-            }
-        }
-
-        fn frame(&mut self) {
-            let t0 = esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros();
-            if self.canvas.is_none() {
-                self.canvas = Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
-            }
-            let Some(slice) = &mut self.canvas else {
-                return;
-            };
-            // A straight fill beats the per-pixel `clear` through
-            // `fill_contiguous` by a lot on this chip.
-            slice.fill(Rgb565::BLACK);
-            let mut canvas = Canvas(slice);
-            let t_clear = esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros();
-            let corner = |deg: u32, radius: f32| {
-                let rad = (deg % 360) as f32 * (core::f32::consts::PI / 180.0);
-                Point::new(
-                    160 + (libm::cosf(rad) * radius) as i32,
-                    116 + (libm::sinf(rad) * radius) as i32,
-                )
-            };
-            let square: [Point; 4] = core::array::from_fn(|i| {
-                corner(self.angle.wrapping_add(45 + (i as u32) * 90), 78.0)
-            });
-            for i in 0..4 {
-                let line = Line::new(square[i], square[(i + 1) % 4])
-                    .into_styled(PrimitiveStyle::with_stroke(Rgb565::CYAN, 1));
-                let _ = line.draw(&mut canvas);
-            }
-            let tri: [Point; 3] = core::array::from_fn(|i| {
-                corner(
-                    self.angle
-                        .wrapping_mul(2)
-                        .wrapping_add((i as u32) * 120)
-                        .wrapping_neg(),
-                    40.0,
-                )
-            });
-            let tri = Triangle::new(tri[0], tri[1], tri[2])
-                .into_styled(PrimitiveStyle::with_stroke(Rgb565::MAGENTA, 1));
-            let _ = tri.draw(&mut canvas);
-            let dot = Circle::new(Point::new(156, 112), 8)
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::WHITE));
-            let _ = dot.draw(&mut canvas);
-            let t_shapes = esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros();
-            let style = MonoTextStyle::new(&FONT_6X10, Rgb565::YELLOW);
-            let _ = Text::new("any key exits", Point::new(8, 222), style).draw(&mut canvas);
-            let bg = Rectangle::new(Point::new(4, 12), Size::new(64, 20))
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
-            let _ = bg.draw(&mut canvas);
-            let mut fps_text = *b"FPS 000";
-            let mut value = self.fps;
-            for slot in fps_text.iter_mut().skip(4).rev() {
-                *slot = b'0' + (value % 10) as u8;
-                value /= 10;
-            }
-            if self.fps < 100 {
-                fps_text[4] = b' ';
-            }
-            if self.fps < 10 {
-                fps_text[5] = b' ';
-            }
-            if let Ok(text) = core::str::from_utf8(&fps_text) {
-                let big = MonoTextStyle::new(&FONT_8X13, Rgb565::YELLOW);
-                let _ = Text::new(text, Point::new(8, 18), big).draw(&mut canvas);
-            }
-            let mut timing = *b"C000 D000 B000";
-            let (mut c, mut d, mut b) = (
-                self.t_clear_us / 1000,
-                self.t_draw_us / 1000,
-                self.t_blit_us / 1000,
-            );
-            for slot in timing.iter_mut().rev().take(3) {
-                *slot = b'0' + (b % 10) as u8;
-                b /= 10;
-            }
-            for slot in timing.iter_mut().take(10).skip(6).rev() {
-                *slot = b'0' + (d % 10) as u8;
-                d /= 10;
-            }
-            for slot in timing.iter_mut().take(4).skip(1).rev() {
-                *slot = b'0' + (c % 10) as u8;
-                c /= 10;
-            }
-            if let Ok(text) = core::str::from_utf8(&timing) {
-                let _ = Text::new(text, Point::new(8, 200), style).draw(&mut canvas);
-            }
-            let t1 = esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros();
-            self.t_clear_us = t_clear.saturating_sub(t0);
-            self.t_draw_us = t1.saturating_sub(t_clear);
-            self.t_shapes_us = t_shapes.saturating_sub(t_clear);
-            self.t_text_us = t1.saturating_sub(t_shapes);
-            // One blit for the whole panel (see `present_rect`).
-            if self.canvas.is_none() {
-                return;
-            }
-            self.present_rect(0, 0, 320, 240);
-            self.t_blit_us = esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros()
-                .saturating_sub(t1);
-            self.bl.set_low();
         }
 
         /// Folds an inclusive drawn extent into the dirty box.
@@ -893,18 +745,18 @@ mod console {
             if self.canvas.is_none() {
                 return;
             }
-            if let Some((px0, py0, px1, py1)) = self.presented {
-                let d = self.dirty.get_or_insert((px0, py0, px1, py1));
-                *d = (d.0.min(px0), d.1.min(py0), d.2.max(px1), d.3.max(py1));
-            }
-            let (x, y, w, h) = self.dirty.map_or((0, 0, 320, 240), |(x0, y0, x1, y1)| {
-                (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
-            });
+            let (stream, content) = micro_esp32s3::stream_box(self.dirty, self.presented);
+            let (x, y, w, h) = (
+                stream.0,
+                stream.1,
+                stream.2.saturating_sub(stream.0).saturating_add(1),
+                stream.3.saturating_sub(stream.1).saturating_add(1),
+            );
             let before = esp_hal::time::Instant::now()
                 .duration_since_epoch()
                 .as_micros();
             self.present_rect(x, y, w, h);
-            self.presented = self.dirty;
+            self.presented = content;
             self.dirty = None;
             let now = esp_hal::time::Instant::now()
                 .duration_since_epoch()
@@ -950,21 +802,6 @@ mod console {
                     // In draw mode stdout is dropped: drawing
                     // goes through the Screen module.
                     _ if self.draw => {}
-                    // Form feed starts the spin demo.
-                    12 => {
-                        self.spinning = true;
-                        self.angle = 0;
-                        self.last_frame_us = 0;
-                        self.fps_frames = 0;
-                        self.fps_window_us = 0;
-                        self.fps = 0;
-                        self.fill_canvas(Rgb565::BLACK);
-                        self.present_rect(0, 0, 320, 240);
-                        self.x = 8;
-                        self.y = 8;
-                        self.bl.set_low();
-                    }
-                    _ if self.spinning => {}
                     b'\n' => self.newline(),
                     b'\r' | 0 => {}
                     // A space glyph draws no pixels, so erasing paints
@@ -1015,8 +852,8 @@ mod console {
             self.close_gif();
         }
 
-        fn enter_draw(&mut self) {
-            self.set_draw_mode(true);
+        fn enter_draw(&mut self) -> bool {
+            self.set_draw_mode(true)
         }
 
         fn exit_draw(&mut self) {
@@ -1044,7 +881,9 @@ mod console {
         }
 
         fn present_frame(&mut self) -> bool {
-            self.ensure_canvas();
+            if !self.ensure_canvas() {
+                return false;
+            }
             self.present();
             true
         }
@@ -1148,7 +987,8 @@ mod console {
             let now = esp_hal::time::Instant::now()
                 .duration_since_epoch()
                 .as_micros();
-            let reading = self.scan().map(|(r, c, _)| (r, c));
+            let scanned = self.scan();
+            let reading = scanned.map(|(r, c, _)| (r, c));
             if reading.is_none() {
                 self.candidate = None;
                 self.down = None;
@@ -1162,7 +1002,7 @@ mod console {
             if self.down.is_some() || now.saturating_sub(self.since_us) < 15_000 {
                 return None;
             }
-            let (r, c, shifted) = self.scan()?;
+            let (r, c, shifted) = scanned?;
             self.down = Some((r, c));
             let byte = if shifted {
                 SHIFTED[r][c]
