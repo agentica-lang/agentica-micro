@@ -2,7 +2,7 @@
 
 Short pointer for the badge target. The full reference lives
 on the site: the "ESP32-S3 badge" section of
-`site/content/microcontrollers.md`. The module declaration a
+`site/content/microcontrollers/esp32s3.md`. The module declaration a
 program imports, `boards/esp32s3/screen.agc`, is the source of
 truth for the `Screen` calls.
 
