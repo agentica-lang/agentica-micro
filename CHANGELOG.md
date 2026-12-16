@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.3.0-beta.1] - 2026-12-16
+
+### Added
+
+- The `Screen` host module on the ESP32-S3 badge
+  (`boards/esp32s3/screen.agc`): plays the firmware's embedded GIF
+  frame by frame (a key stops playback) and draws on the panel
+  canvas (`line`, `rect`, `text`, `present`) with keyboard polling
+  (`key`). The hub program (`fixtures/esp32s3/hub.agc`) demos the
+  badge info page, the echo test, a spin animation and the GIF.
+  Verified on the badge.
+
 ### Changed
 
 - Run bytecode from Agentica 0.45.0 (the format is the same, 6). Recompile
@@ -87,7 +99,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.2.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.3.0-beta.1...HEAD
+[0.3.0-beta.1]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.2.0...0.3.0-beta.1
 [0.2.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.1.1...0.2.0
 [0.1.1]:
