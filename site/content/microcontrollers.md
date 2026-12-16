@@ -246,7 +246,7 @@ pip install esptool==5.7.0
 
 ### Build
 
-`just esp32s3` checks, tests and builds the badge image, `crates/adapters/esp32s3/target/app.bin`, and prints its size. It fails when the image does not fit the badge's factory partition (1,920 KiB). Set `MICRO_ESP32S3_PROGRAM` to the `.agcb` to embed (the default is the hub program, `fixtures/esp32s3/hub.agcb`) and `MICRO_ESP32S3_HEAP_BYTES` to the heap size:
+`just esp32s3` checks, tests and builds the badge image, `crates/adapters/esp32s3/target/app.bin`, and prints its size. With espflash installed, it fails when the image does not fit the badge's factory partition (1,920 KiB). Set `MICRO_ESP32S3_PROGRAM` to the `.agcb` to embed (the default is the hub program, `fixtures/esp32s3/hub.agcb`) and `MICRO_ESP32S3_HEAP_BYTES` to the heap size:
 
 ```sh
 MICRO_ESP32S3_PROGRAM=hello.agcb just esp32s3
@@ -274,7 +274,7 @@ A program imports `Screen` from `boards/esp32s3/screen.agc` (host module; the de
 | `present()` | `Result[Void]` | Streams the drawn box to the panel, then clears the canvas. Draw mode only. |
 | `key()` | `Int` | One keyboard poll: a key byte, or -1. Never waits, and spends the key. |
 
-Failures are host errors a program handles with `case`: drawing outside draw mode, `next` on a closed clip, a second `open`, an unknown mode name, or a panel call with no panel. On the hosted runner and under QEMU the stub table fails `open`, `next` and the draws with "no screen here"; `close` and `mode("text")` succeed and `key()` returns -1. The GIF decoder (`crates/adapters/esp32s3/src/gif.rs`) handles palettes, transparency, interlacing and the four disposal modes, loops at the trailer, and ends the stream instead of panicking on malformed input; the embedded animation is generated in this repository (see `fixtures/esp32s3/NOTICE.txt`).
+Failures are host errors a program handles with `case`: drawing outside draw mode, `next` on a closed clip, a second `open`, an unknown mode name, or a panel call with no panel. On the hosted runner the stub table fails `open`, `next` and the draws with "no screen here"; under QEMU the same calls fail with other texts (`open`: "no gif on this board"; draws: "draw mode is off"). In both, `close` and `mode("text")` succeed and `key()` returns -1. The GIF decoder (`crates/adapters/esp32s3/src/gif.rs`) handles palettes, transparency, interlacing and the four disposal modes, loops at the trailer, and ends the stream instead of panicking on malformed input; the embedded animation is generated in this repository (see `fixtures/esp32s3/NOTICE.txt`).
 
 ### Keyboard
 
