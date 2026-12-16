@@ -50,7 +50,8 @@ a `Serial` trait and `run`, tested on the host with `cargo test`;
 `src/firmware.rs` is the chip side. `just esp32s3` checks, tests and builds the
 badge image; `just esp32s3-qemu-check` runs goldens under Espressif's QEMU
 (`--features qemu`: console on UART0, stderr on UART1). The site page
-`microcontrollers.md` has the tools, the backup, the flash and the restore.
+`microcontrollers/esp32s3.md` has the tools, the backup, the flash and
+the restore.
 
 ## Local QEMU emulation
 

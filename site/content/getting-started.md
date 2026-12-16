@@ -38,6 +38,6 @@ Run it with Wasmtime using `wasmtime run --dir=. -- target/wasm32-wasip1/release
 
 ## Run the QEMU samples
 
-For details on embedding a program in a microcontroller image, see [Microcontrollers](microcontrollers.md).
+For details on embedding a program in a microcontroller image, see [Microcontrollers](microcontrollers/_index.md).
 
 Run `just qemu` to build and run the Cortex-M samples in QEMU.
