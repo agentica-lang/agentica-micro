@@ -158,31 +158,29 @@ impl Console for Board<'_> {
             let Some(byte) = keys.next_byte() else {
                 break;
             };
+            // Any key ends the spin demo at once and is spent doing
+            // so: the screen stops and clears, the key is neither
+            // echoed nor passed on (it must not act as a hub command
+            // such as `q` or `3`), and a bare newline is queued so a
+            // reader blocked on a line — the hub at its menu prompt
+            // or in its demo loop — wakes with an empty line and
+            // shows the menu.
+            if self.out.spinning() {
+                self.out.stop_spin();
+                if let Some(slot) = buf.get_mut(filled) {
+                    *slot = b'\n';
+                }
+                filled += 1;
+                break;
+            }
             if let Some(slot) = buf.get_mut(filled) {
                 *slot = byte;
             }
             filled += 1;
-            // A key (but Enter) ends the spin demo at once: the screen
-            // stops and clears, the key is not echoed, and a newline
-            // is queued behind it so a reader blocked on a line (the
-            // hub's demo loop) wakes without waiting for Enter.
-            let mut exited = false;
-            if byte != b'\n' && self.out.spinning() {
-                self.out.stop_spin();
-                exited = true;
-                if filled < buf.len() {
-                    if let Some(slot) = buf.get_mut(filled) {
-                        *slot = b'\n';
-                    }
-                    filled += 1;
-                }
-            }
-            if !exited {
-                if byte == 8 {
-                    self.out.write(b"\x08 \x08");
-                } else {
-                    self.out.write(&[byte]);
-                }
+            if byte == 8 {
+                self.out.write(b"\x08 \x08");
+            } else {
+                self.out.write(&[byte]);
             }
         }
         self.out.flush();

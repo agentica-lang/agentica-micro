@@ -9,17 +9,14 @@ def clean(text: String) -> String
       out = out + c
     end
   end
-  return out
+  out
 end
 
 def spin_demo() -> Void
   puts(String.from_code(12))
-  while true
-    raw = IO.gets!()
-    if raw.length > 0
-      return
-    end
-  end
+  # The board spends the key that ends the demo on a bare newline,
+  # so the first line read here (empty) is the way out.
+  IO.gets!()
 end
 
 def menu() -> Void
@@ -52,7 +49,13 @@ def main() -> Void
             spin_demo()
             menu()
           else
-            puts("echo: #{line}")
+            # An empty line is how the board hands back from the
+            # spin demo (or a bare Enter): show the menu again.
+            if line.length == 0
+              menu()
+            else
+              puts("echo: #{line}")
+            end
           end
         end
       end

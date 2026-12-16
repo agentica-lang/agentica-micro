@@ -159,6 +159,13 @@ mod console {
         fn tick(&mut self) {
             if let Some(screen) = &mut self.screen {
                 screen.tick();
+                if let Some((fps, clear, draw, shapes, text_ms, blit)) = screen.report.take() {
+                    let text = alloc::format!(
+                        "spin fps={fps} clear={clear}ms draw={draw}ms shapes={shapes}ms text={text_ms}ms blit={blit}ms\n"
+                    );
+                    self.usb.write(text.as_bytes());
+                    self.usb.flush();
+                }
             }
         }
 
@@ -203,6 +210,12 @@ mod console {
         fps_frames: u64,
         fps_window_us: u64,
         fps: u32,
+        t_clear_us: u64,
+        t_draw_us: u64,
+        t_shapes_us: u64,
+        t_text_us: u64,
+        t_blit_us: u64,
+        report: Option<(u32, u64, u64, u64, u64, u64)>,
     }
 
     /// The display pins, taken from `Peripherals` in `open`.
@@ -231,7 +244,7 @@ mod console {
             } = pins;
             let spi = Spi::new(
                 spi2,
-                SpiConfig::default().with_frequency(Rate::from_mhz(40)),
+                SpiConfig::default().with_frequency(Rate::from_mhz(62)),
             )
             .ok()?
             .with_sck(gpio5)
@@ -263,12 +276,21 @@ mod console {
                 canvas: None,
                 x: 8,
                 y: 8,
-                spinning: false,
+                // Diagnostic build: boot straight into the render
+                // demo (USB still gets the hub text). Any key ends
+                // it and lands in the hub menu.
+                spinning: true,
                 angle: 0,
                 last_frame_us: 0,
                 fps_frames: 0,
                 fps_window_us: 0,
                 fps: 0,
+                t_clear_us: 0,
+                t_draw_us: 0,
+                t_shapes_us: 0,
+                t_text_us: 0,
+                t_blit_us: 0,
+                report: None,
             })
         }
 
@@ -298,7 +320,7 @@ mod console {
 
         /// Advances the spin demo when its frame is due (called while
         /// the board waits for a key). A form feed on stdout starts
-        /// it; any key but Enter ends it (see `Board::read_stdin`).
+        /// it; any key ends it (see `Board::read_stdin`).
         fn tick(&mut self) {
             if !self.spinning {
                 return;
@@ -320,18 +342,34 @@ mod console {
                 self.fps = (self.fps_frames * 1_000_000 / elapsed) as u32;
                 self.fps_frames = 0;
                 self.fps_window_us = now;
+                self.report = Some((
+                    self.fps,
+                    self.t_clear_us / 1000,
+                    self.t_draw_us / 1000,
+                    self.t_shapes_us / 1000,
+                    self.t_text_us / 1000,
+                    self.t_blit_us / 1000,
+                ));
             }
         }
 
         fn frame(&mut self) {
+            let t0 = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
             if self.canvas.is_none() {
                 self.canvas = Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
             }
             let Some(slice) = &mut self.canvas else {
                 return;
             };
+            // A straight fill beats the per-pixel `clear` through
+            // `fill_contiguous` by a lot on this chip.
+            slice.fill(Rgb565::BLACK);
             let mut canvas = Canvas(slice);
-            let _ = canvas.clear(Rgb565::BLACK);
+            let t_clear = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
             let corner = |deg: u32, radius: f32| {
                 let rad = (deg % 360) as f32 * (core::f32::consts::PI / 180.0);
                 Point::new(
@@ -344,7 +382,7 @@ mod console {
             });
             for i in 0..4 {
                 let line = Line::new(square[i], square[(i + 1) % 4])
-                    .into_styled(PrimitiveStyle::with_stroke(Rgb565::CYAN, 2));
+                    .into_styled(PrimitiveStyle::with_stroke(Rgb565::CYAN, 1));
                 let _ = line.draw(&mut canvas);
             }
             let tri: [Point; 3] = core::array::from_fn(|i| {
@@ -357,13 +395,16 @@ mod console {
                 )
             });
             let tri = Triangle::new(tri[0], tri[1], tri[2])
-                .into_styled(PrimitiveStyle::with_stroke(Rgb565::MAGENTA, 2));
+                .into_styled(PrimitiveStyle::with_stroke(Rgb565::MAGENTA, 1));
             let _ = tri.draw(&mut canvas);
             let dot = Circle::new(Point::new(156, 112), 8)
                 .into_styled(PrimitiveStyle::with_fill(Rgb565::WHITE));
             let _ = dot.draw(&mut canvas);
+            let t_shapes = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
             let style = MonoTextStyle::new(&FONT_6X10, Rgb565::YELLOW);
-            let _ = Text::new("ESC exits", Point::new(8, 222), style).draw(&mut canvas);
+            let _ = Text::new("any key exits", Point::new(8, 222), style).draw(&mut canvas);
             let bg = Rectangle::new(Point::new(4, 12), Size::new(64, 20))
                 .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
             let _ = bg.draw(&mut canvas);
@@ -373,21 +414,55 @@ mod console {
                 *slot = b'0' + (value % 10) as u8;
                 value /= 10;
             }
+            if self.fps < 100 {
+                fps_text[4] = b' ';
+            }
+            if self.fps < 10 {
+                fps_text[5] = b' ';
+            }
             if let Ok(text) = core::str::from_utf8(&fps_text) {
                 let big = MonoTextStyle::new(&FONT_8X13, Rgb565::YELLOW);
                 let _ = Text::new(text, Point::new(8, 18), big).draw(&mut canvas);
             }
-            // Blit by rows: one address window per row, then stream.
+            let mut timing = *b"C000 D000 B000";
+            let (mut c, mut d, mut b) = (
+                self.t_clear_us / 1000,
+                self.t_draw_us / 1000,
+                self.t_blit_us / 1000,
+            );
+            for slot in timing.iter_mut().rev().take(3) {
+                *slot = b'0' + (b % 10) as u8;
+                b /= 10;
+            }
+            for slot in timing.iter_mut().take(10).skip(6).rev() {
+                *slot = b'0' + (d % 10) as u8;
+                d /= 10;
+            }
+            for slot in timing.iter_mut().take(4).skip(1).rev() {
+                *slot = b'0' + (c % 10) as u8;
+                c /= 10;
+            }
+            if let Ok(text) = core::str::from_utf8(&timing) {
+                let _ = Text::new(text, Point::new(8, 200), style).draw(&mut canvas);
+            }
+            let t1 = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            self.t_clear_us = t_clear.saturating_sub(t0);
+            self.t_draw_us = t1.saturating_sub(t_clear);
+            self.t_shapes_us = t_shapes.saturating_sub(t_clear);
+            self.t_text_us = t1.saturating_sub(t_shapes);
+            // One blit for the whole panel: a single address window
+            // and one continuous stream, instead of a window per row.
             let Some(slice) = &self.canvas else {
                 return;
             };
-            for y in 0..240i32 {
-                let row = Rectangle::new(Point::new(0, y), Size::new(320, 1));
-                let colors = slice[(y as usize) * 320..(y as usize + 1) * 320]
-                    .iter()
-                    .copied();
-                let _ = self.display.fill_contiguous(&row, colors);
-            }
+            let full = Rectangle::new(Point::new(0, 0), Size::new(320, 240));
+            let _ = self.display.fill_contiguous(&full, slice.iter().copied());
+            self.t_blit_us = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros()
+                .saturating_sub(t1);
             self.bl.set_low();
         }
     }
@@ -402,6 +477,7 @@ mod console {
                         self.angle = 0;
                         self.last_frame_us = 0;
                         self.fps_frames = 0;
+                        self.fps_window_us = 0;
                         self.fps = 0;
                         let _ = self.display.clear(Rgb565::BLACK);
                         self.x = 8;
