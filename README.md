@@ -126,8 +126,6 @@ Exit codes:
   The `cancel_explicit` fixture exercises `Task.cancel` directly.
 - [docs/design.md](docs/design.md): the design, with the folder tree and the
   memory rules.
-- [docs/esp32s3.md](docs/esp32s3.md): the ESP32-S3 badge guide: build and
-  flash, the `Screen` module, the keyboard, the GIF player and memory.
 - `.agents/skills/micro-development/`: recipes for the usual changes.
 
 ## Contribute
