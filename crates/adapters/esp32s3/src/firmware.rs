@@ -18,13 +18,14 @@ mod console {
     use embedded_graphics::Drawable as _;
     use embedded_graphics::mono_font::{MonoTextStyle, ascii::FONT_6X10};
     use embedded_graphics::pixelcolor::{Rgb565, RgbColor as _};
-    use embedded_graphics::prelude::{DrawTarget as _, Point};
+    use embedded_graphics::prelude::{DrawTarget as _, Point, Size};
+    use embedded_graphics::primitives::{Primitive as _, PrimitiveStyle, Rectangle};
     use embedded_graphics::text::Text;
     use embedded_hal::delay::DelayNs as _;
     use embedded_hal::spi::{ErrorType, Operation, SpiBus, SpiDevice};
     use esp_hal::Blocking;
     use esp_hal::delay::Delay;
-    use esp_hal::gpio::{Level, Output, OutputConfig};
+    use esp_hal::gpio::{DriveMode, Input, InputConfig, Level, Output, OutputConfig, Pull};
     use esp_hal::peripherals::Peripherals;
     use esp_hal::spi::master::{Config as SpiConfig, Spi};
     use esp_hal::time::Rate;
@@ -49,7 +50,7 @@ mod console {
     /// host listening, a write times out and its bytes are dropped.
     pub struct Usb(UsbSerialJtag<'static, Blocking>);
 
-    pub fn open(p: Peripherals) -> Option<(Out, Option<Usb>)> {
+    pub fn open(p: Peripherals) -> Option<(Out, Option<Usb>, Option<Keyboard>)> {
         let Peripherals {
             USB_DEVICE,
             GPIO20,
@@ -62,6 +63,25 @@ mod console {
             GPIO7,
             GPIO8,
             GPIO9,
+            GPIO15,
+            GPIO16,
+            GPIO17,
+            GPIO18,
+            GPIO21,
+            GPIO33,
+            GPIO34,
+            GPIO35,
+            GPIO36,
+            GPIO37,
+            GPIO38,
+            GPIO39,
+            GPIO40,
+            GPIO41,
+            GPIO42,
+            GPIO45,
+            GPIO46,
+            GPIO47,
+            GPIO48,
             ..
         } = p;
         let usb = UsbSerialJtag::new(USB_DEVICE, GPIO20, GPIO19, Config::default());
@@ -75,12 +95,41 @@ mod console {
             mosi: GPIO8,
             miso: GPIO9,
         });
+        let keyboard = Some(Keyboard {
+            rows: [
+                row(GPIO38),
+                row(GPIO39),
+                row(GPIO40),
+                row(GPIO41),
+                row(GPIO42),
+                row(GPIO45),
+            ],
+            cols: [
+                col(GPIO37),
+                col(GPIO36),
+                col(GPIO35),
+                col(GPIO48),
+                col(GPIO34),
+                col(GPIO33),
+                col(GPIO47),
+                col(GPIO46),
+                col(GPIO21),
+                col(GPIO18),
+                col(GPIO17),
+                col(GPIO16),
+                col(GPIO15),
+            ],
+            candidate: None,
+            since_us: 0,
+            down: None,
+        });
         Some((
             Out {
                 usb: Usb(usb.ok()?),
                 screen,
             },
             None,
+            keyboard,
         ))
     }
 
@@ -115,12 +164,13 @@ mod console {
         }
     }
 
-    /// Lines of stdout drawn on the panel, top to bottom, cleared when full.
+    /// Stdout drawn on the panel character by character (so typed keys
+    /// show at once), top to bottom, cleared when full. A backspace
+    /// byte erases the cell before the cursor.
     struct Screen {
         display: Display,
         bl: Output<'static>,
-        line: [u8; 96],
-        len: usize,
+        x: i32,
         y: i32,
     }
 
@@ -179,28 +229,24 @@ mod console {
             Some(Screen {
                 display,
                 bl,
-                line: [0; 96],
-                len: 0,
+                x: 8,
                 y: 8,
             })
         }
 
-        fn draw_line(&mut self) {
-            if self.len == 0 {
-                self.y = self.y.saturating_add(14);
-            } else {
-                let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
-                if let Ok(text) = core::str::from_utf8(&self.line[..self.len]) {
-                    let _ = Text::new(text, Point::new(8, self.y), style).draw(&mut self.display);
-                }
-                self.len = 0;
-                self.y = self.y.saturating_add(14);
-            }
+        fn put(&mut self, text: &str) {
+            let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
+            let _ = Text::new(text, Point::new(self.x, self.y), style).draw(&mut self.display);
+            self.bl.set_low();
+        }
+
+        fn newline(&mut self) {
+            self.x = 8;
+            self.y = self.y.saturating_add(14);
             if self.y > 232 {
                 let _ = self.display.clear(Rgb565::BLACK);
                 self.y = 8;
             }
-            self.bl.set_low();
         }
     }
 
@@ -208,25 +254,158 @@ mod console {
         fn write(&mut self, bytes: &[u8]) {
             for byte in bytes {
                 match byte {
-                    b'\n' => self.draw_line(),
-                    b'\r' => {}
-                    // 48 characters at 6 px each fit the 320 px panel;
-                    // longer lines wrap onto the next row.
-                    _ => {
-                        if self.len >= 48 {
-                            self.draw_line();
+                    b'\n' => self.newline(),
+                    b'\r' | 0 => {}
+                    // A space glyph draws no pixels, so erasing paints
+                    // the cell black instead of drawing one. The box is
+                    // taller than the glyph and starts above the text
+                    // origin, so it covers the glyph wherever the font
+                    // baseline puts it.
+                    8 => {
+                        if self.x > 8 {
+                            self.x -= 6;
+                            let top = Point::new(self.x, self.y.saturating_sub(4));
+                            let cell = Rectangle::new(top, Size::new(6, 18))
+                                .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
+                            let _ = cell.draw(&mut self.display);
                         }
-                        self.line[self.len] = *byte;
-                        self.len += 1;
                     }
+                    32..=126 => {
+                        if self.x > 306 {
+                            self.newline();
+                        }
+                        let one = [*byte];
+                        if let Ok(text) = core::str::from_utf8(&one) {
+                            self.put(text);
+                        }
+                        self.x += 6;
+                    }
+                    _ => {}
                 }
             }
         }
 
-        fn flush(&mut self) {
-            if self.len > 0 {
-                self.draw_line();
+        fn flush(&mut self) {}
+    }
+
+    /// A keyboard row: open-drain output, released high, with pull-up
+    /// (ROW5/GPIO45 boots pulled down, so the pull-up is not optional).
+    fn row(pin: impl esp_hal::gpio::OutputPin + 'static) -> Output<'static> {
+        Output::new(
+            pin,
+            Level::High,
+            OutputConfig::default()
+                .with_drive_mode(DriveMode::OpenDrain)
+                .with_pull(Pull::Up),
+        )
+    }
+
+    /// A keyboard column: input held high by its pull-up.
+    fn col(pin: impl esp_hal::gpio::InputPin + 'static) -> Input<'static> {
+        Input::new(pin, InputConfig::default().with_pull(Pull::Up))
+    }
+
+    /// Unshifted and shifted byte per (row, column); 0 means the key
+    /// produces no byte (modifiers, arrows, the shape keys). Row 0,
+    /// column 1 is Esc in the layout but emits backspace here: on the
+    /// bench unit the Bksp column (GPIO16, also `-`, `[`, `'`) never
+    /// reads low, so Esc is the erase key that works.
+    /// 
+    const UNSHIFTED: [[u8; 13]; 6] = [
+        [0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8],
+        *b"`1234567890-=",
+        *b"\tqwertyuiop[]",
+        [
+            0, b'a', b's', b'd', b'f', b'g', b'h', b'j', b'k', b'l', b';', b'\'', b'\n',
+        ],
+        [
+            0, b'z', b'x', b'c', b'v', b'b', b'n', b'm', b',', b'.', b'/', 0, 0,
+        ],
+        [0, 0, 0, b'\\', b' ', b' ', b' ', b' ', 0, 0, 0, 0, 0],
+    ];
+    const SHIFTED: [[u8; 13]; 6] = [
+        [0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8],
+        *b"~!@#$%^&*()_+",
+        *b"\tQWERTYUIOP{}",
+        [
+            0, b'A', b'S', b'D', b'F', b'G', b'H', b'J', b'K', b'L', b':', b'"', b'\n',
+        ],
+        [
+            0, b'Z', b'X', b'C', b'V', b'B', b'N', b'M', b'<', b'>', b'?', 0, 0,
+        ],
+        [0, 0, 0, b'|', b' ', b' ', b' ', b' ', 0, 0, 0, 0, 0],
+    ];
+
+    /// The matrix scanner. A reading must hold steady for 15 ms before
+    /// it counts as a press; the key must be released before the next
+    /// press counts (no auto-repeat). Readings with more than a key
+    /// plus a shift held are dropped, which also rejects ghosts.
+    pub struct Keyboard {
+        rows: [Output<'static>; 6],
+        cols: [Input<'static>; 13],
+        candidate: Option<(usize, usize)>,
+        since_us: u64,
+        down: Option<(usize, usize)>,
+    }
+
+    impl Keyboard {
+        fn scan(&mut self) -> Option<(usize, usize, bool)> {
+            let mut found = None;
+            let mut held = 0usize;
+            let mut shifted = false;
+            for row in self.rows.iter_mut() {
+                row.set_high();
             }
+            for (r, row) in self.rows.iter_mut().enumerate() {
+                row.set_low();
+                let _ = self.cols.first().map(|col| col.is_low());
+                for (c, col) in self.cols.iter().enumerate() {
+                    if col.is_low() {
+                        held += 1;
+                        if (r, c) == (4, 0) || (r, c) == (4, 12) {
+                            shifted = true;
+                        } else if found.is_none() {
+                            found = Some((r, c));
+                        }
+                    }
+                }
+                row.set_high();
+            }
+            if held <= 2 {
+                found.map(|(r, c)| (r, c, shifted))
+            } else {
+                None
+            }
+        }
+    }
+
+    impl micro_esp32s3::Keys for Keyboard {
+        fn next_byte(&mut self) -> Option<u8> {
+            let now = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            let reading = self.scan().map(|(r, c, _)| (r, c));
+            if reading.is_none() {
+                self.candidate = None;
+                self.down = None;
+                return None;
+            }
+            if reading != self.candidate {
+                self.candidate = reading;
+                self.since_us = now;
+                return None;
+            }
+            if self.down.is_some() || now.saturating_sub(self.since_us) < 15_000 {
+                return None;
+            }
+            let (r, c, shifted) = self.scan()?;
+            self.down = Some((r, c));
+            let byte = if shifted {
+                SHIFTED[r][c]
+            } else {
+                UNSHIFTED[r][c]
+            };
+            if byte == 0 { None } else { Some(byte) }
         }
     }
 
@@ -281,14 +460,23 @@ mod console {
     /// QEMU's first and second serial lines.
     pub struct Line(Uart<'static, Blocking>);
 
-    pub fn open(p: Peripherals) -> Option<(Line, Option<Line>)> {
+    /// No keyboard under QEMU: the third element is the empty key source.
+    pub struct NoKeys;
+
+    impl micro_esp32s3::Keys for NoKeys {
+        fn next_byte(&mut self) -> Option<u8> {
+            None
+        }
+    }
+
+    pub fn open(p: Peripherals) -> Option<(Line, Option<Line>, Option<NoKeys>)> {
         let out = Uart::new(p.UART0, Config::default())
             .ok()?
             .with_tx(p.GPIO43);
         let err = Uart::new(p.UART1, Config::default())
             .ok()?
             .with_tx(p.GPIO17);
-        Some((Line(out), Some(Line(err))))
+        Some((Line(out), Some(Line(err)), None))
     }
 
     impl micro_esp32s3::Serial for Line {
@@ -325,7 +513,7 @@ impl core::fmt::Write for Text<'_> {
 fn main() -> ! {
     heap::init();
     let peripherals = esp_hal::init(esp_hal::Config::default());
-    let Some((mut out, mut err)) = console::open(peripherals) else {
+    let Some((mut out, mut err, mut keyboard)) = console::open(peripherals) else {
         panic!("no console");
     };
     let start = now_us();
@@ -336,6 +524,9 @@ fn main() -> ! {
     let mut board = Board {
         out: &mut out,
         err: err.as_mut().map(|err| err as &mut dyn Serial),
+        keys: keyboard
+            .as_mut()
+            .map(|keys| keys as &mut dyn micro_esp32s3::Keys),
         now_us,
         free: heap::available,
     };
@@ -354,9 +545,10 @@ fn main() -> ! {
         now_us().saturating_sub(start)
     );
     board.flush();
-    loop {
-        core::hint::spin_loop();
-    }
+    // Back to the start: on the badge the program ending (for example
+    // `q` in the hub) restarts the chip into it again, instead of
+    // sitting in a spin loop. The exit line above is already out.
+    esp_hal::system::software_reset();
 }
 
 /// Prints where the panic came from on a console opened again, then halts.
@@ -365,7 +557,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     // SAFETY: this handler never returns, so the drivers made at boot never
     // touch these peripherals again.
     let peripherals = unsafe { esp_hal::peripherals::Peripherals::steal() };
-    if let Some((mut out, mut err)) = console::open(peripherals) {
+    if let Some((mut out, mut err, _keys)) = console::open(peripherals) {
         let line: &mut dyn Serial = match &mut err {
             Some(err) => err,
             None => &mut out,

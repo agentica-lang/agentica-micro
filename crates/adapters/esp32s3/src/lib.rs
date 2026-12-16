@@ -7,6 +7,8 @@ extern crate alloc;
 
 use alloc::format;
 
+use core::num::NonZeroUsize;
+
 use micro_ports::{Clock, Console, Host, Memory, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
@@ -16,12 +18,19 @@ pub trait Serial {
     fn flush(&mut self);
 }
 
+/// Where key bytes come from, one at a time (the badge keyboard). `None`
+/// from a read means no key is down right now, not the end of input.
+pub trait Keys {
+    fn next_byte(&mut self) -> Option<u8>;
+}
+
 /// The ports of the board: program output on `out`, errors on `err` (the
 /// same line on the badge), the time in microseconds since boot, and the
 /// free bytes of the heap.
 pub struct Board<'a> {
     pub out: &'a mut dyn Serial,
     pub err: Option<&'a mut dyn Serial>,
+    pub keys: Option<&'a mut dyn Keys>,
     pub now_us: fn() -> u64,
     pub free: fn() -> usize,
 }
@@ -64,8 +73,34 @@ impl Console for Board<'_> {
         Ok(())
     }
 
-    fn read_stdin(&mut self, _buf: &mut [u8]) -> StdinRead {
-        StdinRead::Eof
+    /// Keys are echoed on `out` as they are read, so typing shows on
+    /// the console and the screen before the line is submitted. With
+    /// no key source the input is at its end; with one and no key
+    /// down, the VM waits (`Pending`) instead of seeing an EOF.
+    fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
+        let Some(keys) = &mut self.keys else {
+            return StdinRead::Eof;
+        };
+        let mut filled = 0;
+        while filled < buf.len() {
+            let Some(byte) = keys.next_byte() else {
+                break;
+            };
+            if let Some(slot) = buf.get_mut(filled) {
+                *slot = byte;
+            }
+            filled += 1;
+            if byte == 8 {
+                self.out.write(b"\x08 \x08");
+            } else {
+                self.out.write(&[byte]);
+            }
+        }
+        self.out.flush();
+        match NonZeroUsize::new(filled) {
+            Some(count) => StdinRead::Bytes(count),
+            None => StdinRead::Pending,
+        }
     }
 }
 
