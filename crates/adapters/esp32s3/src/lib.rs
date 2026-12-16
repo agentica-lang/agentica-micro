@@ -5,14 +5,17 @@
 
 extern crate alloc;
 
-use alloc::format;
+use alloc::{format, rc::Rc, vec::Vec};
 
-use core::num::NonZeroUsize;
+use core::{cell::RefCell, num::NonZeroUsize};
 
 use embedded_graphics::geometry::{OriginDimensions, Size};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::primitives::Rectangle;
-use micro_ports::{Clock, Console, Host, Memory, StdinRead, WriteError};
+use micro_ports::{
+    Clock, Console, Host, HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue,
+    Memory, StdinRead, WriteError,
+};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
 /// The GIF decoder the firmware plays on the panel.
@@ -31,6 +34,18 @@ pub trait Serial {
     }
     /// Ends the spin demo and clears the screen.
     fn stop_spin(&mut self) {}
+    /// Opens the embedded GIF for the `Screen` module: shows the
+    /// first frame. `false` where the line has no screen player.
+    fn gif_open(&mut self) -> bool {
+        false
+    }
+    /// Shows the next GIF frame and returns its delay in
+    /// milliseconds; `None` when no clip is playing.
+    fn gif_next(&mut self) -> Option<u32> {
+        None
+    }
+    /// Stops the GIF player and clears the screen.
+    fn gif_close(&mut self) {}
 }
 
 /// Where key bytes come from, one at a time (the badge keyboard). `None`
@@ -101,24 +116,67 @@ impl embedded_graphics::draw_target::DrawTarget for Canvas<'_> {
 
 /// The ports of the board: program output on `out`, errors on `err` (the
 /// same line on the badge), the time in microseconds since boot, and the
-/// free bytes of the heap.
+/// free bytes of the heap. The state sits behind a shared cell so the
+/// `Screen` module functions and the ports see the same board.
 pub struct Board<'a> {
-    pub out: &'a mut dyn Serial,
-    pub err: Option<&'a mut dyn Serial>,
-    pub keys: Option<&'a mut dyn Keys>,
-    pub now_us: fn() -> u64,
-    pub free: fn() -> usize,
+    inner: Rc<RefCell<Inner<'a>>>,
+}
+
+struct Inner<'a> {
+    out: &'a mut dyn Serial,
+    err: Option<&'a mut dyn Serial>,
+    keys: Option<&'a mut dyn Keys>,
+    now_us: fn() -> u64,
+    free: fn() -> usize,
+    /// Id of the open `Screen` clip, if any; ids are never reused.
+    clip: Option<u64>,
+    next_id: u64,
+}
+
+/// The resource type name of the `Screen` module's clip.
+pub const CLIP: &str = "Screen.Clip";
+
+const ARGUMENTS: &str = "unexpected arguments";
+
+impl<'a> Board<'a> {
+    pub fn new(
+        out: &'a mut dyn Serial,
+        err: Option<&'a mut dyn Serial>,
+        keys: Option<&'a mut dyn Keys>,
+        now_us: fn() -> u64,
+        free: fn() -> usize,
+    ) -> Self {
+        Self {
+            inner: Rc::new(RefCell::new(Inner {
+                out,
+                err,
+                keys,
+                now_us,
+                free,
+                clip: None,
+                next_id: 1,
+            })),
+        }
+    }
+
+    fn call(
+        inner: &Rc<RefCell<Inner<'_>>>,
+        op: impl FnOnce(&mut Inner<'_>) -> Result<HostCall, &'static str>,
+    ) -> Result<HostCall, &'static str> {
+        let mut inner = inner.try_borrow_mut().map_err(|_| "the board is busy")?;
+        op(&mut inner)
+    }
 }
 
 impl Clock for Board<'_> {
     fn now_ns(&self) -> u64 {
-        (self.now_us)().saturating_mul(1000)
+        (self.inner.borrow().now_us)().saturating_mul(1000)
     }
 }
 
 impl Memory for Board<'_> {
     fn available(&self) -> usize {
-        (self.free)()
+        (self.inner.borrow().free)()
     }
 }
 
@@ -126,24 +184,31 @@ impl Console for Board<'_> {
     /// A line goes out at its newline: USB-Serial-JTAG sends only a full
     /// 64-byte FIFO or a flush.
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        self.out.write(bytes);
+        let mut inner = self.inner.borrow_mut();
+        inner.out.write(bytes);
         if bytes.contains(&b'\n') {
-            self.out.flush();
+            inner.out.flush();
         }
         Ok(())
     }
 
     fn flush_stdout(&mut self) -> Result<(), WriteError> {
-        self.out.flush();
+        self.inner.borrow_mut().out.flush();
         Ok(())
     }
 
     /// Without a line of its own, stderr shares stdout's and flushes the
     /// same way.
     fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-        match &mut self.err {
+        let mut inner = self.inner.borrow_mut();
+        match &mut inner.err {
             Some(err) => err.write(bytes),
-            None => self.write_stdout(bytes)?,
+            None => {
+                inner.out.write(bytes);
+                if bytes.contains(&b'\n') {
+                    inner.out.flush();
+                }
+            }
         }
         Ok(())
     }
@@ -153,12 +218,16 @@ impl Console for Board<'_> {
     /// no key source the input is at its end; with one and no key
     /// down, the VM waits (`Pending`) instead of seeing an EOF.
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
-        let Some(keys) = &mut self.keys else {
+        let mut inner = self.inner.borrow_mut();
+        if inner.keys.is_none() {
             return StdinRead::Eof;
-        };
+        }
         let mut filled = 0;
         while filled < buf.len() {
-            let Some(byte) = keys.next_byte() else {
+            // Scoped so the key borrow ends before the line is
+            // echoed on `out` below.
+            let byte = inner.keys.as_mut().and_then(|keys| keys.next_byte());
+            let Some(byte) = byte else {
                 break;
             };
             // Any key ends the spin demo at once and is spent doing
@@ -168,8 +237,8 @@ impl Console for Board<'_> {
             // reader blocked on a line — the hub at its menu prompt
             // or in its demo loop — wakes with an empty line and
             // shows the menu.
-            if self.out.spinning() {
-                self.out.stop_spin();
+            if inner.out.spinning() {
+                inner.out.stop_spin();
                 if let Some(slot) = buf.get_mut(filled) {
                     *slot = b'\n';
                 }
@@ -181,19 +250,19 @@ impl Console for Board<'_> {
             }
             filled += 1;
             if byte == 8 {
-                self.out.write(b"\x08 \x08");
+                inner.out.write(b"\x08 \x08");
             } else {
-                self.out.write(&[byte]);
+                inner.out.write(&[byte]);
             }
         }
-        self.out.flush();
+        inner.out.flush();
         match NonZeroUsize::new(filled) {
             Some(count) => StdinRead::Bytes(count),
             None => {
                 // No key this time: only now spend time animating, so
                 // a frame draw never sits between two key polls and
                 // swallows a tap.
-                self.out.tick();
+                inner.out.tick();
                 StdinRead::Pending
             }
         }
@@ -211,8 +280,9 @@ impl Board<'_> {
     }
 
     pub fn flush(&mut self) {
-        self.out.flush();
-        if let Some(err) = &mut self.err {
+        let mut inner = self.inner.borrow_mut();
+        inner.out.flush();
+        if let Some(err) = &mut inner.err {
             err.flush();
         }
     }
@@ -253,6 +323,134 @@ pub fn run<H: Host>(bytes: &[u8], host: &mut H, mut wait: impl FnMut(&mut H, u64
         let _ = host.write_stderr(vm.diagnostic_text(d).as_bytes());
     }
     let _ = host.flush_stdout();
+    Outcome {
+        code: exit.process_code(),
+        steps: vm.steps(),
+        free_after_load,
+    }
+}
+
+fn clip_arg(inner: &Inner<'_>, args: &[HostValue]) -> Result<u64, &'static str> {
+    let [HostValue::Resource(id)] = args else {
+        return Err(ARGUMENTS);
+    };
+    if inner.clip != Some(*id) {
+        return Err("the clip is closed");
+    }
+    Ok(*id)
+}
+
+fn screen_open(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    if !args.is_empty() {
+        return Err(ARGUMENTS);
+    }
+    if inner.clip.is_some() {
+        return Err("the clip is already open");
+    }
+    if !inner.out.gif_open() {
+        return Err("no gif on this board");
+    }
+    let id = inner.next_id;
+    inner.next_id = id.saturating_add(1);
+    inner.clip = Some(id);
+    Ok(HostCall::Done(HostValue::Resource(id)))
+}
+
+/// Shows the next frame and returns its delay in milliseconds, or
+/// -1 when any key is down (the key is spent stopping playback).
+fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    clip_arg(inner, args)?;
+    // The frame's display time starts now, not when the decode
+    // finishes: the caller sleeps the returned delay, so hand
+    // back what is left of it after the work below.
+    let start = (inner.now_us)();
+    let keyed = inner
+        .keys
+        .as_mut()
+        .is_some_and(|keys| keys.next_byte().is_some());
+    if keyed {
+        return Ok(HostCall::Done(HostValue::Int(-1)));
+    }
+    match inner.out.gif_next() {
+        Some(ms) => {
+            let spent = (inner.now_us)().saturating_sub(start) / 1000;
+            let left = ms.saturating_sub(spent.min(u64::from(u32::MAX)) as u32);
+            Ok(HostCall::Done(HostValue::Int(i64::from(left))))
+        }
+        None => Err("the gif ended"),
+    }
+}
+
+fn screen_close(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    clip_arg(inner, args)?;
+    inner.out.gif_close();
+    inner.clip = None;
+    Ok(HostCall::Done(HostValue::Void))
+}
+
+/// Loads and runs `bytes` with the `Screen` module registered, to
+/// its end; `wait` waits until a time in nanoseconds.
+pub fn run_with_screen(
+    bytes: &[u8],
+    board: &mut Board<'_>,
+    mut wait: impl FnMut(&mut Board<'_>, u64),
+) -> Outcome {
+    static ONE_CLIP: [HostType; 1] = [HostType::Resource(CLIP)];
+    let open = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_open(i, &args))
+    };
+    let next = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_next(i, &args))
+    };
+    let close = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_close(i, &args))
+    };
+    let functions = [
+        HostFunction {
+            key: "Screen.open",
+            params: &[],
+            returns: HostReturn::Result(HostType::Resource(CLIP)),
+            call: &open,
+        },
+        HostFunction {
+            key: "Screen.next",
+            params: &ONE_CLIP,
+            returns: HostReturn::Result(HostType::Int),
+            call: &next,
+        },
+        HostFunction {
+            key: "Screen.close",
+            params: &ONE_CLIP,
+            returns: HostReturn::Value(HostType::Void),
+            call: &close,
+        },
+    ];
+    let mut vm = match Vm::load_with_registry(bytes, HostRegistry::new(&functions)) {
+        Ok(vm) => vm,
+        Err(error) => {
+            let text = format!("agentica-micro run: invalid bytecode: {error}");
+            let _ = board.write_stderr_line(text.as_bytes());
+            return Outcome {
+                code: 2,
+                steps: 0,
+                free_after_load: board.available(),
+            };
+        }
+    };
+    let free_after_load = board.available();
+    let exit = run_to_end(&mut vm, board, TURN_STEPS, |board, w| {
+        if let Some(until) = w.until_ns {
+            wait(board, until);
+        }
+    })
+    .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
+    if let Exit::Failed(d) = &exit {
+        let _ = board.write_stderr(vm.diagnostic_text(d).as_bytes());
+    }
+    let _ = board.flush_stdout();
     Outcome {
         code: exit.process_code(),
         steps: vm.steps(),

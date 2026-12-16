@@ -5,7 +5,7 @@ mod heap;
 use core::fmt::Write as _;
 
 use esp_hal::time::Instant;
-use micro_esp32s3::{Board, Canvas, Serial, run};
+use micro_esp32s3::{Board, Canvas, Serial, run_with_screen};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -199,6 +199,22 @@ mod console {
                 screen.stop();
             }
         }
+
+        fn gif_open(&mut self) -> bool {
+            self.screen.as_mut().is_some_and(|screen| screen.open_gif())
+        }
+
+        fn gif_next(&mut self) -> Option<u32> {
+            self.screen
+                .as_mut()
+                .and_then(|screen| screen.next_gif_frame())
+        }
+
+        fn gif_close(&mut self) {
+            if let Some(screen) = &mut self.screen {
+                screen.close_gif();
+            }
+        }
     }
 
     impl micro_esp32s3::Serial for Usb {
@@ -254,10 +270,9 @@ mod console {
         /// cover the union of both, or stale pixels linger until
         /// the shape's box sweeps over them again.
         presented: Option<(i32, i32, i32, i32)>,
-        /// The embedded GIF player, while the `A` draw command
-        /// plays it; any key stops it, like the spin demo.
+        /// The embedded GIF player, while a `Screen` clip is
+        /// open; any key stops it, like the spin demo.
         gif: Option<Gif<'static>>,
-        gif_due_us: u64,
     }
 
     /// The display pins, taken from `Peripherals` in `open`.
@@ -357,7 +372,6 @@ mod console {
                 dirty: None,
                 presented: None,
                 gif: None,
-                gif_due_us: 0,
             })
         }
 
@@ -480,41 +494,36 @@ mod console {
             self.bl.set_low();
         }
 
-        /// Starts the embedded GIF (the `A` draw command): the
-        /// first frame goes up now, `tick_gif` follows at each
-        /// frame's delay while the program waits for a key.
-        fn start_gif(&mut self) {
+        /// Opens the embedded GIF for the `Screen` module and
+        /// shows its first frame.
+        fn open_gif(&mut self) -> bool {
+            self.ensure_canvas();
             let Some(mut gif) = Gif::new(GIF) else {
-                return;
+                return false;
             };
-            let Some(delay) = gif.next_frame() else {
-                return;
-            };
-            self.gif = Some(gif);
+            if gif.next_frame().is_none() {
+                return false;
+            }
+            let was = self.gif.replace(gif);
+            drop(was);
             self.draw_gif();
             self.present();
-            self.gif_due_us = esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros()
-                .saturating_add(gif_delay_us(delay));
+            true
         }
 
-        /// Decodes and presents the next GIF frame when due.
-        fn tick_gif(&mut self) {
-            let now = esp_hal::time::Instant::now()
-                .duration_since_epoch()
-                .as_micros();
-            if now < self.gif_due_us {
-                return;
-            }
-            match self.gif.as_mut().and_then(Gif::next_frame) {
-                Some(delay) => {
-                    self.draw_gif();
-                    self.present();
-                    self.gif_due_us = now.saturating_add(gif_delay_us(delay));
-                }
-                None => self.gif = None,
-            }
+        /// Shows the next GIF frame and returns its delay in
+        /// milliseconds (20 ms floor so a zero-delay file cannot
+        /// spin the panel as fast as it can blit).
+        fn next_gif_frame(&mut self) -> Option<u32> {
+            let delay = self.gif.as_mut().and_then(Gif::next_frame)?;
+            self.draw_gif();
+            self.present();
+            Some((u32::from(delay) * 10).max(20))
+        }
+
+        /// Stops the GIF player and blanks the panel.
+        fn close_gif(&mut self) {
+            self.stop();
         }
 
         /// Draws the decoded GIF frame onto the canvas, scaled to
@@ -537,11 +546,19 @@ mod console {
             let (ox, oy) = ((320 - dw) / 2, (240 - dh) / 2);
             if let Some(slice) = &mut self.canvas {
                 slice.fill(Rgb565::BLACK);
+                // Fixed-point source steps: two divisions per
+                // pixel measured most of the draw time.
+                let ystep = (ih << 16) / dh.max(1);
+                let xstep = (iw << 16) / dw.max(1);
+                let mut yacc = 0i32;
                 for dy in 0..dh {
-                    let sy = (dy * ih / dh.max(1)) as usize;
+                    let sy = (yacc >> 16) as usize;
+                    yacc += ystep;
                     let row = (oy + dy) as usize * 320;
+                    let mut xacc = 0i32;
                     for dx in 0..dw {
-                        let sx = (dx * iw / dw.max(1)) as usize;
+                        let sx = (xacc >> 16) as usize;
+                        xacc += xstep;
                         let packed = gif.pixels()[sy * iw as usize + sx];
                         if let Some(slot) = slice.get_mut(row + (ox + dx) as usize) {
                             *slot = color(i32::from(packed));
@@ -556,10 +573,6 @@ mod console {
         /// the board waits for a key). A form feed on stdout starts
         /// it; any key ends it (see `Board::read_stdin`).
         fn tick(&mut self) {
-            if self.gif.is_some() {
-                self.tick_gif();
-                return;
-            }
             if !self.spinning {
                 return;
             }
@@ -703,8 +716,7 @@ mod console {
         /// `L x1 y1 x2 y2 color [width]`, `R x y w h color`,
         /// `G x1 y1 x2 y2 x3 y3 color width` (triangle),
         /// `C x y d color` (filled circle), `T x y color text`,
-        /// `A` (play the embedded GIF), and `F` (present the
-        /// frame). Colors are packed RGB565,
+        /// and `F` (present the frame). Colors are packed RGB565,
         /// as the canvas stores them.
         fn exec(&mut self, line: &[u8]) {
             let Some((&cmd, rest)) = line.split_first() else {
@@ -712,10 +724,6 @@ mod console {
             };
             if cmd == b'F' {
                 self.present();
-                return;
-            }
-            if cmd == b'A' {
-                self.start_gif();
                 return;
             }
             if self.canvas.is_none() {
@@ -907,12 +915,6 @@ mod console {
         }
     }
 
-    /// A GIF frame delay in microseconds, with a floor so a
-    /// zero-delay file cannot spin the panel as fast as it can blit.
-    fn gif_delay_us(delay_cs: u16) -> u64 {
-        (u64::from(delay_cs) * 10_000).max(20_000)
-    }
-
     /// An RGB565 color from its packed integer value.
     fn color(value: i32) -> Rgb565 {
         let packed = value.clamp(0, 0xFFFF) as u32;
@@ -1060,6 +1062,18 @@ mod console {
         }
 
         fn flush(&mut self) {}
+
+        fn gif_open(&mut self) -> bool {
+            self.open_gif()
+        }
+
+        fn gif_next(&mut self) -> Option<u32> {
+            self.next_gif_frame()
+        }
+
+        fn gif_close(&mut self) {
+            self.close_gif();
+        }
     }
 
     /// A keyboard row: open-drain output, released high, with pull-up
@@ -1295,19 +1309,20 @@ fn main() -> ! {
     if let Some(err) = &mut err {
         err.write(b"agentica-micro: start\n");
     }
-    let mut board = Board {
-        out: &mut out,
-        err: err.as_mut().map(|err| err as &mut dyn Serial),
-        keys: keyboard
+    let mut board = Board::new(
+        &mut out,
+        err.as_mut().map(|err| err as &mut dyn Serial),
+        keyboard
             .as_mut()
             .map(|keys| keys as &mut dyn micro_esp32s3::Keys),
         now_us,
-        free: heap::available,
-    };
-    let outcome = run(PROGRAM, &mut board, |board, until| board.wait_until(until));
-    let line: &mut dyn Serial = match &mut board.err {
-        Some(err) => &mut **err,
-        None => &mut *board.out,
+        heap::available,
+    );
+    let outcome = run_with_screen(PROGRAM, &mut board, |board, until| board.wait_until(until));
+    drop(board);
+    let line: &mut dyn Serial = match &mut err {
+        Some(err) => err,
+        None => &mut out,
     };
     let _ = writeln!(
         Text(line),
@@ -1318,7 +1333,10 @@ fn main() -> ! {
         outcome.free_after_load,
         now_us().saturating_sub(start)
     );
-    board.flush();
+    out.flush();
+    if let Some(err) = &mut err {
+        err.flush();
+    }
     // Back to the start: on the badge the program ending (for example
     // `q` in the hub) restarts the chip into it again, instead of
     // sitting in a spin loop. The exit line above is already out.

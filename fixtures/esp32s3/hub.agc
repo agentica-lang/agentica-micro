@@ -1,3 +1,5 @@
+import {Screen} from "../../boards/esp32s3/screen"
+
 def clean(text: String) -> String
   out = ""
   for c in text.chars
@@ -62,16 +64,19 @@ def spin_demo() -> Void
   puts(String.from_code(27))
 end
 
-# `A` makes the firmware play its embedded GIF on the canvas
-# while this read waits; any key stops the playback (the board
-# wakes the read with an empty line), then ESC leaves draw mode.
+# The Screen module plays the firmware's embedded GIF: this
+# loop owns the pacing (each frame's delay) and the exit (a
+# negative delay means a key stopped the playback).
 def gif_demo() -> Void
-  puts(String.from_code(13))
-  puts("A")
-  stopped = clean(IO.gets!())
-  puts(String.from_code(27))
-  if stopped.length > 0
-    puts("echo: #{stopped}")
+  case Screen.open()
+    ok(clip) ->
+      delay = Screen.next(clip).unwrap!()
+      while delay >= 0
+        Task.sleep(delay)
+        delay = Screen.next(clip).unwrap!()
+      end
+      Screen.close(clip)
+    error(_) -> puts("no gif here")
   end
 end
 

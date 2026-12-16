@@ -91,13 +91,13 @@ fn the_board_routes_output_and_reads_its_clock() {
     let (out, err) = (Line::default(), Line::default());
     let (mut o, mut e) = (&out, &err);
     for split in [false, true] {
-        let mut board = Board {
-            out: &mut o,
-            err: if split { Some(&mut e) } else { None },
-            keys: None,
-            now_us: || 7,
-            free: || 99,
-        };
+        let mut board = Board::new(
+            &mut o,
+            if split { Some(&mut e) } else { None },
+            None,
+            || 7,
+            || 99,
+        );
         board.write_stdout(b"a").expect("stdout");
         board.write_stderr(b"b").expect("stderr");
         board.flush_stdout().expect("flush");
@@ -112,13 +112,7 @@ fn the_board_routes_output_and_reads_its_clock() {
 fn the_board_flushes_at_a_newline_and_before_a_wait() {
     let line = Line::default();
     let mut out = &line;
-    let mut board = Board {
-        out: &mut out,
-        err: None,
-        keys: None,
-        now_us: || 0,
-        free: || 0,
-    };
+    let mut board = Board::new(&mut out, None, None, || 0, || 0);
     let mut flushes = Vec::new();
     for bytes in [&b"tick"[..], b"\n", b"no newline"] {
         board.write_stdout(bytes).expect("stdout");
@@ -177,13 +171,7 @@ fn any_key_exits_the_spin_demo_into_the_hub_menu() {
         };
         let mut out_ref = &out;
         let mut keys = OneKey(Some(key));
-        let mut board = Board {
-            out: &mut out_ref,
-            err: None,
-            keys: Some(&mut keys),
-            now_us: || 0,
-            free: || 0,
-        };
+        let mut board = Board::new(&mut out_ref, None, Some(&mut keys), || 0, || 0);
         let mut buf = [0u8; 8];
         assert_eq!(board.read_stdin(&mut buf), one, "key {key}");
         assert_eq!(&buf[..1], b"\n", "key {key}");
@@ -195,13 +183,7 @@ fn any_key_exits_the_spin_demo_into_the_hub_menu() {
     let out = SpinLine::default();
     let mut out_ref = &out;
     let mut keys = OneKey(Some(b'a'));
-    let mut board = Board {
-        out: &mut out_ref,
-        err: None,
-        keys: Some(&mut keys),
-        now_us: || 0,
-        free: || 0,
-    };
+    let mut board = Board::new(&mut out_ref, None, Some(&mut keys), || 0, || 0);
     let mut buf = [0u8; 8];
     assert_eq!(board.read_stdin(&mut buf), one);
     assert_eq!(&buf[..1], b"a");

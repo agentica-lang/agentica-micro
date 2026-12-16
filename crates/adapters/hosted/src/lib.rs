@@ -9,7 +9,10 @@ mod output;
 use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use micro_ports::{Clock, CoarseClock, Console, Memory, StdinRead, WriteError};
+use micro_ports::{
+    Clock, CoarseClock, Console, HostFunction, HostRegistry, HostReturn, HostType, HostValue,
+    Memory, StdinRead, WriteError,
+};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
 use cli::Options;
@@ -153,7 +156,33 @@ pub fn run_with<R: StdinReader>(
     mut host: HostedHost<R>,
     wait: impl FnMut(&mut HostedHost<R>, Wait),
 ) -> Result<i32, String> {
-    let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
+    // The badge `Screen` module has no screen to play on here:
+    // its calls fail, and a program that handles the error (the
+    // hub does) runs on without the GIF.
+    static ONE_CLIP: [HostType; 1] = [HostType::Resource("Screen.Clip")];
+    let no_screen = |_args: Vec<HostValue>| Err("no screen here");
+    let screen_functions = [
+        HostFunction {
+            key: "Screen.open",
+            params: &[],
+            returns: HostReturn::Result(HostType::Resource("Screen.Clip")),
+            call: &no_screen,
+        },
+        HostFunction {
+            key: "Screen.next",
+            params: &ONE_CLIP,
+            returns: HostReturn::Result(HostType::Int),
+            call: &no_screen,
+        },
+        HostFunction {
+            key: "Screen.close",
+            params: &ONE_CLIP,
+            returns: HostReturn::Value(HostType::Void),
+            call: &no_screen,
+        },
+    ];
+    let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&screen_functions))
+        .map_err(|e| format!("invalid bytecode: {e}"))?;
     vm.set_json_diagnostics(options.json);
     vm.defer_task_summary();
     let program_name = options.file.to_string_lossy();
