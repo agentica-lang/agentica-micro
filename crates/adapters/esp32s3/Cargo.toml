@@ -15,6 +15,7 @@ license = "Apache-2.0"
 qemu = []
 
 [dependencies]
+micro-board = { path = "../board" }
 micro-ports = { path = "../../core/ports" }
 micro-vm = { path = "../../core/vm" }
 # The offscreen Canvas type in lib.rs (also drawn on the host in tests).

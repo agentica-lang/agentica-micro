@@ -12,11 +12,15 @@ use core::{cell::RefCell, num::NonZeroUsize};
 use embedded_graphics::geometry::{OriginDimensions, Size};
 use embedded_graphics::pixelcolor::Rgb565;
 use embedded_graphics::primitives::Rectangle;
+use micro_board::screen;
 use micro_ports::{
-    Clock, Console, Host, HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue,
-    Memory, StdinRead, WriteError,
+    Clock, Console, Host, HostCall, HostRegistry, HostValue, Memory, StdinRead, WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to_end};
+
+/// The badge panel behind the `Screen` module: the board-generic
+/// trait lives with the shared `Screen` table in `micro-board`.
+pub use micro_board::screen::Panel;
 
 /// The GIF decoder the firmware plays on the panel.
 pub mod gif;
@@ -28,59 +32,6 @@ pub trait Serial {
     /// Called while the board waits for input, so a line with a screen
     /// can animate. The default line does nothing here.
     fn tick(&mut self) {}
-    /// Whether the GIF player is running on the line: a key read
-    /// while it plays stops it and is spent doing so.
-    fn playing(&self) -> bool {
-        false
-    }
-    /// Stops the GIF player and clears the screen.
-    fn stop_playing(&mut self) {}
-    /// Opens the embedded GIF for the `Screen` module: shows the
-    /// first frame. `false` where the line has no screen player.
-    fn gif_open(&mut self) -> bool {
-        false
-    }
-    /// Shows the next GIF frame and returns its delay in
-    /// milliseconds; `None` when no clip is playing.
-    fn gif_next(&mut self) -> Option<u32> {
-        None
-    }
-    /// Stops the GIF player and clears the screen.
-    fn gif_close(&mut self) {}
-    /// Puts the line in draw mode (`Screen.mode("draw")`);
-    /// `false` where the line has no panel to draw on.
-    fn enter_draw(&mut self) -> bool {
-        false
-    }
-    /// Leaves draw mode (`Screen.mode("text")`): the panel
-    /// clears and stdout is text again. While in draw mode
-    /// stdout is dropped; drawing goes through this module.
-    fn exit_draw(&mut self) {}
-    /// Draws a line on the canvas for `Screen.line`; `false`
-    /// where the line has no screen to draw on.
-    fn draw_line(
-        &mut self,
-        _x1: i32,
-        _y1: i32,
-        _x2: i32,
-        _y2: i32,
-        _color: u32,
-        _width: u32,
-    ) -> bool {
-        false
-    }
-    /// Draws a filled rectangle for `Screen.rect`.
-    fn draw_rect(&mut self, _x: i32, _y: i32, _w: i32, _h: i32, _color: u32) -> bool {
-        false
-    }
-    /// Draws text for `Screen.text` at the panel origin.
-    fn draw_text(&mut self, _x: i32, _y: i32, _color: u32, _text: &str) -> bool {
-        false
-    }
-    /// Presents the canvas for `Screen.present`.
-    fn present_frame(&mut self) -> bool {
-        false
-    }
 }
 
 /// Where key bytes come from, one at a time (the badge keyboard). `None`
@@ -221,6 +172,8 @@ pub struct Board<'a> {
 struct Inner<'a> {
     out: &'a mut dyn Serial,
     err: Option<&'a mut dyn Serial>,
+    /// The panel behind `Screen`, when the line has one.
+    panel: Option<&'a mut dyn Panel>,
     keys: Option<&'a mut dyn Keys>,
     now_us: fn() -> u64,
     free: fn() -> usize,
@@ -233,7 +186,7 @@ struct Inner<'a> {
 }
 
 /// The resource type name of the `Screen` module's clip.
-pub const CLIP: &str = "Screen.Clip";
+pub const CLIP: &str = screen::CLIP;
 
 const ARGUMENTS: &str = "unexpected arguments";
 
@@ -241,6 +194,7 @@ impl<'a> Board<'a> {
     pub fn new(
         out: &'a mut dyn Serial,
         err: Option<&'a mut dyn Serial>,
+        panel: Option<&'a mut dyn Panel>,
         keys: Option<&'a mut dyn Keys>,
         now_us: fn() -> u64,
         free: fn() -> usize,
@@ -249,6 +203,7 @@ impl<'a> Board<'a> {
             inner: Rc::new(RefCell::new(Inner {
                 out,
                 err,
+                panel,
                 keys,
                 now_us,
                 free,
@@ -337,8 +292,15 @@ impl Console for Board<'_> {
             // is queued so a reader blocked on a line — the hub
             // at its menu prompt or in its demo loop — wakes with
             // an empty line and shows the menu.
-            if inner.out.playing() {
-                inner.out.stop_playing();
+            // Panel trait object; `playing` spends the key.
+            let playing = inner.panel.as_deref_mut().is_some_and(|panel| {
+                let was = panel.playing();
+                if was {
+                    panel.stop_playing();
+                }
+                was
+            });
+            if playing {
                 if let Some(slot) = buf.get_mut(filled) {
                     *slot = b'\n';
                 }
@@ -447,7 +409,10 @@ fn screen_open(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     if inner.clip.is_some() {
         return Err("the clip is already open");
     }
-    if !inner.out.gif_open() {
+    let Some(panel) = inner.panel.as_deref_mut() else {
+        return Err("no screen here");
+    };
+    if !panel.gif_open() {
         return Err("no gif on this board");
     }
     let id = inner.next_id;
@@ -471,11 +436,17 @@ fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
         .as_mut()
         .is_some_and(|keys| keys.next_byte().is_some());
     if keyed {
-        inner.out.gif_close();
+        if let Some(panel) = inner.panel.as_deref_mut() {
+            panel.gif_close();
+        }
         inner.clip = None;
         return Ok(HostCall::Done(HostValue::Int(-1)));
     }
-    match inner.out.gif_next() {
+    let next = inner
+        .panel
+        .as_deref_mut()
+        .and_then(|panel| panel.gif_next());
+    match next {
         Some(ms) => {
             let spent = (inner.now_us)().saturating_sub(start) / 1000;
             let left = ms.saturating_sub(spent.min(u64::from(u32::MAX)) as u32);
@@ -484,7 +455,9 @@ fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
         None => {
             // The GIF ended or stopped: close the player so the
             // clip does not linger half-open.
-            inner.out.gif_close();
+            if let Some(panel) = inner.panel.as_deref_mut() {
+                panel.gif_close();
+            }
             inner.clip = None;
             Ok(HostCall::Done(HostValue::Int(-1)))
         }
@@ -514,7 +487,10 @@ fn screen_line(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     if !inner.draw {
         return Err("draw mode is off");
     }
-    let drawn = inner.out.draw_line(
+    let Some(panel) = inner.panel.as_deref_mut() else {
+        return Err("no screen here");
+    };
+    let drawn = panel.draw_line(
         coord(args, 0)?,
         coord(args, 1)?,
         coord(args, 2)?,
@@ -536,7 +512,10 @@ fn screen_rect(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     if !inner.draw {
         return Err("draw mode is off");
     }
-    let drawn = inner.out.draw_rect(
+    let Some(panel) = inner.panel.as_deref_mut() else {
+        return Err("no screen here");
+    };
+    let drawn = panel.draw_rect(
         coord(args, 0)?,
         coord(args, 1)?,
         arg_int(args, 2)?.clamp(0, 1024) as i32,
@@ -563,7 +542,10 @@ fn screen_text(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     if !inner.draw {
         return Err("draw mode is off");
     }
-    let drawn = inner.out.draw_text(
+    let Some(panel) = inner.panel.as_deref_mut() else {
+        return Err("no screen here");
+    };
+    let drawn = panel.draw_text(
         (*x).clamp(-512, 1024) as i32,
         (*y).clamp(-512, 1024) as i32,
         (*color).clamp(0, 0xFFFF) as u32,
@@ -580,7 +562,10 @@ fn screen_present(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall,
     if !args.is_empty() {
         return Err(ARGUMENTS);
     }
-    if inner.out.present_frame() {
+    let Some(panel) = inner.panel.as_deref_mut() else {
+        return Err("no screen here");
+    };
+    if panel.present_frame() {
         Ok(HostCall::Done(HostValue::Void))
     } else {
         Err("no screen here")
@@ -606,18 +591,25 @@ fn screen_mode(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     };
     match mode.as_str() {
         "draw" => {
-            if !inner.out.enter_draw() {
+            let Some(panel) = inner.panel.as_deref_mut() else {
+                return Err("no screen here");
+            };
+            if !panel.enter_draw() {
                 return Err("no screen here");
             }
             // Draw mode takes the panel over: a playing GIF stops.
             if inner.clip.is_some() {
-                inner.out.gif_close();
+                if let Some(panel) = inner.panel.as_deref_mut() {
+                    panel.gif_close();
+                }
                 inner.clip = None;
             }
             inner.draw = true;
         }
         "text" => {
-            inner.out.exit_draw();
+            if let Some(panel) = inner.panel.as_deref_mut() {
+                panel.exit_draw();
+            }
             inner.draw = false;
         }
         _ => return Err("unknown mode"),
@@ -633,7 +625,9 @@ fn screen_close(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &
         return Err(ARGUMENTS);
     };
     if inner.clip == Some(*id) {
-        inner.out.gif_close();
+        if let Some(panel) = inner.panel.as_deref_mut() {
+            panel.gif_close();
+        }
         inner.clip = None;
     }
     Ok(HostCall::Done(HostValue::Void))
@@ -646,16 +640,6 @@ pub fn run_with_screen(
     board: &mut Board<'_>,
     mut wait: impl FnMut(&mut Board<'_>, u64),
 ) -> Outcome {
-    static ONE_CLIP: [HostType; 1] = [HostType::Resource(CLIP)];
-    static ONE_STRING: [HostType; 1] = [HostType::String];
-    static SIX_INTS: [HostType; 6] = [HostType::Int; 6];
-    static FIVE_INTS: [HostType; 5] = [HostType::Int; 5];
-    static TEXT_ARGS: [HostType; 4] = [
-        HostType::Int,
-        HostType::Int,
-        HostType::Int,
-        HostType::String,
-    ];
     let open = {
         let inner = board.inner.clone();
         move |args: Vec<HostValue>| Board::call(&inner, |i| screen_open(i, &args))
@@ -692,62 +676,9 @@ pub fn run_with_screen(
         let inner = board.inner.clone();
         move |args: Vec<HostValue>| Board::call(&inner, |i| screen_key(i, &args))
     };
-    let functions = [
-        HostFunction {
-            key: "Screen.open",
-            params: &[],
-            returns: HostReturn::Result(HostType::Resource(CLIP)),
-            call: &open,
-        },
-        HostFunction {
-            key: "Screen.next",
-            params: &ONE_CLIP,
-            returns: HostReturn::Result(HostType::Int),
-            call: &next,
-        },
-        HostFunction {
-            key: "Screen.close",
-            params: &ONE_CLIP,
-            returns: HostReturn::Value(HostType::Void),
-            call: &close,
-        },
-        HostFunction {
-            key: "Screen.mode",
-            params: &ONE_STRING,
-            returns: HostReturn::Result(HostType::Void),
-            call: &mode,
-        },
-        HostFunction {
-            key: "Screen.line",
-            params: &SIX_INTS,
-            returns: HostReturn::Result(HostType::Void),
-            call: &line,
-        },
-        HostFunction {
-            key: "Screen.rect",
-            params: &FIVE_INTS,
-            returns: HostReturn::Result(HostType::Void),
-            call: &rect,
-        },
-        HostFunction {
-            key: "Screen.text",
-            params: &TEXT_ARGS,
-            returns: HostReturn::Result(HostType::Void),
-            call: &text,
-        },
-        HostFunction {
-            key: "Screen.present",
-            params: &[],
-            returns: HostReturn::Result(HostType::Void),
-            call: &present,
-        },
-        HostFunction {
-            key: "Screen.key",
-            params: &[],
-            returns: HostReturn::Value(HostType::Int),
-            call: &key,
-        },
-    ];
+    let functions = screen::functions(
+        &open, &next, &close, &mode, &line, &rect, &text, &present, &key,
+    );
     let mut vm = match Vm::load_with_registry(bytes, HostRegistry::new(&functions)) {
         Ok(vm) => vm,
         Err(error) => {
@@ -771,7 +702,9 @@ pub fn run_with_screen(
             if release.name == CLIP {
                 let _ = Board::call(&board.inner, |i| {
                     if i.clip == Some(release.id) {
-                        i.out.gif_close();
+                        if let Some(panel) = i.panel.as_deref_mut() {
+                            panel.gif_close();
+                        }
                         i.clip = None;
                     }
                     Ok(HostCall::Done(HostValue::Void))

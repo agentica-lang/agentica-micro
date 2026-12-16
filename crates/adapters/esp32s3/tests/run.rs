@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use micro_esp32s3::{Board, Keys, PanelBox, Serial, run};
+use micro_esp32s3::{Board, Keys, Panel, PanelBox, Serial, run};
 use micro_ports::{Clock, Console, StdinRead};
 use micro_testkit::{Counting, FakeHost};
 
@@ -95,6 +95,7 @@ fn the_board_routes_output_and_reads_its_clock() {
             &mut o,
             if split { Some(&mut e) } else { None },
             None,
+            None,
             || 7,
             || 99,
         );
@@ -112,7 +113,7 @@ fn the_board_routes_output_and_reads_its_clock() {
 fn the_board_flushes_at_a_newline_and_before_a_wait() {
     let line = Line::default();
     let mut out = &line;
-    let mut board = Board::new(&mut out, None, None, || 0, || 0);
+    let mut board = Board::new(&mut out, None, None, None, || 0, || 0);
     let mut flushes = Vec::new();
     for bytes in [&b"tick"[..], b"\n", b"no newline"] {
         board.write_stdout(bytes).expect("stdout");
@@ -138,7 +139,9 @@ impl Serial for &SpinLine {
     }
 
     fn flush(&mut self) {}
+}
 
+impl Panel for &SpinLine {
     fn playing(&self) -> bool {
         *self.spinning.borrow()
     }
@@ -170,8 +173,16 @@ fn any_key_exits_the_spin_demo_into_the_hub_menu() {
             ..SpinLine::default()
         };
         let mut out_ref = &out;
+        let mut panel_ref = &out;
         let mut keys = OneKey(Some(key));
-        let mut board = Board::new(&mut out_ref, None, Some(&mut keys), || 0, || 0);
+        let mut board = Board::new(
+            &mut out_ref,
+            None,
+            Some(&mut panel_ref),
+            Some(&mut keys),
+            || 0,
+            || 0,
+        );
         let mut buf = [0u8; 8];
         assert_eq!(board.read_stdin(&mut buf), one, "key {key}");
         assert_eq!(&buf[..1], b"\n", "key {key}");
@@ -182,8 +193,16 @@ fn any_key_exits_the_spin_demo_into_the_hub_menu() {
     // Without a demo running, a key is delivered and echoed as usual.
     let out = SpinLine::default();
     let mut out_ref = &out;
+    let mut panel_ref = &out;
     let mut keys = OneKey(Some(b'a'));
-    let mut board = Board::new(&mut out_ref, None, Some(&mut keys), || 0, || 0);
+    let mut board = Board::new(
+        &mut out_ref,
+        None,
+        Some(&mut panel_ref),
+        Some(&mut keys),
+        || 0,
+        || 0,
+    );
     let mut buf = [0u8; 8];
     assert_eq!(board.read_stdin(&mut buf), one);
     assert_eq!(&buf[..1], b"a");
@@ -207,7 +226,9 @@ impl Serial for &ScreenLine {
     }
 
     fn flush(&mut self) {}
+}
 
+impl Panel for &ScreenLine {
     fn gif_open(&mut self) -> bool {
         self.gif
     }
@@ -272,8 +293,16 @@ fn the_screen_module_lifecycle() {
             ..ScreenLine::default()
         };
         let mut out_ref = &line;
+        let mut panel_ref = &line;
         let mut keys = OneKey(Some(b'x'));
-        let mut board = Board::new(&mut out_ref, None, Some(&mut keys), || 0, || 1_000_000_000);
+        let mut board = Board::new(
+            &mut out_ref,
+            None,
+            Some(&mut panel_ref),
+            Some(&mut keys),
+            || 0,
+            || 1_000_000_000,
+        );
         let outcome = Counting::with_limit(usize::MAX, || {
             micro_esp32s3::run_with_screen(
                 fixture!("esp32s3/screen_probe.agcb"),
@@ -334,8 +363,16 @@ fn the_hub_falls_back_to_the_text_menu_without_a_screen() {
     // menu; `5` quits it.
     let line = ScreenLine::default();
     let mut out_ref = &line;
+    let mut panel_ref = &line;
     let mut keys = SliceKeys(b"5\n", 0);
-    let mut board = Board::new(&mut out_ref, None, Some(&mut keys), || 0, || 1_000_000_000);
+    let mut board = Board::new(
+        &mut out_ref,
+        None,
+        Some(&mut panel_ref),
+        Some(&mut keys),
+        || 0,
+        || 1_000_000_000,
+    );
     let outcome = Counting::with_limit(usize::MAX, || {
         micro_esp32s3::run_with_screen(fixture!("esp32s3/hub.agcb"), &mut board, |_, _| {})
     });

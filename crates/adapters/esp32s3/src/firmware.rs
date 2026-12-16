@@ -17,7 +17,9 @@ const GIF: &[u8] = include_bytes!("../../../../fixtures/esp32s3/rick-roll-rick-a
 #[cfg(not(feature = "qemu"))]
 mod console {
     use alloc::boxed::Box;
+    use alloc::rc::Rc;
     use alloc::vec::Vec;
+    use core::cell::RefCell;
 
     use super::{Canvas, GIF};
     use micro_esp32s3::gif::Gif;
@@ -47,14 +49,87 @@ mod console {
     /// program prints appears on both.
     pub struct Out {
         usb: Usb,
-        screen: Option<Screen>,
+        /// The panel state, shared with the `PanelOut` handle
+        /// handed to the board as its `Panel`.
+        screen: Option<Rc<RefCell<Screen>>>,
+    }
+
+    /// The panel as the board sees it (`micro_esp32s3::Panel`):
+    /// the same shared state the console writes text through.
+    pub struct PanelOut(Rc<RefCell<Screen>>);
+
+    impl micro_esp32s3::Panel for PanelOut {
+        fn playing(&self) -> bool {
+            self.0.borrow().gif.is_some()
+        }
+
+        fn stop_playing(&mut self) {
+            self.0.borrow_mut().stop();
+        }
+
+        fn gif_open(&mut self) -> bool {
+            self.0.borrow_mut().open_gif()
+        }
+
+        fn gif_next(&mut self) -> Option<u32> {
+            self.0.borrow_mut().next_gif_frame()
+        }
+
+        fn gif_close(&mut self) {
+            self.0.borrow_mut().close_gif();
+        }
+
+        fn enter_draw(&mut self) -> bool {
+            self.0.borrow_mut().set_draw_mode(true)
+        }
+
+        fn exit_draw(&mut self) {
+            self.0.borrow_mut().set_draw_mode(false);
+        }
+
+        fn draw_line(
+            &mut self,
+            x1: i32,
+            y1: i32,
+            x2: i32,
+            y2: i32,
+            color: u32,
+            width: u32,
+        ) -> bool {
+            self.0.borrow_mut().draw_line(x1, y1, x2, y2, color, width)
+        }
+
+        fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) -> bool {
+            self.0.borrow_mut().draw_rect(x, y, w, h, color)
+        }
+
+        fn draw_text(&mut self, x: i32, y: i32, color: u32, text: &str) -> bool {
+            self.0.borrow_mut().draw_text(x, y, color, text)
+        }
+
+        fn present_frame(&mut self) -> bool {
+            let mut screen = self.0.borrow_mut();
+            if !screen.ensure_canvas() {
+                return false;
+            }
+            screen.present();
+            true
+        }
     }
 
     /// The USB serial port of the chip (D+ GPIO20, D- GPIO19). With no
     /// host listening, a write times out and its bytes are dropped.
     pub struct Usb(UsbSerialJtag<'static, Blocking>);
 
-    pub fn open(p: Peripherals) -> Option<(Out, Option<Usb>, Option<Keyboard>)> {
+    #[allow(clippy::type_complexity)]
+    pub fn open(
+        p: Peripherals,
+    ) -> Option<(
+        Out,
+        Option<Usb>,
+        Option<&'static mut PanelOut>,
+        Option<Keyboard>,
+    )> {
         let Peripherals {
             USB_DEVICE,
             GPIO20,
@@ -133,12 +208,17 @@ mod console {
             since_us: 0,
             down: None,
         });
+        let screen = screen.map(|screen| Rc::new(RefCell::new(screen)));
+        let panel: Option<&'static mut PanelOut> = screen
+            .as_ref()
+            .map(|shared| Box::leak(Box::new(PanelOut(Rc::clone(shared)))));
         Some((
             Out {
                 usb: Usb(usb.ok()?),
                 screen,
             },
             None,
+            panel,
             keyboard,
         ))
     }
@@ -150,7 +230,10 @@ mod console {
         fn drain_report(&mut self) {
             use micro_esp32s3::Serial as _;
 
-            let report = self.screen.as_mut().and_then(|screen| screen.report.take());
+            let report = self
+                .screen
+                .as_ref()
+                .and_then(|screen| screen.borrow_mut().report.take());
             if let Some((fps, frame, blit)) = report {
                 let text = alloc::format!("gfx fps={fps} frame={frame}ms blit={blit}ms\n");
                 self.usb.write(text.as_bytes());
@@ -163,97 +246,25 @@ mod console {
         fn write(&mut self, bytes: &[u8]) {
             // Draw commands for the panel are not console text: keep
             // them off the USB line (only the reports go there).
-            let drawing = self.screen.as_ref().is_some_and(|screen| screen.draw);
+            let drawing = self
+                .screen
+                .as_ref()
+                .is_some_and(|screen| screen.borrow().draw);
             if !drawing {
                 self.usb.write(bytes);
             }
-            if let Some(screen) = &mut self.screen {
-                screen.write(bytes);
+            if let Some(screen) = &self.screen {
+                screen.borrow_mut().write_text(bytes);
             }
         }
 
         fn flush(&mut self) {
             self.usb.flush();
-            if let Some(screen) = &mut self.screen {
-                screen.flush();
-            }
             self.drain_report();
         }
 
         fn tick(&mut self) {
             self.drain_report();
-        }
-
-        fn playing(&self) -> bool {
-            self.screen
-                .as_ref()
-                .is_some_and(|screen| screen.gif.is_some())
-        }
-
-        fn stop_playing(&mut self) {
-            if let Some(screen) = &mut self.screen {
-                screen.stop();
-            }
-        }
-
-        fn gif_open(&mut self) -> bool {
-            self.screen.as_mut().is_some_and(|screen| screen.open_gif())
-        }
-
-        fn gif_next(&mut self) -> Option<u32> {
-            self.screen
-                .as_mut()
-                .and_then(|screen| screen.next_gif_frame())
-        }
-
-        fn gif_close(&mut self) {
-            if let Some(screen) = &mut self.screen {
-                screen.close_gif();
-            }
-        }
-
-        fn enter_draw(&mut self) -> bool {
-            self.screen
-                .as_mut()
-                .is_some_and(|screen| screen.set_draw_mode(true))
-        }
-
-        fn exit_draw(&mut self) {
-            if let Some(screen) = &mut self.screen {
-                screen.set_draw_mode(false);
-            }
-        }
-
-        fn draw_line(
-            &mut self,
-            x1: i32,
-            y1: i32,
-            x2: i32,
-            y2: i32,
-            color: u32,
-            width: u32,
-        ) -> bool {
-            self.screen
-                .as_mut()
-                .is_some_and(|screen| screen.draw_line(x1, y1, x2, y2, color, width))
-        }
-
-        fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) -> bool {
-            self.screen
-                .as_mut()
-                .is_some_and(|screen| screen.draw_rect(x, y, w, h, color))
-        }
-
-        fn draw_text(&mut self, x: i32, y: i32, color: u32, text: &str) -> bool {
-            self.screen
-                .as_mut()
-                .is_some_and(|screen| screen.draw_text(x, y, color, text))
-        }
-
-        fn present_frame(&mut self) -> bool {
-            self.screen
-                .as_mut()
-                .is_some_and(|screen| screen.present_frame())
         }
     }
 
@@ -827,8 +838,9 @@ mod console {
         )
     }
 
-    impl micro_esp32s3::Serial for Screen {
-        fn write(&mut self, bytes: &[u8]) {
+    impl Screen {
+        /// Console text onto the panel (ASCII; other bytes as `?`).
+        fn write_text(&mut self, bytes: &[u8]) {
             for byte in bytes {
                 match byte {
                     // In draw mode stdout is dropped: drawing
@@ -877,56 +889,6 @@ mod console {
                     _ => {}
                 }
             }
-        }
-
-        fn flush(&mut self) {}
-
-        fn gif_open(&mut self) -> bool {
-            self.open_gif()
-        }
-
-        fn gif_next(&mut self) -> Option<u32> {
-            self.next_gif_frame()
-        }
-
-        fn gif_close(&mut self) {
-            self.close_gif();
-        }
-
-        fn enter_draw(&mut self) -> bool {
-            self.set_draw_mode(true)
-        }
-
-        fn exit_draw(&mut self) {
-            self.set_draw_mode(false);
-        }
-
-        fn draw_line(
-            &mut self,
-            x1: i32,
-            y1: i32,
-            x2: i32,
-            y2: i32,
-            color: u32,
-            width: u32,
-        ) -> bool {
-            self.draw_line(x1, y1, x2, y2, color, width)
-        }
-
-        fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) -> bool {
-            self.draw_rect(x, y, w, h, color)
-        }
-
-        fn draw_text(&mut self, x: i32, y: i32, color: u32, text: &str) -> bool {
-            self.draw_text(x, y, color, text)
-        }
-
-        fn present_frame(&mut self) -> bool {
-            if !self.ensure_canvas() {
-                return false;
-            }
-            self.present();
-            true
         }
     }
 
@@ -1097,6 +1059,8 @@ mod console {
 
 #[cfg(feature = "qemu")]
 mod console {
+    use alloc::boxed::Box;
+
     use esp_hal::Blocking;
     use esp_hal::peripherals::Peripherals;
     use esp_hal::uart::{Config, Uart};
@@ -1104,6 +1068,11 @@ mod console {
     /// UART0 (TX GPIO43) for stdout and UART1 (TX GPIO17) for stderr, as
     /// QEMU's first and second serial lines.
     pub struct Line(Uart<'static, Blocking>);
+
+    /// No panel on the UART console: every `Panel` call declines.
+    pub struct NoPanel;
+
+    impl micro_esp32s3::Panel for NoPanel {}
 
     /// No keyboard under QEMU: the third element is the empty key source.
     pub struct NoKeys;
@@ -1114,14 +1083,27 @@ mod console {
         }
     }
 
-    pub fn open(p: Peripherals) -> Option<(Line, Option<Line>, Option<NoKeys>)> {
+    #[allow(clippy::type_complexity)]
+    pub fn open(
+        p: Peripherals,
+    ) -> Option<(
+        Line,
+        Option<Line>,
+        Option<&'static mut NoPanel>,
+        Option<NoKeys>,
+    )> {
         let out = Uart::new(p.UART0, Config::default())
             .ok()?
             .with_tx(p.GPIO43);
         let err = Uart::new(p.UART1, Config::default())
             .ok()?
             .with_tx(p.GPIO17);
-        Some((Line(out), Some(Line(err)), None))
+        Some((
+            Line(out),
+            Some(Line(err)),
+            Some(Box::leak(Box::new(NoPanel))),
+            None,
+        ))
     }
 
     impl micro_esp32s3::Serial for Line {
@@ -1158,7 +1140,7 @@ impl core::fmt::Write for Text<'_> {
 fn main() -> ! {
     heap::init();
     let peripherals = esp_hal::init(esp_hal::Config::default());
-    let Some((mut out, mut err, mut keyboard)) = console::open(peripherals) else {
+    let Some((mut out, mut err, panel, mut keyboard)) = console::open(peripherals) else {
         panic!("no console");
     };
     let start = now_us();
@@ -1169,6 +1151,7 @@ fn main() -> ! {
     let mut board = Board::new(
         &mut out,
         err.as_mut().map(|err| err as &mut dyn Serial),
+        panel.map(|panel| panel as &mut dyn micro_esp32s3::Panel),
         keyboard
             .as_mut()
             .map(|keys| keys as &mut dyn micro_esp32s3::Keys),
@@ -1206,7 +1189,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     // SAFETY: this handler never returns, so the drivers made at boot never
     // touch these peripherals again.
     let peripherals = unsafe { esp_hal::peripherals::Peripherals::steal() };
-    if let Some((mut out, mut err, _keys)) = console::open(peripherals) {
+    if let Some((mut out, mut err, _panel, _keys)) = console::open(peripherals) {
         let line: &mut dyn Serial = match &mut err {
             Some(err) => err,
             None => &mut out,

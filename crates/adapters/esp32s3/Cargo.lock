@@ -997,6 +997,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "micro-board"
+version = "0.2.0"
+dependencies = [
+ "micro-ports",
+ "micro-vm",
+]
+
+[[package]]
 name = "micro-builtins"
 version = "0.2.0"
 dependencies = [
@@ -1020,6 +1028,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "esp-bootloader-esp-idf",
  "esp-hal",
+ "micro-board",
  "micro-ports",
  "micro-testkit",
  "micro-vm",

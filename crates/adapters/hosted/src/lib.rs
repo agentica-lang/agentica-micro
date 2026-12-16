@@ -10,8 +10,7 @@ use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use micro_ports::{
-    Clock, CoarseClock, Console, HostCall, HostFunction, HostRegistry, HostReturn, HostType,
-    HostValue, Memory, StdinRead, WriteError,
+    Clock, CoarseClock, Console, HostCall, HostRegistry, HostValue, Memory, StdinRead, WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
@@ -159,7 +158,6 @@ pub fn run_with<R: StdinReader>(
     // The badge `Screen` module has no screen to play on here:
     // its calls fail, and a program that handles the error (the
     // hub does) runs on without the GIF.
-    static ONE_CLIP: [HostType; 1] = [HostType::Resource("Screen.Clip")];
     let no_screen = |_args: Vec<HostValue>| Err("no screen here");
     // `close` is declared infallible, and leaving draw mode
     // (`mode("text")`) always succeeds: there is no mode to leave.
@@ -171,67 +169,10 @@ pub fn run_with<R: StdinReader>(
     // `key` has no error channel: with no keyboard it simply
     // never reports a key down.
     let no_key = |_args: Vec<HostValue>| Ok(HostCall::Done(HostValue::Int(-1)));
-    let screen_functions = [
-        HostFunction {
-            key: "Screen.open",
-            params: &[],
-            returns: HostReturn::Result(HostType::Resource("Screen.Clip")),
-            call: &no_screen,
-        },
-        HostFunction {
-            key: "Screen.next",
-            params: &ONE_CLIP,
-            returns: HostReturn::Result(HostType::Int),
-            call: &no_screen,
-        },
-        HostFunction {
-            key: "Screen.close",
-            params: &ONE_CLIP,
-            returns: HostReturn::Value(HostType::Void),
-            call: &no_op,
-        },
-        HostFunction {
-            key: "Screen.mode",
-            params: &[HostType::String],
-            returns: HostReturn::Result(HostType::Void),
-            call: &mode,
-        },
-        HostFunction {
-            key: "Screen.line",
-            params: &[HostType::Int; 6],
-            returns: HostReturn::Result(HostType::Void),
-            call: &no_screen,
-        },
-        HostFunction {
-            key: "Screen.rect",
-            params: &[HostType::Int; 5],
-            returns: HostReturn::Result(HostType::Void),
-            call: &no_screen,
-        },
-        HostFunction {
-            key: "Screen.text",
-            params: &[
-                HostType::Int,
-                HostType::Int,
-                HostType::Int,
-                HostType::String,
-            ],
-            returns: HostReturn::Result(HostType::Void),
-            call: &no_screen,
-        },
-        HostFunction {
-            key: "Screen.present",
-            params: &[],
-            returns: HostReturn::Result(HostType::Void),
-            call: &no_screen,
-        },
-        HostFunction {
-            key: "Screen.key",
-            params: &[],
-            returns: HostReturn::Value(HostType::Int),
-            call: &no_key,
-        },
-    ];
+    let screen_functions = micro_board::screen::functions(
+        &no_screen, &no_screen, &no_op, &mode, &no_screen, &no_screen, &no_screen, &no_screen,
+        &no_key,
+    );
     let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&screen_functions))
         .map_err(|e| format!("invalid bytecode: {e}"))?;
     vm.set_json_diagnostics(options.json);
