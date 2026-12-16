@@ -36,13 +36,14 @@ def spin_demo() -> Void
     y2 = corner_y(angle + 3.9269908, 78)
     x3 = corner_x(angle + 5.4977871, 78)
     y3 = corner_y(angle + 5.4977871, 78)
-    # Same frame the Rust version drew: stroke-2 square, stroke-2
-    # triangle primitive, filled circle, and the three texts (the
+    # Cheap primitives on purpose (measured): thin lines instead of
+    # the stroke-2 triangle primitive's bounding-box scan, a rect
+    # instead of the filled circle, and only the label text (the
     # FPS counter is overlaid by the firmware in `present`).
-    puts("L #{x0} #{y0} #{x1} #{y1} 2047 2")
-    puts("L #{x1} #{y1} #{x2} #{y2} 2047 2")
-    puts("L #{x2} #{y2} #{x3} #{y3} 2047 2")
-    puts("L #{x3} #{y3} #{x0} #{y0} 2047 2")
+    puts("L #{x0} #{y0} #{x1} #{y1} 2047")
+    puts("L #{x1} #{y1} #{x2} #{y2} 2047")
+    puts("L #{x2} #{y2} #{x3} #{y3} 2047")
+    puts("L #{x3} #{y3} #{x0} #{y0} 2047")
     back = angle * -2.0
     tx0 = corner_x(back, 40)
     ty0 = corner_y(back, 40)
@@ -50,9 +51,10 @@ def spin_demo() -> Void
     ty1 = corner_y(back + 2.0943951, 40)
     tx2 = corner_x(back + 4.1887902, 40)
     ty2 = corner_y(back + 4.1887902, 40)
-    puts("G #{tx0} #{ty0} #{tx1} #{ty1} #{tx2} #{ty2} 63455 2")
-    puts("C 156 112 8 65535")
-    puts("T 8 200 65504 C000 D000 B000")
+    puts("L #{tx0} #{ty0} #{tx1} #{ty1} 63455")
+    puts("L #{tx1} #{ty1} #{tx2} #{ty2} 63455")
+    puts("L #{tx2} #{ty2} #{tx0} #{ty0} 63455")
+    puts("R 155 111 10 10 65535")
     puts("T 8 222 65504 ESC exits")
     puts("F")
     angle = angle + 0.0872665
