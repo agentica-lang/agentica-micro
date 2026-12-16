@@ -224,16 +224,10 @@ impl Serial for &ScreenLine {
         self.draw
     }
 
-    fn draw_line(
-        &mut self,
-        x1: i32,
-        y1: i32,
-        x2: i32,
-        y2: i32,
-        color: u32,
-        width: u32,
-    ) -> bool {
-        self.line.borrow_mut().push(((x1, y1, x2, y2), color, width));
+    fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: u32, width: u32) -> bool {
+        self.line
+            .borrow_mut()
+            .push(((x1, y1, x2, y2), color, width));
         true
     }
 
@@ -257,12 +251,12 @@ fn the_screen_module_lifecycle() {
         (
             "draw mode on a line with a panel",
             true,
-            "mode-draw-ok\nmode-bogus-error\nopen-ok\nopen-again-error\ndraw-ok\nnext-key\nnext-after-key-error\n",
+            "mode-draw-ok\nmode-bogus-error\nopen-ok\nopen-again-error\nline-ok\nrect-ok\ntext-ok\npresent-ok\nnext-key\nnext-after-key-error\nclose-twice-ok\nopen-close-ok\n",
         ),
         (
             "draw mode on a line without a panel",
             false,
-            "mode-draw-error\nmode-bogus-error\nopen-ok\nopen-again-error\ndraw-ok\nnext-key\nnext-after-key-error\n",
+            "mode-draw-error\nmode-bogus-error\nopen-ok\nopen-again-error\nline-error\nrect-error\ntext-error\npresent-ok\nnext-key\nnext-after-key-error\nclose-twice-ok\nopen-close-ok\n",
         ),
     ];
     let only = std::env::var("MICRO_CASE").ok();
@@ -288,7 +282,8 @@ fn the_screen_module_lifecycle() {
             )
         });
         assert_eq!(
-            outcome.code, 0,
+            outcome.code,
+            0,
             "{name}: {}",
             String::from_utf8_lossy(&line.written.borrow())
         );
@@ -297,15 +292,27 @@ fn the_screen_module_lifecycle() {
             stdout,
             "{name}"
         );
-        // A key stops playback host-side: the player closed once.
-        assert_eq!(*line.closes.borrow(), 1, "{name}");
-        // Out-of-range draws are clamped, not rejected.
-        assert_eq!(
-            *line.line.borrow(),
-            vec![((-512, 1024, 3, 4), 0xFFFF, 16)],
-            "{name}"
-        );
-        assert_eq!(*line.rect.borrow(), vec![((0, 0, 1024, 0), 0xFFFF)], "{name}");
+        // A key stops playback host-side, and closing the
+        // reopened clip closes the player again: twice total.
+        // The double close in between is a no-op.
+        assert_eq!(*line.closes.borrow(), 2, "{name}");
+        // Out-of-range draws are clamped, not rejected; outside
+        // draw mode they fail before reaching the line at all.
+        if draw {
+            assert_eq!(
+                *line.line.borrow(),
+                vec![((-512, 1024, 3, 4), 0xFFFF, 16)],
+                "{name}"
+            );
+            assert_eq!(
+                *line.rect.borrow(),
+                vec![((0, 0, 1024, 0), 0xFFFF)],
+                "{name}"
+            );
+        } else {
+            assert!(line.line.borrow().is_empty(), "{name}");
+            assert!(line.rect.borrow().is_empty(), "{name}");
+        }
     }
     assert!(ran > 0, "no row named {only:?}");
 }

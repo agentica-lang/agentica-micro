@@ -36,6 +36,7 @@ end
 def spin_loop() -> Void
   angle = 0.0
   for _ in 0..120
+    break if Screen.key() != -1
     x0 = corner_x(angle + 0.7853982, 78)
     y0 = corner_y(angle + 0.7853982, 78)
     x1 = corner_x(angle + 2.3561945, 78)

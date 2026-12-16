@@ -12,7 +12,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/program.agcb"));
 
 /// The animation the hub's `4` option plays, decoded on the fly.
-const GIF: &[u8] = include_bytes!("../../../../assets/rick-roll-rick-ashley.gif");
+const GIF: &[u8] = include_bytes!("../../../../fixtures/esp32s3/rick-roll-rick-ashley.gif");
 
 #[cfg(not(feature = "qemu"))]
 mod console {
@@ -23,15 +23,10 @@ mod console {
     use micro_esp32s3::gif::Gif;
 
     use embedded_graphics::Drawable as _;
-    use embedded_graphics::mono_font::{
-        MonoTextStyle,
-        ascii::FONT_6X10,
-    };
+    use embedded_graphics::mono_font::{MonoTextStyle, ascii::FONT_6X10};
     use embedded_graphics::pixelcolor::{Rgb565, RgbColor as _};
     use embedded_graphics::prelude::{DrawTarget as _, Point, Size};
-    use embedded_graphics::primitives::{
-        Line, Primitive as _, PrimitiveStyle, Rectangle,
-    };
+    use embedded_graphics::primitives::{Line, Primitive as _, PrimitiveStyle, Rectangle};
     use embedded_graphics::text::Text;
     use embedded_hal::delay::DelayNs as _;
     use embedded_hal::spi::{ErrorType, Operation, SpiBus, SpiDevice};
@@ -309,6 +304,10 @@ mod console {
         /// The embedded GIF player, while a `Screen` clip is
         /// open; any key stops it, like the spin demo.
         gif: Option<Gif<'static>>,
+        /// Delay of the GIF frame already on the panel (shown
+        /// by `open`), handed back by the first `next` instead
+        /// of being lost.
+        gif_delay: Option<u32>,
     }
 
     /// The display pins, taken from `Peripherals` in `open`.
@@ -397,6 +396,7 @@ mod console {
                 last_flush_us: 0,
                 dirty: None,
                 presented: None,
+                gif_delay: None,
                 gif: None,
             })
         }
@@ -452,6 +452,9 @@ mod console {
             ) else {
                 return;
             };
+            if self.canvas.is_none() {
+                return;
+            }
             self.command(
                 0x2A,
                 &[(x0u >> 8) as u8, x0u as u8, (x1u >> 8) as u8, x1u as u8],
@@ -468,6 +471,14 @@ mod console {
             let width = (x1u - x0u + 1) as usize;
             // Rgb565 wraps its u16 storage directly; go through the
             // raw words (per-pixel trait conversion measured ~39 ms).
+            // SAFETY: `Rgb565` is a `#[repr(transparent)]` newtype
+            // over `u16` in the pinned embedded-graphics, so the
+            // two slices share layout, length and alignment; the
+            // const assert pins the size half of that.
+            const {
+                assert!(core::mem::size_of::<Rgb565>() == core::mem::size_of::<u16>());
+                assert!(core::mem::align_of::<Rgb565>() == core::mem::align_of::<u16>());
+            }
             let raw: &[u16] = unsafe { &*(*canvas as *const [Rgb565] as *const [u16]) };
             let staging = &mut self.staging[..];
             for row in y0u..=y1u {
@@ -520,6 +531,8 @@ mod console {
         /// Ends the GIF player: blank panel, text cursor at top.
         fn stop(&mut self) {
             self.gif = None;
+            self.dirty = None;
+            self.presented = None;
             self.fill_canvas(Rgb565::BLACK);
             self.present_rect(0, 0, 320, 240);
             self.x = 8;
@@ -539,6 +552,8 @@ mod console {
                 if !self.ensure_canvas() {
                     return false;
                 }
+                // Draw mode takes the panel over from the GIF.
+                self.gif = None;
                 self.draw = true;
                 self.fps_frames = 0;
                 self.fps_window_us = 0;
@@ -578,9 +593,10 @@ mod console {
             let Some(mut gif) = Gif::new(GIF) else {
                 return false;
             };
-            if gif.next_frame().is_none() {
+            let Some(first) = gif.next_frame() else {
                 return false;
-            }
+            };
+            self.gif_delay = Some((u32::from(first) * 10).max(20));
             let was = self.gif.replace(gif);
             drop(was);
             self.draw_gif();
@@ -592,6 +608,9 @@ mod console {
         /// milliseconds (20 ms floor so a zero-delay file cannot
         /// spin the panel as fast as it can blit).
         fn next_gif_frame(&mut self) -> Option<u32> {
+            if let Some(delay) = self.gif_delay.take() {
+                return Some(delay);
+            }
             let delay = self.gif.as_mut().and_then(Gif::next_frame)?;
             self.draw_gif();
             self.present();
@@ -611,7 +630,10 @@ mod console {
             let Some(gif) = &self.gif else {
                 return;
             };
-            let (iw, ih) = (gif.size().0 as i32, gif.size().1 as i32);
+            // i64 throughout: `ih << 16` overflows i32 for a
+            // tall-enough source, and an extreme aspect must not
+            // scale a side down to a zero or inverted box.
+            let (iw, ih) = (i64::from(gif.size().0), i64::from(gif.size().1));
             if iw <= 0 || ih <= 0 {
                 return;
             }
@@ -620,30 +642,36 @@ mod console {
                 dh = 240;
                 dw = iw * 240 / ih;
             }
+            let (dw, dh) = (dw.clamp(1, 320), dh.clamp(1, 240));
             let (ox, oy) = ((320 - dw) / 2, (240 - dh) / 2);
             if let Some(slice) = &mut self.canvas {
                 slice.fill(Rgb565::BLACK);
                 // Fixed-point source steps: two divisions per
                 // pixel measured most of the draw time.
-                let ystep = (ih << 16) / dh.max(1);
-                let xstep = (iw << 16) / dw.max(1);
-                let mut yacc = 0i32;
+                let ystep = (ih << 16) / dh;
+                let xstep = (iw << 16) / dw;
+                let mut yacc = 0i64;
                 for dy in 0..dh {
                     let sy = (yacc >> 16) as usize;
                     yacc += ystep;
                     let row = (oy + dy) as usize * 320;
-                    let mut xacc = 0i32;
+                    let mut xacc = 0i64;
                     for dx in 0..dw {
                         let sx = (xacc >> 16) as usize;
                         xacc += xstep;
                         let packed = gif.pixels()[sy * iw as usize + sx];
                         if let Some(slot) = slice.get_mut(row + (ox + dx) as usize) {
-                            *slot = color(i32::from(packed));
+                            *slot = color(packed as i32);
                         }
                     }
                 }
             }
-            self.dirty = Some((ox, oy, ox + dw - 1, oy + dh - 1));
+            self.dirty = Some((
+                ox as i32,
+                oy as i32,
+                (ox + dw - 1) as i32,
+                (oy + dh - 1) as i32,
+            ));
         }
 
         /// Folds an inclusive drawn extent into the dirty box.
@@ -657,8 +685,8 @@ mod console {
             );
         }
 
-        /// Draws a line on the canvas (`Screen.line`, and the
-        /// `L` text command): coordinates clamp to a generous box
+        /// Draws a line on the canvas (`Screen.line`);
+        /// coordinates clamp to a generous box
         /// around the panel so extents cannot overflow.
         fn draw_line(
             &mut self,
@@ -694,7 +722,7 @@ mod console {
             true
         }
 
-        /// Draws a filled rectangle (`Screen.rect`, and `R`).
+        /// Draws a filled rectangle (`Screen.rect`).
         fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, packed: u32) -> bool {
             let (x, y) = (x.clamp(-512, 1024), y.clamp(-512, 1024));
             let (w, h) = (w.clamp(0, 1024), h.clamp(0, 1024));
@@ -706,18 +734,20 @@ mod console {
             let rect = Rectangle::new(Point::new(x, y), Size::new(w as u32, h as u32))
                 .into_styled(PrimitiveStyle::with_fill(color(packed as i32)));
             let _ = rect.draw(&mut canvas);
-            self.mark_dirty((
-                x,
-                y,
-                x.saturating_add(w).saturating_sub(1),
-                y.saturating_add(h).saturating_sub(1),
-            ));
+            if w > 0 && h > 0 {
+                self.mark_dirty((
+                    x,
+                    y,
+                    x.saturating_add(w).saturating_sub(1),
+                    y.saturating_add(h).saturating_sub(1),
+                ));
+            }
             true
         }
 
-        /// Draws text (`Screen.text`, and `T`) at the panel
+        /// Draws text (`Screen.text`) at the panel
         /// origin; the dirty box reaches above the baseline
-        /// origin like the text command always did.
+        /// origin.
         fn draw_text(&mut self, x: i32, y: i32, packed: u32, text: &str) -> bool {
             let (x, y) = (x.clamp(-512, 1024), y.clamp(-512, 1024));
             self.ensure_canvas();
@@ -727,12 +757,14 @@ mod console {
             let mut canvas = Canvas(slice);
             let style = MonoTextStyle::new(&FONT_6X10, color(packed as i32));
             let _ = Text::new(text, Point::new(x, y), style).draw(&mut canvas);
-            self.mark_dirty((
-                x,
-                y.saturating_sub(8),
-                x.saturating_add(6 * text.len() as i32).saturating_sub(1),
-                y.saturating_add(3),
-            ));
+            if !text.is_empty() {
+                self.mark_dirty((
+                    x,
+                    y.saturating_sub(8),
+                    x.saturating_add(6 * text.len() as i32).saturating_sub(1),
+                    y.saturating_add(3),
+                ));
+            }
             true
         }
 
@@ -831,6 +863,15 @@ mod console {
                         if let Ok(text) = core::str::from_utf8(&one) {
                             self.put(text);
                         }
+                        self.x += 6;
+                    }
+                    // The panel font is ASCII; other bytes show
+                    // as `?` rather than vanishing.
+                    127..=255 => {
+                        if self.x > 306 {
+                            self.newline();
+                        }
+                        self.put("?");
                         self.x += 6;
                     }
                     _ => {}

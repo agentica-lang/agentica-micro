@@ -215,10 +215,17 @@ impl<'a> Gif<'a> {
         let mut delay = 10u16;
         let mut transparent: Option<u8> = None;
         let mut disposal = 0u8;
+        // A file with no frame at all (header, then trailer) must
+        // end the stream, not loop back to the trailer forever.
+        let mut looped = false;
         loop {
             match *self.data.get(self.pos)? {
                 // Trailer: loop the animation.
                 0x3B => {
+                    if looped {
+                        return None;
+                    }
+                    looped = true;
                     self.pos = self.start;
                     self.canvas.fill(self.background565);
                     self.disposal = (0, 0, 0, 0, 0);
@@ -338,7 +345,7 @@ impl<'a> Gif<'a> {
                 return row;
             }
             for (first, step) in [(0, 8), (4, 8), (2, 4), (1, 2)] {
-                let count = (h as usize - first).div_ceil(step);
+                let count = (h as usize).saturating_sub(first).div_ceil(step);
                 if row < count {
                     return first + row * step;
                 }
@@ -435,9 +442,11 @@ impl<'a> Gif<'a> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use super::{Gif, pack565};
 
-    const RICK: &[u8] = include_bytes!("../../../../assets/rick-roll-rick-ashley.gif");
+    const RICK: &[u8] = include_bytes!("../../../../fixtures/esp32s3/rick-roll-rick-ashley.gif");
 
     #[test]
     fn decodes_every_frame_and_loops() {
@@ -481,5 +490,42 @@ mod tests {
     fn rejects_non_gif_data() {
         assert!(Gif::new(b"not a gif at all").is_none());
         assert!(Gif::new(b"GIF89a").is_none());
+    }
+
+    #[test]
+    fn a_frameless_gif_ends_the_stream() {
+        // Header, palette and trailer, and no frame: looping
+        // back to the trailer must not spin forever.
+        let mut data = Vec::new();
+        data.extend_from_slice(b"GIF89a");
+        data.extend_from_slice(&[2, 0, 3, 0, 0x82, 0, 0]);
+        data.extend_from_slice(&[0; 24]);
+        data.push(0x3B);
+        if let Some(mut gif) = Gif::new(&data) {
+            assert_eq!(gif.next_frame(), None);
+        }
+    }
+
+    #[test]
+    fn an_interlaced_frame_lands_on_its_rows() {
+        // A hand-encoded 2x3 interlaced GIF (rows transmitted
+        // 0, 2, 1): red/green, blue/white, yellow/black.
+        const TINY: &[u8] = &[
+            71, 73, 70, 56, 57, 97, 2, 0, 3, 0, 130, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0,
+            255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 128, 128, 128, 44, 0, 0, 0, 0, 2, 0, 3, 0,
+            64, 3, 4, 24, 82, 48, 148, 0, 59,
+        ];
+        let mut gif = Gif::new(TINY).expect("a gif");
+        assert!(gif.next_frame().is_some(), "the frame decodes");
+        let rows = [
+            [pack565([255, 0, 0]), pack565([0, 255, 0])],
+            [pack565([0, 0, 255]), pack565([255, 255, 255])],
+            [pack565([255, 255, 0]), pack565([0, 0, 0])],
+        ];
+        for (y, row) in rows.iter().enumerate() {
+            for (x, want) in row.iter().enumerate() {
+                assert_eq!(gif.pixels()[y * 2 + x], *want, "pixel {x},{y}");
+            }
+        }
     }
 }

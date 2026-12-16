@@ -161,6 +161,13 @@ pub fn run_with<R: StdinReader>(
     // hub does) runs on without the GIF.
     static ONE_CLIP: [HostType; 1] = [HostType::Resource("Screen.Clip")];
     let no_screen = |_args: Vec<HostValue>| Err("no screen here");
+    // `close` is declared infallible, and leaving draw mode
+    // (`mode("text")`) always succeeds: there is no mode to leave.
+    let no_op = |_args: Vec<HostValue>| Ok(HostCall::Done(HostValue::Void));
+    let mode = |args: Vec<HostValue>| match args.first() {
+        Some(HostValue::String(name)) if name == "text" => Ok(HostCall::Done(HostValue::Void)),
+        _ => Err("no screen here"),
+    };
     // `key` has no error channel: with no keyboard it simply
     // never reports a key down.
     let no_key = |_args: Vec<HostValue>| Ok(HostCall::Done(HostValue::Int(-1)));
@@ -181,13 +188,13 @@ pub fn run_with<R: StdinReader>(
             key: "Screen.close",
             params: &ONE_CLIP,
             returns: HostReturn::Value(HostType::Void),
-            call: &no_screen,
+            call: &no_op,
         },
         HostFunction {
             key: "Screen.mode",
             params: &[HostType::String],
             returns: HostReturn::Result(HostType::Void),
-            call: &no_screen,
+            call: &mode,
         },
         HostFunction {
             key: "Screen.line",

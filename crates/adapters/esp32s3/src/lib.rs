@@ -167,8 +167,13 @@ impl embedded_graphics::draw_target::DrawTarget for Canvas<'_> {
     {
         for pixel in pixels {
             let point = pixel.0;
-            if (0..PANEL_W as i32).contains(&point.x) && (0..PANEL_H as i32).contains(&point.y) {
-                self.0[(point.y as usize) * PANEL_W + point.x as usize] = pixel.1;
+            if (0..PANEL_W as i32).contains(&point.x)
+                && (0..PANEL_H as i32).contains(&point.y)
+                && let Some(slot) = self
+                    .0
+                    .get_mut((point.y as usize) * PANEL_W + point.x as usize)
+            {
+                *slot = pixel.1;
             }
         }
         Ok(())
@@ -189,8 +194,11 @@ impl embedded_graphics::draw_target::DrawTarget for Canvas<'_> {
         let right = area.top_left.x + width as i32;
         let (mut x, mut y) = (area.top_left.x, area.top_left.y);
         for color in colors.into_iter().take(count) {
-            if (0..PANEL_W as i32).contains(&x) && (0..PANEL_H as i32).contains(&y) {
-                self.0[(y as usize) * PANEL_W + x as usize] = color;
+            if (0..PANEL_W as i32).contains(&x)
+                && (0..PANEL_H as i32).contains(&y)
+                && let Some(slot) = self.0.get_mut((y as usize) * PANEL_W + x as usize)
+            {
+                *slot = color;
             }
             x += 1;
             if x >= right {
@@ -219,6 +227,9 @@ struct Inner<'a> {
     /// Id of the open `Screen` clip, if any; ids are never reused.
     clip: Option<u64>,
     next_id: u64,
+    /// Whether `Screen.mode("draw")` is in effect; drawing calls
+    /// outside draw mode fail instead of drawing on the text canvas.
+    draw: bool,
 }
 
 /// The resource type name of the `Screen` module's clip.
@@ -243,6 +254,7 @@ impl<'a> Board<'a> {
                 free,
                 clip: None,
                 next_id: 1,
+                draw: false,
             })),
         }
     }
@@ -469,7 +481,13 @@ fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
             let left = ms.saturating_sub(spent.min(u64::from(u32::MAX)) as u32);
             Ok(HostCall::Done(HostValue::Int(i64::from(left))))
         }
-        None => Ok(HostCall::Done(HostValue::Int(-1))),
+        None => {
+            // The GIF ended or stopped: close the player so the
+            // clip does not linger half-open.
+            inner.out.gif_close();
+            inner.clip = None;
+            Ok(HostCall::Done(HostValue::Int(-1)))
+        }
     }
 }
 
@@ -493,6 +511,9 @@ fn screen_line(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     if args.len() != 6 {
         return Err(ARGUMENTS);
     }
+    if !inner.draw {
+        return Err("draw mode is off");
+    }
     let drawn = inner.out.draw_line(
         coord(args, 0)?,
         coord(args, 1)?,
@@ -511,6 +532,9 @@ fn screen_line(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
 fn screen_rect(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
     if args.len() != 5 {
         return Err(ARGUMENTS);
+    }
+    if !inner.draw {
+        return Err("draw mode is off");
     }
     let drawn = inner.out.draw_rect(
         coord(args, 0)?,
@@ -536,6 +560,9 @@ fn screen_text(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     else {
         return Err(ARGUMENTS);
     };
+    if !inner.draw {
+        return Err("draw mode is off");
+    }
     let drawn = inner.out.draw_text(
         (*x).clamp(-512, 1024) as i32,
         (*y).clamp(-512, 1024) as i32,
@@ -582,17 +609,33 @@ fn screen_mode(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
             if !inner.out.enter_draw() {
                 return Err("no screen here");
             }
+            // Draw mode takes the panel over: a playing GIF stops.
+            if inner.clip.is_some() {
+                inner.out.gif_close();
+                inner.clip = None;
+            }
+            inner.draw = true;
         }
-        "text" => inner.out.exit_draw(),
+        "text" => {
+            inner.out.exit_draw();
+            inner.draw = false;
+        }
         _ => return Err("unknown mode"),
     }
     Ok(HostCall::Done(HostValue::Void))
 }
 
+/// Closes a clip. Infallible and idempotent, as declared: the
+/// playback may already have stopped (a key, the GIF ending, or
+/// entering draw mode), and closing again is not an error.
 fn screen_close(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
-    clip_arg(inner, args)?;
-    inner.out.gif_close();
-    inner.clip = None;
+    let [HostValue::Resource(id)] = args else {
+        return Err(ARGUMENTS);
+    };
+    if inner.clip == Some(*id) {
+        inner.out.gif_close();
+        inner.clip = None;
+    }
     Ok(HostCall::Done(HostValue::Void))
 }
 

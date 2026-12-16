@@ -41,7 +41,6 @@ const EXTERNAL: &[(&str, &str)] = &[
     ("micro-esp32s3", "embedded-graphics"),
     ("micro-esp32s3", "embedded-hal"),
     ("micro-esp32s3", "esp-hal"),
-    ("micro-esp32s3", "libm"),
     ("micro-esp32s3", "mipidsi"),
     ("micro-qemu", "cortex-m"),
     ("micro-qemu", "cortex-m-rt"),
