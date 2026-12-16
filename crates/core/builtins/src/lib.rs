@@ -123,6 +123,8 @@ pub struct Env<'a> {
 pub enum Outcome {
     Done(Value),
     ErrorResult(&'static str, Value),
+    /// An error Result whose Error carries the given details (a Map).
+    ErrorResultWithDetails(&'static str, Value, Value),
     /// An Optional of the program: `some` of the value, or `none`. The VM makes
     /// it, because it holds the variants of the file's `Optional`.
     Optional(Option<Value>),

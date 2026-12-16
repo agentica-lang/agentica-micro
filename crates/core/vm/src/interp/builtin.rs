@@ -166,6 +166,16 @@ impl Vm<'_> {
                 *self.register_mut(base, a)? = value;
                 Ok(Flow::Next)
             }
+            Outcome::ErrorResultWithDetails(kind, message, details) => {
+                let value = if let Some(kit) = &self.error_kit {
+                    kit.builtin_failure_with_details(kind, message, details, &self.call_place()?)?
+                } else {
+                    micro_value::Value::try_result(false, message)
+                        .map_err(|_| Code::RuntimeHeapLimit)?
+                };
+                *self.register_mut(base, a)? = value;
+                Ok(Flow::Next)
+            }
             Outcome::Optional(item) => {
                 let value = self.optional(item)?;
                 *self.register_mut(base, a)? = value;

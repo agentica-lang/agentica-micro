@@ -59,7 +59,9 @@ fn peer_text(outcome: Outcome) -> String {
         },
         Outcome::Optional(Some(n)) => format!("some {}", n.as_int().unwrap()),
         Outcome::Optional(None) => "none".to_string(),
-        Outcome::ErrorResult(kind, _) => format!("E:{kind}"),
+        Outcome::ErrorResult(kind, _) | Outcome::ErrorResultWithDetails(kind, _, _) => {
+            format!("E:{kind}")
+        }
         Outcome::FailAt(code, at)
         | Outcome::FailAtWithMessage(code, at, _)
         | Outcome::FailAtWithText(code, at, _) => format!("E:{}@{at}", code.as_str()),
