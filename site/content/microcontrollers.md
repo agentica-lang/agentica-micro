@@ -230,7 +230,7 @@ For the release build targeting `thumbv6m-none-eabi`, the firmware text is about
 
 ## ESP32-S3 badge
 
-The first board is the AVM badge (Goatmire Badge rev. v0.2): an ESP32-S3 at 240 MHz with 512 KiB of SRAM, 2 MB of PSRAM, 4 MB of flash, a USB-C port that is the chip's USB serial console, an ST7789 panel (320x240, SPI2, streamed by DMA with a dirty rectangle) and a 6x13 matrix keyboard. The adapter is `crates/adapters/esp32s3`, a workspace of its own on `esp-hal` 1.3.0. It embeds one `.agcb` (the hub program by default, see below), gives the VM a 272 KiB static heap by default, reads the clock from the system timer, and spins until each deadline. Allocations of at least 32 KiB (the panel canvas and the GIF buffers) route to PSRAM, counted separately, so the internal heap only holds the VM and DMA buffers. It writes program output and errors to the USB serial console. That console sends only full 64-byte blocks, so the board flushes at each newline and before each wait. Last comes a line such as `agentica-micro: exit 0 steps=131 heap=278528B free_after_load=255097B us=74656`, then the chip resets and runs the embedded program again. A panic prints `agentica-micro: panic at FILE:LINE` and halts the chip.
+The first board is the AVM badge (Goatmire Badge rev. v0.2): an ESP32-S3 at 240 MHz with 512 KiB of SRAM, 2 MB of PSRAM, 4 MB of flash, a USB-C port that is the chip's USB serial console, an ST7789 panel (320x240, SPI2, streamed by DMA with a dirty rectangle) and a 6x13 matrix keyboard. The adapter is `crates/adapters/esp32s3`, a workspace of its own on `esp-hal` 1.3.0. It embeds one `.agcb` (the hub program by default, see below), gives the VM a 272 KiB static heap by default, reads the clock from the system timer, and spins until each deadline. Allocations of at least 32 KiB (the panel canvas and the GIF buffers, and any large VM allocation) route to PSRAM when present, counted separately, so the internal heap is left mainly to the VM and small firmware buffers. It writes program output and errors to the USB serial console. That console sends only full 64-byte blocks, so the board flushes at each newline and before each wait. Last comes an `agentica-micro: exit ...` line with the step count, the heap size, the free bytes after load and the elapsed time; then the chip resets and runs the embedded program again. A panic prints `agentica-micro: panic at FILE:LINE` and halts the chip.
 
 ### Tools
 
@@ -256,7 +256,7 @@ With the hub program and its embedded GIF the image is about 750 KB.
 
 ### What runs on it: the hub
 
-The default embedded program (`fixtures/esp32s3/hub.agc`) opens with a shield splash (up to 5 s, any key skips), then a focused menu, four entries per page: badge info (a drawn page, any key returns), echo test (loops until the line is `q`), a spin demo drawn frame by frame (any key exits) and a GIF demo (any key exits back to the menu). A fifth entry, quit, ends the program so the firmware restarts into the splash. Where the screen module fails (hosted, QEMU), the same program falls back to a plain text menu over stdin and stdout.
+The default embedded program (`fixtures/esp32s3/hub.agc`) opens with a shield splash (up to 5 s, any key skips), then a focused menu, four entries per page: badge info (a drawn page, any key returns), echo test (loops until the line is `q`), a spin demo drawn frame by frame (any key exits) and a GIF demo (any key exits back to the menu). A fifth entry, quit, ends the program so the firmware restarts into the splash. Where drawing fails (the hosted runner), the same program falls back to a plain text menu over stdin and stdout. Under QEMU there is no keyboard and stdin is at end-of-input, so the text menu prints and its first read fails.
 
 ### The Screen module
 
@@ -274,11 +274,11 @@ A program imports `Screen` from `boards/esp32s3/screen.agc` (host module; the de
 | `present()` | `Result[Void]` | Streams the drawn box to the panel, then clears the canvas. Draw mode only. |
 | `key()` | `Int` | One keyboard poll: a key byte, or -1. Never waits, and spends the key. |
 
-Failures are host errors a program handles with `case`: drawing outside draw mode, `next` on a closed clip, a second `open`, an unknown mode name, or a panel call with no panel. The GIF decoder (`crates/adapters/esp32s3/src/gif.rs`) handles palettes, transparency, interlacing and the four disposal modes, loops at the trailer, and ends the stream instead of panicking on malformed input; the embedded animation is generated in this repository (see `fixtures/esp32s3/NOTICE.txt`).
+Failures are host errors a program handles with `case`: drawing outside draw mode, `next` on a closed clip, a second `open`, an unknown mode name, or a panel call with no panel. On the hosted runner and under QEMU the stub table fails `open`, `next` and the draws with "no screen here"; `close` and `mode("text")` succeed and `key()` returns -1. The GIF decoder (`crates/adapters/esp32s3/src/gif.rs`) handles palettes, transparency, interlacing and the four disposal modes, loops at the trailer, and ends the stream instead of panicking on malformed input; the embedded animation is generated in this repository (see `fixtures/esp32s3/NOTICE.txt`).
 
 ### Keyboard
 
-The scanner debounces each press for 15 ms and requires a release before the next press counts. Ordinary keys report their ASCII byte; the arrows report 28 (left), 29 (right), 30 (up) and 31 (down). Keys also reach the program as stdin, echoed as they are read — except while the GIF plays: then a key stops playback, is spent, and the reader gets a bare newline instead.
+The scanner debounces each press for 15 ms and requires a release before the next press counts. Ordinary keys report their ASCII byte, except Esc, which reports 8 (backspace) on this board; the arrows report 28 (left), 29 (right), 30 (up) and 31 (down). Keys also reach the program as stdin, echoed as they are read — except while the GIF plays: then a key stops playback, is spent, and the reader gets a bare newline instead.
 
 ### Before you flash
 
