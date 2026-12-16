@@ -1,0 +1,140 @@
+---
+title: Board functions
+weight: 1
+description: How a board adapter exposes host functions to an Agentica program.
+---
+
+A board adapter can expose a function such as `Board.read` to an Agentica
+`host module`. Fill a `micro_ports::HostRegistry` before loading the program.
+For example, a function taking one `Int` and returning a `Bool` can read a
+pin through the board's own `read_pin` function.
+
+```rust
+use micro_ports::{HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue};
+use micro_vm::Vm;
+
+let functions = [HostFunction {
+    key: "Board.read",
+    params: &[HostType::Int],
+    returns: HostReturn::Value(HostType::Bool),
+    call: &|args| match args.as_slice() {
+        [HostValue::Int(pin)] => read_pin(*pin).map(|level| HostCall::Done(HostValue::Bool(level))),
+        _ => Err("expected a pin number"),
+    },
+}];
+let vm = Vm::load_with_registry(bytes, HostRegistry::new(&functions))?;
+```
+
+Here `read_pin` returns `Result<bool, &'static str>` without blocking.
+Match the parameter and return types to the Agentica declaration. Register
+each name and argument count once. The loader rejects duplicates and pairs
+already reserved by the VM, even if the program never calls them. A missing
+function or wrong argument count fails at load time. The ordinary
+`Vm::load` provides no board functions.
+
+## Passing collections and records
+
+A board can also exchange lists, maps, optionals, results and non-generic
+structs and enums. Use nested types in the signature. For example,
+`HostType::List(&HostType::Int)` describes `List[Int]`. To return two
+readings, build the list header followed by its values.
+
+```rust
+use micro_ports::{HostCall, HostNode, HostTree, HostValue};
+
+fn readings(a: i64, b: i64) -> Result<HostCall, &'static str> {
+    let mut tree = HostTree::try_with_capacity(3).map_err(|_| "no room")?;
+    for node in [
+        HostNode::List(2),
+        HostNode::Scalar(HostValue::Int(a)),
+        HostNode::Scalar(HostValue::Int(b)),
+    ] {
+        tree.try_push(node).map_err(|_| "cannot buffer readings")?;
+    }
+    Ok(HostCall::Done(HostValue::Compound(tree)))
+}
+```
+
+For incoming data, match `HostValue::Compound(tree)` and walk
+`tree.nodes()`. Parents come first. A map gives each key followed by its
+value. A struct gives its fields in declaration order. A failed Result
+includes the full Error record and its causes.
+
+## Resources
+
+A `resource` in a host module is an opaque object the board owns, such
+as an open serial port or a sensor. Describe its type as
+`HostType::Resource("Counter")` (qualify the name when two modules use
+the same short name) and return `HostValue::Resource(id)` with an id
+from your own table. Later calls receive the same id back. A program
+cannot compare, print or encode a resource; it can only store it and
+hand it back. When the last program copy of a resource drops, the VM
+queues a `HostRelease { name, id }`. Drain it between turns with
+`vm.take_releases()` and free your state for that id. Passing a stale
+id or a resource of another type fails the call with `RUNTIME-HOST`.
+Returning an id that is still live shares it: one release comes after
+the last copy drops. Reuse an id for a new resource only after you have
+drained its release.
+
+A function returns at most one resource: bare, or inside `Optional` or
+`Result`. A return type with a resource inside a list, map, struct or
+enum fails at load with `LOAD-HOST-NESTED-RESOURCE`. To hand over
+several resources, return plain ids, or call once per resource.
+
+## Calls that wait
+
+A callback that needs to wait for hardware (for example, bytes on a
+serial line) returns `HostCall::Pending(ticket)` with a ticket id of
+your choice instead of blocking. Never reuse a ticket id: take it from
+a counter. A cancel can arrive after you completed a ticket, and it
+would name the new call if the id came back. The calling task parks;
+other tasks keep running. When the event arrives, complete the call:
+
+```rust
+let done = vm.complete_host(ticket, Ok(HostValue::Bytes(bytes)))?;
+```
+
+`complete_host` returns `false` for an unknown or already completed
+ticket. An `Err` outcome answers the call as a callback error would.
+If the VM is out of memory it returns `RUNTIME-HEAP-LIMIT`; the call
+stays pending and you keep the outcome. A resource you complete a call
+with is the VM's once `complete_host` returns `true`: you get it back
+as one release, as for a callback's return. If the waiting task is
+cancelled, or the run ends, the VM calls the `on_cancel` hook of the
+registry with a `HostCancel`; abandon your pending work then. If you
+had completed it but the task never read the outcome, its `outcome`
+gives that outcome back, so bytes taken from a device are not lost.
+The hook runs at once, inside `vm.run`, before the program's next host
+call, so it can put bytes back before another read takes newer ones.
+A function that returns `HostCall::Pending` needs the hook: without it
+the call fails with `RUNTIME-HOST`.
+
+Keep the hook small. Do not panic in it: the panic leaves `vm.run` and
+that cancel is lost. Do not allocate without bound: it shares the
+heap, so reserve room ahead. It cannot reach the VM. Several cancels
+(one `Task.cancel` of a task tree, or the end of the run) come in no
+set order, so put data back by ticket or stream order. A VM dropped
+before it finishes reports nothing.
+
+A resource in a reported outcome is only a report: the VM still owns
+it, the program may still use it, and its one release always comes
+after the hook. Never free, reuse or keep a resource because its
+ticket was cancelled; wait for its release.
+
+The VM never tells you when a task reads its outcome. If you keep
+something per completed ticket, check `vm.host_open(ticket)` between
+turns: it is `true` while the call is parked or its outcome is unread,
+and `false` once it was read, cancelled or the run ended. Drop what you
+kept once it is `false`. This is one more reason never to reuse a
+ticket id (see above): `host_open` would be `true` again for the new
+call, and the old record would stay.
+
+```rust
+let hook = |cancel: HostCancel| board.abandon(cancel);
+let registry = HostRegistry::new(&functions).on_cancel(&hook);
+```
+
+Each turn may report `Wait.host` while tasks wait this way. `run_to_end`
+cannot complete tickets, so an adapter with waiting calls drives
+`vm.run` itself: run turns, poll your hardware, complete tickets, and
+drain releases between turns.

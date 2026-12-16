@@ -1,6 +1,6 @@
 ---
 title: QEMU
-weight: 1
+weight: 2
 description: Try a program on QEMU's Cortex-M3 machine, with the Serial and Gpio board modules.
 ---
 

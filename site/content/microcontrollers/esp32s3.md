@@ -1,6 +1,6 @@
 ---
 title: ESP32-S3 badge
-weight: 2
+weight: 3
 description: Build, flash and run the firmware on the AVM badge (ESP32-S3).
 ---
 
