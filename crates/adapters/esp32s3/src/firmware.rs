@@ -141,9 +141,30 @@ mod console {
         ))
     }
 
+    impl Out {
+        /// Sends a pending frame-rate report to USB, if one is due.
+        /// Flushing drains it too, because a program drawing from
+        /// Agentica never sits in `tick` waiting for a key.
+        fn drain_report(&mut self) {
+            use micro_esp32s3::Serial as _;
+
+            let report = self.screen.as_mut().and_then(|screen| screen.report.take());
+            if let Some((fps, frame, blit)) = report {
+                let text = alloc::format!("gfx fps={fps} frame={frame}ms blit={blit}ms\n");
+                self.usb.write(text.as_bytes());
+                self.usb.flush();
+            }
+        }
+    }
+
     impl micro_esp32s3::Serial for Out {
         fn write(&mut self, bytes: &[u8]) {
-            self.usb.write(bytes);
+            // Draw commands for the panel are not console text: keep
+            // them off the USB line (only the reports go there).
+            let drawing = self.screen.as_ref().is_some_and(|screen| screen.draw);
+            if !drawing {
+                self.usb.write(bytes);
+            }
             if let Some(screen) = &mut self.screen {
                 screen.write(bytes);
             }
@@ -154,19 +175,14 @@ mod console {
             if let Some(screen) = &mut self.screen {
                 screen.flush();
             }
+            self.drain_report();
         }
 
         fn tick(&mut self) {
             if let Some(screen) = &mut self.screen {
                 screen.tick();
-                if let Some((fps, clear, draw, shapes, text_ms, blit)) = screen.report.take() {
-                    let text = alloc::format!(
-                        "spin fps={fps} clear={clear}ms draw={draw}ms shapes={shapes}ms text={text_ms}ms blit={blit}ms\n"
-                    );
-                    self.usb.write(text.as_bytes());
-                    self.usb.flush();
-                }
             }
+            self.drain_report();
         }
 
         fn spinning(&self) -> bool {
@@ -215,7 +231,13 @@ mod console {
         t_shapes_us: u64,
         t_text_us: u64,
         t_blit_us: u64,
-        report: Option<(u32, u64, u64, u64, u64, u64)>,
+        report: Option<(u32, u64, u64)>,
+        /// Agentica-draw mode (entered with byte 13): stdout lines
+        /// are panel commands executed on the canvas, not text.
+        draw: bool,
+        line: [u8; 96],
+        line_len: usize,
+        last_flush_us: u64,
     }
 
     /// The display pins, taken from `Peripherals` in `open`.
@@ -276,10 +298,7 @@ mod console {
                 canvas: None,
                 x: 8,
                 y: 8,
-                // Diagnostic build: boot straight into the render
-                // demo (USB still gets the hub text). Any key ends
-                // it and lands in the hub menu.
-                spinning: true,
+                spinning: false,
                 angle: 0,
                 last_frame_us: 0,
                 fps_frames: 0,
@@ -291,6 +310,10 @@ mod console {
                 t_text_us: 0,
                 t_blit_us: 0,
                 report: None,
+                draw: false,
+                line: [0; 96],
+                line_len: 0,
+                last_flush_us: 0,
             })
         }
 
@@ -344,10 +367,7 @@ mod console {
                 self.fps_window_us = now;
                 self.report = Some((
                     self.fps,
-                    self.t_clear_us / 1000,
-                    self.t_draw_us / 1000,
-                    self.t_shapes_us / 1000,
-                    self.t_text_us / 1000,
+                    (self.t_clear_us + self.t_draw_us + self.t_blit_us) / 1000,
                     self.t_blit_us / 1000,
                 ));
             }
@@ -465,12 +485,261 @@ mod console {
                 .saturating_sub(t1);
             self.bl.set_low();
         }
+
+        /// Executes one Agentica draw command line on the canvas:
+        /// `L x1 y1 x2 y2 color [width]`, `R x y w h color`,
+        /// `G x1 y1 x2 y2 x3 y3 color width` (triangle),
+        /// `C x y d color` (filled circle), `T x y color text`,
+        /// and `F` (present the frame). Colors are packed RGB565,
+        /// as the canvas stores them.
+        fn exec(&mut self, line: &[u8]) {
+            let Some((&cmd, rest)) = line.split_first() else {
+                return;
+            };
+            if cmd == b'F' {
+                self.present();
+                return;
+            }
+            if self.canvas.is_none() {
+                self.canvas = Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
+            }
+            let Some(slice) = &mut self.canvas else {
+                return;
+            };
+            let mut canvas = Canvas(slice);
+            let vals = |bytes: &[u8]| -> ([i32; 8], usize) {
+                let mut out = [0i32; 8];
+                let mut count = 0;
+                let mut at = 0;
+                while count < out.len() {
+                    let (value, used) = next_int(&bytes[at..]);
+                    if used == 0 {
+                        break;
+                    }
+                    out[count] = value;
+                    count += 1;
+                    at += used;
+                }
+                (out, count)
+            };
+            match cmd {
+                b'L' => {
+                    let (v, n) = vals(rest);
+                    if n >= 5 {
+                        let width = if n >= 6 { v[5].clamp(1, 16) as u32 } else { 1 };
+                        let line = Line::new(Point::new(v[0], v[1]), Point::new(v[2], v[3]))
+                            .into_styled(PrimitiveStyle::with_stroke(color(v[4]), width));
+                        let _ = line.draw(&mut canvas);
+                    }
+                }
+                b'G' => {
+                    let (v, n) = vals(rest);
+                    if n >= 8 {
+                        let tri = Triangle::new(
+                            Point::new(v[0], v[1]),
+                            Point::new(v[2], v[3]),
+                            Point::new(v[4], v[5]),
+                        )
+                        .into_styled(PrimitiveStyle::with_stroke(
+                            color(v[6]),
+                            v[7].clamp(1, 16) as u32,
+                        ));
+                        let _ = tri.draw(&mut canvas);
+                    }
+                }
+                b'C' => {
+                    let (v, n) = vals(rest);
+                    if n >= 4 {
+                        let dot = Circle::new(Point::new(v[0], v[1]), v[2].max(0) as u32)
+                            .into_styled(PrimitiveStyle::with_fill(color(v[3])));
+                        let _ = dot.draw(&mut canvas);
+                    }
+                }
+                b'R' => {
+                    let (v, n) = vals(rest);
+                    if n >= 5 {
+                        let rect = Rectangle::new(
+                            Point::new(v[0], v[1]),
+                            Size::new(v[2].max(0) as u32, v[3].max(0) as u32),
+                        )
+                        .into_styled(PrimitiveStyle::with_fill(color(v[4])));
+                        let _ = rect.draw(&mut canvas);
+                    }
+                }
+                b'T' => {
+                    let (v, n) = vals(rest);
+                    if n >= 3 {
+                        // The text is what follows the third number.
+                        let mut at = 0;
+                        for _ in 0..3 {
+                            at += next_int(&rest[at..]).1;
+                        }
+                        while at < rest.len() && rest.get(at) == Some(&b' ') {
+                            at += 1;
+                        }
+                        if let Ok(text) = core::str::from_utf8(rest.get(at..).unwrap_or_default()) {
+                            let style = MonoTextStyle::new(&FONT_6X10, color(v[2]));
+                            let _ =
+                                Text::new(text, Point::new(v[0], v[1]), style).draw(&mut canvas);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        /// Blits the canvas whole-panel (the `F` command), clears it
+        /// for the next frame, and keeps the frame-rate counts whose
+        /// 2 s window fills the USB `gfx` report.
+        fn present(&mut self) {
+            // FPS counter, top-left, drawn here because only the
+            // firmware counts the presents; leading zeros blanked.
+            if let Some(slice) = &mut self.canvas {
+                let mut canvas = Canvas(slice);
+                let bg = Rectangle::new(Point::new(4, 12), Size::new(64, 20))
+                    .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
+                let _ = bg.draw(&mut canvas);
+                let mut fps_text = *b"FPS 000";
+                let mut value = self.fps;
+                for slot in fps_text.iter_mut().skip(4).rev() {
+                    *slot = b'0' + (value % 10) as u8;
+                    value /= 10;
+                }
+                if self.fps < 100 {
+                    fps_text[4] = b' ';
+                }
+                if self.fps < 10 {
+                    fps_text[5] = b' ';
+                }
+                if let Ok(text) = core::str::from_utf8(&fps_text) {
+                    let big = MonoTextStyle::new(&FONT_8X13, Rgb565::YELLOW);
+                    let _ = Text::new(text, Point::new(8, 18), big).draw(&mut canvas);
+                }
+            }
+            let Some(slice) = &self.canvas else {
+                return;
+            };
+            let full = Rectangle::new(Point::new(0, 0), Size::new(320, 240));
+            let before = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            let _ = self.display.fill_contiguous(&full, slice.iter().copied());
+            let now = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            let blit = now.saturating_sub(before);
+            let period = if self.last_flush_us > 0 {
+                now.saturating_sub(self.last_flush_us)
+            } else {
+                blit
+            };
+            self.last_flush_us = now;
+            self.fps_frames += 1;
+            if self.fps_window_us == 0 {
+                self.fps_window_us = now;
+            } else if now.saturating_sub(self.fps_window_us) >= 2_000_000 {
+                let elapsed = now.saturating_sub(self.fps_window_us);
+                self.fps = (self.fps_frames * 1_000_000 / elapsed) as u32;
+                self.fps_frames = 0;
+                self.fps_window_us = now;
+                self.report = Some((self.fps, period / 1000, blit / 1000));
+            }
+            if let Some(slice) = &mut self.canvas {
+                slice.fill(Rgb565::BLACK);
+            }
+            self.bl.set_low();
+        }
+    }
+
+    /// An RGB565 color from its packed integer value.
+    fn color(value: i32) -> Rgb565 {
+        let packed = value.clamp(0, 0xFFFF) as u32;
+        Rgb565::new(
+            ((packed >> 11) & 0x1F) as u8,
+            ((packed >> 5) & 0x3F) as u8,
+            (packed & 0x1F) as u8,
+        )
+    }
+
+    /// The next space-separated integer in `bytes`, and the count of
+    /// bytes it occupied (leading spaces included). `(0, 0)` at the
+    /// end or on a non-number.
+    fn next_int(bytes: &[u8]) -> (i32, usize) {
+        let mut at = 0;
+        while bytes.get(at) == Some(&b' ') {
+            at += 1;
+        }
+        let negative = bytes.get(at) == Some(&b'-');
+        if negative {
+            at += 1;
+        }
+        let mut value: i32 = 0;
+        let mut digits = 0;
+        while let Some(&digit) = bytes.get(at) {
+            if !digit.is_ascii_digit() {
+                break;
+            }
+            value = value
+                .saturating_mul(10)
+                .saturating_add(i32::from(digit - b'0'));
+            at += 1;
+            digits += 1;
+        }
+        if digits == 0 {
+            return (0, 0);
+        }
+        (if negative { -value } else { value }, at)
     }
 
     impl micro_esp32s3::Serial for Screen {
         fn write(&mut self, bytes: &[u8]) {
             for byte in bytes {
                 match byte {
+                    // CR enters Agentica-draw mode: stdout lines are
+                    // panel commands (see `exec`), ESC leaves it.
+                    13 if !self.draw => {
+                        self.draw = true;
+                        self.line_len = 0;
+                        self.fps_frames = 0;
+                        self.fps_window_us = 0;
+                        self.fps = 0;
+                        self.last_flush_us = 0;
+                        if self.canvas.is_none() {
+                            self.canvas =
+                                Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
+                        }
+                        if let Some(slice) = &mut self.canvas {
+                            slice.fill(Rgb565::BLACK);
+                        }
+                        let _ = self.display.clear(Rgb565::BLACK);
+                        self.bl.set_low();
+                    }
+                    _ if self.draw => match byte {
+                        27 => {
+                            self.draw = false;
+                            let _ = self.display.clear(Rgb565::BLACK);
+                            self.x = 8;
+                            self.y = 8;
+                            self.bl.set_low();
+                        }
+                        b'\n' => {
+                            let mut buf = [0u8; 96];
+                            let len = self.line_len.min(buf.len());
+                            if let Some(dst) = buf.get_mut(..len) {
+                                dst.copy_from_slice(&self.line[..len]);
+                            }
+                            self.line_len = 0;
+                            self.exec(&buf[..len]);
+                        }
+                        _ => {
+                            if self.line_len < self.line.len() {
+                                if let Some(slot) = self.line.get_mut(self.line_len) {
+                                    *slot = *byte;
+                                }
+                                self.line_len += 1;
+                            }
+                        }
+                    },
                     // Form feed starts the spin demo.
                     12 => {
                         self.spinning = true;

@@ -12,11 +12,52 @@ def clean(text: String) -> String
   out
 end
 
+# Point of the rotating square/triangle at `rad` radians and
+# `radius` from the panel centre (160, 116), as the firmware's
+# draw-through-stdout commands expect.
+def corner_x(rad: Float, radius: Int) -> Int = 160 + (Math.cos(rad) * radius.to_f).to_i!()
+
+def corner_y(rad: Float, radius: Int) -> Int = 116 + (Math.sin(rad) * radius.to_f).to_i!()
+
 def spin_demo() -> Void
-  puts(String.from_code(12))
-  # The board spends the key that ends the demo on a bare newline,
-  # so the first line read here (empty) is the way out.
-  IO.gets!()
+  # CR puts the board in Agentica-draw mode: stdout lines are panel
+  # commands (`L` line, `R` rect, `T` text, `F` present) that the
+  # firmware executes on its canvas. ESC leaves the mode. No host
+  # module involved: this loop is the rough first performance
+  # measure of drawing from Agentica instead of from Rust.
+  puts(String.from_code(13))
+  angle = 0.0
+  for _ in 0..120
+    x0 = corner_x(angle + 0.7853982, 78)
+    y0 = corner_y(angle + 0.7853982, 78)
+    x1 = corner_x(angle + 2.3561945, 78)
+    y1 = corner_y(angle + 2.3561945, 78)
+    x2 = corner_x(angle + 3.9269908, 78)
+    y2 = corner_y(angle + 3.9269908, 78)
+    x3 = corner_x(angle + 5.4977871, 78)
+    y3 = corner_y(angle + 5.4977871, 78)
+    # Same frame the Rust version drew: stroke-2 square, stroke-2
+    # triangle primitive, filled circle, and the three texts (the
+    # FPS counter is overlaid by the firmware in `present`).
+    puts("L #{x0} #{y0} #{x1} #{y1} 2047 2")
+    puts("L #{x1} #{y1} #{x2} #{y2} 2047 2")
+    puts("L #{x2} #{y2} #{x3} #{y3} 2047 2")
+    puts("L #{x3} #{y3} #{x0} #{y0} 2047 2")
+    back = angle * -2.0
+    tx0 = corner_x(back, 40)
+    ty0 = corner_y(back, 40)
+    tx1 = corner_x(back + 2.0943951, 40)
+    ty1 = corner_y(back + 2.0943951, 40)
+    tx2 = corner_x(back + 4.1887902, 40)
+    ty2 = corner_y(back + 4.1887902, 40)
+    puts("G #{tx0} #{ty0} #{tx1} #{ty1} #{tx2} #{ty2} 63455 2")
+    puts("C 156 112 8 65535")
+    puts("T 8 200 65504 C000 D000 B000")
+    puts("T 8 222 65504 ESC exits")
+    puts("F")
+    angle = angle + 0.0872665
+  end
+  puts(String.from_code(27))
 end
 
 def menu() -> Void
@@ -28,6 +69,7 @@ def menu() -> Void
 end
 
 def main() -> Void
+  spin_demo()
   menu()
   while true
     puts("> ")
