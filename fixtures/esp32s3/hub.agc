@@ -100,38 +100,27 @@ def main() -> Void
   while true
     puts("> ")
     line = clean(IO.gets!())
-    if line == "q"
-      puts("bye")
-      return
-    else
-      if line == "1"
+    case line
+      "q" ->
+        puts("bye")
+        return
+      "1" ->
         puts("Goatmire Badge")
         puts("Chip: ESP32-S3 240MHz")
         puts("Flash: 4 MB")
-      else
-        if line == "2"
-          puts("type something:")
-          puts("echo: #{clean(IO.gets!())}")
-        else
-          if line == "3"
-            spin_demo()
-            menu()
-          else
-            if line == "4"
-              gif_demo()
-              menu()
-            else
-              # An empty line is how the board hands back from the
-              # spin demo (or a bare Enter): show the menu again.
-              if line.length == 0
-                menu()
-              else
-                puts("echo: #{line}")
-              end
-            end
-          end
-        end
-      end
+      "2" ->
+        puts("type something:")
+        puts("echo: #{clean(IO.gets!())}")
+      "3" ->
+        spin_demo()
+        menu()
+      "4" ->
+        gif_demo()
+        menu()
+      # An empty line is how the board hands back from the
+      # spin demo (or a bare Enter): show the menu again.
+      "" -> menu()
+      _ -> puts("echo: #{line}")
     end
   end
 end
