@@ -22,12 +22,18 @@ def corner_x(rad: Float, radius: Int) -> Int = 160 + (Math.cos(rad) * radius.to_
 def corner_y(rad: Float, radius: Int) -> Int = 116 + (Math.sin(rad) * radius.to_f).to_i!()
 
 def spin_demo() -> Void
-  # CR puts the board in Agentica-draw mode: stdout lines are panel
-  # commands (`L` line, `R` rect, `T` text, `F` present) that the
-  # firmware executes on its canvas. ESC leaves the mode. No host
-  # module involved: this loop is the rough first performance
-  # measure of drawing from Agentica instead of from Rust.
-  puts(String.from_code(13))
+  case Screen.mode("draw")
+    ok(_) -> spin_loop()
+    error(_) -> puts("no screen here")
+  end
+end
+
+# Draw mode: stdout lines are panel commands (`L` line, `R` rect,
+# `T` text, `F` present) that the firmware executes on its
+# canvas; `Screen.mode("text")` leaves the mode. This loop is
+# the rough first performance measure of drawing from Agentica
+# instead of from Rust.
+def spin_loop() -> Void
   angle = 0.0
   for _ in 0..120
     x0 = corner_x(angle + 0.7853982, 78)
@@ -57,11 +63,11 @@ def spin_demo() -> Void
     puts("L #{tx1} #{ty1} #{tx2} #{ty2} 63455")
     puts("L #{tx2} #{ty2} #{tx0} #{ty0} 63455")
     puts("R 155 111 10 10 65535")
-    puts("T 8 222 65504 ESC exits")
+    puts("T 8 222 65504 120 frames")
     puts("F")
     angle = angle + 0.0872665
   end
-  puts(String.from_code(27))
+  Screen.mode("text").unwrap!()
 end
 
 # The Screen module plays the firmware's embedded GIF: this

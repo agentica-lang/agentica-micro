@@ -180,6 +180,12 @@ pub fn run_with<R: StdinReader>(
             returns: HostReturn::Value(HostType::Void),
             call: &no_screen,
         },
+        HostFunction {
+            key: "Screen.mode",
+            params: &[HostType::String],
+            returns: HostReturn::Result(HostType::Void),
+            call: &no_screen,
+        },
     ];
     let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&screen_functions))
         .map_err(|e| format!("invalid bytecode: {e}"))?;

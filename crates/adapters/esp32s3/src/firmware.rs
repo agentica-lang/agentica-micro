@@ -215,6 +215,18 @@ mod console {
                 screen.close_gif();
             }
         }
+
+        fn enter_draw(&mut self) {
+            if let Some(screen) = &mut self.screen {
+                screen.set_draw_mode(true);
+            }
+        }
+
+        fn exit_draw(&mut self) {
+            if let Some(screen) = &mut self.screen {
+                screen.set_draw_mode(false);
+            }
+        }
     }
 
     impl micro_esp32s3::Serial for Usb {
@@ -492,6 +504,45 @@ mod console {
             self.x = 8;
             self.y = 8;
             self.bl.set_low();
+        }
+
+        /// Switches draw mode (the `Screen.mode` module call;
+        /// bytes 13/27 on the line do the same): on, stdout
+        /// lines are panel commands on a black canvas; off, the
+        /// panel clears and stdout is text again.
+        fn set_draw_mode(&mut self, on: bool) {
+            if on {
+                if self.draw {
+                    return;
+                }
+                self.draw = true;
+                self.line_len = 0;
+                self.fps_frames = 0;
+                self.fps_window_us = 0;
+                self.fps = 0;
+                self.last_flush_us = 0;
+                self.ensure_canvas();
+                if let Some(slice) = &mut self.canvas {
+                    slice.fill(Rgb565::BLACK);
+                }
+                self.present_rect(0, 0, 320, 240);
+                self.dirty = None;
+                self.presented = None;
+                self.bl.set_low();
+            } else {
+                if !self.draw {
+                    return;
+                }
+                self.draw = false;
+                self.gif = None;
+                self.dirty = None;
+                self.presented = None;
+                self.fill_canvas(Rgb565::BLACK);
+                self.present_rect(0, 0, 320, 240);
+                self.x = 8;
+                self.y = 8;
+                self.bl.set_low();
+            }
         }
 
         /// Opens the embedded GIF for the `Screen` module and
@@ -961,37 +1012,9 @@ mod console {
                 match byte {
                     // CR enters Agentica-draw mode: stdout lines are
                     // panel commands (see `exec`), ESC leaves it.
-                    13 if !self.draw => {
-                        self.draw = true;
-                        self.line_len = 0;
-                        self.fps_frames = 0;
-                        self.fps_window_us = 0;
-                        self.fps = 0;
-                        self.last_flush_us = 0;
-                        if self.canvas.is_none() {
-                            self.canvas =
-                                Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
-                        }
-                        if let Some(slice) = &mut self.canvas {
-                            slice.fill(Rgb565::BLACK);
-                        }
-                        self.present_rect(0, 0, 320, 240);
-                        self.dirty = None;
-                        self.presented = None;
-                        self.bl.set_low();
-                    }
+                    13 if !self.draw => self.set_draw_mode(true),
                     _ if self.draw => match byte {
-                        27 => {
-                            self.draw = false;
-                            self.gif = None;
-                            self.dirty = None;
-                            self.presented = None;
-                            self.fill_canvas(Rgb565::BLACK);
-                            self.present_rect(0, 0, 320, 240);
-                            self.x = 8;
-                            self.y = 8;
-                            self.bl.set_low();
-                        }
+                        27 => self.set_draw_mode(false),
                         b'\n' => {
                             let mut buf = [0u8; 96];
                             let len = self.line_len.min(buf.len());
@@ -1073,6 +1096,14 @@ mod console {
 
         fn gif_close(&mut self) {
             self.close_gif();
+        }
+
+        fn enter_draw(&mut self) {
+            self.set_draw_mode(true);
+        }
+
+        fn exit_draw(&mut self) {
+            self.set_draw_mode(false);
         }
     }
 

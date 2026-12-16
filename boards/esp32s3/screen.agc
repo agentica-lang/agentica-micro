@@ -15,4 +15,9 @@ host module Screen
 
   # Stops the playback and clears the screen.
   def close(clip: Clip) -> Void
+
+  # Switches how stdout is read: "draw" takes panel commands
+  # (`L`, `R`, `F`, ...) on a cleared canvas, "text" clears the
+  # panel and takes ordinary text again. Any other name fails.
+  def mode(name: String) -> Result[Void]
 end

@@ -46,6 +46,12 @@ pub trait Serial {
     }
     /// Stops the GIF player and clears the screen.
     fn gif_close(&mut self) {}
+    /// Puts the line in draw mode (`Screen.mode("draw")`): stdout
+    /// lines become panel commands.
+    fn enter_draw(&mut self) {}
+    /// Leaves draw mode (`Screen.mode("text")`): the panel
+    /// clears and stdout is text again.
+    fn exit_draw(&mut self) {}
 }
 
 /// Where key bytes come from, one at a time (the badge keyboard). `None`
@@ -381,6 +387,18 @@ fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     }
 }
 
+fn screen_mode(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    let [HostValue::String(mode)] = args else {
+        return Err(ARGUMENTS);
+    };
+    match mode.as_str() {
+        "draw" => inner.out.enter_draw(),
+        "text" => inner.out.exit_draw(),
+        _ => return Err("unknown mode"),
+    }
+    Ok(HostCall::Done(HostValue::Void))
+}
+
 fn screen_close(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
     clip_arg(inner, args)?;
     inner.out.gif_close();
@@ -396,6 +414,7 @@ pub fn run_with_screen(
     mut wait: impl FnMut(&mut Board<'_>, u64),
 ) -> Outcome {
     static ONE_CLIP: [HostType; 1] = [HostType::Resource(CLIP)];
+    static ONE_STRING: [HostType; 1] = [HostType::String];
     let open = {
         let inner = board.inner.clone();
         move |args: Vec<HostValue>| Board::call(&inner, |i| screen_open(i, &args))
@@ -407,6 +426,10 @@ pub fn run_with_screen(
     let close = {
         let inner = board.inner.clone();
         move |args: Vec<HostValue>| Board::call(&inner, |i| screen_close(i, &args))
+    };
+    let mode = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_mode(i, &args))
     };
     let functions = [
         HostFunction {
@@ -426,6 +449,12 @@ pub fn run_with_screen(
             params: &ONE_CLIP,
             returns: HostReturn::Value(HostType::Void),
             call: &close,
+        },
+        HostFunction {
+            key: "Screen.mode",
+            params: &ONE_STRING,
+            returns: HostReturn::Result(HostType::Void),
+            call: &mode,
         },
     ];
     let mut vm = match Vm::load_with_registry(bytes, HostRegistry::new(&functions)) {
