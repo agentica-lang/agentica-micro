@@ -91,6 +91,7 @@ def menu_text() -> Void
   puts("2 = echo test")
   puts("3 = spin demo")
   puts("4 = gif demo")
+  puts("5 = quit")
   puts("q = quit")
 end
 
@@ -178,6 +179,126 @@ def draw_icon(x: Int, y: Int, color: Int, rows: List[String]) -> Void
   end
 end
 
+# Power symbol for the quit row.
+def power_icon() -> List[String]
+  [
+    ".....XX.....",
+    ".....XX.....",
+    "...XXXXXX...",
+    "..XXXXXXXX..",
+    "..XX.XX.XX..",
+    "..XX.XX.XX..",
+    "..XX.XX.XX..",
+    "..XX.XX.XX..",
+    "...XXXXXX...",
+    "....XXXX....",
+    "............",
+    "............",
+  ]
+end
+
+# The badge shield as pixel art (48x56): `L`/`R` the two red
+# halves, `W` the white A, `.` transparent outside the shield.
+def logo_rows() -> List[String]
+  [
+    "................................................",
+    "................................................",
+    "........................R.......................",
+    "......................LLRRR.....................",
+    ".....................LLLRRRR....................",
+    "...................LLLLLRRRRRR..................",
+    ".................LLLLLLLRRRRRRRR................",
+    "...............LLLLLLLLLRRRRRRRRRR..............",
+    "..............LLLLLLLLLLRRRRRRRRRRR.............",
+    "............LLLLLLLLLLLLRRRRRRRRRRRRR...........",
+    "..........LLLLLLLLLLLLLLRRRRRRRRRRRRRRR.........",
+    "........LLLLLLLLLLLLLLLLRRRRRRRRRRRRRRRRR.......",
+    ".......LLLLLLLLLLLLLLLLLRRRRRRRRRRRRRRRRRR......",
+    ".....LLLLLLLLLLLLLLLWWWWWWWWWRRRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLLLWWWWWWWWWRRRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLLLWWWWWWWWWRRRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLLWWWWWWWWWWWRRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLLWWWWWWWWWWWRRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLLWWWWWWWWWWWRRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLLWWWWWWWWWWWRRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLWWWWWWWWWWWWWRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLWWWWWWRWWWWWWRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLWWWWWWRWWWWWWRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLWWWWWLRRWWWWWRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLLWWWWWLRRWWWWWRRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLWWWWWLLRRRWWWWWRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLWWWWWLLRRRWWWWWRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLWWWWLLLRRRRWWWWRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLLWWWWWWWWWWWWWWWRRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLWWWWWWWWWWWWWWWWWRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLWWWWWWWWWWWWWWWWWRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLWWWWWLLLRRRRWWWWWRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLWWWWWLLLRRRRWWWWWRRRRRRRRRRR....",
+    ".....LLLLLLLLLLLWWWWWLLLRRRRWWWWWRRRRRRRRRRR....",
+    ".....LLLLLLLLLLWWWWWWLLLRRRRWWWWWWRRRRRRRRRR....",
+    ".....LLLLLLLLLLWWWWWWLLLRRRRWWWWWWRRRRRRRRRR....",
+    ".....LLLLLLLLLLWWWWWLLLLRRRRRWWWWWRRRRRRRRRR....",
+    ".....LLLLLLLLLLWWWWWLLLLRRRRRWWWWWRRRRRRRRRR....",
+    "......LLLLLLLLWWWWWWLLLLRRRRRWWWWWWRRRRRRRR.....",
+    ".......LLLLLLLWWWWWWLLLLRRRRRWWWWWWRRRRRRR......",
+    ".........LLLLLWWWWWWLLLLRRRRRWWWWWWRRRRR........",
+    "..........LLLLLLLLLLLLLLRRRRRRRRRRRRRRR.........",
+    "...........LLLLLLLLLLLLLRRRRRRRRRRRRRR..........",
+    "............LLLLLLLLLLLLRRRRRRRRRRRRR...........",
+    ".............LLLLLLLLLLLRRRRRRRRRRRR............",
+    "...............LLLLLLLLLRRRRRRRRRR..............",
+    "................LLLLLLLLRRRRRRRRR...............",
+    ".................LLLLLLLRRRRRRRR................",
+    "..................LLLLLLRRRRRRR.................",
+    "...................LLLLLRRRRRR..................",
+    "....................LLLLRRRRR...................",
+    "......................LLRRR.....................",
+    ".......................LRR......................",
+    "........................R.......................",
+    "................................................",
+    "................................................",
+  ]
+end
+
+def logo_color(c: String) -> Int
+  color = 0
+  case c
+    "L" -> color = 36868
+    "R" -> color = 61607
+    "W" -> color = 65503
+    _ -> color = 0
+  end
+  color
+end
+
+# Draws the shield at (x, y), each pixel a scale-by-scale
+# square, one rect per horizontal run of a color.
+def draw_logo(x: Int, y: Int, scale: Int) -> Void
+  row_i = 0
+  for row in logo_rows()
+    current = "."
+    start = 0
+    col = 0
+    for c in row.chars
+      if c != current
+        if current != "."
+          Screen.rect(
+            x + start * scale,
+            y + row_i * scale,
+            (col - start) * scale,
+            scale,
+            logo_color(current),
+          ).unwrap!()
+        end
+        current = c
+        start = col
+      end
+      col = col + 1
+    end
+    row_i = row_i + 1
+  end
+end
+
 def menu_row(y: Int, accent: Int, icon: List[String], label: String, focused: Bool) -> Void
   if focused
     Screen.rect(10, y, 300, 30, accent).unwrap!()
@@ -208,13 +329,14 @@ def show_menu(focus: Int) -> Bool
   case Screen.mode("draw")
     ok(_) ->
       Screen.rect(0, 0, 320, 240, 0).unwrap!()
-      Screen.text(16, 40, 65504, "AGENTICA MICRO HUB").unwrap!()
-      Screen.rect(16, 47, 288, 2, 65504).unwrap!()
-      menu_row(60, 2047, info_icon(), "badge info", focus == 0)
-      menu_row(98, 2016, chat_icon(), "echo test", focus == 1)
-      menu_row(136, 63455, play_icon(), "spin demo", focus == 2)
-      menu_row(174, 65504, image_icon(), "gif demo", focus == 3)
-      Screen.text(16, 224, 33808, "up/down move, enter opens, q quits").unwrap!()
+      Screen.text(16, 38, 65504, "AGENTICA MICRO HUB").unwrap!()
+      Screen.rect(16, 45, 288, 2, 65504).unwrap!()
+      menu_row(54, 2047, info_icon(), "badge info", focus == 0)
+      menu_row(86, 2016, chat_icon(), "echo test", focus == 1)
+      menu_row(118, 63455, play_icon(), "spin demo", focus == 2)
+      menu_row(150, 65504, image_icon(), "gif demo", focus == 3)
+      menu_row(182, 61607, power_icon(), "quit", focus == 4)
+      Screen.text(16, 230, 33808, "up/down move, enter opens, q quits").unwrap!()
       Screen.present().unwrap!()
       true
     error(_) -> false
@@ -230,6 +352,37 @@ def wait_key() -> Int
     k = Screen.key()
   end
   k
+end
+
+# Waits for a key, but at most `ms` milliseconds: polls the
+# keyboard every 10 ms and gives up when the budget is spent.
+def wait_key_timeout(ms: Int) -> Void
+  waited = 0
+  while waited < ms
+    return if Screen.key() >= 0
+    Task.sleep(10)
+    waited = waited + 10
+  end
+end
+
+# The loader screen shown at start: the shield over a split
+# red bar and the name, for up to 5 seconds or one key press.
+# Draws and returns true where the module answers; false
+# where it does not (the caller then runs the plain text menu).
+def splash() -> Bool
+  case Screen.mode("draw")
+    ok(_) ->
+      Screen.rect(0, 0, 320, 240, 0).unwrap!()
+      draw_logo(88, 4, 3)
+      Screen.rect(88, 178, 72, 3, 36868).unwrap!()
+      Screen.rect(160, 178, 72, 3, 61607).unwrap!()
+      Screen.text(104, 202, 61607, "Agentica Micro").unwrap!()
+      Screen.text(108, 224, 65504, "press any key").unwrap!()
+      Screen.present().unwrap!()
+      wait_key_timeout(5000)
+      true
+    error(_) -> false
+  end
 end
 
 # One label/value line of the info page: a cyan tick, the
@@ -268,10 +421,11 @@ def info_page() -> Void
 end
 
 # Runs one menu entry by its index (0 info, 1 echo, 2 spin,
-# 3 gif); the caller redraws the menu afterwards. The info
-# page waits for a key, so there is time to read it before
-# the menu comes back; the echo test loops until the line
-# is `q`.
+# 3 gif, 4 quit); the caller redraws the menu afterwards,
+# except for quit, where the caller returns instead. The
+# info page waits for a key, so there is time to read it
+# before the menu comes back; the echo test loops until
+# the line is `q`.
 def activate(index: Int) -> Void
   case index
     0 -> info_page()
@@ -286,7 +440,10 @@ def activate(index: Int) -> Void
         end
       end
     2 -> spin_demo()
-    _ -> gif_demo()
+    3 -> gif_demo()
+    _ ->
+      to_text()
+      puts("bye")
   end
 end
 
@@ -298,13 +455,13 @@ def keyed_menu(focus: Int) -> Void
   while true
     k = wait_key()
     case k
-      31 -> focus = (focus + 1) % 4
-      30 -> focus = (focus + 3) % 4
-      9 -> focus = (focus + 1) % 4
-      115 -> focus = (focus + 1) % 4
-      106 -> focus = (focus + 1) % 4
-      119 -> focus = (focus + 3) % 4
-      107 -> focus = (focus + 3) % 4
+      31 -> focus = (focus + 1) % 5
+      30 -> focus = (focus + 4) % 5
+      9 -> focus = (focus + 1) % 5
+      115 -> focus = (focus + 1) % 5
+      106 -> focus = (focus + 1) % 5
+      119 -> focus = (focus + 4) % 5
+      107 -> focus = (focus + 4) % 5
       49 ->
         activate(0)
         focus = 0
@@ -317,20 +474,32 @@ def keyed_menu(focus: Int) -> Void
       52 ->
         activate(3)
         focus = 3
-      10 -> activate(focus)
+      53 ->
+        activate(4)
+        return
+      10 ->
+        if focus == 4
+          activate(4)
+          return
+        end
+        activate(focus)
       113 ->
         to_text()
         puts("bye")
         return
-      _ -> focus = (focus + 4) % 4
+      _ -> focus = (focus + 5) % 5
     end
     show_menu(focus)
   end
 end
 
 def main() -> Void
-  if show_menu(0)
-    keyed_menu(0)
+  if splash()
+    if show_menu(0)
+      keyed_menu(0)
+    else
+      text_menu()
+    end
   else
     text_menu()
   end
@@ -356,6 +525,9 @@ def text_menu() -> Void
         puts("echo: #{clean(IO.gets!())}")
       "3" -> spin_demo()
       "4" -> gif_demo()
+      "5" ->
+        puts("bye")
+        return
       "" -> menu_text()
       _ -> puts("echo: #{line}")
     end
