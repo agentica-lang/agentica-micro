@@ -210,11 +210,15 @@ mod console {
                 match byte {
                     b'\n' => self.draw_line(),
                     b'\r' => {}
-                    _ if self.len < self.line.len() => {
+                    // 48 characters at 6 px each fit the 320 px panel;
+                    // longer lines wrap onto the next row.
+                    _ => {
+                        if self.len >= 48 {
+                            self.draw_line();
+                        }
                         self.line[self.len] = *byte;
                         self.len += 1;
                     }
-                    _ => self.draw_line(),
                 }
             }
         }
