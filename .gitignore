@@ -3,3 +3,4 @@
 /site/resources/
 /site/.hugo_build.lock
 /build/site-versions/
+.finn/
