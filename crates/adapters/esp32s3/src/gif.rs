@@ -452,44 +452,38 @@ mod tests {
 
     use super::{Gif, pack565};
 
-    const RICK: &[u8] = include_bytes!("../../../../fixtures/esp32s3/rick-roll-rick-ashley.gif");
+    const DEMO: &[u8] = include_bytes!("../../../../fixtures/esp32s3/demo-160x190.gif");
 
     #[test]
     fn decodes_every_frame_and_loops() {
-        // The asset is the 160x190 resize of the 220x261 original
-        // (backed up outside the repo): `magick -resize 160x190
-        // -layers Optimize`, 23 frames at 100 ms.
-        let mut gif = Gif::new(RICK).expect("a gif");
+        // The generated demo asset (see fixtures/esp32s3/NOTICE.txt):
+        // 20 full frames at 100 ms, gradient background, a sweeping
+        // bar and a bouncing ball.
+        let mut gif = Gif::new(DEMO).expect("a gif");
         assert_eq!(gif.size(), (160, 190));
-        let mut seen = [false; 23];
-        for frame in 0..24 {
+        let mut seen = [false; 20];
+        for frame in 0..21 {
             let delay = gif.next_frame().expect("a frame");
             assert_eq!(delay, 10, "frame {frame}");
-            seen[frame % 23] = true;
+            seen[frame % 20] = true;
             let at = |x: usize, y: usize| gif.pixels()[y * 160 + x];
-            if frame % 23 == 0 {
-                assert_eq!(at(0, 0), pack565([205, 211, 241]), "frame {frame} corner");
-                assert_eq!(at(10, 10), pack565([226, 230, 250]), "frame {frame}");
-                assert_eq!(at(159, 189), pack565([195, 186, 203]), "frame {frame}");
-            }
-            // These move between frames: compositing is live.
+            // Gradient corner and centre hold still...
+            assert_eq!(at(0, 0), 2282, "frame {frame} corner");
+            assert_eq!(at(80, 95), 4685, "frame {frame} centre");
+            // ...while the ball's first-frame site changes under
+            // it: compositing is live.
             if frame == 0 {
-                assert_eq!(at(80, 95), pack565([151, 136, 135]));
-                assert_eq!(at(44, 140), pack565([186, 174, 185]));
+                assert_eq!(at(20, 136), 59880, "ball in frame 0");
+                assert_eq!(at(20, 14), 63047, "bar in frame 0");
             }
             if frame == 5 {
-                assert_eq!(at(80, 95), pack565([135, 121, 119]));
-                assert_eq!(at(44, 140), pack565([52, 33, 11]));
+                assert_eq!(at(20, 136), 6895, "ball gone by frame 5");
             }
-            if frame == 14 {
-                assert_eq!(at(80, 95), pack565([167, 151, 152]));
-            }
-            if frame == 22 {
-                assert_eq!(at(80, 95), pack565([167, 151, 152]));
-                assert_eq!(at(44, 140), pack565([42, 28, 5]));
+            if frame == 20 {
+                assert_eq!(at(20, 136), 59880, "looped back to frame 0");
             }
         }
-        assert!(seen.iter().all(|&frame| frame), "all 23 frames decoded");
+        assert!(seen.iter().all(|&frame| frame), "all 20 frames decoded");
     }
 
     #[test]

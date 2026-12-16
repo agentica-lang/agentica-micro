@@ -12,7 +12,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/program.agcb"));
 
 /// The animation the hub's `4` option plays, decoded on the fly.
-const GIF: &[u8] = include_bytes!("../../../../fixtures/esp32s3/rick-roll-rick-ashley.gif");
+const GIF: &[u8] = include_bytes!("../../../../fixtures/esp32s3/demo-160x190.gif");
 
 #[cfg(not(feature = "qemu"))]
 mod console {
