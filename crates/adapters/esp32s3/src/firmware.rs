@@ -42,9 +42,6 @@ mod console {
     use mipidsi::options::{ColorInversion, Orientation, Rotation};
     use mipidsi::{Builder, interface::SpiInterface};
 
-    type Display =
-        mipidsi::Display<SpiInterface<'static, Dev, Output<'static>>, ST7789, Output<'static>>;
-
     /// The console: USB serial plus, when the panel init works, the badge
     /// screen (ST7789 on SPI2: SCK GPIO5, MOSI GPIO8, MISO GPIO9, CS GPIO7,
     /// D/C GPIO4, RST GPIO6, backlight GPIO3 active low), so what the
@@ -217,7 +214,9 @@ mod console {
     /// show at once), top to bottom, cleared when full. A backspace
     /// byte erases the cell before the cursor.
     struct Screen {
-        display: Display,
+        dev: Dev,
+        dc: Output<'static>,
+        staging: &'static mut [u8],
         bl: Output<'static>,
         canvas: Option<&'static mut [Rgb565]>,
         x: i32,
@@ -240,6 +239,9 @@ mod console {
         line: [u8; 96],
         line_len: usize,
         last_flush_us: u64,
+        /// Inclusive bbox of everything drawn since the last
+        /// present, for dirty-rectangle streaming.
+        dirty: Option<(i32, i32, i32, i32)>,
     }
 
     /// The display pins, taken from `Peripherals` in `open`.
@@ -288,7 +290,10 @@ mod console {
                 spi,
                 cs: Output::new(gpio7, Level::High, OutputConfig::default()),
             };
-            let buffer = Box::leak(Box::new([0u8; 32768]));
+            // mipidsi keeps this buffer while it owns the interface;
+            // releasing the interface below abandons it (4 KiB,
+            // once, at boot).
+            let buffer = Box::leak(Box::new([0u8; 4096]));
             let di = SpiInterface::new(
                 dev,
                 Output::new(gpio4, Level::Low, OutputConfig::default()),
@@ -304,8 +309,15 @@ mod console {
                 .ok()?;
             display.clear(Rgb565::BLACK).ok()?;
             let bl = Output::new(gpio3, Level::Low, OutputConfig::default());
+            // Hand the SPI device and DC pin back: from here the
+            // panel is driven directly (see `present_rect`), which
+            // is far cheaper per frame than mipidsi's per-pixel path.
+            let (iface, _model, _rst) = display.release();
+            let (dev, dc) = iface.release();
             Some(Screen {
-                display,
+                dev,
+                dc,
+                staging: Box::leak(Box::new([0u8; 32768])),
                 bl,
                 canvas: None,
                 x: 8,
@@ -326,12 +338,103 @@ mod console {
                 line: [0; 96],
                 line_len: 0,
                 last_flush_us: 0,
+                dirty: None,
             })
+        }
+
+        fn ensure_canvas(&mut self) {
+            if self.canvas.is_none() {
+                self.canvas = Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
+            }
+        }
+
+        fn fill_canvas(&mut self, color: Rgb565) {
+            self.ensure_canvas();
+            if let Some(slice) = &mut self.canvas {
+                slice.fill(color);
+            }
+        }
+
+        /// One DCS command with its arguments (DC low for the
+        /// command byte, high for the arguments).
+        fn command(&mut self, cmd: u8, args: &[u8]) {
+            self.dc.set_low();
+            let _ = self.dev.write(&[cmd]);
+            self.dc.set_high();
+            let _ = self.dev.write(args);
+        }
+
+        /// Streams a canvas rectangle to the panel: sets the
+        /// ST7789 address window (CASET/RASET/RAMWR with the panel
+        /// landscape coordinates mipidsi passed for Deg270), then
+        /// converts pixels to big-endian bytes in staging chunks
+        /// and writes them (DC high) through the DMA SPI.
+        fn present_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
+            let x0 = x.max(0);
+            let y0 = y.max(0);
+            let x1 = (x.saturating_add(w).saturating_sub(1)).min(319);
+            let y1 = (y.saturating_add(h).saturating_sub(1)).min(239);
+            if x1 < x0 || y1 < y0 {
+                return;
+            }
+            let (Ok(x0u), Ok(y0u), Ok(x1u), Ok(y1u)) = (
+                u16::try_from(x0),
+                u16::try_from(y0),
+                u16::try_from(x1),
+                u16::try_from(y1),
+            ) else {
+                return;
+            };
+            self.command(
+                0x2A,
+                &[(x0u >> 8) as u8, x0u as u8, (x1u >> 8) as u8, x1u as u8],
+            );
+            self.command(
+                0x2B,
+                &[(y0u >> 8) as u8, y0u as u8, (y1u >> 8) as u8, y1u as u8],
+            );
+            self.command(0x2C, &[]);
+            self.dc.set_high();
+            let Some(canvas) = &self.canvas else {
+                return;
+            };
+            let width = (x1u - x0u + 1) as usize;
+            // Rgb565 wraps its u16 storage directly; go through the
+            // raw words (per-pixel trait conversion measured ~39 ms).
+            let raw: &[u16] = unsafe { &*(*canvas as *const [Rgb565] as *const [u16]) };
+            let staging = &mut self.staging[..];
+            for row in y0u..=y1u {
+                let start = row as usize * 320 + x0u as usize;
+                let mut line = raw.get(start..start + width).unwrap_or_default();
+                while !line.is_empty() {
+                    let n = (staging.len() / 2).min(line.len());
+                    if n == 0 {
+                        break;
+                    }
+                    for (dst, src) in staging
+                        .as_chunks_mut::<2>()
+                        .0
+                        .iter_mut()
+                        .zip(line[..n].iter())
+                    {
+                        let bytes = src.to_be_bytes();
+                        dst[0] = bytes[0];
+                        dst[1] = bytes[1];
+                    }
+                    let _ = self.dev.write(&staging[..n * 2]);
+                    line = &line[n..];
+                }
+            }
         }
 
         fn put(&mut self, text: &str) {
             let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
-            let _ = Text::new(text, Point::new(self.x, self.y), style).draw(&mut self.display);
+            self.ensure_canvas();
+            if let Some(slice) = &mut self.canvas {
+                let mut canvas = Canvas(slice);
+                let _ = Text::new(text, Point::new(self.x, self.y), style).draw(&mut canvas);
+            }
+            self.present_rect(self.x, self.y.saturating_sub(4), 6, 18);
             self.bl.set_low();
         }
 
@@ -339,7 +442,8 @@ mod console {
             self.x = 8;
             self.y = self.y.saturating_add(14);
             if self.y > 232 {
-                let _ = self.display.clear(Rgb565::BLACK);
+                self.fill_canvas(Rgb565::BLACK);
+                self.present_rect(0, 0, 320, 240);
                 self.y = 8;
             }
         }
@@ -347,7 +451,8 @@ mod console {
         /// Ends the spin demo: blank panel, text cursor at the top.
         fn stop(&mut self) {
             self.spinning = false;
-            let _ = self.display.clear(Rgb565::BLACK);
+            self.fill_canvas(Rgb565::BLACK);
+            self.present_rect(0, 0, 320, 240);
             self.x = 8;
             self.y = 8;
             self.bl.set_low();
@@ -484,13 +589,11 @@ mod console {
             self.t_draw_us = t1.saturating_sub(t_clear);
             self.t_shapes_us = t_shapes.saturating_sub(t_clear);
             self.t_text_us = t1.saturating_sub(t_shapes);
-            // One blit for the whole panel: a single address window
-            // and one continuous stream, instead of a window per row.
-            let Some(slice) = &self.canvas else {
+            // One blit for the whole panel (see `present_rect`).
+            if self.canvas.is_none() {
                 return;
-            };
-            let full = Rectangle::new(Point::new(0, 0), Size::new(320, 240));
-            let _ = self.display.fill_contiguous(&full, slice.iter().copied());
+            }
+            self.present_rect(0, 0, 320, 240);
             self.t_blit_us = esp_hal::time::Instant::now()
                 .duration_since_epoch()
                 .as_micros()
@@ -534,6 +637,9 @@ mod console {
                 }
                 (out, count)
             };
+            // Inclusive extent of what this command drew, folded
+            // into the dirty box after the canvas borrow ends.
+            let mut extent: Option<(i32, i32, i32, i32)> = None;
             match cmd {
                 b'L' => {
                     let (v, n) = vals(rest);
@@ -542,6 +648,13 @@ mod console {
                         let line = Line::new(Point::new(v[0], v[1]), Point::new(v[2], v[3]))
                             .into_styled(PrimitiveStyle::with_stroke(color(v[4]), width));
                         let _ = line.draw(&mut canvas);
+                        let w = width as i32;
+                        extent = Some((
+                            v[0].min(v[2]) - w,
+                            v[1].min(v[3]) - w,
+                            v[0].max(v[2]) + w,
+                            v[1].max(v[3]) + w,
+                        ));
                     }
                 }
                 b'G' => {
@@ -557,6 +670,13 @@ mod console {
                             v[7].clamp(1, 16) as u32,
                         ));
                         let _ = tri.draw(&mut canvas);
+                        let w = v[7].clamp(1, 16);
+                        extent = Some((
+                            v[0].min(v[2]).min(v[4]) - w,
+                            v[1].min(v[3]).min(v[5]) - w,
+                            v[0].max(v[2]).max(v[4]) + w,
+                            v[1].max(v[3]).max(v[5]) + w,
+                        ));
                     }
                 }
                 b'C' => {
@@ -565,6 +685,7 @@ mod console {
                         let dot = Circle::new(Point::new(v[0], v[1]), v[2].max(0) as u32)
                             .into_styled(PrimitiveStyle::with_fill(color(v[3])));
                         let _ = dot.draw(&mut canvas);
+                        extent = Some((v[0], v[1], v[0] + v[2].max(0) - 1, v[1] + v[2].max(0) - 1));
                     }
                 }
                 b'R' => {
@@ -576,6 +697,7 @@ mod console {
                         )
                         .into_styled(PrimitiveStyle::with_fill(color(v[4])));
                         let _ = rect.draw(&mut canvas);
+                        extent = Some((v[0], v[1], v[0] + v[2].max(0) - 1, v[1] + v[3].max(0) - 1));
                     }
                 }
                 b'T' => {
@@ -593,16 +715,23 @@ mod console {
                             let style = MonoTextStyle::new(&FONT_6X10, color(v[2]));
                             let _ =
                                 Text::new(text, Point::new(v[0], v[1]), style).draw(&mut canvas);
+                            extent =
+                                Some((v[0], v[1] - 4, v[0] + 6 * text.len() as i32 - 1, v[1] + 13));
                         }
                     }
                 }
                 _ => {}
             }
+            if let Some((x0, y0, x1, y1)) = extent {
+                let d = self.dirty.get_or_insert((x0, y0, x1, y1));
+                *d = (d.0.min(x0), d.1.min(y0), d.2.max(x1), d.3.max(y1));
+            }
         }
 
-        /// Blits the canvas whole-panel (the `F` command), clears it
-        /// for the next frame, and keeps the frame-rate counts whose
-        /// 2 s window fills the USB `gfx` report.
+        /// Presents the dirty rectangle (the `F` command; the FPS
+        /// overlay joins the box), clears the canvas for the next
+        /// frame, and keeps the frame-rate counts whose 2 s window
+        /// fills the USB `gfx` report.
         fn present(&mut self) {
             // FPS counter, top-left, drawn here because only the
             // firmware counts the presents; leading zeros blanked.
@@ -628,14 +757,19 @@ mod console {
                     let _ = Text::new(text, Point::new(8, 18), big).draw(&mut canvas);
                 }
             }
-            let Some(slice) = &self.canvas else {
+            if self.canvas.is_none() {
                 return;
-            };
-            let full = Rectangle::new(Point::new(0, 0), Size::new(320, 240));
+            }
+            let d = self.dirty.get_or_insert((4, 12, 67, 31));
+            *d = (d.0.min(4), d.1.min(12), d.2.max(67), d.3.max(31));
+            let (x, y, w, h) = self.dirty.map_or((0, 0, 320, 240), |(x0, y0, x1, y1)| {
+                (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+            });
             let before = esp_hal::time::Instant::now()
                 .duration_since_epoch()
                 .as_micros();
-            let _ = self.display.fill_contiguous(&full, slice.iter().copied());
+            self.present_rect(x, y, w, h);
+            self.dirty = None;
             let now = esp_hal::time::Instant::now()
                 .duration_since_epoch()
                 .as_micros();
@@ -723,13 +857,16 @@ mod console {
                         if let Some(slice) = &mut self.canvas {
                             slice.fill(Rgb565::BLACK);
                         }
-                        let _ = self.display.clear(Rgb565::BLACK);
+                        self.present_rect(0, 0, 320, 240);
+                        self.dirty = None;
                         self.bl.set_low();
                     }
                     _ if self.draw => match byte {
                         27 => {
                             self.draw = false;
-                            let _ = self.display.clear(Rgb565::BLACK);
+                            self.dirty = None;
+                            self.fill_canvas(Rgb565::BLACK);
+                            self.present_rect(0, 0, 320, 240);
                             self.x = 8;
                             self.y = 8;
                             self.bl.set_low();
@@ -760,7 +897,8 @@ mod console {
                         self.fps_frames = 0;
                         self.fps_window_us = 0;
                         self.fps = 0;
-                        let _ = self.display.clear(Rgb565::BLACK);
+                        self.fill_canvas(Rgb565::BLACK);
+                        self.present_rect(0, 0, 320, 240);
                         self.x = 8;
                         self.y = 8;
                         self.bl.set_low();
@@ -777,9 +915,14 @@ mod console {
                         if self.x > 8 {
                             self.x -= 6;
                             let top = Point::new(self.x, self.y.saturating_sub(4));
-                            let cell = Rectangle::new(top, Size::new(6, 18))
-                                .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
-                            let _ = cell.draw(&mut self.display);
+                            self.ensure_canvas();
+                            if let Some(slice) = &mut self.canvas {
+                                let mut canvas = Canvas(slice);
+                                let cell = Rectangle::new(top, Size::new(6, 18))
+                                    .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
+                                let _ = cell.draw(&mut canvas);
+                            }
+                            self.present_rect(top.x, top.y, 6, 18);
                         }
                     }
                     32..=126 => {
