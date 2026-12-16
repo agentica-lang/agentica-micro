@@ -9,7 +9,9 @@ mod output;
 use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use micro_ports::{Clock, CoarseClock, Console, Memory, StdinRead, WriteError};
+use micro_ports::{
+    Clock, CoarseClock, Console, HostCall, HostRegistry, HostValue, Memory, StdinRead, WriteError,
+};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
 use cli::Options;
@@ -153,7 +155,26 @@ pub fn run_with<R: StdinReader>(
     mut host: HostedHost<R>,
     wait: impl FnMut(&mut HostedHost<R>, Wait),
 ) -> Result<i32, String> {
-    let mut vm = Vm::load(bytes).map_err(|e| format!("invalid bytecode: {e}"))?;
+    // The badge `Screen` module has no screen to play on here:
+    // its calls fail, and a program that handles the error (the
+    // hub does) runs on without the GIF.
+    let no_screen = |_args: Vec<HostValue>| Err("no screen here");
+    // `close` is declared infallible, and leaving draw mode
+    // (`mode("text")`) always succeeds: there is no mode to leave.
+    let no_op = |_args: Vec<HostValue>| Ok(HostCall::Done(HostValue::Void));
+    let mode = |args: Vec<HostValue>| match args.first() {
+        Some(HostValue::String(name)) if name == "text" => Ok(HostCall::Done(HostValue::Void)),
+        _ => Err("no screen here"),
+    };
+    // `key` has no error channel: with no keyboard it simply
+    // never reports a key down.
+    let no_key = |_args: Vec<HostValue>| Ok(HostCall::Done(HostValue::Int(-1)));
+    let screen_functions = micro_board::screen::functions(
+        &no_screen, &no_screen, &no_op, &mode, &no_screen, &no_screen, &no_screen, &no_screen,
+        &no_key,
+    );
+    let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&screen_functions))
+        .map_err(|e| format!("invalid bytecode: {e}"))?;
     vm.set_json_diagnostics(options.json);
     vm.defer_task_summary();
     let program_name = options.file.to_string_lossy();

@@ -5,25 +5,263 @@ mod heap;
 use core::fmt::Write as _;
 
 use esp_hal::time::Instant;
-use micro_esp32s3::{Board, Serial, run};
+use micro_esp32s3::{Board, Canvas, Serial, run_with_screen};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
 const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/program.agcb"));
 
+/// The animation the hub's `4` option plays, decoded on the fly.
+const GIF: &[u8] = include_bytes!("../../../../fixtures/esp32s3/demo-160x190.gif");
+
 #[cfg(not(feature = "qemu"))]
 mod console {
+    use alloc::boxed::Box;
+    use alloc::rc::Rc;
+    use alloc::vec::Vec;
+    use core::cell::RefCell;
+
+    use super::{Canvas, GIF};
+    use micro_esp32s3::gif::Gif;
+
+    use embedded_graphics::Drawable as _;
+    use embedded_graphics::mono_font::{MonoTextStyle, ascii::FONT_6X10};
+    use embedded_graphics::pixelcolor::{IntoStorage as _, Rgb565, RgbColor as _};
+    use embedded_graphics::prelude::{DrawTarget as _, Point, Size};
+    use embedded_graphics::primitives::{Line, Primitive as _, PrimitiveStyle, Rectangle};
+    use embedded_graphics::text::Text;
+    use embedded_hal::delay::DelayNs as _;
+    use embedded_hal::spi::{ErrorType, Operation, SpiBus, SpiDevice};
     use esp_hal::Blocking;
+    use esp_hal::delay::Delay;
+    use esp_hal::gpio::{DriveMode, Input, InputConfig, Level, Output, OutputConfig, Pull};
     use esp_hal::peripherals::Peripherals;
+    use esp_hal::spi::master::{Config as SpiConfig, Spi, SpiDma};
+    use esp_hal::time::Rate;
     use esp_hal::usb::usb_serial_jtag::{Config, UsbSerialJtag};
+    use mipidsi::models::ST7789;
+    use mipidsi::options::{ColorInversion, Orientation, Rotation};
+    use mipidsi::{Builder, interface::SpiInterface};
+
+    /// The console: USB serial plus, when the panel init works, the badge
+    /// screen (ST7789 on SPI2: SCK GPIO5, MOSI GPIO8, MISO GPIO9, CS GPIO7,
+    /// D/C GPIO4, RST GPIO6, backlight GPIO3 active low), so what the
+    /// program prints appears on both.
+    pub struct Out {
+        usb: Usb,
+        /// The panel state, shared with the `PanelOut` handle
+        /// handed to the board as its `Panel`.
+        screen: Option<Rc<RefCell<Screen>>>,
+    }
+
+    /// The panel as the board sees it (`micro_esp32s3::Panel`):
+    /// the same shared state the console writes text through.
+    pub struct PanelOut(Rc<RefCell<Screen>>);
+
+    impl micro_esp32s3::Panel for PanelOut {
+        fn playing(&self) -> bool {
+            self.0.borrow().gif.is_some()
+        }
+
+        fn stop_playing(&mut self) {
+            self.0.borrow_mut().stop();
+        }
+
+        fn gif_open(&mut self) -> bool {
+            self.0.borrow_mut().open_gif()
+        }
+
+        fn gif_next(&mut self) -> Option<u32> {
+            self.0.borrow_mut().next_gif_frame()
+        }
+
+        fn gif_close(&mut self) {
+            self.0.borrow_mut().close_gif();
+        }
+
+        fn enter_draw(&mut self) -> bool {
+            self.0.borrow_mut().set_draw_mode(true)
+        }
+
+        fn exit_draw(&mut self) {
+            self.0.borrow_mut().set_draw_mode(false);
+        }
+
+        fn draw_line(
+            &mut self,
+            x1: i32,
+            y1: i32,
+            x2: i32,
+            y2: i32,
+            color: u32,
+            width: u32,
+        ) -> bool {
+            self.0.borrow_mut().draw_line(x1, y1, x2, y2, color, width)
+        }
+
+        fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) -> bool {
+            self.0.borrow_mut().draw_rect(x, y, w, h, color)
+        }
+
+        fn draw_text(&mut self, x: i32, y: i32, color: u32, text: &str) -> bool {
+            self.0.borrow_mut().draw_text(x, y, color, text)
+        }
+
+        fn present_frame(&mut self) -> bool {
+            let mut screen = self.0.borrow_mut();
+            if !screen.ensure_canvas() {
+                return false;
+            }
+            screen.present();
+            true
+        }
+    }
 
     /// The USB serial port of the chip (D+ GPIO20, D- GPIO19). With no
     /// host listening, a write times out and its bytes are dropped.
     pub struct Usb(UsbSerialJtag<'static, Blocking>);
 
-    pub fn open(p: Peripherals) -> Option<(Usb, Option<Usb>)> {
-        let usb = UsbSerialJtag::new(p.USB_DEVICE, p.GPIO20, p.GPIO19, Config::default());
-        Some((Usb(usb.ok()?), None))
+    #[allow(clippy::type_complexity)]
+    pub fn open(
+        p: Peripherals,
+    ) -> Option<(
+        Out,
+        Option<Usb>,
+        Option<&'static mut PanelOut>,
+        Option<Keyboard>,
+    )> {
+        let Peripherals {
+            USB_DEVICE,
+            GPIO20,
+            GPIO19,
+            SPI2,
+            DMA_CH0,
+            GPIO3,
+            GPIO4,
+            GPIO5,
+            GPIO6,
+            GPIO7,
+            GPIO8,
+            GPIO9,
+            GPIO15,
+            GPIO16,
+            GPIO17,
+            GPIO18,
+            GPIO21,
+            GPIO33,
+            GPIO34,
+            GPIO35,
+            GPIO36,
+            GPIO37,
+            GPIO38,
+            GPIO39,
+            GPIO40,
+            GPIO41,
+            GPIO42,
+            GPIO45,
+            GPIO46,
+            GPIO47,
+            GPIO48,
+            PSRAM,
+            ..
+        } = p;
+        super::heap::init_psram(
+            esp_hal::psram::Psram::new(PSRAM, esp_hal::psram::PsramConfig::default()).raw_parts(),
+        );
+        let usb = UsbSerialJtag::new(USB_DEVICE, GPIO20, GPIO19, Config::default());
+        let screen = Screen::open(DisplayPins {
+            spi2: SPI2,
+            dma: DMA_CH0,
+            bl: GPIO3,
+            dc: GPIO4,
+            sck: GPIO5,
+            rst: GPIO6,
+            cs: GPIO7,
+            mosi: GPIO8,
+            miso: GPIO9,
+        });
+        let keyboard = Some(Keyboard {
+            rows: [
+                row(GPIO38),
+                row(GPIO39),
+                row(GPIO40),
+                row(GPIO41),
+                row(GPIO42),
+                row(GPIO45),
+            ],
+            cols: [
+                col(GPIO37),
+                col(GPIO36),
+                col(GPIO35),
+                col(GPIO48),
+                col(GPIO34),
+                col(GPIO33),
+                col(GPIO47),
+                col(GPIO46),
+                col(GPIO21),
+                col(GPIO18),
+                col(GPIO17),
+                col(GPIO16),
+                col(GPIO15),
+            ],
+            candidate: None,
+            since_us: 0,
+            down: None,
+        });
+        let screen = screen.map(|screen| Rc::new(RefCell::new(screen)));
+        let panel: Option<&'static mut PanelOut> = screen
+            .as_ref()
+            .map(|shared| Box::leak(Box::new(PanelOut(Rc::clone(shared)))));
+        Some((
+            Out {
+                usb: Usb(usb.ok()?),
+                screen,
+            },
+            None,
+            panel,
+            keyboard,
+        ))
+    }
+
+    impl Out {
+        /// Sends a pending frame-rate report to USB, if one is due.
+        /// Flushing drains it too, because a program drawing from
+        /// Agentica never sits in `tick` waiting for a key.
+        fn drain_report(&mut self) {
+            use micro_esp32s3::Serial as _;
+
+            let report = self
+                .screen
+                .as_ref()
+                .and_then(|screen| screen.borrow_mut().report.take());
+            if let Some((fps, frame, blit)) = report {
+                let text = alloc::format!("gfx fps={fps} frame={frame}ms blit={blit}ms\n");
+                self.usb.write(text.as_bytes());
+                self.usb.flush();
+            }
+        }
+    }
+
+    impl micro_esp32s3::Serial for Out {
+        fn write(&mut self, bytes: &[u8]) {
+            // USB always hears the console text, even in draw
+            // mode, so a diagnostic after a draw-mode failure is
+            // not lost; the panel itself drops it (see
+            // `write_text`).
+            self.usb.write(bytes);
+            if let Some(screen) = &self.screen {
+                screen.borrow_mut().write_text(bytes);
+            }
+        }
+
+        fn flush(&mut self) {
+            self.usb.flush();
+            self.drain_report();
+        }
+
+        fn tick(&mut self) {
+            self.drain_report();
+        }
     }
 
     impl micro_esp32s3::Serial for Usb {
@@ -40,10 +278,785 @@ mod console {
             let _ = self.0.flush();
         }
     }
+
+    /// Stdout drawn on the panel character by character (so typed keys
+    /// show at once), top to bottom, cleared when full. A backspace
+    /// byte erases the cell before the cursor.
+    struct Screen {
+        dev: Dev,
+        dc: Output<'static>,
+        staging: &'static mut [u8],
+        bl: Output<'static>,
+        canvas: Option<&'static mut [Rgb565]>,
+        x: i32,
+        y: i32,
+        fps_frames: u64,
+        fps_window_us: u64,
+        fps: u32,
+        report: Option<(u32, u64, u64)>,
+        /// Draw mode (`Screen.mode("draw")`): stdout is not
+        /// console text, so bytes arriving here are dropped.
+        draw: bool,
+        last_flush_us: u64,
+        /// Inclusive bbox of everything drawn since the last
+        /// present, for dirty-rectangle streaming.
+        dirty: Option<(i32, i32, i32, i32)>,
+        /// What the last frame drew. The canvas is cleared whole
+        /// each frame, so the panel still shows the previous
+        /// frame outside the new box: each present streams the
+        /// union of both (`stream_box` in the library), but
+        /// remembers only the new content, so the streamed area
+        /// shrinks back down once a frame draws less.
+        presented: Option<(i32, i32, i32, i32)>,
+        /// The embedded GIF player, while a `Screen` clip is
+        /// open; any key stops it, like the spin demo.
+        gif: Option<Gif<'static>>,
+        /// Delay of the GIF frame already on the panel (shown
+        /// by `open`), handed back by the first `next` instead
+        /// of being lost.
+        gif_delay: Option<u32>,
+    }
+
+    /// The display pins, taken from `Peripherals` in `open`.
+    struct DisplayPins {
+        spi2: esp_hal::peripherals::SPI2<'static>,
+        dma: esp_hal::peripherals::DMA_CH0<'static>,
+        bl: esp_hal::peripherals::GPIO3<'static>,
+        dc: esp_hal::peripherals::GPIO4<'static>,
+        sck: esp_hal::peripherals::GPIO5<'static>,
+        rst: esp_hal::peripherals::GPIO6<'static>,
+        cs: esp_hal::peripherals::GPIO7<'static>,
+        mosi: esp_hal::peripherals::GPIO8<'static>,
+        miso: esp_hal::peripherals::GPIO9<'static>,
+    }
+
+    impl Screen {
+        fn open(pins: DisplayPins) -> Option<Screen> {
+            let DisplayPins {
+                spi2,
+                dma,
+                bl: gpio3,
+                dc: gpio4,
+                sck: gpio5,
+                rst: gpio6,
+                cs: gpio7,
+                mosi: gpio8,
+                miso: gpio9,
+            } = pins;
+            let spi = Spi::new(
+                spi2,
+                SpiConfig::default().with_frequency(Rate::from_mhz(80)),
+            )
+            .ok()?
+            .with_sck(gpio5)
+            .with_mosi(gpio8)
+            .with_miso(gpio9)
+            // GDMA feeds the SPI from copy buffers: mipidsi flushes of
+            // its 4 KiB buffer (and small command writes) become DMA
+            // transfers instead of CPU-pushed bytes.
+            .with_dma(dma)
+            .with_buffers(
+                esp_hal::dma_rx_buffer!(4096).ok()?,
+                esp_hal::dma_tx_buffer!(16384).ok()?,
+            );
+            let dev = Dev {
+                spi,
+                cs: Output::new(gpio7, Level::High, OutputConfig::default()),
+            };
+            // mipidsi keeps this buffer while it owns the interface;
+            // releasing the interface below abandons it (4 KiB,
+            // once, at boot).
+            let buffer = Box::leak(Box::new([0u8; 4096]));
+            let di = SpiInterface::new(
+                dev,
+                Output::new(gpio4, Level::Low, OutputConfig::default()),
+                buffer,
+            );
+            let mut delay = Delay::new();
+            let mut display = Builder::new(ST7789, di)
+                .reset_pin(Output::new(gpio6, Level::High, OutputConfig::default()))
+                .display_size(240, 320)
+                .orientation(Orientation::new().rotate(Rotation::Deg270))
+                .invert_colors(ColorInversion::Inverted)
+                .init(&mut delay)
+                .ok()?;
+            display.clear(Rgb565::BLACK).ok()?;
+            let bl = Output::new(gpio3, Level::Low, OutputConfig::default());
+            // Hand the SPI device and DC pin back: from here the
+            // panel is driven directly (see `present_rect`), which
+            // is far cheaper per frame than mipidsi's per-pixel path.
+            let (iface, _model, _rst) = display.release();
+            let (dev, dc) = iface.release();
+            Some(Screen {
+                dev,
+                dc,
+                staging: Box::leak(Box::new([0u8; 8192])),
+                bl,
+                canvas: None,
+                x: 8,
+                y: 8,
+                fps_frames: 0,
+                fps_window_us: 0,
+                fps: 0,
+                report: None,
+                draw: false,
+                last_flush_us: 0,
+                dirty: None,
+                presented: None,
+                gif_delay: None,
+                gif: None,
+            })
+        }
+
+        fn alloc_canvas() -> Option<&'static mut [Rgb565]> {
+            let mut canvas = Vec::new();
+            canvas.try_reserve_exact(320 * 240).ok()?;
+            canvas.resize(320 * 240, Rgb565::BLACK);
+            Some(Box::leak(canvas.into_boxed_slice()))
+        }
+
+        fn ensure_canvas(&mut self) -> bool {
+            if self.canvas.is_none() {
+                self.canvas = Self::alloc_canvas();
+            }
+            self.canvas.is_some()
+        }
+
+        fn fill_canvas(&mut self, color: Rgb565) {
+            self.ensure_canvas();
+            if let Some(slice) = &mut self.canvas {
+                slice.fill(color);
+            }
+        }
+
+        /// One DCS command with its arguments (DC low for the
+        /// command byte, high for the arguments).
+        fn command(&mut self, cmd: u8, args: &[u8]) {
+            self.dc.set_low();
+            let _ = self.dev.write(&[cmd]);
+            self.dc.set_high();
+            let _ = self.dev.write(args);
+        }
+
+        /// Streams a canvas rectangle to the panel: sets the
+        /// ST7789 address window (CASET/RASET/RAMWR with the panel
+        /// landscape coordinates mipidsi passed for Deg270), then
+        /// converts pixels to big-endian bytes in staging chunks
+        /// and writes them (DC high) through the DMA SPI.
+        fn present_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
+            let x0 = x.max(0);
+            let y0 = y.max(0);
+            let x1 = (x.saturating_add(w).saturating_sub(1)).min(319);
+            let y1 = (y.saturating_add(h).saturating_sub(1)).min(239);
+            if x1 < x0 || y1 < y0 {
+                return;
+            }
+            let (Ok(x0u), Ok(y0u), Ok(x1u), Ok(y1u)) = (
+                u16::try_from(x0),
+                u16::try_from(y0),
+                u16::try_from(x1),
+                u16::try_from(y1),
+            ) else {
+                return;
+            };
+            if self.canvas.is_none() {
+                return;
+            }
+            self.command(
+                0x2A,
+                &[(x0u >> 8) as u8, x0u as u8, (x1u >> 8) as u8, x1u as u8],
+            );
+            self.command(
+                0x2B,
+                &[(y0u >> 8) as u8, y0u as u8, (y1u >> 8) as u8, y1u as u8],
+            );
+            self.command(0x2C, &[]);
+            self.dc.set_high();
+            let Some(canvas) = &self.canvas else {
+                return;
+            };
+            let width = (x1u - x0u + 1) as usize;
+            // Per-pixel storage conversion: the SPI transfer of
+            // the same row dwarfs it, and no unsafe cast is needed.
+            let raw: &[Rgb565] = canvas;
+            let staging = &mut self.staging[..];
+            for row in y0u..=y1u {
+                let start = row as usize * 320 + x0u as usize;
+                let mut line = raw.get(start..start + width).unwrap_or_default();
+                while !line.is_empty() {
+                    let n = (staging.len() / 2).min(line.len());
+                    if n == 0 {
+                        break;
+                    }
+                    for (dst, src) in staging
+                        .as_chunks_mut::<2>()
+                        .0
+                        .iter_mut()
+                        .zip(line[..n].iter())
+                    {
+                        let bytes = src.into_storage().to_be_bytes();
+                        dst[0] = bytes[0];
+                        dst[1] = bytes[1];
+                    }
+                    let _ = self.dev.write(&staging[..n * 2]);
+                    line = &line[n..];
+                }
+            }
+        }
+
+        fn put(&mut self, text: &str) {
+            let style = MonoTextStyle::new(&FONT_6X10, Rgb565::WHITE);
+            self.ensure_canvas();
+            if let Some(slice) = &mut self.canvas {
+                let mut canvas = Canvas(slice);
+                let _ = Text::new(text, Point::new(self.x, self.y), style).draw(&mut canvas);
+            }
+            // Glyph box for FONT_6X10 (baseline 7): rows y-7..y+2,
+            // streamed with a row of margin on each side.
+            self.present_rect(self.x, self.y.saturating_sub(8), 6, 13);
+            self.bl.set_low();
+        }
+
+        fn newline(&mut self) {
+            self.x = 8;
+            self.y = self.y.saturating_add(14);
+            if self.y > 232 {
+                self.fill_canvas(Rgb565::BLACK);
+                self.present_rect(0, 0, 320, 240);
+                self.y = 8;
+            }
+        }
+
+        /// Ends the GIF player: blank panel, text cursor at top.
+        fn stop(&mut self) {
+            self.gif = None;
+            self.gif_delay = None;
+            self.dirty = None;
+            self.presented = None;
+            self.fill_canvas(Rgb565::BLACK);
+            self.present_rect(0, 0, 320, 240);
+            self.x = 8;
+            self.y = 8;
+            self.bl.set_low();
+        }
+
+        /// Switches draw mode (the `Screen.mode` module call):
+        /// on, the canvas clears and stdout bytes are dropped
+        /// (the module draws); off, the panel clears and stdout
+        /// is text again.
+        fn set_draw_mode(&mut self, on: bool) -> bool {
+            if on {
+                if self.draw {
+                    return true;
+                }
+                if !self.ensure_canvas() {
+                    return false;
+                }
+                // Draw mode takes the panel over from the GIF.
+                self.gif = None;
+                self.gif_delay = None;
+                self.draw = true;
+                self.fps_frames = 0;
+                self.fps_window_us = 0;
+                self.fps = 0;
+                self.last_flush_us = 0;
+                if let Some(slice) = &mut self.canvas {
+                    slice.fill(Rgb565::BLACK);
+                }
+                self.present_rect(0, 0, 320, 240);
+                self.dirty = None;
+                self.presented = None;
+                self.bl.set_low();
+                true
+            } else {
+                if !self.draw {
+                    return true;
+                }
+                self.draw = false;
+                self.gif = None;
+                self.gif_delay = None;
+                self.dirty = None;
+                self.presented = None;
+                self.fill_canvas(Rgb565::BLACK);
+                self.present_rect(0, 0, 320, 240);
+                self.x = 8;
+                self.y = 8;
+                self.bl.set_low();
+                true
+            }
+        }
+
+        /// Opens the embedded GIF for the `Screen` module and
+        /// shows its first frame.
+        fn open_gif(&mut self) -> bool {
+            if !self.ensure_canvas() {
+                return false;
+            }
+            let Some(mut gif) = Gif::new(GIF) else {
+                return false;
+            };
+            let Some(first) = gif.next_frame() else {
+                return false;
+            };
+            self.gif_delay = Some((u32::from(first) * 10).max(20));
+            let was = self.gif.replace(gif);
+            drop(was);
+            self.draw_gif();
+            self.present();
+            true
+        }
+
+        /// Shows the next GIF frame and returns its delay in
+        /// milliseconds (20 ms floor so a zero-delay file cannot
+        /// spin the panel as fast as it can blit).
+        fn next_gif_frame(&mut self) -> Option<u32> {
+            if self.gif.is_none() {
+                self.gif_delay = None;
+                return None;
+            }
+            if let Some(delay) = self.gif_delay.take() {
+                return Some(delay);
+            }
+            let delay = self.gif.as_mut().and_then(Gif::next_frame)?;
+            self.draw_gif();
+            self.present();
+            Some((u32::from(delay) * 10).max(20))
+        }
+
+        /// Stops the GIF player and blanks the panel.
+        fn close_gif(&mut self) {
+            self.stop();
+        }
+
+        /// Draws the decoded GIF frame onto the canvas, scaled to
+        /// fit the panel with its aspect kept, and marks its box
+        /// dirty for `present`.
+        fn draw_gif(&mut self) {
+            self.ensure_canvas();
+            let Some(gif) = &self.gif else {
+                return;
+            };
+            // i64 throughout: `ih << 16` overflows i32 for a
+            // tall-enough source, and an extreme aspect must not
+            // scale a side down to a zero or inverted box.
+            let (iw, ih) = (i64::from(gif.size().0), i64::from(gif.size().1));
+            if iw <= 0 || ih <= 0 {
+                return;
+            }
+            let (mut dw, mut dh) = (320, ih * 320 / iw);
+            if dh > 240 {
+                dh = 240;
+                dw = iw * 240 / ih;
+            }
+            let (dw, dh) = (dw.clamp(1, 320), dh.clamp(1, 240));
+            let (ox, oy) = ((320 - dw) / 2, (240 - dh) / 2);
+            if let Some(slice) = &mut self.canvas {
+                slice.fill(Rgb565::BLACK);
+                // Fixed-point source steps: two divisions per
+                // pixel measured most of the draw time.
+                let ystep = (ih << 16) / dh;
+                let xstep = (iw << 16) / dw;
+                let mut yacc = 0i64;
+                for dy in 0..dh {
+                    let sy = (yacc >> 16) as usize;
+                    yacc += ystep;
+                    let row = (oy + dy) as usize * 320;
+                    let mut xacc = 0i64;
+                    for dx in 0..dw {
+                        let sx = (xacc >> 16) as usize;
+                        xacc += xstep;
+                        let packed = gif.pixels()[sy * iw as usize + sx];
+                        if let Some(slot) = slice.get_mut(row + (ox + dx) as usize) {
+                            *slot = color(packed as i32);
+                        }
+                    }
+                }
+            }
+            self.dirty = Some((
+                ox as i32,
+                oy as i32,
+                (ox + dw - 1) as i32,
+                (oy + dh - 1) as i32,
+            ));
+        }
+
+        /// Folds an inclusive drawn extent into the dirty box.
+        fn mark_dirty(&mut self, extent: (i32, i32, i32, i32)) {
+            let d = self.dirty.get_or_insert(extent);
+            *d = (
+                d.0.min(extent.0),
+                d.1.min(extent.1),
+                d.2.max(extent.2),
+                d.3.max(extent.3),
+            );
+        }
+
+        /// Draws a line on the canvas (`Screen.line`);
+        /// coordinates clamp to a generous box
+        /// around the panel so extents cannot overflow.
+        fn draw_line(
+            &mut self,
+            x1: i32,
+            y1: i32,
+            x2: i32,
+            y2: i32,
+            packed: u32,
+            width: u32,
+        ) -> bool {
+            let (x1, y1, x2, y2) = (
+                x1.clamp(-512, 1024),
+                y1.clamp(-512, 1024),
+                x2.clamp(-512, 1024),
+                y2.clamp(-512, 1024),
+            );
+            let width = width.clamp(1, 16);
+            self.ensure_canvas();
+            let Some(slice) = &mut self.canvas else {
+                return false;
+            };
+            let mut canvas = Canvas(slice);
+            let line = Line::new(Point::new(x1, y1), Point::new(x2, y2))
+                .into_styled(PrimitiveStyle::with_stroke(color(packed as i32), width));
+            let _ = line.draw(&mut canvas);
+            let w = width as i32;
+            self.mark_dirty((
+                x1.min(x2).saturating_sub(w),
+                y1.min(y2).saturating_sub(w),
+                x1.max(x2).saturating_add(w),
+                y1.max(y2).saturating_add(w),
+            ));
+            true
+        }
+
+        /// Draws a filled rectangle (`Screen.rect`).
+        fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, packed: u32) -> bool {
+            let (x, y) = (x.clamp(-512, 1024), y.clamp(-512, 1024));
+            let (w, h) = (w.clamp(0, 1024), h.clamp(0, 1024));
+            self.ensure_canvas();
+            let Some(slice) = &mut self.canvas else {
+                return false;
+            };
+            let mut canvas = Canvas(slice);
+            let rect = Rectangle::new(Point::new(x, y), Size::new(w as u32, h as u32))
+                .into_styled(PrimitiveStyle::with_fill(color(packed as i32)));
+            let _ = rect.draw(&mut canvas);
+            if w > 0 && h > 0 {
+                self.mark_dirty((
+                    x,
+                    y,
+                    x.saturating_add(w).saturating_sub(1),
+                    y.saturating_add(h).saturating_sub(1),
+                ));
+            }
+            true
+        }
+
+        /// Draws text (`Screen.text`) at the panel
+        /// origin; the dirty box reaches above the baseline
+        /// origin.
+        fn draw_text(&mut self, x: i32, y: i32, packed: u32, text: &str) -> bool {
+            let (x, y) = (x.clamp(-512, 1024), y.clamp(-512, 1024));
+            self.ensure_canvas();
+            let Some(slice) = &mut self.canvas else {
+                return false;
+            };
+            let mut canvas = Canvas(slice);
+            let style = MonoTextStyle::new(&FONT_6X10, color(packed as i32));
+            let _ = Text::new(text, Point::new(x, y), style).draw(&mut canvas);
+            if !text.is_empty() {
+                self.mark_dirty((
+                    x,
+                    y.saturating_sub(8),
+                    x.saturating_add(6 * text.len() as i32).saturating_sub(1),
+                    y.saturating_add(3),
+                ));
+            }
+            true
+        }
+
+        /// Presents the dirty rectangle (`Screen.present`), clears
+        /// the canvas for the next frame, and keeps the frame-rate
+        /// counts whose 2 s window fills the USB `gfx` report. No
+        /// FPS counter is drawn on the panel: the report on USB
+        /// is the measure, the panel belongs to the program.
+        fn present(&mut self) {
+            if self.canvas.is_none() {
+                return;
+            }
+            let (stream, content) = micro_esp32s3::stream_box(self.dirty, self.presented);
+            let (x, y, w, h) = (
+                stream.0,
+                stream.1,
+                stream.2.saturating_sub(stream.0).saturating_add(1),
+                stream.3.saturating_sub(stream.1).saturating_add(1),
+            );
+            let before = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            self.present_rect(x, y, w, h);
+            self.presented = content;
+            self.dirty = None;
+            let now = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            let blit = now.saturating_sub(before);
+            let period = if self.last_flush_us > 0 {
+                now.saturating_sub(self.last_flush_us)
+            } else {
+                blit
+            };
+            self.last_flush_us = now;
+            self.fps_frames += 1;
+            if self.fps_window_us == 0 {
+                self.fps_window_us = now;
+            } else if now.saturating_sub(self.fps_window_us) >= 2_000_000 {
+                let elapsed = now.saturating_sub(self.fps_window_us);
+                self.fps = (self.fps_frames * 1_000_000 / elapsed) as u32;
+                self.fps_frames = 0;
+                self.fps_window_us = now;
+                self.report = Some((self.fps, period / 1000, blit / 1000));
+            }
+            if let Some(slice) = &mut self.canvas {
+                slice.fill(Rgb565::BLACK);
+            }
+            self.bl.set_low();
+        }
+    }
+
+    /// An RGB565 color from its packed integer value.
+    fn color(value: i32) -> Rgb565 {
+        let packed = value.clamp(0, 0xFFFF) as u32;
+        Rgb565::new(
+            ((packed >> 11) & 0x1F) as u8,
+            ((packed >> 5) & 0x3F) as u8,
+            (packed & 0x1F) as u8,
+        )
+    }
+
+    impl Screen {
+        /// Console text onto the panel (ASCII; other bytes as `?`).
+        fn write_text(&mut self, bytes: &[u8]) {
+            for byte in bytes {
+                match byte {
+                    // In draw mode stdout is dropped: drawing
+                    // goes through the Screen module.
+                    _ if self.draw => {}
+                    b'\n' => self.newline(),
+                    b'\r' | 0 => {}
+                    // A space glyph draws no pixels, so erasing paints
+                    // the cell black instead of drawing one. The box is
+                    // taller than the glyph and starts above the text
+                    // origin, so it covers the glyph wherever the font
+                    // baseline puts it.
+                    8 => {
+                        if self.x > 8 {
+                            self.x -= 6;
+                            let top = Point::new(self.x, self.y.saturating_sub(8));
+                            self.ensure_canvas();
+                            if let Some(slice) = &mut self.canvas {
+                                let mut canvas = Canvas(slice);
+                                let cell = Rectangle::new(top, Size::new(6, 13))
+                                    .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
+                                let _ = cell.draw(&mut canvas);
+                            }
+                            self.present_rect(top.x, top.y, 6, 13);
+                        }
+                    }
+                    32..=126 => {
+                        if self.x > 306 {
+                            self.newline();
+                        }
+                        let one = [*byte];
+                        if let Ok(text) = core::str::from_utf8(&one) {
+                            self.put(text);
+                        }
+                        self.x += 6;
+                    }
+                    // The panel font is ASCII; other bytes show
+                    // as `?` rather than vanishing.
+                    127..=255 => {
+                        if self.x > 306 {
+                            self.newline();
+                        }
+                        self.put("?");
+                        self.x += 6;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// A keyboard row: open-drain output, released high, with pull-up
+    /// (ROW5/GPIO45 boots pulled down, so the pull-up is not optional).
+    fn row(pin: impl esp_hal::gpio::OutputPin + 'static) -> Output<'static> {
+        Output::new(
+            pin,
+            Level::High,
+            OutputConfig::default()
+                .with_drive_mode(DriveMode::OpenDrain)
+                .with_pull(Pull::Up),
+        )
+    }
+
+    /// A keyboard column: input held high by its pull-up.
+    fn col(pin: impl esp_hal::gpio::InputPin + 'static) -> Input<'static> {
+        Input::new(pin, InputConfig::default().with_pull(Pull::Up))
+    }
+
+    /// Unshifted and shifted byte per (row, column); 0 means the key
+    /// produces no byte (modifiers, the shape keys). The arrow
+    /// cluster (rows 4-5, columns 10-12) reports 28 (left), 29
+    /// (right), 30 (up) and 31 (down). Row 0,
+    /// column 1 is Esc in the layout but emits backspace here: on the
+    /// bench unit the Bksp column (GPIO16, also `-`, `[`, `'`) never
+    /// reads low, so Esc is the erase key that works.
+    ///
+    const UNSHIFTED: [[u8; 13]; 6] = [
+        [0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8],
+        *b"`1234567890-=",
+        *b"\tqwertyuiop[]",
+        [
+            0, b'a', b's', b'd', b'f', b'g', b'h', b'j', b'k', b'l', b';', b'\'', b'\n',
+        ],
+        [
+            0, b'z', b'x', b'c', b'v', b'b', b'n', b'm', b',', b'.', b'/', 30, 0,
+        ],
+        [0, 0, 0, b'\\', b' ', b' ', b' ', b' ', 0, 0, 28, 31, 29],
+    ];
+    const SHIFTED: [[u8; 13]; 6] = [
+        [0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8],
+        *b"~!@#$%^&*()_+",
+        *b"\tQWERTYUIOP{}",
+        [
+            0, b'A', b'S', b'D', b'F', b'G', b'H', b'J', b'K', b'L', b':', b'"', b'\n',
+        ],
+        [
+            0, b'Z', b'X', b'C', b'V', b'B', b'N', b'M', b'<', b'>', b'?', 30, 0,
+        ],
+        [0, 0, 0, b'|', b' ', b' ', b' ', b' ', 0, 0, 28, 31, 29],
+    ];
+
+    /// The matrix scanner. A reading must hold steady for 15 ms before
+    /// it counts as a press; the key must be released before the next
+    /// press counts (no auto-repeat). A reading is kept only while
+    /// at most two keys are held (key plus shift, or a chord);
+    /// more is dropped, which also rejects ghosts.
+    pub struct Keyboard {
+        rows: [Output<'static>; 6],
+        cols: [Input<'static>; 13],
+        candidate: Option<(usize, usize)>,
+        since_us: u64,
+        down: Option<(usize, usize)>,
+    }
+
+    impl Keyboard {
+        fn scan(&mut self) -> Option<(usize, usize, bool)> {
+            let mut found = None;
+            let mut held = 0usize;
+            let mut shifted = false;
+            for row in self.rows.iter_mut() {
+                row.set_high();
+            }
+            for (r, row) in self.rows.iter_mut().enumerate() {
+                row.set_low();
+                let _ = self.cols.first().map(|col| col.is_low());
+                for (c, col) in self.cols.iter().enumerate() {
+                    if col.is_low() {
+                        held += 1;
+                        if (r, c) == (4, 0) || (r, c) == (4, 12) {
+                            shifted = true;
+                        } else if found.is_none() {
+                            found = Some((r, c));
+                        }
+                    }
+                }
+                row.set_high();
+            }
+            if held <= 2 {
+                found.map(|(r, c)| (r, c, shifted))
+            } else {
+                None
+            }
+        }
+    }
+
+    impl micro_esp32s3::Keys for Keyboard {
+        fn next_byte(&mut self) -> Option<u8> {
+            let now = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            let scanned = self.scan();
+            let reading = scanned.map(|(r, c, _)| (r, c));
+            if reading.is_none() {
+                self.candidate = None;
+                self.down = None;
+                return None;
+            }
+            if reading != self.candidate {
+                self.candidate = reading;
+                self.since_us = now;
+                return None;
+            }
+            if self.down.is_some() || now.saturating_sub(self.since_us) < 15_000 {
+                return None;
+            }
+            let (r, c, shifted) = scanned?;
+            self.down = Some((r, c));
+            let byte = if shifted {
+                SHIFTED[r][c]
+            } else {
+                UNSHIFTED[r][c]
+            };
+            if byte == 0 { None } else { Some(byte) }
+        }
+    }
+
+    type DevError = esp_hal::spi::Error;
+
+    /// One SPI device with its chip select, as `mipidsi` expects:
+    /// CS low for the transaction, high afterwards.
+    pub struct Dev {
+        spi: SpiDma<'static, Blocking>,
+        cs: Output<'static>,
+    }
+
+    impl ErrorType for Dev {
+        type Error = DevError;
+    }
+
+    impl SpiDevice<u8> for Dev {
+        fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), DevError> {
+            self.cs.set_low();
+            let mut result = Ok(());
+            for operation in operations {
+                let step = match operation {
+                    Operation::Read(buf) => self.spi.read(buf),
+                    Operation::Write(buf) => self.spi.write(buf),
+                    Operation::Transfer(read, write) => {
+                        SpiBus::transfer(&mut self.spi, read, write)
+                    }
+                    Operation::TransferInPlace(buf) => self.spi.transfer_in_place(buf),
+                    Operation::DelayNs(ns) => {
+                        Delay::new().delay_ns(*ns);
+                        Ok(())
+                    }
+                };
+                if let Err(error) = step {
+                    result = Err(error);
+                    break;
+                }
+            }
+            self.cs.set_high();
+            result
+        }
+    }
 }
 
 #[cfg(feature = "qemu")]
 mod console {
+    use alloc::boxed::Box;
+
     use esp_hal::Blocking;
     use esp_hal::peripherals::Peripherals;
     use esp_hal::uart::{Config, Uart};
@@ -52,14 +1065,41 @@ mod console {
     /// QEMU's first and second serial lines.
     pub struct Line(Uart<'static, Blocking>);
 
-    pub fn open(p: Peripherals) -> Option<(Line, Option<Line>)> {
+    /// No panel on the UART console: every `Panel` call declines.
+    pub struct NoPanel;
+
+    impl micro_esp32s3::Panel for NoPanel {}
+
+    /// No keyboard under QEMU: the third element is the empty key source.
+    pub struct NoKeys;
+
+    impl micro_esp32s3::Keys for NoKeys {
+        fn next_byte(&mut self) -> Option<u8> {
+            None
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn open(
+        p: Peripherals,
+    ) -> Option<(
+        Line,
+        Option<Line>,
+        Option<&'static mut NoPanel>,
+        Option<NoKeys>,
+    )> {
         let out = Uart::new(p.UART0, Config::default())
             .ok()?
             .with_tx(p.GPIO43);
         let err = Uart::new(p.UART1, Config::default())
             .ok()?
             .with_tx(p.GPIO17);
-        Some((Line(out), Some(Line(err))))
+        Some((
+            Line(out),
+            Some(Line(err)),
+            Some(Box::leak(Box::new(NoPanel))),
+            None,
+        ))
     }
 
     impl micro_esp32s3::Serial for Line {
@@ -96,7 +1136,7 @@ impl core::fmt::Write for Text<'_> {
 fn main() -> ! {
     heap::init();
     let peripherals = esp_hal::init(esp_hal::Config::default());
-    let Some((mut out, mut err)) = console::open(peripherals) else {
+    let Some((mut out, mut err, panel, mut keyboard)) = console::open(peripherals) else {
         panic!("no console");
     };
     let start = now_us();
@@ -104,16 +1144,21 @@ fn main() -> ! {
     if let Some(err) = &mut err {
         err.write(b"agentica-micro: start\n");
     }
-    let mut board = Board {
-        out: &mut out,
-        err: err.as_mut().map(|err| err as &mut dyn Serial),
+    let mut board = Board::new(
+        &mut out,
+        err.as_mut().map(|err| err as &mut dyn Serial),
+        panel.map(|panel| panel as &mut dyn micro_esp32s3::Panel),
+        keyboard
+            .as_mut()
+            .map(|keys| keys as &mut dyn micro_esp32s3::Keys),
         now_us,
-        free: heap::available,
-    };
-    let outcome = run(PROGRAM, &mut board, |board, until| board.wait_until(until));
-    let line: &mut dyn Serial = match &mut board.err {
-        Some(err) => &mut **err,
-        None => &mut *board.out,
+        heap::available,
+    );
+    let outcome = run_with_screen(PROGRAM, &mut board, |board, until| board.wait_until(until));
+    drop(board);
+    let line: &mut dyn Serial = match &mut err {
+        Some(err) => err,
+        None => &mut out,
     };
     let _ = writeln!(
         Text(line),
@@ -124,7 +1169,18 @@ fn main() -> ! {
         outcome.free_after_load,
         now_us().saturating_sub(start)
     );
-    board.flush();
+    out.flush();
+    if let Some(err) = &mut err {
+        err.flush();
+    }
+    // Back to the start: on the badge the program ending (for example
+    // `q` in the hub) restarts the chip into it again, instead of
+    // sitting in a spin loop. The exit line above is already out.
+    // Under QEMU the runner kills the emulator on that line, so
+    // resetting there could race a second boot banner in; spin.
+    #[cfg(not(feature = "qemu"))]
+    esp_hal::system::software_reset();
+    #[cfg(feature = "qemu")]
     loop {
         core::hint::spin_loop();
     }
@@ -136,7 +1192,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     // SAFETY: this handler never returns, so the drivers made at boot never
     // touch these peripherals again.
     let peripherals = unsafe { esp_hal::peripherals::Peripherals::steal() };
-    if let Some((mut out, mut err)) = console::open(peripherals) {
+    if let Some((mut out, mut err, _panel, _keys)) = console::open(peripherals) {
         let line: &mut dyn Serial = match &mut err {
             Some(err) => err,
             None => &mut out,

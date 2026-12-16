@@ -26,6 +26,40 @@ fn a_file_over_256_mib_is_refused_before_it_is_read() {
     );
 }
 
+#[test]
+fn the_release_is_a_floor_not_an_exact_pin() {
+    let valid = file(
+        &[0, 0, 0, 0],
+        &[0, 0, 0, 0],
+        &[0, 0, 0, 0, 0, 0, 0, 0],
+        &[0, 0, 0, 0],
+    );
+    let with_version = |version: &str| {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&valid[..8]);
+        bytes.extend_from_slice(&u32_le(version.len()));
+        bytes.extend_from_slice(version.as_bytes());
+        bytes.extend_from_slice(&valid[12 + AGENTICA_VERSION.len()..]);
+        bytes
+    };
+    let rows = [
+        ("0.45.0", true),
+        ("0.45.1", true),
+        ("0.46.0-beta.1", true),
+        ("1.0.0", true),
+        ("0.44.9", false),
+        ("0.45", false),
+        ("garbage", false),
+    ];
+    for (version, loads) in rows {
+        assert_eq!(
+            Program::parse(&with_version(version)).is_ok(),
+            loads,
+            "version {version}"
+        );
+    }
+}
+
 const FIXED: usize = 16 + AGENTICA_VERSION.len() + 108 + 20;
 const FILE_BYTES: usize = 133 + AGENTICA_VERSION.len();
 const LAST_THAT_FITS: usize = (1_048_576 + 4 * FILE_BYTES - FIXED - MAIN) / 12;

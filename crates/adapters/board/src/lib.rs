@@ -1,6 +1,6 @@
 //! The `Serial` and `Gpio` host modules of a board (`boards/qemu/*.agc`)
-//! over a small `Wiring` trait, and `drive`, the loop that runs a program
-//! with them.
+//! over a small `Wiring` trait, the `Screen` module's panel trait and
+//! function table, and `drive`, the loop that runs a program with them.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod drive;
 mod gpio;
+pub mod screen;
 mod serial;
 
 use alloc::vec::Vec;
