@@ -28,7 +28,12 @@ fn a_file_over_256_mib_is_refused_before_it_is_read() {
 
 #[test]
 fn the_release_is_a_floor_not_an_exact_pin() {
-    let valid = file(&[0, 0, 0, 0], &[0, 0, 0, 0], &[0, 0, 0, 0, 0, 0, 0, 0], &[0, 0, 0, 0]);
+    let valid = file(
+        &[0, 0, 0, 0],
+        &[0, 0, 0, 0],
+        &[0, 0, 0, 0, 0, 0, 0, 0],
+        &[0, 0, 0, 0],
+    );
     let with_version = |version: &str| {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&valid[..8]);
