@@ -1,3 +1,5 @@
+* text=auto eol=lf
+*.agc linguist-language=Ruby
 *.agcb binary
 *.hex text eol=lf
 *.expect text eol=lf
