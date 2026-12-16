@@ -34,22 +34,72 @@ The default embedded program (`fixtures/esp32s3/hub.agc`) opens with a shield sp
 
 ## The Screen module
 
-A program imports `Screen` from `boards/esp32s3/screen.agc` (host module; the declaration is the reference). Colors are packed RGB565 integers. Coordinates clamp to -512..1024, sizes to 0..1024, line width to 1..16 and colors to 0..65535; off-panel drawing is clipped.
+`import {Screen} from "boards/esp32s3/screen"`. Colors are packed
+RGB565 (`0` black, `65535` white). Coordinates clamp to -512..1024,
+sizes to 0..1024, line width to 1..16, colors to 0..65535; off-panel
+drawing is clipped.
 
-| Call | Returns | Notes |
-|---|---|---|
-| `open()` | `Result[Clip]` | Shows the embedded GIF's first frame. One clip at a time. |
-| `next(clip)` | `Result[Int]` | Delay in ms of the frame now showing, or -1 (a key is down, or the GIF ended). A key stops playback and closes the clip. |
-| `close(clip)` | `Void` | Stops playback and clears the panel. Infallible and idempotent. |
-| `mode(name)` | `Result[Void]` | `"draw"`: cleared canvas, panel stdout dropped. `"text"`: panel cleared, stdout is text again. |
-| `line(x1, y1, x2, y2, color, width)` | `Result[Void]` | Canvas line. Draw mode only. |
-| `rect(x, y, w, h, color)` | `Result[Void]` | Filled rectangle. Draw mode only. |
-| `text(x, y, color, text)` | `Result[Void]` | 6x10 font at the panel position. Draw mode only. |
-| `present()` | `Result[Void]` | Streams the drawn box to the panel, then clears the canvas. Draw mode only. |
-| `key()` | `Int` | One keyboard poll: a key byte, or -1. Never waits, and spends the key. |
+Play the embedded GIF:
 
-Failures are host errors a program handles with `case`: drawing outside draw mode, `next` on a closed clip, a second `open`, an unknown mode name, or a panel call with no panel. On the hosted runner the stub table fails `open`, `next` and the draws with "no screen here"; under QEMU the same calls fail with other texts (`open`: "no gif on this board"; draws: "draw mode is off"). In both, `close` and `mode("text")` succeed and `key()` returns -1. The GIF decoder (`crates/adapters/esp32s3/src/gif.rs`) handles palettes, transparency, interlacing and the four disposal modes, loops at the trailer, and ends the stream instead of panicking on malformed input; the embedded animation is generated in this repository (see `fixtures/esp32s3/NOTICE.txt`).
+```agentica
+case Screen.open()
+  ok(clip) ->
+    delay = Screen.next(clip).unwrap!
+    while delay >= 0
+      Task.sleep(delay)
+      delay = Screen.next(clip).unwrap!
+    end
+    Screen.close(clip)
+  error(_) -> puts("no gif here")
+end
+```
 
+`next` returns the showing frame's delay in ms, or -1 when a key
+stops the playback (the clip closes then) or the GIF ends.
+
+Draw in draw mode (`present` shows the canvas and clears it):
+
+```agentica
+Screen.mode("draw").unwrap!
+Screen.rect(0, 0, 320, 240, 0).unwrap!
+Screen.line(10, 220, 310, 20, 2047, 2).unwrap!
+Screen.text(16, 40, 65504, "HELLO").unwrap!
+Screen.present().unwrap!
+Screen.mode("text").unwrap!
+```
+
+Poll the keyboard without waiting (the key is spent):
+
+```agentica
+key = Screen.key()   # a key byte, or -1 when none is down
+```
+
+`line`, `rect`, `text` and `present` work in draw mode only.
+
+| Call | What it does |
+| --- | --- |
+| `open() -> Result[Clip]` | GIF first frame. One clip at a time. |
+| `next(clip) -> Result[Int]` | Next frame; delay in ms, or -1. |
+| `close(clip) -> Void` | Stops playback, clears panel. Always succeeds. |
+| `mode("draw" \| "text") -> Result[Void]` | Cleared canvas, or text again. |
+| `line(x1, y1, x2, y2, color, width) -> Result[Void]` | Canvas line. |
+| `rect(x, y, w, h, color) -> Result[Void]` | Filled rectangle. |
+| `text(x, y, color, text) -> Result[Void]` | 6x10 font. |
+| `present() -> Result[Void]` | Shows the drawn box, clears the canvas. |
+| `key() -> Int` | A key byte, or -1. |
+
+Failures are host errors handled with `case`: drawing outside draw
+mode, `next` on a closed clip, a second `open`, an unknown mode, a
+call with no panel. The hosted runner's stub fails `open`, `next`
+and the draws with "no screen here"; under QEMU `open` fails with
+"no gif on this board" and the draws with "draw mode is off". In
+both, `close` and `mode("text")` succeed and `key()` returns -1.
+
+The GIF decoder (`crates/adapters/esp32s3/src/gif.rs`) handles
+palettes, transparency, interlacing and the four disposal modes,
+loops at the trailer, and ends the stream instead of panicking on
+malformed input; the embedded animation is generated in this
+repository (see `fixtures/esp32s3/NOTICE.txt`).
 ## Keyboard
 
 The scanner debounces each press for 15 ms and requires a release before the next press counts. Ordinary keys report their ASCII byte, except Esc, which reports 8 (backspace) on this board; the arrows report 28 (left), 29 (right), 30 (up) and 31 (down). Keys also reach the program as stdin, echoed as they are read — except while the GIF plays: then a key stops playback, is spent, and the reader gets a bare newline instead.
