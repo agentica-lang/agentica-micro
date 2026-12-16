@@ -230,7 +230,7 @@ For the release build targeting `thumbv6m-none-eabi`, the firmware text is about
 
 ## ESP32-S3 badge
 
-The first board is the AVM badge: an ESP32-S3 with 512 KiB of SRAM, 4 MB of flash and a USB-C port that is the chip's USB serial console. The adapter is `crates/adapters/esp32s3`, a workspace of its own on `esp-hal` 1.3.0. It embeds one `.agcb`, gives the VM a 256 KiB static heap, reads the clock from the system timer, and spins until each deadline. It writes program output and errors to the USB serial console. That console sends only full 64-byte blocks, so the board flushes at each newline and before each wait. Last comes a line such as `agentica-micro: exit 0 steps=131 heap=262144B free_after_load=255097B us=74656`, then the board waits until the next reset. A panic prints `agentica-micro: panic at FILE:LINE` and halts the chip.
+The first board is the AVM badge (Goatmire Badge rev. v0.2): an ESP32-S3 at 240 MHz with 512 KiB of SRAM, 2 MB of PSRAM, 4 MB of flash, a USB-C port that is the chip's USB serial console, an ST7789 panel (320x240, SPI2, streamed by DMA with a dirty rectangle) and a 6x13 matrix keyboard. The adapter is `crates/adapters/esp32s3`, a workspace of its own on `esp-hal` 1.3.0. It embeds one `.agcb` (the hub program by default, see below), gives the VM a 272 KiB static heap by default, reads the clock from the system timer, and spins until each deadline. Allocations of at least 32 KiB (the panel canvas and the GIF buffers, and any large VM allocation) route to PSRAM when present, counted separately, so the internal heap is left mainly to the VM and small firmware buffers. It writes program output and errors to the USB serial console. That console sends only full 64-byte blocks, so the board flushes at each newline and before each wait. Last comes an `agentica-micro: exit ...` line with the step count, the heap size, the free bytes after load and the elapsed time; then the chip resets and runs the embedded program again. A panic prints `agentica-micro: panic at FILE:LINE` and halts the chip.
 
 ### Tools
 
@@ -246,13 +246,39 @@ pip install esptool==5.7.0
 
 ### Build
 
-`just esp32s3` checks, tests and builds the badge image, `crates/adapters/esp32s3/target/app.bin`, and prints its size. It fails when the image does not fit the badge's factory partition (1,920 KiB). Set `MICRO_ESP32S3_PROGRAM` to the `.agcb` to embed (the default prints `hello`) and `MICRO_ESP32S3_HEAP_BYTES` to the heap size:
+`just esp32s3` checks, tests and builds the badge image, `crates/adapters/esp32s3/target/app.bin`, and prints its size. With espflash installed, it fails when the image does not fit the badge's factory partition (1,920 KiB). Set `MICRO_ESP32S3_PROGRAM` to the `.agcb` to embed (the default is the hub program, `fixtures/esp32s3/hub.agcb`) and `MICRO_ESP32S3_HEAP_BYTES` to the heap size:
 
 ```sh
 MICRO_ESP32S3_PROGRAM=hello.agcb just esp32s3
 ```
 
-With the hello program the image is about 500 KB.
+With the hub program and its embedded GIF the image is about 750 KB.
+
+### What runs on it: the hub
+
+The default embedded program (`fixtures/esp32s3/hub.agc`) opens with a shield splash (up to 5 s, any key skips), then a focused menu, four entries per page: badge info (a drawn page, any key returns), echo test (loops until the line is `q`), a spin demo drawn frame by frame (any key exits) and a GIF demo (any key exits back to the menu). A fifth entry, quit, ends the program so the firmware restarts into the splash. Where drawing fails (the hosted runner), the same program falls back to a plain text menu over stdin and stdout. Under QEMU there is no keyboard and stdin is at end-of-input, so the text menu prints and its first read fails.
+
+### The Screen module
+
+A program imports `Screen` from `boards/esp32s3/screen.agc` (host module; the declaration is the reference). Colors are packed RGB565 integers. Coordinates clamp to -512..1024, sizes to 0..1024, line width to 1..16 and colors to 0..65535; off-panel drawing is clipped.
+
+| Call | Returns | Notes |
+|---|---|---|
+| `open()` | `Result[Clip]` | Shows the embedded GIF's first frame. One clip at a time. |
+| `next(clip)` | `Result[Int]` | Delay in ms of the frame now showing, or -1 (a key is down, or the GIF ended). A key stops playback and closes the clip. |
+| `close(clip)` | `Void` | Stops playback and clears the panel. Infallible and idempotent. |
+| `mode(name)` | `Result[Void]` | `"draw"`: cleared canvas, panel stdout dropped. `"text"`: panel cleared, stdout is text again. |
+| `line(x1, y1, x2, y2, color, width)` | `Result[Void]` | Canvas line. Draw mode only. |
+| `rect(x, y, w, h, color)` | `Result[Void]` | Filled rectangle. Draw mode only. |
+| `text(x, y, color, text)` | `Result[Void]` | 6x10 font at the panel position. Draw mode only. |
+| `present()` | `Result[Void]` | Streams the drawn box to the panel, then clears the canvas. Draw mode only. |
+| `key()` | `Int` | One keyboard poll: a key byte, or -1. Never waits, and spends the key. |
+
+Failures are host errors a program handles with `case`: drawing outside draw mode, `next` on a closed clip, a second `open`, an unknown mode name, or a panel call with no panel. On the hosted runner the stub table fails `open`, `next` and the draws with "no screen here"; under QEMU the same calls fail with other texts (`open`: "no gif on this board"; draws: "draw mode is off"). In both, `close` and `mode("text")` succeed and `key()` returns -1. The GIF decoder (`crates/adapters/esp32s3/src/gif.rs`) handles palettes, transparency, interlacing and the four disposal modes, loops at the trailer, and ends the stream instead of panicking on malformed input; the embedded animation is generated in this repository (see `fixtures/esp32s3/NOTICE.txt`).
+
+### Keyboard
+
+The scanner debounces each press for 15 ms and requires a release before the next press counts. Ordinary keys report their ASCII byte, except Esc, which reports 8 (backspace) on this board; the arrows report 28 (left), 29 (right), 30 (up) and 31 (down). Keys also reach the program as stdin, echoed as they are read — except while the GIF plays: then a key stops playback, is spent, and the reader gets a bare newline instead.
 
 ### Before you flash
 
