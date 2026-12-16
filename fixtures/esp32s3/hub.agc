@@ -322,21 +322,28 @@ def to_text() -> Void
 end
 
 # The menu as a drawn panel: colored rows with an icon each,
-# the focused row lit in its accent color. Draws and returns
-# true where the module answers; false where it does not (the
+# the focused row lit in its accent color. Four entries per
+# page; the page follows the focus, so moving past the last
+# row of a page shows the next one. Draws and returns true
+# where the module answers; false where it does not (the
 # caller then runs the plain text menu).
 def show_menu(focus: Int) -> Bool
   case Screen.mode("draw")
     ok(_) ->
       Screen.rect(0, 0, 320, 240, 0).unwrap!()
-      Screen.text(16, 38, 65504, "AGENTICA MICRO HUB").unwrap!()
-      Screen.rect(16, 45, 288, 2, 65504).unwrap!()
-      menu_row(54, 2047, info_icon(), "badge info", focus == 0)
-      menu_row(86, 2016, chat_icon(), "echo test", focus == 1)
-      menu_row(118, 63455, play_icon(), "spin demo", focus == 2)
-      menu_row(150, 65504, image_icon(), "gif demo", focus == 3)
-      menu_row(182, 61607, power_icon(), "quit", focus == 4)
-      Screen.text(16, 230, 33808, "up/down move, enter opens, q quits").unwrap!()
+      Screen.text(16, 40, 65504, "AGENTICA MICRO HUB").unwrap!()
+      Screen.rect(16, 47, 288, 2, 65504).unwrap!()
+      page = focus / 4
+      Screen.text(280, 40, 33808, "#{page + 1}/2").unwrap!()
+      if page == 0
+        menu_row(60, 2047, info_icon(), "badge info", focus == 0)
+        menu_row(98, 2016, chat_icon(), "echo test", focus == 1)
+        menu_row(136, 63455, play_icon(), "spin demo", focus == 2)
+        menu_row(174, 65504, image_icon(), "gif demo", focus == 3)
+      else
+        menu_row(60, 61607, power_icon(), "quit", focus == 4)
+      end
+      Screen.text(16, 224, 33808, "up/down move, enter opens, q quits").unwrap!()
       Screen.present().unwrap!()
       true
     error(_) -> false
