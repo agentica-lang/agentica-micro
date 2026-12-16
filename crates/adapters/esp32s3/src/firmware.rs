@@ -299,11 +299,9 @@ mod console {
         t_text_us: u64,
         t_blit_us: u64,
         report: Option<(u32, u64, u64)>,
-        /// Agentica-draw mode (entered with byte 13): stdout lines
-        /// are panel commands executed on the canvas, not text.
+        /// Draw mode (`Screen.mode("draw")`): stdout is not
+        /// console text, so bytes arriving here are dropped.
         draw: bool,
-        line: [u8; 96],
-        line_len: usize,
         last_flush_us: u64,
         /// Inclusive bbox of everything drawn since the last
         /// present, for dirty-rectangle streaming.
@@ -410,8 +408,6 @@ mod console {
                 t_blit_us: 0,
                 report: None,
                 draw: false,
-                line: [0; 96],
-                line_len: 0,
                 last_flush_us: 0,
                 dirty: None,
                 presented: None,
@@ -538,17 +534,16 @@ mod console {
             self.bl.set_low();
         }
 
-        /// Switches draw mode (the `Screen.mode` module call;
-        /// bytes 13/27 on the line do the same): on, stdout
-        /// lines are panel commands on a black canvas; off, the
-        /// panel clears and stdout is text again.
+        /// Switches draw mode (the `Screen.mode` module call):
+        /// on, the canvas clears and stdout bytes are dropped
+        /// (the module draws); off, the panel clears and stdout
+        /// is text again.
         fn set_draw_mode(&mut self, on: bool) {
             if on {
                 if self.draw {
                     return;
                 }
                 self.draw = true;
-                self.line_len = 0;
                 self.fps_frames = 0;
                 self.fps_window_us = 0;
                 self.fps = 0;
@@ -885,129 +880,7 @@ mod console {
             true
         }
 
-        /// Executes one Agentica draw command line on the canvas:
-        /// `L x1 y1 x2 y2 color [width]`, `R x y w h color`,
-        /// `G x1 y1 x2 y2 x3 y3 color width` (triangle),
-        /// `C x y d color` (filled circle), `T x y color text`,
-        /// and `F` (present the frame). Colors are packed RGB565,
-        /// as the canvas stores them.
-        fn exec(&mut self, line: &[u8]) {
-            let Some((&cmd, rest)) = line.split_first() else {
-                return;
-            };
-            if cmd == b'F' {
-                self.present();
-                return;
-            }
-            let vals = |bytes: &[u8]| -> ([i32; 8], usize) {
-                let mut out = [0i32; 8];
-                let mut count = 0;
-                let mut at = 0;
-                while count < out.len() {
-                    let (value, used) = next_int(&bytes[at..]);
-                    if used == 0 {
-                        break;
-                    }
-                    out[count] = value;
-                    count += 1;
-                    at += used;
-                }
-                (out, count)
-            };
-            // Inclusive extent of what this command drew, folded
-            // into the dirty box after the canvas borrow ends.
-            let mut extent: Option<(i32, i32, i32, i32)> = None;
-            match cmd {
-                b'L' => {
-                    let (v, n) = vals(rest);
-                    if n >= 5 {
-                        let width = if n >= 6 { v[5] } else { 1 };
-                        self.draw_line(
-                            v[0],
-                            v[1],
-                            v[2],
-                            v[3],
-                            v[4].clamp(0, 0xFFFF) as u32,
-                            width.clamp(1, 16) as u32,
-                        );
-                    }
-                }
-                b'G' => {
-                    let (v, n) = vals(rest);
-                    if n >= 8 {
-                        let cl = |value: i32| value.clamp(-512, 1024);
-                        let (x0, y0, x1, y1, x2, y2) =
-                            (cl(v[0]), cl(v[1]), cl(v[2]), cl(v[3]), cl(v[4]), cl(v[5]));
-                        let w = v[7].clamp(1, 16);
-                        self.ensure_canvas();
-                        if let Some(slice) = &mut self.canvas {
-                            let mut canvas = Canvas(slice);
-                            let tri = Triangle::new(
-                                Point::new(x0, y0),
-                                Point::new(x1, y1),
-                                Point::new(x2, y2),
-                            )
-                            .into_styled(PrimitiveStyle::with_stroke(color(v[6]), w as u32));
-                            let _ = tri.draw(&mut canvas);
-                        }
-                        extent = Some((
-                            x0.min(x1).min(x2).saturating_sub(w),
-                            y0.min(y1).min(y2).saturating_sub(w),
-                            x0.max(x1).max(x2).saturating_add(w),
-                            y0.max(y1).max(y2).saturating_add(w),
-                        ));
-                    }
-                }
-                b'C' => {
-                    let (v, n) = vals(rest);
-                    if n >= 4 {
-                        let (x, y) = (v[0].clamp(-512, 1024), v[1].clamp(-512, 1024));
-                        let d = v[2].clamp(0, 512);
-                        self.ensure_canvas();
-                        if let Some(slice) = &mut self.canvas {
-                            let mut canvas = Canvas(slice);
-                            let dot = Circle::new(Point::new(x, y), d as u32)
-                                .into_styled(PrimitiveStyle::with_fill(color(v[3])));
-                            let _ = dot.draw(&mut canvas);
-                        }
-                        extent = Some((
-                            x,
-                            y,
-                            x.saturating_add(d).saturating_sub(1),
-                            y.saturating_add(d).saturating_sub(1),
-                        ));
-                    }
-                }
-                b'R' => {
-                    let (v, n) = vals(rest);
-                    if n >= 5 {
-                        self.draw_rect(v[0], v[1], v[2], v[3], v[4].clamp(0, 0xFFFF) as u32);
-                    }
-                }
-                b'T' => {
-                    let (v, n) = vals(rest);
-                    if n >= 3 {
-                        // The text is what follows the third number.
-                        let mut at = 0;
-                        for _ in 0..3 {
-                            at += next_int(&rest[at..]).1;
-                        }
-                        while at < rest.len() && rest.get(at) == Some(&b' ') {
-                            at += 1;
-                        }
-                        if let Ok(text) = core::str::from_utf8(rest.get(at..).unwrap_or_default()) {
-                            self.draw_text(v[0], v[1], v[2].clamp(0, 0xFFFF) as u32, text);
-                        }
-                    }
-                }
-                _ => {}
-            }
-            if let Some(extent) = extent {
-                self.mark_dirty(extent);
-            }
-        }
-
-        /// Presents the dirty rectangle (the `F` command; the FPS
+        /// Presents the dirty rectangle (`Screen.present`; the FPS
         /// overlay joins the box), clears the canvas for the next
         /// frame, and keeps the frame-rate counts whose 2 s window
         /// fills the USB `gfx` report.
@@ -1093,63 +966,13 @@ mod console {
         )
     }
 
-    /// The next space-separated integer in `bytes`, and the count of
-    /// bytes it occupied (leading spaces included). `(0, 0)` at the
-    /// end or on a non-number.
-    fn next_int(bytes: &[u8]) -> (i32, usize) {
-        let mut at = 0;
-        while bytes.get(at) == Some(&b' ') {
-            at += 1;
-        }
-        let negative = bytes.get(at) == Some(&b'-');
-        if negative {
-            at += 1;
-        }
-        let mut value: i32 = 0;
-        let mut digits = 0;
-        while let Some(&digit) = bytes.get(at) {
-            if !digit.is_ascii_digit() {
-                break;
-            }
-            value = value
-                .saturating_mul(10)
-                .saturating_add(i32::from(digit - b'0'));
-            at += 1;
-            digits += 1;
-        }
-        if digits == 0 {
-            return (0, 0);
-        }
-        (if negative { -value } else { value }, at)
-    }
-
     impl micro_esp32s3::Serial for Screen {
         fn write(&mut self, bytes: &[u8]) {
             for byte in bytes {
                 match byte {
-                    // CR enters Agentica-draw mode: stdout lines are
-                    // panel commands (see `exec`), ESC leaves it.
-                    13 if !self.draw => self.set_draw_mode(true),
-                    _ if self.draw => match byte {
-                        27 => self.set_draw_mode(false),
-                        b'\n' => {
-                            let mut buf = [0u8; 96];
-                            let len = self.line_len.min(buf.len());
-                            if let Some(dst) = buf.get_mut(..len) {
-                                dst.copy_from_slice(&self.line[..len]);
-                            }
-                            self.line_len = 0;
-                            self.exec(&buf[..len]);
-                        }
-                        _ => {
-                            if self.line_len < self.line.len() {
-                                if let Some(slot) = self.line.get_mut(self.line_len) {
-                                    *slot = *byte;
-                                }
-                                self.line_len += 1;
-                            }
-                        }
-                    },
+                    // In draw mode stdout is dropped: drawing
+                    // goes through the Screen module.
+                    _ if self.draw => {}
                     // Form feed starts the spin demo.
                     12 => {
                         self.spinning = true;
