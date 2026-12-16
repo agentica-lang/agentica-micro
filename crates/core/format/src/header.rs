@@ -1,6 +1,6 @@
 use crate::LoadError;
 use crate::reader::Reader;
-use crate::version::{FORMAT_VERSION, MAGIC, at_least_minimum};
+use crate::version::{AGENTICA_VERSION, FORMAT_VERSION, MAGIC};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Header<'a> {
@@ -23,7 +23,7 @@ impl<'a> Header<'a> {
             });
         }
         let agentica_version = r.str()?;
-        if !at_least_minimum(agentica_version) {
+        if agentica_version != AGENTICA_VERSION {
             return Err(LoadError::AgenticaVersion);
         }
         Ok(Self {
