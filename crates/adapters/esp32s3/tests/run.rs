@@ -94,6 +94,7 @@ fn the_board_routes_output_and_reads_its_clock() {
         let mut board = Board {
             out: &mut o,
             err: if split { Some(&mut e) } else { None },
+            keys: None,
             now_us: || 7,
             free: || 99,
         };
@@ -114,6 +115,7 @@ fn the_board_flushes_at_a_newline_and_before_a_wait() {
     let mut board = Board {
         out: &mut out,
         err: None,
+        keys: None,
         now_us: || 0,
         free: || 0,
     };

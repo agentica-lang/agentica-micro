@@ -6,7 +6,7 @@ fn main() -> io::Result<()> {
     println!("cargo::rerun-if-env-changed=MICRO_ESP32S3_PROGRAM");
     println!("cargo::rerun-if-env-changed=MICRO_ESP32S3_HEAP_BYTES");
     let path = env::var_os("MICRO_ESP32S3_PROGRAM").map_or_else(
-        || PathBuf::from("../../../fixtures/esp32s3/badge.agcb"),
+        || PathBuf::from("../../../fixtures/esp32s3/hub.agcb"),
         PathBuf::from,
     );
     println!("cargo::rerun-if-changed={}", path.display());
