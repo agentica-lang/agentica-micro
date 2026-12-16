@@ -9,6 +9,9 @@ use alloc::format;
 
 use core::num::NonZeroUsize;
 
+use embedded_graphics::geometry::{OriginDimensions, Size};
+use embedded_graphics::pixelcolor::Rgb565;
+use embedded_graphics::primitives::Rectangle;
 use micro_ports::{Clock, Console, Host, Memory, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
@@ -31,6 +34,66 @@ pub trait Serial {
 /// from a read means no key is down right now, not the end of input.
 pub trait Keys {
     fn next_byte(&mut self) -> Option<u8>;
+}
+
+/// The badge panel size, landscape.
+pub const PANEL_W: usize = 320;
+pub const PANEL_H: usize = 240;
+
+/// An offscreen panel in RAM: drawing here is plain memory writes
+/// (no SPI transactions), and the firmware blits it by rows. The
+/// slice holds `PANEL_W * PANEL_H` pixels, row major.
+pub struct Canvas<'a>(pub &'a mut [Rgb565]);
+
+impl OriginDimensions for Canvas<'_> {
+    fn size(&self) -> Size {
+        Size::new(PANEL_W as u32, PANEL_H as u32)
+    }
+}
+
+impl embedded_graphics::draw_target::DrawTarget for Canvas<'_> {
+    type Color = Rgb565;
+    type Error = core::convert::Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = embedded_graphics::Pixel<Self::Color>>,
+    {
+        for pixel in pixels {
+            let point = pixel.0;
+            if (0..PANEL_W as i32).contains(&point.x) && (0..PANEL_H as i32).contains(&point.y) {
+                self.0[(point.y as usize) * PANEL_W + point.x as usize] = pixel.1;
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_contiguous<I>(&mut self, area: &Rectangle, colors: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Self::Color>,
+    {
+        let width = area.size.width as usize;
+        if width == 0 {
+            return Ok(());
+        }
+        // Only the area's pixels are consumed: fill_solid passes an
+        // endless repeat iterator and expects the count to be taken
+        // from the area, not from the iterator.
+        let count = width.saturating_mul(area.size.height as usize);
+        let right = area.top_left.x + width as i32;
+        let (mut x, mut y) = (area.top_left.x, area.top_left.y);
+        for color in colors.into_iter().take(count) {
+            if (0..PANEL_W as i32).contains(&x) && (0..PANEL_H as i32).contains(&y) {
+                self.0[(y as usize) * PANEL_W + x as usize] = color;
+            }
+            x += 1;
+            if x >= right {
+                x = area.top_left.x;
+                y += 1;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The ports of the board: program output on `out`, errors on `err` (the

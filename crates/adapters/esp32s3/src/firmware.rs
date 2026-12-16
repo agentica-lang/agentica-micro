@@ -5,7 +5,7 @@ mod heap;
 use core::fmt::Write as _;
 
 use esp_hal::time::Instant;
-use micro_esp32s3::{Board, Serial, run};
+use micro_esp32s3::{Board, Canvas, Serial, run};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -14,6 +14,9 @@ const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/program.agcb"))
 #[cfg(not(feature = "qemu"))]
 mod console {
     use alloc::boxed::Box;
+    use alloc::vec;
+
+    use super::Canvas;
 
     use embedded_graphics::Drawable as _;
     use embedded_graphics::mono_font::{
@@ -191,6 +194,7 @@ mod console {
     struct Screen {
         display: Display,
         bl: Output<'static>,
+        canvas: Option<&'static mut [Rgb565]>,
         x: i32,
         y: i32,
         spinning: bool,
@@ -237,7 +241,7 @@ mod console {
                 spi,
                 cs: Output::new(gpio7, Level::High, OutputConfig::default()),
             };
-            let buffer = Box::leak(Box::new([0u8; 512]));
+            let buffer = Box::leak(Box::new([0u8; 4096]));
             let di = SpiInterface::new(
                 dev,
                 Output::new(gpio4, Level::Low, OutputConfig::default()),
@@ -256,6 +260,7 @@ mod console {
             Some(Screen {
                 display,
                 bl,
+                canvas: None,
                 x: 8,
                 y: 8,
                 spinning: false,
@@ -301,7 +306,7 @@ mod console {
             let now = esp_hal::time::Instant::now()
                 .duration_since_epoch()
                 .as_micros();
-            if now.saturating_sub(self.last_frame_us) < 50_000 {
+            if now.saturating_sub(self.last_frame_us) < 33_000 {
                 return;
             }
             self.last_frame_us = now;
@@ -319,12 +324,14 @@ mod console {
         }
 
         fn frame(&mut self) {
-            // Clear only the square's region (center 160,116, radius
-            // 78 plus stroke): a full-panel clear over SPI dominates
-            // the frame time.
-            let region = Rectangle::new(Point::new(72, 28), Size::new(176, 176))
-                .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
-            let _ = region.draw(&mut self.display);
+            if self.canvas.is_none() {
+                self.canvas = Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
+            }
+            let Some(slice) = &mut self.canvas else {
+                return;
+            };
+            let mut canvas = Canvas(slice);
+            let _ = canvas.clear(Rgb565::BLACK);
             let corner = |deg: u32, radius: f32| {
                 let rad = (deg % 360) as f32 * (core::f32::consts::PI / 180.0);
                 Point::new(
@@ -338,7 +345,7 @@ mod console {
             for i in 0..4 {
                 let line = Line::new(square[i], square[(i + 1) % 4])
                     .into_styled(PrimitiveStyle::with_stroke(Rgb565::CYAN, 2));
-                let _ = line.draw(&mut self.display);
+                let _ = line.draw(&mut canvas);
             }
             let tri: [Point; 3] = core::array::from_fn(|i| {
                 corner(
@@ -351,15 +358,15 @@ mod console {
             });
             let tri = Triangle::new(tri[0], tri[1], tri[2])
                 .into_styled(PrimitiveStyle::with_stroke(Rgb565::MAGENTA, 2));
-            let _ = tri.draw(&mut self.display);
+            let _ = tri.draw(&mut canvas);
             let dot = Circle::new(Point::new(156, 112), 8)
                 .into_styled(PrimitiveStyle::with_fill(Rgb565::WHITE));
-            let _ = dot.draw(&mut self.display);
+            let _ = dot.draw(&mut canvas);
             let style = MonoTextStyle::new(&FONT_6X10, Rgb565::YELLOW);
-            let _ = Text::new("ESC exits", Point::new(8, 222), style).draw(&mut self.display);
-            let bg = Rectangle::new(Point::new(252, 0), Size::new(68, 20))
+            let _ = Text::new("ESC exits", Point::new(8, 222), style).draw(&mut canvas);
+            let bg = Rectangle::new(Point::new(4, 12), Size::new(64, 20))
                 .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
-            let _ = bg.draw(&mut self.display);
+            let _ = bg.draw(&mut canvas);
             let mut fps_text = *b"FPS 000";
             let mut value = self.fps;
             for slot in fps_text.iter_mut().skip(4).rev() {
@@ -368,7 +375,18 @@ mod console {
             }
             if let Ok(text) = core::str::from_utf8(&fps_text) {
                 let big = MonoTextStyle::new(&FONT_8X13, Rgb565::YELLOW);
-                let _ = Text::new(text, Point::new(256, 4), big).draw(&mut self.display);
+                let _ = Text::new(text, Point::new(8, 18), big).draw(&mut canvas);
+            }
+            // Blit by rows: one address window per row, then stream.
+            let Some(slice) = &self.canvas else {
+                return;
+            };
+            for y in 0..240i32 {
+                let row = Rectangle::new(Point::new(0, y), Size::new(320, 1));
+                let colors = slice[(y as usize) * 320..(y as usize + 1) * 320]
+                    .iter()
+                    .copied();
+                let _ = self.display.fill_contiguous(&row, colors);
             }
             self.bl.set_low();
         }

@@ -130,3 +130,28 @@ fn the_board_flushes_at_a_newline_and_before_a_wait() {
     flushes.push(*line.1.borrow());
     assert_eq!(flushes, [0, 1, 1, 2, 3]);
 }
+
+#[test]
+fn the_canvas_clears_fills_and_clips() {
+    // Regression: fill_solid hands fill_contiguous an endless repeat
+    // iterator; the canvas must take only the area's pixel count or
+    // clear() never returns (it hung the spin demo on the badge).
+    use embedded_graphics::pixelcolor::Rgb565;
+    use embedded_graphics::prelude::*;
+    use embedded_graphics::primitives::{Circle, PrimitiveStyle, Rectangle};
+    use micro_esp32s3::{Canvas, PANEL_H, PANEL_W};
+
+    let mut buf = vec![Rgb565::WHITE; PANEL_W * PANEL_H];
+    let mut canvas = Canvas(&mut buf);
+    canvas.clear(Rgb565::BLACK).expect("clear");
+    let dot =
+        Circle::new(Point::new(156, 112), 8).into_styled(PrimitiveStyle::with_fill(Rgb565::WHITE));
+    dot.draw(&mut canvas).expect("circle");
+    let part = Rectangle::new(Point::new(-4, -4), Size::new(12, 12))
+        .into_styled(PrimitiveStyle::with_fill(Rgb565::WHITE));
+    part.draw(&mut canvas).expect("clipped rect");
+    assert_eq!(buf[160 * PANEL_W + 160], Rgb565::BLACK);
+    assert_eq!(buf[116 * PANEL_W + 160], Rgb565::WHITE);
+    assert_eq!(buf[0], Rgb565::WHITE);
+    assert_eq!(buf[8 * PANEL_W + 8], Rgb565::BLACK);
+}
