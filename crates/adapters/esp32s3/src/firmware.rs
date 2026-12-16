@@ -242,6 +242,12 @@ mod console {
         /// Inclusive bbox of everything drawn since the last
         /// present, for dirty-rectangle streaming.
         dirty: Option<(i32, i32, i32, i32)>,
+        /// The rectangle the last present streamed. The canvas is
+        /// cleared whole each frame, so the panel still shows the
+        /// previous frame outside the new box: each present must
+        /// cover the union of both, or stale pixels linger until
+        /// the shape's box sweeps over them again.
+        presented: Option<(i32, i32, i32, i32)>,
     }
 
     /// The display pins, taken from `Peripherals` in `open`.
@@ -339,6 +345,7 @@ mod console {
                 line_len: 0,
                 last_flush_us: 0,
                 dirty: None,
+                presented: None,
             })
         }
 
@@ -434,7 +441,9 @@ mod console {
                 let mut canvas = Canvas(slice);
                 let _ = Text::new(text, Point::new(self.x, self.y), style).draw(&mut canvas);
             }
-            self.present_rect(self.x, self.y.saturating_sub(4), 6, 18);
+            // Glyph box for FONT_6X10 (baseline 7): rows y-7..y+2,
+            // streamed with a row of margin on each side.
+            self.present_rect(self.x, self.y.saturating_sub(8), 6, 13);
             self.bl.set_low();
         }
 
@@ -716,7 +725,7 @@ mod console {
                             let _ =
                                 Text::new(text, Point::new(v[0], v[1]), style).draw(&mut canvas);
                             extent =
-                                Some((v[0], v[1] - 4, v[0] + 6 * text.len() as i32 - 1, v[1] + 13));
+                                Some((v[0], v[1] - 8, v[0] + 6 * text.len() as i32 - 1, v[1] + 3));
                         }
                     }
                 }
@@ -760,8 +769,14 @@ mod console {
             if self.canvas.is_none() {
                 return;
             }
-            let d = self.dirty.get_or_insert((4, 12, 67, 31));
-            *d = (d.0.min(4), d.1.min(12), d.2.max(67), d.3.max(31));
+            // FONT_8X13 glyphs at y=18 start at row 8 (baseline 10):
+            // the box must reach above the overlay's background rect.
+            let d = self.dirty.get_or_insert((4, 6, 67, 31));
+            *d = (d.0.min(4), d.1.min(6), d.2.max(67), d.3.max(31));
+            if let Some((px0, py0, px1, py1)) = self.presented {
+                let d = self.dirty.get_or_insert((px0, py0, px1, py1));
+                *d = (d.0.min(px0), d.1.min(py0), d.2.max(px1), d.3.max(py1));
+            }
             let (x, y, w, h) = self.dirty.map_or((0, 0, 320, 240), |(x0, y0, x1, y1)| {
                 (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
             });
@@ -769,6 +784,7 @@ mod console {
                 .duration_since_epoch()
                 .as_micros();
             self.present_rect(x, y, w, h);
+            self.presented = self.dirty;
             self.dirty = None;
             let now = esp_hal::time::Instant::now()
                 .duration_since_epoch()
@@ -859,12 +875,14 @@ mod console {
                         }
                         self.present_rect(0, 0, 320, 240);
                         self.dirty = None;
+                        self.presented = None;
                         self.bl.set_low();
                     }
                     _ if self.draw => match byte {
                         27 => {
                             self.draw = false;
                             self.dirty = None;
+                            self.presented = None;
                             self.fill_canvas(Rgb565::BLACK);
                             self.present_rect(0, 0, 320, 240);
                             self.x = 8;
@@ -914,15 +932,15 @@ mod console {
                     8 => {
                         if self.x > 8 {
                             self.x -= 6;
-                            let top = Point::new(self.x, self.y.saturating_sub(4));
+                            let top = Point::new(self.x, self.y.saturating_sub(8));
                             self.ensure_canvas();
                             if let Some(slice) = &mut self.canvas {
                                 let mut canvas = Canvas(slice);
-                                let cell = Rectangle::new(top, Size::new(6, 18))
+                                let cell = Rectangle::new(top, Size::new(6, 13))
                                     .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
                                 let _ = cell.draw(&mut canvas);
                             }
-                            self.present_rect(top.x, top.y, 6, 18);
+                            self.present_rect(top.x, top.y, 6, 13);
                         }
                     }
                     32..=126 => {
