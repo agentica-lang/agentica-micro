@@ -92,8 +92,12 @@ mod console {
             GPIO46,
             GPIO47,
             GPIO48,
+            PSRAM,
             ..
         } = p;
+        super::heap::init_psram(
+            esp_hal::psram::Psram::new(PSRAM, esp_hal::psram::PsramConfig::default()).raw_parts(),
+        );
         let usb = UsbSerialJtag::new(USB_DEVICE, GPIO20, GPIO19, Config::default());
         let screen = Screen::open(DisplayPins {
             spi2: SPI2,
@@ -880,42 +884,15 @@ mod console {
             true
         }
 
-        /// Presents the dirty rectangle (`Screen.present`; the FPS
-        /// overlay joins the box), clears the canvas for the next
-        /// frame, and keeps the frame-rate counts whose 2 s window
-        /// fills the USB `gfx` report.
+        /// Presents the dirty rectangle (`Screen.present`), clears
+        /// the canvas for the next frame, and keeps the frame-rate
+        /// counts whose 2 s window fills the USB `gfx` report. No
+        /// FPS counter is drawn on the panel: the report on USB
+        /// is the measure, the panel belongs to the program.
         fn present(&mut self) {
-            // FPS counter, top-left, drawn here because only the
-            // firmware counts the presents; leading zeros blanked.
-            if let Some(slice) = &mut self.canvas {
-                let mut canvas = Canvas(slice);
-                let bg = Rectangle::new(Point::new(4, 12), Size::new(64, 20))
-                    .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
-                let _ = bg.draw(&mut canvas);
-                let mut fps_text = *b"FPS 000";
-                let mut value = self.fps;
-                for slot in fps_text.iter_mut().skip(4).rev() {
-                    *slot = b'0' + (value % 10) as u8;
-                    value /= 10;
-                }
-                if self.fps < 100 {
-                    fps_text[4] = b' ';
-                }
-                if self.fps < 10 {
-                    fps_text[5] = b' ';
-                }
-                if let Ok(text) = core::str::from_utf8(&fps_text) {
-                    let big = MonoTextStyle::new(&FONT_8X13, Rgb565::YELLOW);
-                    let _ = Text::new(text, Point::new(8, 18), big).draw(&mut canvas);
-                }
-            }
             if self.canvas.is_none() {
                 return;
             }
-            // FONT_8X13 glyphs at y=18 start at row 8 (baseline 10):
-            // the box must reach above the overlay's background rect.
-            let d = self.dirty.get_or_insert((4, 6, 67, 31));
-            *d = (d.0.min(4), d.1.min(6), d.2.max(67), d.3.max(31));
             if let Some((px0, py0, px1, py1)) = self.presented {
                 let d = self.dirty.get_or_insert((px0, py0, px1, py1));
                 *d = (d.0.min(px0), d.1.min(py0), d.2.max(px1), d.3.max(py1));
@@ -1091,7 +1068,9 @@ mod console {
     }
 
     /// Unshifted and shifted byte per (row, column); 0 means the key
-    /// produces no byte (modifiers, arrows, the shape keys). Row 0,
+    /// produces no byte (modifiers, the shape keys). The arrow
+    /// cluster (rows 4-5, columns 10-12) reports 28 (left), 29
+    /// (right), 30 (up) and 31 (down). Row 0,
     /// column 1 is Esc in the layout but emits backspace here: on the
     /// bench unit the Bksp column (GPIO16, also `-`, `[`, `'`) never
     /// reads low, so Esc is the erase key that works.
@@ -1104,9 +1083,9 @@ mod console {
             0, b'a', b's', b'd', b'f', b'g', b'h', b'j', b'k', b'l', b';', b'\'', b'\n',
         ],
         [
-            0, b'z', b'x', b'c', b'v', b'b', b'n', b'm', b',', b'.', b'/', 0, 0,
+            0, b'z', b'x', b'c', b'v', b'b', b'n', b'm', b',', b'.', b'/', 30, 0,
         ],
-        [0, 0, 0, b'\\', b' ', b' ', b' ', b' ', 0, 0, 0, 0, 0],
+        [0, 0, 0, b'\\', b' ', b' ', b' ', b' ', 0, 0, 28, 31, 29],
     ];
     const SHIFTED: [[u8; 13]; 6] = [
         [0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8],
@@ -1116,9 +1095,9 @@ mod console {
             0, b'A', b'S', b'D', b'F', b'G', b'H', b'J', b'K', b'L', b':', b'"', b'\n',
         ],
         [
-            0, b'Z', b'X', b'C', b'V', b'B', b'N', b'M', b'<', b'>', b'?', 0, 0,
+            0, b'Z', b'X', b'C', b'V', b'B', b'N', b'M', b'<', b'>', b'?', 30, 0,
         ],
-        [0, 0, 0, b'|', b' ', b' ', b' ', b' ', 0, 0, 0, 0, 0],
+        [0, 0, 0, b'|', b' ', b' ', b' ', b' ', 0, 0, 28, 31, 29],
     ];
 
     /// The matrix scanner. A reading must hold steady for 15 ms before

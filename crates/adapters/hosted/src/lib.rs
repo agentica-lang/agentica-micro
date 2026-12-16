@@ -10,8 +10,8 @@ use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use micro_ports::{
-    Clock, CoarseClock, Console, HostFunction, HostRegistry, HostReturn, HostType, HostValue,
-    Memory, StdinRead, WriteError,
+    Clock, CoarseClock, Console, HostCall, HostFunction, HostRegistry, HostReturn, HostType,
+    HostValue, Memory, StdinRead, WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
@@ -161,6 +161,9 @@ pub fn run_with<R: StdinReader>(
     // hub does) runs on without the GIF.
     static ONE_CLIP: [HostType; 1] = [HostType::Resource("Screen.Clip")];
     let no_screen = |_args: Vec<HostValue>| Err("no screen here");
+    // `key` has no error channel: with no keyboard it simply
+    // never reports a key down.
+    let no_key = |_args: Vec<HostValue>| Ok(HostCall::Done(HostValue::Int(-1)));
     let screen_functions = [
         HostFunction {
             key: "Screen.open",
@@ -214,6 +217,12 @@ pub fn run_with<R: StdinReader>(
             params: &[],
             returns: HostReturn::Result(HostType::Void),
             call: &no_screen,
+        },
+        HostFunction {
+            key: "Screen.key",
+            params: &[],
+            returns: HostReturn::Value(HostType::Int),
+            call: &no_key,
         },
     ];
     let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&screen_functions))

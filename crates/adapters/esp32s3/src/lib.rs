@@ -499,6 +499,19 @@ fn screen_present(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall,
     }
 }
 
+/// One keyboard byte if a key is down right now, else -1.
+fn screen_key(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    if !args.is_empty() {
+        return Err(ARGUMENTS);
+    }
+    let byte = inner
+        .keys
+        .as_mut()
+        .and_then(|keys| keys.next_byte())
+        .map_or(-1, i64::from);
+    Ok(HostCall::Done(HostValue::Int(byte)))
+}
+
 fn screen_mode(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
     let [HostValue::String(mode)] = args else {
         return Err(ARGUMENTS);
@@ -567,6 +580,10 @@ pub fn run_with_screen(
         let inner = board.inner.clone();
         move |args: Vec<HostValue>| Board::call(&inner, |i| screen_present(i, &args))
     };
+    let key = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_key(i, &args))
+    };
     let functions = [
         HostFunction {
             key: "Screen.open",
@@ -615,6 +632,12 @@ pub fn run_with_screen(
             params: &[],
             returns: HostReturn::Result(HostType::Void),
             call: &present,
+        },
+        HostFunction {
+            key: "Screen.key",
+            params: &[],
+            returns: HostReturn::Value(HostType::Int),
+            call: &key,
         },
     ];
     let mut vm = match Vm::load_with_registry(bytes, HostRegistry::new(&functions)) {

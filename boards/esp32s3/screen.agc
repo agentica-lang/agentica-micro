@@ -32,4 +32,9 @@ host module Screen
 
   # Shows what was drawn since the last present.
   def present() -> Result[Void]
+
+  # Polls the badge keyboard once: the byte of a key going down,
+  # or -1 when no key is down. Never waits. The arrow keys
+  # report 28 (left), 29 (right), 30 (up) and 31 (down).
+  def key() -> Int
 end

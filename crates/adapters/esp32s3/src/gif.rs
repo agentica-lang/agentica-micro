@@ -5,7 +5,14 @@
 //! accepted. Malformed input ends the stream (`None`) instead of
 //! panicking, like the rest of the board code.
 
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
+
+fn buffer<T: Copy>(len: usize, value: T) -> Option<Vec<T>> {
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(len).ok()?;
+    pixels.resize(len, value);
+    Some(pixels)
+}
 
 /// The longest LZW code the format allows.
 const MAX_CODE: usize = 4096;
@@ -128,7 +135,7 @@ impl<'a> Gif<'a> {
             return None;
         }
         let background565 = pack565(palette[background as usize]);
-        let canvas = vec![background565; width as usize * height as usize];
+        let canvas = buffer(width as usize * height as usize, background565)?;
         Some(Self {
             data,
             pos,
@@ -141,9 +148,9 @@ impl<'a> Gif<'a> {
             canvas,
             disposal: (0, 0, 0, 0, 0),
             saved: Vec::new(),
-            prefix: vec![0; MAX_CODE],
-            suffix: vec![0; MAX_CODE],
-            stack: vec![0; MAX_CODE],
+            prefix: buffer(MAX_CODE, 0)?,
+            suffix: buffer(MAX_CODE, 0)?,
+            stack: buffer(MAX_CODE, 0)?,
         })
     }
 
@@ -256,6 +263,7 @@ impl<'a> Gif<'a> {
                     }
                     if disposal == 3 {
                         self.saved.clear();
+                        self.saved.try_reserve_exact(w as usize * h as usize).ok()?;
                         for row in y as usize..(y + h) as usize {
                             let at = row * self.width as usize + x as usize;
                             let line = self.canvas.get(at..at + w as usize)?;
