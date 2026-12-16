@@ -12,11 +12,26 @@ def clean(text: String) -> String
   return out
 end
 
-def main() -> Void
+def spin_demo() -> Void
+  puts(String.from_code(12))
+  while true
+    raw = IO.gets!()
+    if raw.length > 0
+      return
+    end
+  end
+end
+
+def menu() -> Void
   puts("== AGENTICA MICRO HUB ==")
   puts("1 = badge info")
   puts("2 = echo test")
+  puts("3 = spin demo")
   puts("q = quit")
+end
+
+def main() -> Void
+  menu()
   while true
     puts("> ")
     line = clean(IO.gets!())
@@ -33,7 +48,12 @@ def main() -> Void
           puts("type something:")
           puts("echo: #{clean(IO.gets!())}")
         else
-          puts("echo: #{line}")
+          if line == "3"
+            spin_demo()
+            menu()
+          else
+            puts("echo: #{line}")
+          end
         end
       end
     end
