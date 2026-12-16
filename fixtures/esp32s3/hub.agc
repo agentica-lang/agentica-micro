@@ -28,11 +28,11 @@ def spin_demo() -> Void
   end
 end
 
-# Draw mode: stdout lines are panel commands (`L` line, `R` rect,
-# `T` text, `F` present) that the firmware executes on its
-# canvas; `Screen.mode("text")` leaves the mode. This loop is
-# the rough first performance measure of drawing from Agentica
-# instead of from Rust.
+# Draw mode: `Screen.line`/`rect`/`text` draw on the firmware
+# canvas and `Screen.present` shows the frame;
+# `Screen.mode("text")` leaves the mode. This loop is the rough
+# first performance measure of drawing from Agentica instead of
+# from Rust.
 def spin_loop() -> Void
   angle = 0.0
   for _ in 0..120
@@ -48,10 +48,10 @@ def spin_loop() -> Void
     # the stroke-2 triangle primitive's bounding-box scan, a rect
     # instead of the filled circle, and only the label text (the
     # FPS counter is overlaid by the firmware in `present`).
-    puts("L #{x0} #{y0} #{x1} #{y1} 2047")
-    puts("L #{x1} #{y1} #{x2} #{y2} 2047")
-    puts("L #{x2} #{y2} #{x3} #{y3} 2047")
-    puts("L #{x3} #{y3} #{x0} #{y0} 2047")
+    Screen.line(x0, y0, x1, y1, 2047, 1).unwrap!()
+    Screen.line(x1, y1, x2, y2, 2047, 1).unwrap!()
+    Screen.line(x2, y2, x3, y3, 2047, 1).unwrap!()
+    Screen.line(x3, y3, x0, y0, 2047, 1).unwrap!()
     back = angle * -2.0
     tx0 = corner_x(back, 40)
     ty0 = corner_y(back, 40)
@@ -59,12 +59,12 @@ def spin_loop() -> Void
     ty1 = corner_y(back + 2.0943951, 40)
     tx2 = corner_x(back + 4.1887902, 40)
     ty2 = corner_y(back + 4.1887902, 40)
-    puts("L #{tx0} #{ty0} #{tx1} #{ty1} 63455")
-    puts("L #{tx1} #{ty1} #{tx2} #{ty2} 63455")
-    puts("L #{tx2} #{ty2} #{tx0} #{ty0} 63455")
-    puts("R 155 111 10 10 65535")
-    puts("T 8 222 65504 120 frames")
-    puts("F")
+    Screen.line(tx0, ty0, tx1, ty1, 63455, 1).unwrap!()
+    Screen.line(tx1, ty1, tx2, ty2, 63455, 1).unwrap!()
+    Screen.line(tx2, ty2, tx0, ty0, 63455, 1).unwrap!()
+    Screen.rect(155, 111, 10, 10, 65535).unwrap!()
+    Screen.text(8, 222, 65504, "120 frames").unwrap!()
+    Screen.present().unwrap!()
     angle = angle + 0.0872665
   end
   Screen.mode("text").unwrap!()

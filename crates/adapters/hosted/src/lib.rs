@@ -186,6 +186,35 @@ pub fn run_with<R: StdinReader>(
             returns: HostReturn::Result(HostType::Void),
             call: &no_screen,
         },
+        HostFunction {
+            key: "Screen.line",
+            params: &[HostType::Int; 6],
+            returns: HostReturn::Result(HostType::Void),
+            call: &no_screen,
+        },
+        HostFunction {
+            key: "Screen.rect",
+            params: &[HostType::Int; 5],
+            returns: HostReturn::Result(HostType::Void),
+            call: &no_screen,
+        },
+        HostFunction {
+            key: "Screen.text",
+            params: &[
+                HostType::Int,
+                HostType::Int,
+                HostType::Int,
+                HostType::String,
+            ],
+            returns: HostReturn::Result(HostType::Void),
+            call: &no_screen,
+        },
+        HostFunction {
+            key: "Screen.present",
+            params: &[],
+            returns: HostReturn::Result(HostType::Void),
+            call: &no_screen,
+        },
     ];
     let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&screen_functions))
         .map_err(|e| format!("invalid bytecode: {e}"))?;

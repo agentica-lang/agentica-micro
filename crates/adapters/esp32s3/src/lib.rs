@@ -52,6 +52,31 @@ pub trait Serial {
     /// Leaves draw mode (`Screen.mode("text")`): the panel
     /// clears and stdout is text again.
     fn exit_draw(&mut self) {}
+    /// Draws a line on the canvas for `Screen.line`; `false`
+    /// where the line has no screen to draw on.
+    fn draw_line(
+        &mut self,
+        _x1: i32,
+        _y1: i32,
+        _x2: i32,
+        _y2: i32,
+        _color: u32,
+        _width: u32,
+    ) -> bool {
+        false
+    }
+    /// Draws a filled rectangle for `Screen.rect`.
+    fn draw_rect(&mut self, _x: i32, _y: i32, _w: i32, _h: i32, _color: u32) -> bool {
+        false
+    }
+    /// Draws text for `Screen.text` at the panel origin.
+    fn draw_text(&mut self, _x: i32, _y: i32, _color: u32, _text: &str) -> bool {
+        false
+    }
+    /// Presents the canvas for `Screen.present`.
+    fn present_frame(&mut self) -> bool {
+        false
+    }
 }
 
 /// Where key bytes come from, one at a time (the badge keyboard). `None`
@@ -387,6 +412,93 @@ fn screen_next(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'
     }
 }
 
+fn arg_int(args: &[HostValue], at: usize) -> Result<i64, &'static str> {
+    match args.get(at) {
+        Some(HostValue::Int(value)) => Ok(*value),
+        _ => Err(ARGUMENTS),
+    }
+}
+
+/// A panel coordinate, clamped so extents stay far from overflow.
+fn coord(args: &[HostValue], at: usize) -> Result<i32, &'static str> {
+    Ok(arg_int(args, at)?.clamp(-512, 1024) as i32)
+}
+
+fn packed(args: &[HostValue], at: usize) -> Result<u32, &'static str> {
+    Ok(arg_int(args, at)?.clamp(0, 0xFFFF) as u32)
+}
+
+fn screen_line(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    if args.len() != 6 {
+        return Err(ARGUMENTS);
+    }
+    let drawn = inner.out.draw_line(
+        coord(args, 0)?,
+        coord(args, 1)?,
+        coord(args, 2)?,
+        coord(args, 3)?,
+        packed(args, 4)?,
+        arg_int(args, 5)?.clamp(1, 16) as u32,
+    );
+    if drawn {
+        Ok(HostCall::Done(HostValue::Void))
+    } else {
+        Err("no screen here")
+    }
+}
+
+fn screen_rect(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    if args.len() != 5 {
+        return Err(ARGUMENTS);
+    }
+    let drawn = inner.out.draw_rect(
+        coord(args, 0)?,
+        coord(args, 1)?,
+        arg_int(args, 2)?.clamp(0, 1024) as i32,
+        arg_int(args, 3)?.clamp(0, 1024) as i32,
+        packed(args, 4)?,
+    );
+    if drawn {
+        Ok(HostCall::Done(HostValue::Void))
+    } else {
+        Err("no screen here")
+    }
+}
+
+fn screen_text(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    let [
+        HostValue::Int(x),
+        HostValue::Int(y),
+        HostValue::Int(color),
+        HostValue::String(text),
+    ] = args
+    else {
+        return Err(ARGUMENTS);
+    };
+    let drawn = inner.out.draw_text(
+        (*x).clamp(-512, 1024) as i32,
+        (*y).clamp(-512, 1024) as i32,
+        (*color).clamp(0, 0xFFFF) as u32,
+        text,
+    );
+    if drawn {
+        Ok(HostCall::Done(HostValue::Void))
+    } else {
+        Err("no screen here")
+    }
+}
+
+fn screen_present(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    if !args.is_empty() {
+        return Err(ARGUMENTS);
+    }
+    if inner.out.present_frame() {
+        Ok(HostCall::Done(HostValue::Void))
+    } else {
+        Err("no screen here")
+    }
+}
+
 fn screen_mode(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
     let [HostValue::String(mode)] = args else {
         return Err(ARGUMENTS);
@@ -415,6 +527,14 @@ pub fn run_with_screen(
 ) -> Outcome {
     static ONE_CLIP: [HostType; 1] = [HostType::Resource(CLIP)];
     static ONE_STRING: [HostType; 1] = [HostType::String];
+    static SIX_INTS: [HostType; 6] = [HostType::Int; 6];
+    static FIVE_INTS: [HostType; 5] = [HostType::Int; 5];
+    static TEXT_ARGS: [HostType; 4] = [
+        HostType::Int,
+        HostType::Int,
+        HostType::Int,
+        HostType::String,
+    ];
     let open = {
         let inner = board.inner.clone();
         move |args: Vec<HostValue>| Board::call(&inner, |i| screen_open(i, &args))
@@ -430,6 +550,22 @@ pub fn run_with_screen(
     let mode = {
         let inner = board.inner.clone();
         move |args: Vec<HostValue>| Board::call(&inner, |i| screen_mode(i, &args))
+    };
+    let line = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_line(i, &args))
+    };
+    let rect = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_rect(i, &args))
+    };
+    let text = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_text(i, &args))
+    };
+    let present = {
+        let inner = board.inner.clone();
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_present(i, &args))
     };
     let functions = [
         HostFunction {
@@ -455,6 +591,30 @@ pub fn run_with_screen(
             params: &ONE_STRING,
             returns: HostReturn::Result(HostType::Void),
             call: &mode,
+        },
+        HostFunction {
+            key: "Screen.line",
+            params: &SIX_INTS,
+            returns: HostReturn::Result(HostType::Void),
+            call: &line,
+        },
+        HostFunction {
+            key: "Screen.rect",
+            params: &FIVE_INTS,
+            returns: HostReturn::Result(HostType::Void),
+            call: &rect,
+        },
+        HostFunction {
+            key: "Screen.text",
+            params: &TEXT_ARGS,
+            returns: HostReturn::Result(HostType::Void),
+            call: &text,
+        },
+        HostFunction {
+            key: "Screen.present",
+            params: &[],
+            returns: HostReturn::Result(HostType::Void),
+            call: &present,
         },
     ];
     let mut vm = match Vm::load_with_registry(bytes, HostRegistry::new(&functions)) {

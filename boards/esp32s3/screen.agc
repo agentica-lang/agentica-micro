@@ -20,4 +20,16 @@ host module Screen
   # (`L`, `R`, `F`, ...) on a cleared canvas, "text" clears the
   # panel and takes ordinary text again. Any other name fails.
   def mode(name: String) -> Result[Void]
+
+  # Draws a line of the given width in a packed RGB565 color.
+  def line(x1: Int, y1: Int, x2: Int, y2: Int, color: Int, width: Int) -> Result[Void]
+
+  # Draws a filled rectangle in a packed RGB565 color.
+  def rect(x: Int, y: Int, w: Int, h: Int, color: Int) -> Result[Void]
+
+  # Draws text at a panel position in a packed RGB565 color.
+  def text(x: Int, y: Int, color: Int, text: String) -> Result[Void]
+
+  # Shows what was drawn since the last present.
+  def present() -> Result[Void]
 end

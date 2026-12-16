@@ -227,6 +227,38 @@ mod console {
                 screen.set_draw_mode(false);
             }
         }
+
+        fn draw_line(
+            &mut self,
+            x1: i32,
+            y1: i32,
+            x2: i32,
+            y2: i32,
+            color: u32,
+            width: u32,
+        ) -> bool {
+            self.screen
+                .as_mut()
+                .is_some_and(|screen| screen.draw_line(x1, y1, x2, y2, color, width))
+        }
+
+        fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) -> bool {
+            self.screen
+                .as_mut()
+                .is_some_and(|screen| screen.draw_rect(x, y, w, h, color))
+        }
+
+        fn draw_text(&mut self, x: i32, y: i32, color: u32, text: &str) -> bool {
+            self.screen
+                .as_mut()
+                .is_some_and(|screen| screen.draw_text(x, y, color, text))
+        }
+
+        fn present_frame(&mut self) -> bool {
+            self.screen
+                .as_mut()
+                .is_some_and(|screen| screen.present_frame())
+        }
     }
 
     impl micro_esp32s3::Serial for Usb {
@@ -763,6 +795,96 @@ mod console {
             self.bl.set_low();
         }
 
+        /// Folds an inclusive drawn extent into the dirty box.
+        fn mark_dirty(&mut self, extent: (i32, i32, i32, i32)) {
+            let d = self.dirty.get_or_insert(extent);
+            *d = (
+                d.0.min(extent.0),
+                d.1.min(extent.1),
+                d.2.max(extent.2),
+                d.3.max(extent.3),
+            );
+        }
+
+        /// Draws a line on the canvas (`Screen.line`, and the
+        /// `L` text command): coordinates clamp to a generous box
+        /// around the panel so extents cannot overflow.
+        fn draw_line(
+            &mut self,
+            x1: i32,
+            y1: i32,
+            x2: i32,
+            y2: i32,
+            packed: u32,
+            width: u32,
+        ) -> bool {
+            let (x1, y1, x2, y2) = (
+                x1.clamp(-512, 1024),
+                y1.clamp(-512, 1024),
+                x2.clamp(-512, 1024),
+                y2.clamp(-512, 1024),
+            );
+            let width = width.clamp(1, 16);
+            self.ensure_canvas();
+            let Some(slice) = &mut self.canvas else {
+                return false;
+            };
+            let mut canvas = Canvas(slice);
+            let line = Line::new(Point::new(x1, y1), Point::new(x2, y2))
+                .into_styled(PrimitiveStyle::with_stroke(color(packed as i32), width));
+            let _ = line.draw(&mut canvas);
+            let w = width as i32;
+            self.mark_dirty((
+                x1.min(x2).saturating_sub(w),
+                y1.min(y2).saturating_sub(w),
+                x1.max(x2).saturating_add(w),
+                y1.max(y2).saturating_add(w),
+            ));
+            true
+        }
+
+        /// Draws a filled rectangle (`Screen.rect`, and `R`).
+        fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, packed: u32) -> bool {
+            let (x, y) = (x.clamp(-512, 1024), y.clamp(-512, 1024));
+            let (w, h) = (w.clamp(0, 1024), h.clamp(0, 1024));
+            self.ensure_canvas();
+            let Some(slice) = &mut self.canvas else {
+                return false;
+            };
+            let mut canvas = Canvas(slice);
+            let rect = Rectangle::new(Point::new(x, y), Size::new(w as u32, h as u32))
+                .into_styled(PrimitiveStyle::with_fill(color(packed as i32)));
+            let _ = rect.draw(&mut canvas);
+            self.mark_dirty((
+                x,
+                y,
+                x.saturating_add(w).saturating_sub(1),
+                y.saturating_add(h).saturating_sub(1),
+            ));
+            true
+        }
+
+        /// Draws text (`Screen.text`, and `T`) at the panel
+        /// origin; the dirty box reaches above the baseline
+        /// origin like the text command always did.
+        fn draw_text(&mut self, x: i32, y: i32, packed: u32, text: &str) -> bool {
+            let (x, y) = (x.clamp(-512, 1024), y.clamp(-512, 1024));
+            self.ensure_canvas();
+            let Some(slice) = &mut self.canvas else {
+                return false;
+            };
+            let mut canvas = Canvas(slice);
+            let style = MonoTextStyle::new(&FONT_6X10, color(packed as i32));
+            let _ = Text::new(text, Point::new(x, y), style).draw(&mut canvas);
+            self.mark_dirty((
+                x,
+                y.saturating_sub(8),
+                x.saturating_add(6 * text.len() as i32).saturating_sub(1),
+                y.saturating_add(3),
+            ));
+            true
+        }
+
         /// Executes one Agentica draw command line on the canvas:
         /// `L x1 y1 x2 y2 color [width]`, `R x y w h color`,
         /// `G x1 y1 x2 y2 x3 y3 color width` (triangle),
@@ -777,13 +899,6 @@ mod console {
                 self.present();
                 return;
             }
-            if self.canvas.is_none() {
-                self.canvas = Some(Box::leak(vec![Rgb565::BLACK; 320 * 240].into_boxed_slice()));
-            }
-            let Some(slice) = &mut self.canvas else {
-                return;
-            };
-            let mut canvas = Canvas(slice);
             let vals = |bytes: &[u8]| -> ([i32; 8], usize) {
                 let mut out = [0i32; 8];
                 let mut count = 0;
@@ -806,60 +921,67 @@ mod console {
                 b'L' => {
                     let (v, n) = vals(rest);
                     if n >= 5 {
-                        let width = if n >= 6 { v[5].clamp(1, 16) as u32 } else { 1 };
-                        let line = Line::new(Point::new(v[0], v[1]), Point::new(v[2], v[3]))
-                            .into_styled(PrimitiveStyle::with_stroke(color(v[4]), width));
-                        let _ = line.draw(&mut canvas);
-                        let w = width as i32;
-                        extent = Some((
-                            v[0].min(v[2]) - w,
-                            v[1].min(v[3]) - w,
-                            v[0].max(v[2]) + w,
-                            v[1].max(v[3]) + w,
-                        ));
+                        let width = if n >= 6 { v[5] } else { 1 };
+                        self.draw_line(
+                            v[0],
+                            v[1],
+                            v[2],
+                            v[3],
+                            v[4].clamp(0, 0xFFFF) as u32,
+                            width.clamp(1, 16) as u32,
+                        );
                     }
                 }
                 b'G' => {
                     let (v, n) = vals(rest);
                     if n >= 8 {
-                        let tri = Triangle::new(
-                            Point::new(v[0], v[1]),
-                            Point::new(v[2], v[3]),
-                            Point::new(v[4], v[5]),
-                        )
-                        .into_styled(PrimitiveStyle::with_stroke(
-                            color(v[6]),
-                            v[7].clamp(1, 16) as u32,
-                        ));
-                        let _ = tri.draw(&mut canvas);
+                        let cl = |value: i32| value.clamp(-512, 1024);
+                        let (x0, y0, x1, y1, x2, y2) =
+                            (cl(v[0]), cl(v[1]), cl(v[2]), cl(v[3]), cl(v[4]), cl(v[5]));
                         let w = v[7].clamp(1, 16);
+                        self.ensure_canvas();
+                        if let Some(slice) = &mut self.canvas {
+                            let mut canvas = Canvas(slice);
+                            let tri = Triangle::new(
+                                Point::new(x0, y0),
+                                Point::new(x1, y1),
+                                Point::new(x2, y2),
+                            )
+                            .into_styled(PrimitiveStyle::with_stroke(color(v[6]), w as u32));
+                            let _ = tri.draw(&mut canvas);
+                        }
                         extent = Some((
-                            v[0].min(v[2]).min(v[4]) - w,
-                            v[1].min(v[3]).min(v[5]) - w,
-                            v[0].max(v[2]).max(v[4]) + w,
-                            v[1].max(v[3]).max(v[5]) + w,
+                            x0.min(x1).min(x2).saturating_sub(w),
+                            y0.min(y1).min(y2).saturating_sub(w),
+                            x0.max(x1).max(x2).saturating_add(w),
+                            y0.max(y1).max(y2).saturating_add(w),
                         ));
                     }
                 }
                 b'C' => {
                     let (v, n) = vals(rest);
                     if n >= 4 {
-                        let dot = Circle::new(Point::new(v[0], v[1]), v[2].max(0) as u32)
-                            .into_styled(PrimitiveStyle::with_fill(color(v[3])));
-                        let _ = dot.draw(&mut canvas);
-                        extent = Some((v[0], v[1], v[0] + v[2].max(0) - 1, v[1] + v[2].max(0) - 1));
+                        let (x, y) = (v[0].clamp(-512, 1024), v[1].clamp(-512, 1024));
+                        let d = v[2].clamp(0, 512);
+                        self.ensure_canvas();
+                        if let Some(slice) = &mut self.canvas {
+                            let mut canvas = Canvas(slice);
+                            let dot = Circle::new(Point::new(x, y), d as u32)
+                                .into_styled(PrimitiveStyle::with_fill(color(v[3])));
+                            let _ = dot.draw(&mut canvas);
+                        }
+                        extent = Some((
+                            x,
+                            y,
+                            x.saturating_add(d).saturating_sub(1),
+                            y.saturating_add(d).saturating_sub(1),
+                        ));
                     }
                 }
                 b'R' => {
                     let (v, n) = vals(rest);
                     if n >= 5 {
-                        let rect = Rectangle::new(
-                            Point::new(v[0], v[1]),
-                            Size::new(v[2].max(0) as u32, v[3].max(0) as u32),
-                        )
-                        .into_styled(PrimitiveStyle::with_fill(color(v[4])));
-                        let _ = rect.draw(&mut canvas);
-                        extent = Some((v[0], v[1], v[0] + v[2].max(0) - 1, v[1] + v[3].max(0) - 1));
+                        self.draw_rect(v[0], v[1], v[2], v[3], v[4].clamp(0, 0xFFFF) as u32);
                     }
                 }
                 b'T' => {
@@ -874,19 +996,14 @@ mod console {
                             at += 1;
                         }
                         if let Ok(text) = core::str::from_utf8(rest.get(at..).unwrap_or_default()) {
-                            let style = MonoTextStyle::new(&FONT_6X10, color(v[2]));
-                            let _ =
-                                Text::new(text, Point::new(v[0], v[1]), style).draw(&mut canvas);
-                            extent =
-                                Some((v[0], v[1] - 8, v[0] + 6 * text.len() as i32 - 1, v[1] + 3));
+                            self.draw_text(v[0], v[1], v[2].clamp(0, 0xFFFF) as u32, text);
                         }
                     }
                 }
                 _ => {}
             }
-            if let Some((x0, y0, x1, y1)) = extent {
-                let d = self.dirty.get_or_insert((x0, y0, x1, y1));
-                *d = (d.0.min(x0), d.1.min(y0), d.2.max(x1), d.3.max(y1));
+            if let Some(extent) = extent {
+                self.mark_dirty(extent);
             }
         }
 
@@ -1104,6 +1221,32 @@ mod console {
 
         fn exit_draw(&mut self) {
             self.set_draw_mode(false);
+        }
+
+        fn draw_line(
+            &mut self,
+            x1: i32,
+            y1: i32,
+            x2: i32,
+            y2: i32,
+            color: u32,
+            width: u32,
+        ) -> bool {
+            self.draw_line(x1, y1, x2, y2, color, width)
+        }
+
+        fn draw_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) -> bool {
+            self.draw_rect(x, y, w, h, color)
+        }
+
+        fn draw_text(&mut self, x: i32, y: i32, color: u32, text: &str) -> bool {
+            self.draw_text(x, y, color, text)
+        }
+
+        fn present_frame(&mut self) -> bool {
+            self.ensure_canvas();
+            self.present();
+            true
         }
     }
 
