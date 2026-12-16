@@ -35,7 +35,7 @@ mod console {
     use esp_hal::delay::Delay;
     use esp_hal::gpio::{DriveMode, Input, InputConfig, Level, Output, OutputConfig, Pull};
     use esp_hal::peripherals::Peripherals;
-    use esp_hal::spi::master::{Config as SpiConfig, Spi};
+    use esp_hal::spi::master::{Config as SpiConfig, Spi, SpiDma};
     use esp_hal::time::Rate;
     use esp_hal::usb::usb_serial_jtag::{Config, UsbSerialJtag};
     use mipidsi::models::ST7789;
@@ -64,6 +64,7 @@ mod console {
             GPIO20,
             GPIO19,
             SPI2,
+            DMA_CH0,
             GPIO3,
             GPIO4,
             GPIO5,
@@ -95,6 +96,7 @@ mod console {
         let usb = UsbSerialJtag::new(USB_DEVICE, GPIO20, GPIO19, Config::default());
         let screen = Screen::open(DisplayPins {
             spi2: SPI2,
+            dma: DMA_CH0,
             bl: GPIO3,
             dc: GPIO4,
             sck: GPIO5,
@@ -243,6 +245,7 @@ mod console {
     /// The display pins, taken from `Peripherals` in `open`.
     struct DisplayPins {
         spi2: esp_hal::peripherals::SPI2<'static>,
+        dma: esp_hal::peripherals::DMA_CH0<'static>,
         bl: esp_hal::peripherals::GPIO3<'static>,
         dc: esp_hal::peripherals::GPIO4<'static>,
         sck: esp_hal::peripherals::GPIO5<'static>,
@@ -256,6 +259,7 @@ mod console {
         fn open(pins: DisplayPins) -> Option<Screen> {
             let DisplayPins {
                 spi2,
+                dma,
                 bl: gpio3,
                 dc: gpio4,
                 sck: gpio5,
@@ -266,17 +270,25 @@ mod console {
             } = pins;
             let spi = Spi::new(
                 spi2,
-                SpiConfig::default().with_frequency(Rate::from_mhz(62)),
+                SpiConfig::default().with_frequency(Rate::from_mhz(80)),
             )
             .ok()?
             .with_sck(gpio5)
             .with_mosi(gpio8)
-            .with_miso(gpio9);
+            .with_miso(gpio9)
+            // GDMA feeds the SPI from copy buffers: mipidsi flushes of
+            // its 4 KiB buffer (and small command writes) become DMA
+            // transfers instead of CPU-pushed bytes.
+            .with_dma(dma)
+            .with_buffers(
+                esp_hal::dma_rx_buffer!(4096).ok()?,
+                esp_hal::dma_tx_buffer!(32768).ok()?,
+            );
             let dev = Dev {
                 spi,
                 cs: Output::new(gpio7, Level::High, OutputConfig::default()),
             };
-            let buffer = Box::leak(Box::new([0u8; 4096]));
+            let buffer = Box::leak(Box::new([0u8; 32768]));
             let di = SpiInterface::new(
                 dev,
                 Output::new(gpio4, Level::Low, OutputConfig::default()),
@@ -914,7 +926,7 @@ mod console {
     /// One SPI device with its chip select, as `mipidsi` expects:
     /// CS low for the transaction, high afterwards.
     pub struct Dev {
-        spi: Spi<'static, Blocking>,
+        spi: SpiDma<'static, Blocking>,
         cs: Output<'static>,
     }
 
