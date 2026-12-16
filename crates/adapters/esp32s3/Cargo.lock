@@ -1020,6 +1020,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "esp-bootloader-esp-idf",
  "esp-hal",
+ "libm",
  "micro-ports",
  "micro-testkit",
  "micro-vm",

@@ -16,10 +16,15 @@ mod console {
     use alloc::boxed::Box;
 
     use embedded_graphics::Drawable as _;
-    use embedded_graphics::mono_font::{MonoTextStyle, ascii::FONT_6X10};
+    use embedded_graphics::mono_font::{
+        MonoTextStyle,
+        ascii::{FONT_6X10, FONT_8X13},
+    };
     use embedded_graphics::pixelcolor::{Rgb565, RgbColor as _};
     use embedded_graphics::prelude::{DrawTarget as _, Point, Size};
-    use embedded_graphics::primitives::{Primitive as _, PrimitiveStyle, Rectangle};
+    use embedded_graphics::primitives::{
+        Circle, Line, Primitive as _, PrimitiveStyle, Rectangle, Triangle,
+    };
     use embedded_graphics::text::Text;
     use embedded_hal::delay::DelayNs as _;
     use embedded_hal::spi::{ErrorType, Operation, SpiBus, SpiDevice};
@@ -147,6 +152,22 @@ mod console {
                 screen.flush();
             }
         }
+
+        fn tick(&mut self) {
+            if let Some(screen) = &mut self.screen {
+                screen.tick();
+            }
+        }
+
+        fn spinning(&self) -> bool {
+            self.screen.as_ref().is_some_and(|screen| screen.spinning)
+        }
+
+        fn stop_spin(&mut self) {
+            if let Some(screen) = &mut self.screen {
+                screen.stop();
+            }
+        }
     }
 
     impl micro_esp32s3::Serial for Usb {
@@ -172,6 +193,12 @@ mod console {
         bl: Output<'static>,
         x: i32,
         y: i32,
+        spinning: bool,
+        angle: u32,
+        last_frame_us: u64,
+        fps_frames: u64,
+        fps_window_us: u64,
+        fps: u32,
     }
 
     /// The display pins, taken from `Peripherals` in `open`.
@@ -231,6 +258,12 @@ mod console {
                 bl,
                 x: 8,
                 y: 8,
+                spinning: false,
+                angle: 0,
+                last_frame_us: 0,
+                fps_frames: 0,
+                fps_window_us: 0,
+                fps: 0,
             })
         }
 
@@ -248,12 +281,116 @@ mod console {
                 self.y = 8;
             }
         }
+
+        /// Ends the spin demo: blank panel, text cursor at the top.
+        fn stop(&mut self) {
+            self.spinning = false;
+            let _ = self.display.clear(Rgb565::BLACK);
+            self.x = 8;
+            self.y = 8;
+            self.bl.set_low();
+        }
+
+        /// Advances the spin demo when its frame is due (called while
+        /// the board waits for a key). A form feed on stdout starts
+        /// it; any key but Enter ends it (see `Board::read_stdin`).
+        fn tick(&mut self) {
+            if !self.spinning {
+                return;
+            }
+            let now = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            if now.saturating_sub(self.last_frame_us) < 50_000 {
+                return;
+            }
+            self.last_frame_us = now;
+            self.frame();
+            self.angle = self.angle.wrapping_add(5);
+            self.fps_frames += 1;
+            if self.fps_window_us == 0 {
+                self.fps_window_us = now;
+            } else if now.saturating_sub(self.fps_window_us) >= 2_000_000 {
+                let elapsed = now.saturating_sub(self.fps_window_us);
+                self.fps = (self.fps_frames * 1_000_000 / elapsed) as u32;
+                self.fps_frames = 0;
+                self.fps_window_us = now;
+            }
+        }
+
+        fn frame(&mut self) {
+            // Clear only the square's region (center 160,116, radius
+            // 78 plus stroke): a full-panel clear over SPI dominates
+            // the frame time.
+            let region = Rectangle::new(Point::new(72, 28), Size::new(176, 176))
+                .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
+            let _ = region.draw(&mut self.display);
+            let corner = |deg: u32, radius: f32| {
+                let rad = (deg % 360) as f32 * (core::f32::consts::PI / 180.0);
+                Point::new(
+                    160 + (libm::cosf(rad) * radius) as i32,
+                    116 + (libm::sinf(rad) * radius) as i32,
+                )
+            };
+            let square: [Point; 4] = core::array::from_fn(|i| {
+                corner(self.angle.wrapping_add(45 + (i as u32) * 90), 78.0)
+            });
+            for i in 0..4 {
+                let line = Line::new(square[i], square[(i + 1) % 4])
+                    .into_styled(PrimitiveStyle::with_stroke(Rgb565::CYAN, 2));
+                let _ = line.draw(&mut self.display);
+            }
+            let tri: [Point; 3] = core::array::from_fn(|i| {
+                corner(
+                    self.angle
+                        .wrapping_mul(2)
+                        .wrapping_add((i as u32) * 120)
+                        .wrapping_neg(),
+                    40.0,
+                )
+            });
+            let tri = Triangle::new(tri[0], tri[1], tri[2])
+                .into_styled(PrimitiveStyle::with_stroke(Rgb565::MAGENTA, 2));
+            let _ = tri.draw(&mut self.display);
+            let dot = Circle::new(Point::new(156, 112), 8)
+                .into_styled(PrimitiveStyle::with_fill(Rgb565::WHITE));
+            let _ = dot.draw(&mut self.display);
+            let style = MonoTextStyle::new(&FONT_6X10, Rgb565::YELLOW);
+            let _ = Text::new("ESC exits", Point::new(8, 222), style).draw(&mut self.display);
+            let bg = Rectangle::new(Point::new(252, 0), Size::new(68, 20))
+                .into_styled(PrimitiveStyle::with_fill(Rgb565::BLACK));
+            let _ = bg.draw(&mut self.display);
+            let mut fps_text = *b"FPS 000";
+            let mut value = self.fps;
+            for slot in fps_text.iter_mut().skip(4).rev() {
+                *slot = b'0' + (value % 10) as u8;
+                value /= 10;
+            }
+            if let Ok(text) = core::str::from_utf8(&fps_text) {
+                let big = MonoTextStyle::new(&FONT_8X13, Rgb565::YELLOW);
+                let _ = Text::new(text, Point::new(256, 4), big).draw(&mut self.display);
+            }
+            self.bl.set_low();
+        }
     }
 
     impl micro_esp32s3::Serial for Screen {
         fn write(&mut self, bytes: &[u8]) {
             for byte in bytes {
                 match byte {
+                    // Form feed starts the spin demo.
+                    12 => {
+                        self.spinning = true;
+                        self.angle = 0;
+                        self.last_frame_us = 0;
+                        self.fps_frames = 0;
+                        self.fps = 0;
+                        let _ = self.display.clear(Rgb565::BLACK);
+                        self.x = 8;
+                        self.y = 8;
+                        self.bl.set_low();
+                    }
+                    _ if self.spinning => {}
                     b'\n' => self.newline(),
                     b'\r' | 0 => {}
                     // A space glyph draws no pixels, so erasing paints
@@ -310,7 +447,7 @@ mod console {
     /// column 1 is Esc in the layout but emits backspace here: on the
     /// bench unit the Bksp column (GPIO16, also `-`, `[`, `'`) never
     /// reads low, so Esc is the erase key that works.
-    /// 
+    ///
     const UNSHIFTED: [[u8; 13]; 6] = [
         [0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 8],
         *b"`1234567890-=",

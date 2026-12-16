@@ -16,6 +16,15 @@ use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 pub trait Serial {
     fn write(&mut self, bytes: &[u8]);
     fn flush(&mut self);
+    /// Called while the board waits for input, so a line with a screen
+    /// can animate. The default line does nothing here.
+    fn tick(&mut self) {}
+    /// Whether a spin demo (started by a form feed on the line) runs.
+    fn spinning(&self) -> bool {
+        false
+    }
+    /// Ends the spin demo and clears the screen.
+    fn stop_spin(&mut self) {}
 }
 
 /// Where key bytes come from, one at a time (the badge keyboard). `None`
@@ -90,16 +99,39 @@ impl Console for Board<'_> {
                 *slot = byte;
             }
             filled += 1;
-            if byte == 8 {
-                self.out.write(b"\x08 \x08");
-            } else {
-                self.out.write(&[byte]);
+            // A key (but Enter) ends the spin demo at once: the screen
+            // stops and clears, the key is not echoed, and a newline
+            // is queued behind it so a reader blocked on a line (the
+            // hub's demo loop) wakes without waiting for Enter.
+            let mut exited = false;
+            if byte != b'\n' && self.out.spinning() {
+                self.out.stop_spin();
+                exited = true;
+                if filled < buf.len() {
+                    if let Some(slot) = buf.get_mut(filled) {
+                        *slot = b'\n';
+                    }
+                    filled += 1;
+                }
+            }
+            if !exited {
+                if byte == 8 {
+                    self.out.write(b"\x08 \x08");
+                } else {
+                    self.out.write(&[byte]);
+                }
             }
         }
         self.out.flush();
         match NonZeroUsize::new(filled) {
             Some(count) => StdinRead::Bytes(count),
-            None => StdinRead::Pending,
+            None => {
+                // No key this time: only now spend time animating, so
+                // a frame draw never sits between two key polls and
+                // swallows a tap.
+                self.out.tick();
+                StdinRead::Pending
+            }
         }
     }
 }
