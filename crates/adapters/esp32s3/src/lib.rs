@@ -15,6 +15,9 @@ use embedded_graphics::primitives::Rectangle;
 use micro_ports::{Clock, Console, Host, Memory, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Span, TURN_STEPS, Vm, run_to_end};
 
+/// The GIF decoder the firmware plays on the panel.
+pub mod gif;
+
 /// A serial line: takes all the bytes or drops them (no host listening).
 pub trait Serial {
     fn write(&mut self, bytes: &[u8]);

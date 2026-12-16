@@ -29,7 +29,9 @@ const fn parse(value: Option<&str>, default: usize) -> usize {
 }
 
 /// The heap region in bytes; `MICRO_ESP32S3_HEAP_BYTES` at build time.
-pub const HEAP_BYTES: usize = parse(option_env!("MICRO_ESP32S3_HEAP_BYTES"), 256 * 1024);
+/// 272 KiB by default: the panel canvas, the DMA staging buffer
+/// and the GIF player's buffers together pass 256 KiB.
+pub const HEAP_BYTES: usize = parse(option_env!("MICRO_ESP32S3_HEAP_BYTES"), 272 * 1024);
 
 #[repr(align(16))]
 struct Region([MaybeUninit<u8>; HEAP_BYTES]);

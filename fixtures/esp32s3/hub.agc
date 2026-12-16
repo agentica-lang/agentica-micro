@@ -62,16 +62,29 @@ def spin_demo() -> Void
   puts(String.from_code(27))
 end
 
+# `A` makes the firmware play its embedded GIF on the canvas
+# while this read waits; any key stops the playback (the board
+# wakes the read with an empty line), then ESC leaves draw mode.
+def gif_demo() -> Void
+  puts(String.from_code(13))
+  puts("A")
+  stopped = clean(IO.gets!())
+  puts(String.from_code(27))
+  if stopped.length > 0
+    puts("echo: #{stopped}")
+  end
+end
+
 def menu() -> Void
   puts("== AGENTICA MICRO HUB ==")
   puts("1 = badge info")
   puts("2 = echo test")
   puts("3 = spin demo")
+  puts("4 = gif demo")
   puts("q = quit")
 end
 
 def main() -> Void
-  spin_demo()
   menu()
   while true
     puts("> ")
@@ -93,12 +106,17 @@ def main() -> Void
             spin_demo()
             menu()
           else
-            # An empty line is how the board hands back from the
-            # spin demo (or a bare Enter): show the menu again.
-            if line.length == 0
+            if line == "4"
+              gif_demo()
               menu()
             else
-              puts("echo: #{line}")
+              # An empty line is how the board hands back from the
+              # spin demo (or a bare Enter): show the menu again.
+              if line.length == 0
+                menu()
+              else
+                puts("echo: #{line}")
+              end
             end
           end
         end

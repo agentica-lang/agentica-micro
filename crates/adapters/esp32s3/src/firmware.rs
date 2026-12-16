@@ -11,12 +11,16 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/program.agcb"));
 
+/// The animation the hub's `4` option plays, decoded on the fly.
+const GIF: &[u8] = include_bytes!("../../../../assets/rick-roll-rick-ashley.gif");
+
 #[cfg(not(feature = "qemu"))]
 mod console {
     use alloc::boxed::Box;
     use alloc::vec;
 
-    use super::Canvas;
+    use super::{Canvas, GIF};
+    use micro_esp32s3::gif::Gif;
 
     use embedded_graphics::Drawable as _;
     use embedded_graphics::mono_font::{
@@ -185,7 +189,9 @@ mod console {
         }
 
         fn spinning(&self) -> bool {
-            self.screen.as_ref().is_some_and(|screen| screen.spinning)
+            self.screen
+                .as_ref()
+                .is_some_and(|screen| screen.spinning || screen.gif.is_some())
         }
 
         fn stop_spin(&mut self) {
@@ -248,6 +254,10 @@ mod console {
         /// cover the union of both, or stale pixels linger until
         /// the shape's box sweeps over them again.
         presented: Option<(i32, i32, i32, i32)>,
+        /// The embedded GIF player, while the `A` draw command
+        /// plays it; any key stops it, like the spin demo.
+        gif: Option<Gif<'static>>,
+        gif_due_us: u64,
     }
 
     /// The display pins, taken from `Peripherals` in `open`.
@@ -290,7 +300,7 @@ mod console {
             .with_dma(dma)
             .with_buffers(
                 esp_hal::dma_rx_buffer!(4096).ok()?,
-                esp_hal::dma_tx_buffer!(32768).ok()?,
+                esp_hal::dma_tx_buffer!(16384).ok()?,
             );
             let dev = Dev {
                 spi,
@@ -323,7 +333,7 @@ mod console {
             Some(Screen {
                 dev,
                 dc,
-                staging: Box::leak(Box::new([0u8; 32768])),
+                staging: Box::leak(Box::new([0u8; 8192])),
                 bl,
                 canvas: None,
                 x: 8,
@@ -346,6 +356,8 @@ mod console {
                 last_flush_us: 0,
                 dirty: None,
                 presented: None,
+                gif: None,
+                gif_due_us: 0,
             })
         }
 
@@ -460,6 +472,7 @@ mod console {
         /// Ends the spin demo: blank panel, text cursor at the top.
         fn stop(&mut self) {
             self.spinning = false;
+            self.gif = None;
             self.fill_canvas(Rgb565::BLACK);
             self.present_rect(0, 0, 320, 240);
             self.x = 8;
@@ -467,10 +480,86 @@ mod console {
             self.bl.set_low();
         }
 
+        /// Starts the embedded GIF (the `A` draw command): the
+        /// first frame goes up now, `tick_gif` follows at each
+        /// frame's delay while the program waits for a key.
+        fn start_gif(&mut self) {
+            let Some(mut gif) = Gif::new(GIF) else {
+                return;
+            };
+            let Some(delay) = gif.next_frame() else {
+                return;
+            };
+            self.gif = Some(gif);
+            self.draw_gif();
+            self.present();
+            self.gif_due_us = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros()
+                .saturating_add(gif_delay_us(delay));
+        }
+
+        /// Decodes and presents the next GIF frame when due.
+        fn tick_gif(&mut self) {
+            let now = esp_hal::time::Instant::now()
+                .duration_since_epoch()
+                .as_micros();
+            if now < self.gif_due_us {
+                return;
+            }
+            match self.gif.as_mut().and_then(Gif::next_frame) {
+                Some(delay) => {
+                    self.draw_gif();
+                    self.present();
+                    self.gif_due_us = now.saturating_add(gif_delay_us(delay));
+                }
+                None => self.gif = None,
+            }
+        }
+
+        /// Draws the decoded GIF frame onto the canvas, scaled to
+        /// fit the panel with its aspect kept, and marks its box
+        /// dirty for `present`.
+        fn draw_gif(&mut self) {
+            self.ensure_canvas();
+            let Some(gif) = &self.gif else {
+                return;
+            };
+            let (iw, ih) = (gif.size().0 as i32, gif.size().1 as i32);
+            if iw <= 0 || ih <= 0 {
+                return;
+            }
+            let (mut dw, mut dh) = (320, ih * 320 / iw);
+            if dh > 240 {
+                dh = 240;
+                dw = iw * 240 / ih;
+            }
+            let (ox, oy) = ((320 - dw) / 2, (240 - dh) / 2);
+            if let Some(slice) = &mut self.canvas {
+                slice.fill(Rgb565::BLACK);
+                for dy in 0..dh {
+                    let sy = (dy * ih / dh.max(1)) as usize;
+                    let row = (oy + dy) as usize * 320;
+                    for dx in 0..dw {
+                        let sx = (dx * iw / dw.max(1)) as usize;
+                        let packed = gif.pixels()[sy * iw as usize + sx];
+                        if let Some(slot) = slice.get_mut(row + (ox + dx) as usize) {
+                            *slot = color(i32::from(packed));
+                        }
+                    }
+                }
+            }
+            self.dirty = Some((ox, oy, ox + dw - 1, oy + dh - 1));
+        }
+
         /// Advances the spin demo when its frame is due (called while
         /// the board waits for a key). A form feed on stdout starts
         /// it; any key ends it (see `Board::read_stdin`).
         fn tick(&mut self) {
+            if self.gif.is_some() {
+                self.tick_gif();
+                return;
+            }
             if !self.spinning {
                 return;
             }
@@ -614,7 +703,8 @@ mod console {
         /// `L x1 y1 x2 y2 color [width]`, `R x y w h color`,
         /// `G x1 y1 x2 y2 x3 y3 color width` (triangle),
         /// `C x y d color` (filled circle), `T x y color text`,
-        /// and `F` (present the frame). Colors are packed RGB565,
+        /// `A` (play the embedded GIF), and `F` (present the
+        /// frame). Colors are packed RGB565,
         /// as the canvas stores them.
         fn exec(&mut self, line: &[u8]) {
             let Some((&cmd, rest)) = line.split_first() else {
@@ -622,6 +712,10 @@ mod console {
             };
             if cmd == b'F' {
                 self.present();
+                return;
+            }
+            if cmd == b'A' {
+                self.start_gif();
                 return;
             }
             if self.canvas.is_none() {
@@ -813,6 +907,12 @@ mod console {
         }
     }
 
+    /// A GIF frame delay in microseconds, with a floor so a
+    /// zero-delay file cannot spin the panel as fast as it can blit.
+    fn gif_delay_us(delay_cs: u16) -> u64 {
+        (u64::from(delay_cs) * 10_000).max(20_000)
+    }
+
     /// An RGB565 color from its packed integer value.
     fn color(value: i32) -> Rgb565 {
         let packed = value.clamp(0, 0xFFFF) as u32;
@@ -881,6 +981,7 @@ mod console {
                     _ if self.draw => match byte {
                         27 => {
                             self.draw = false;
+                            self.gif = None;
                             self.dirty = None;
                             self.presented = None;
                             self.fill_canvas(Rgb565::BLACK);
