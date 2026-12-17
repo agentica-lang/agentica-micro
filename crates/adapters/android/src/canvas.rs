@@ -392,3 +392,22 @@ impl<'a> Canvas<'a> {
         body(HostRegistry::new(&functions).on_cancel(&cancel))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Widths;
+
+    #[test]
+    fn the_kept_widths_have_a_limit() {
+        let mut widths = Widths::default();
+        widths.keep(9.0, "x".repeat(Widths::MAX_BYTES + 1), 1.0);
+        assert_eq!(widths.count, 0);
+        for i in 0..3000u16 {
+            widths.keep(f32::from(i % 2), i.to_string(), f32::from(i));
+            assert!(widths.count <= Widths::MAX_COUNT);
+        }
+        assert_eq!(widths.get(1.0, "2999"), Some(2999.0));
+        assert_eq!(widths.get(0.0, "2999"), None);
+        assert_eq!(widths.get(1.0, "1"), None);
+    }
+}

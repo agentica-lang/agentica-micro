@@ -10,6 +10,8 @@
 - Text input in `Canvas`: `keyboard(open)` shows or hides the phone's
   keyboard, the events `Text`, `Backspace` and `Enter` are what is typed, and
   `height()` ends above the keyboard while it is open.
+- `Canvas.wait(ms)` waits for input with no busy loop, `Canvas.text_width`
+  measures a text, and `Canvas.clip` draws only inside a rectangle.
 
 ## [0.3.0-beta.2] - 2026-12-17
 
