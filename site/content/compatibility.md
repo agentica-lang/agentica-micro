@@ -16,7 +16,7 @@ The core profile is the one of the pinned release's bytecode spec (§18.5.1) plu
 The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address` and `remote_port`. `write`, `write_bytes`, `flush` and `write_limit` are outside it. `TCP` works on the native command line. WASI, the browser, the boards and Android have no network yet, so there a `TCP` call fails with `RUNTIME-UNSUPPORTED-BUILTIN`. The results and error texts are those of the C VM, with these differences:
 
 - The text of a system error is always in English. The C VM follows the locale of the system.
-- The input that the adapter reads ahead and the output on its way, up to 448 KiB for a connection, do not count for `--max-heap`.
+- The input that the adapter reads ahead and the output on its way, up to 448 KiB for a connection, count for `--max-heap`. An idle connection holds none.
 - Input that the adapter has read ahead counts as read by the program. A close with such input left ends the connection normally, where the C VM may reset it.
 
 The conformance manifest records 510 golden programs and their expected results.

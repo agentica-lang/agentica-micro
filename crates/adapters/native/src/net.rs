@@ -225,7 +225,14 @@ fn stream(socket: TcpStream) -> State {
 
 fn dial(addresses: &[SocketAddr], _: Teller) -> io::Result<Opened> {
     let socket = TcpStream::connect(addresses)?;
-    let peer = endpoint(socket.peer_addr()?);
+    // A peer that has reset the connection already has no address.
+    let peer = socket.peer_addr().map_or_else(
+        |_| Endpoint {
+            address: String::new(),
+            port: 0,
+        },
+        endpoint,
+    );
     Ok((stream(socket), peer))
 }
 
@@ -273,13 +280,17 @@ fn serve(addresses: &[SocketAddr], tell: Teller) -> io::Result<Opened> {
     let links = bind(addresses)?;
     let local = endpoint(links[0].local_addr()?);
     let (send, accepted) = sync_channel(1);
-    let mut sockets = Vec::new();
+    let mut listener = Listener {
+        sockets: Vec::new(),
+        accepted,
+    };
     for link in links {
-        sockets.push(TcpStream::from(OwnedFd::from(link.try_clone()?)));
+        let socket = TcpStream::from(OwnedFd::from(link.try_clone()?));
+        listener.sockets.push(socket);
         let (send, tell) = (send.clone(), tell.clone());
         thread::Builder::new().spawn(move || accept_all(&link, &send, &tell))?;
     }
-    Ok((State::Listener(Listener { sockets, accepted }), local))
+    Ok((State::Listener(listener), local))
 }
 
 /// Takes connections ahead of the program, one in `send` and one in hand; the
@@ -302,8 +313,9 @@ fn accept_all(link: &TcpListener, send: &SyncSender<Accepted>, tell: &Teller) {
     }
 }
 
+/// The buffer is on the stack, so a connection with no input holds no heap.
 fn read_all(mut socket: &TcpStream, send: &SyncSender<io::Result<Vec<u8>>>, tell: &Teller) {
-    let mut chunk = vec![0; READ_CHUNK];
+    let mut chunk = [0; READ_CHUNK];
     loop {
         let got = match socket.read(&mut chunk) {
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
@@ -348,12 +360,15 @@ impl Stream {
                 return Ok(None);
             };
             self.chunk = chunk.map_err(|e| failure(&e))?;
-            self.used = 0;
         }
         let rest = &self.chunk[self.used..];
         let n = rest.len().min(buf.len());
         buf[..n].copy_from_slice(&rest[..n]);
         self.used += n;
+        if self.used == self.chunk.len() {
+            self.chunk = Vec::new();
+            self.used = 0;
+        }
         Ok(Some(n))
     }
 

@@ -1568,10 +1568,11 @@ fn the_screen_stub_fails_load_gif_for_any_name() {
     );
 }
 
-fn net_program(name: &str) -> Command {
+fn net_program(options: &[&str], name: &str) -> Command {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/net");
     let mut command = Command::new(env!("CARGO_BIN_EXE_agentica-micro"));
-    command.arg("run").arg(root.join(format!("{name}.agcb")));
+    command.arg("run").args(options);
+    command.arg(root.join(format!("{name}.agcb")));
     command
 }
 
@@ -1592,9 +1593,43 @@ fn tcp_programs_over_localhost_print_what_the_c_vm_prints() {
         ),
         ("ends", include_str!("../../../../fixtures/net/ends.stdout")),
     ] {
-        let out = net_program(name).output().unwrap();
+        let out = net_program(&[], name).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{name}");
     }
+}
+
+#[test]
+fn idle_connections_hold_little_of_the_heap() {
+    let out = net_program(&["--max-heap", "1M"], "parked")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "220\n");
+}
+
+#[test]
+fn a_wait_for_input_and_a_socket_ends_on_either() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpStream;
+    use std::process::Stdio;
+
+    let mut child = net_program(&[], "joint")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut next = || lines.next().unwrap().unwrap();
+    let port: u16 = next().parse().unwrap();
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    socket.write_all(b"socket\n").unwrap();
+    assert_eq!(next(), r#"ok("socket")"#);
+    stdin.write_all(b"typed\n").unwrap();
+    assert_eq!(next(), r#"ok("typed")"#);
+    socket.write_all(b"again\n").unwrap();
+    assert_eq!(next(), r#"ok("again")"#);
+    assert!(child.wait().unwrap().success());
 }
 
 /// Linux drops the connects to a listener whose queue is full, and tries again
@@ -1617,7 +1652,7 @@ fn a_connect_with_no_answer_holds_neither_the_program_nor_its_end() {
 
     let start = Instant::now();
     let port = address.port().to_string();
-    let out = net_program("silent")
+    let out = net_program(&[], "silent")
         .args(["127.0.0.1", &port])
         .output()
         .unwrap();
@@ -1633,7 +1668,7 @@ fn closed_connections_leave_no_thread_and_no_descriptor() {
     use std::process::Stdio;
     use std::time::Instant;
 
-    let mut child = net_program("churn")
+    let mut child = net_program(&[], "churn")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

@@ -493,7 +493,8 @@ An adapter with threads keeps to these rules:
   `write` has counted still goes out. A close that can block runs elsewhere. The
   close of a listener also closes the connections that no `accept` took.
 - The adapter bounds the bytes it holds: a fixed amount read ahead, and one write
-  under way for each socket. They are outside the VM's region (section 5).
+  under way for each socket. An idle connection should hold little, as these
+  bytes may count for the memory limit (section 5).
 - A dropped adapter closes what is open, as a run that stops early leaves it.
 
 The VM owns the rules, which are the ones of the C VM:
@@ -521,7 +522,9 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
   writer from its first send. A listener has one thread for each address. The
   close of the socket ends them.
 - A connection holds at most three parts of 64 KiB of input and one of 256 KiB of
-  output, and a listener address at most two connections that no `accept` took.
+  output, and nothing of them when idle. They count for `--max-heap`, as all
+  host I/O does (section 5). A listener address holds at most two connections
+  that no `accept` took.
 - News of sockets and of standard input come through one queue, so one wait ends
   on either, with no polling.
 
