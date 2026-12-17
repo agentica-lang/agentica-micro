@@ -9,6 +9,8 @@
   A socket closes when the task that opened it ends. The write buffer
   (`TCP.write`, `write_bytes`, `flush` and `write_limit`) and the targets with
   no network give `RUNTIME-UNSUPPORTED-BUILTIN`.
+- `fixtures/android/arcade.agc`: a pixel art shooter, a pixel fire, a 3D flame
+  and a growing load, with the time that the VM takes for each frame.
 
 ## [0.3.0] - 2026-12-17
 
