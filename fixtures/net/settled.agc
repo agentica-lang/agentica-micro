@@ -59,6 +59,21 @@ def busy(listener: TCP.Listener, wait: Fn[TCP.Socket, Result[Void]]) -> Void
   Task.await(drained)
 end
 
+# The last bytes go out between two writes of one turn, and the second one has
+# more than the peer takes.
+def between(listener: TCP.Listener) -> Void
+  ends = pair(listener, 262145)
+  text = "y" * 262145
+  waiting = Task.spawn(&flush, ends[0])
+  Task.sleep(5)
+  TCP.recv_bytes(ends[1], 100, 5000).unwrap!
+  TCP.write(ends[0], "a", 5000).unwrap!
+  TCP.write(ends[0], text, 5000).unwrap!
+  IO.inspect(Task.await(waiting))
+  TCP.close(ends[0])
+  TCP.close(ends[1])
+end
+
 # The peer goes with bytes left, and the reader closes.
 def failed(listener: TCP.Listener, wait: Fn[TCP.Socket, Result[Void]]) -> Void
   ends = pair(listener, 16777216)
@@ -79,6 +94,7 @@ def main() -> Void
   acked(listener, &send)
   busy(listener, &flush)
   busy(listener, &send)
+  between(listener)
   failed(listener, &flush)
   failed(listener, &send)
 end
