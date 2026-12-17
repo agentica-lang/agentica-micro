@@ -12,6 +12,9 @@ RED = 0xFFFB4D5C
 YELLOW = 0xFFFACC15
 SCENES = ["SHOOTER", "PIXEL FIRE", "3D FLAME", "LOAD"]
 
+# A frame holds some 37,000 squares.
+MAX_SQUARES = 10000
+
 # The shooter is this many pixels wide on any screen.
 COLUMNS = 72
 FOE_WIDTH = 9
@@ -512,7 +515,9 @@ end
 
 # ---- load
 
-def new_squares(from: Int, count: Int) -> List[Square]
+# No more than fit in MAX_SQUARES.
+def new_squares(from: Int, wanted: Int) -> List[Square]
+  count = wanted.clamp(0, MAX_SQUARES - from)
   colors = [RED, YELLOW, 0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFF818CF8]
   (from...(from + count)).map do |index|
     seed = index * 10
@@ -551,8 +556,8 @@ def load_scene() -> Void
     case event
       Event.Down(_, _) -> squares = squares + new_squares(squares.size, 500)
       Event.Idle ->
-        right = Canvas.width() - 8.0
-        bottom = Canvas.height() - 8.0
+        right = (Canvas.width() - 8.0).clamp(0.0, 10000.0)
+        bottom = (Canvas.height() - 8.0).clamp(BAR, 10000.0)
         step = pace.step
         squares = squares.map { |square| bounce(square, step, right, bottom) }
         Canvas.clear(BLACK)
@@ -573,9 +578,8 @@ def load_scene() -> Void
         if pace.since != seen_at and pace.fps > 0
           seen_at = pace.since
           if pace.fps >= 55
-            best = squares.size.clamp(best, squares.size)
+            best = squares.size
             squares = squares + new_squares(squares.size, 100)
-            puts("load #{squares.size} fps #{pace.fps} vm #{pace.cost.to_f / 10.0}")
           end
         end
       _ -> next
@@ -705,14 +709,14 @@ end
 def hit_foes(world: World) -> World
   struck = world.foes.select { |foe| hit?(foe, world.shots) }
   return world if struck.empty?
-  shots = world.shots.select { |shot| not struck.any? { |foe| over?(shot, foe.x, foe.y, 9.0, 7.0) } }
+  shots = world.shots.select { |shot| not struck.any? { |foe| hit?(foe, [shot]) } }
   bits = world.bits
   score = world.score
   for foe in struck
-    bits = bits + blast(foe.x + 4.5, foe.y + 3.5, world.seed + foe.column, 14)
+    bits = bits + blast(foe.x + 4.5, foe.y + 3.5, world.seed + foe.column + foe.kind * 6, 14)
     score = score + (4 - foe.kind) * 10
   end
-  foes = world.foes.select { |foe| not hit?(foe, world.shots) }
+  foes = world.foes.select { |foe| not struck.include?(foe) }
   world.with(shots: shots, foes: foes, bits: bits, score: score)
 end
 
