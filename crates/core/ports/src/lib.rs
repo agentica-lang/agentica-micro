@@ -101,7 +101,8 @@ pub enum HostType {
     /// A return type holds it bare or under Optional and Result only.
     Resource(&'static str),
     /// A value of the type that the program's own declaration names, in the
-    /// flat form of [`HostValue::Message`]. Not inside another type.
+    /// flat form of [`HostValue::Message`]. Not inside another type (it fails
+    /// at load), but [`HostReturn::Result`] can hold it.
     Message,
     Int,
     Int8,

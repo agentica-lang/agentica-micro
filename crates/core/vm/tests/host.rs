@@ -325,10 +325,12 @@ fn deep_values_round_trip_on_a_small_stack() {
             let deep = ["Board.links", "Board.trees"].map(|key| echo(key, &message));
             assert_eq!(run(program!("deep"), &deep), Ok(b"true\ntrue\n".to_vec()));
             let functions = [echo("Board.echo", &[T::Result(&T::Int)])];
-            assert_eq!(
-                run(program!("chain"), &functions),
-                Ok(b"true\n{\"a\": \"b\"}\ntrue\nouter\n".to_vec())
-            );
+            for functions in [functions, [echo("Board.echo", &message)]] {
+                assert_eq!(
+                    run(program!("chain"), &functions),
+                    Ok(b"true\n{\"a\": \"b\"}\ntrue\nouter\n".to_vec())
+                );
+            }
         })
         .expect("spawn")
         .join()
@@ -1549,6 +1551,73 @@ fn a_message_comes_back_whole_or_not_at_all() {
             let _ = with_flat(&|flat| flat.iter_mut().skip(at).take(1).for_each(|b| *b = byte));
         }
     }
+}
+
+#[test]
+fn a_message_keeps_odd_floats_and_shares_what_holds_nothing() {
+    let functions = [FakeHost::echo(&[T::Message], T::Message)];
+    let registry = HostRegistry::new(&functions);
+    let mut vm = Vm::load_with_registry(program!("message-values"), registry).expect("load");
+    let mut host = FakeHost::new();
+    let run = || run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
+    let (room, exit) = Counting::required_room_of(HEAP_MARGIN, run);
+    assert_eq!(exit, Exit::Code(0));
+    assert_eq!(
+        String::from_utf8_lossy(host.stdout()),
+        "Grid(cells: [Cell.Full(+nan.0), Cell.Full(-0.0), Cell.Full(+inf.0)], best: [some(1), none])\ntrue\n"
+    );
+    // An object for each of the 10,000 empty values would take 640 KB more.
+    assert!(room < 1_000_000, "{room}");
+}
+
+#[test]
+fn a_message_that_hides_what_cannot_cross_never_reaches_the_host() {
+    for (bytes, ty, made) in [
+        (
+            program!("hidden-resource").as_slice(),
+            T::Resource("Counter"),
+            V::Resource(1),
+        ),
+        (program!("hidden-float32"), T::Float32, V::Float32(0.5)),
+    ] {
+        let made = std::cell::Cell::new(Some(made));
+        let functions = [
+            HostFunction {
+                key: "Board.make",
+                params: &[],
+                returns: HostReturn::Value(ty),
+                call: &|_| made.take().map(HostCall::Done).ok_or("made one already"),
+            },
+            HostFunction {
+                key: "Board.send",
+                params: &[T::Message],
+                returns: HostReturn::Value(T::Void),
+                call: &|_| panic!("{ty:?} crossed"),
+            },
+        ];
+        assert_eq!(run(bytes, &functions), Err(Code::RuntimeHost), "{ty:?}");
+    }
+}
+
+#[test]
+fn a_message_inside_another_type_fails_at_load() {
+    const LIST: T = T::List(&T::Message);
+    let echo = |params, returns| HostFunction {
+        returns,
+        ..FakeHost::echo(params, T::Message)
+    };
+    for function in [
+        echo(&[LIST], HostReturn::Value(T::Message)),
+        echo(&[T::Message], HostReturn::Value(T::Result(&T::Message))),
+    ] {
+        let functions = [function];
+        let error = Vm::load_with_registry(program!("Message"), HostRegistry::new(&functions))
+            .err()
+            .expect("nested message");
+        assert_eq!(error.code(), Code::LoadHostNestedMessage);
+    }
+    let functions = [echo(&[T::Message], HostReturn::Result(T::Message))];
+    assert!(Vm::load_with_registry(program!("Message"), HostRegistry::new(&functions)).is_ok());
 }
 
 #[test]

@@ -181,13 +181,16 @@ the type. `HostValue::Message` holds the value in a flat form, for another VM
 that runs the same file: for each value a tag, then a number, a length or the
 index of a struct or a variant in the program. The adapter moves the bytes and
 does not read them. It is not a file format and has no version. A value that
-holds a resource, a Float32 or a UInt64 raises `RUNTIME-HOST`.
+holds a resource, a Float32 or a UInt64 raises `RUNTIME-HOST`, before the
+callback runs. `HostReturn::Result(HostType::Message)` is allowed; a message
+inside another type fails at load with `LOAD-HOST-NESTED-MESSAGE`.
 
 The VM trusts the bytes as little as any other answer of a callback. A count is
 checked against the bytes that are left before any room is asked for, no walk
 recurses, and bytes that are not exactly one value raise `RUNTIME-HOST`. The VM
-cannot see that a value has another type than the one declared: the program then
-fails where it uses the value. A value that shares its parts is written once
+cannot see that a value has another type than the one declared. The program may
+then fail later or read a wrong value, such as another field, but never panic:
+all the functions that share a pipe declare the same type. A value that shares its parts is written once
 for each use, so the heap limit bounds it.
 
 A callback returns `Result<HostCall, &'static str>`. `HostCall::Done`

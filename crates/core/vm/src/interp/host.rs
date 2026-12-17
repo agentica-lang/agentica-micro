@@ -164,6 +164,11 @@ pub(super) fn check_types(
         Some(**next)
     }) {
         let mut visit = |child: &'static T| {
+            if matches!(child, T::Message) {
+                return Err(LoadError::HostNestedMessage {
+                    key: copy_key(function.key)?,
+                });
+            }
             if !types.iter().any(|&seen| core::ptr::eq(seen, child)) {
                 types.try_reserve(1).map_err(|_| LoadError::TooMuchMemory)?;
                 types.push(child);

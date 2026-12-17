@@ -289,8 +289,11 @@ impl Vm<'_> {
                 Value::try_struct(self.structs.get(index).ok_or(BAD)?, items).map_err(object_error)
             }
             Shape::Variant(index) => {
-                Value::try_variant(&self.variants.get(index).ok_or(BAD)?.ty, items)
-                    .map_err(object_error)
+                let variant = self.variants.get(index).ok_or(BAD)?;
+                match variant.shared() {
+                    Some(shared) => Ok(shared.clone()),
+                    None => Value::try_variant(&variant.ty, items).map_err(object_error),
+                }
             }
         }
     }

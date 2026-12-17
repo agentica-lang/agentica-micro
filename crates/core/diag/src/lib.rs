@@ -41,6 +41,7 @@ codes! {
     LoadUnknownBuiltin = "LOAD-UNKNOWN-BUILTIN",
     LoadAmbiguousHostType = "LOAD-AMBIGUOUS-HOST-TYPE",
     LoadHostConflict = "LOAD-HOST-CONFLICT",
+    LoadHostNestedMessage = "LOAD-HOST-NESTED-MESSAGE",
     LoadHostNestedResource = "LOAD-HOST-NESTED-RESOURCE",
     LoadFileTooLarge = "LOAD-FILE-TOO-LARGE",
     LoadTooMuchMemory = "LOAD-TOO-MUCH-MEMORY",
