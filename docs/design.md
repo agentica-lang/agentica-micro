@@ -29,7 +29,7 @@ The core is `no_std`. It uses Rust without the standard library, and only
   adapters    native   wasi   browser   esp32s3   pico   android   board   link
   (outside)   one crate per target: a host, an entry point, the wait;
               board: the host modules that the boards share;
-              link: the pipe between two VMs
+              link: pipes, the Link host module and its loop
                           | depend inward
                           v
   core        vm --> builtins --> value --+
@@ -62,7 +62,7 @@ them.
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
-| `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, and the `Line` port for the lock and the wake. `no_std`. No adapter uses it yet. | nothing |
+| `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
 | `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame, and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. | hosted, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
@@ -184,16 +184,20 @@ that runs the same file: for each value a tag, then a number, a length or the
 index of a struct or a variant in the program. The adapter moves the bytes and
 does not read them. It is not a file format and has no version. A value that
 holds a resource, a Float32 or a UInt64 raises `RUNTIME-HOST`, before the
-callback runs. `HostReturn::Result(HostType::Message)` is allowed; a message
-inside another type fails at load with `LOAD-HOST-NESTED-MESSAGE`.
+callback runs. A message can be returned on its own or as the
+success value of a result, including a result supplied by the callback. Other
+uses inside another type fail at load with `LOAD-HOST-NESTED-MESSAGE`.
 
 The VM trusts the bytes as little as any other answer of a callback. A count is
 checked against the bytes that are left before any room is asked for, no walk
 recurses, and bytes that are not exactly one value raise `RUNTIME-HOST`. The VM
 cannot see that a value has another type than the one declared. The program may
 then fail later or read a wrong value, such as another field, but never panic:
-all the functions that share a pipe declare the same type. A value that shares its parts is written once
-for each use, so the heap limit bounds it.
+all functions that share a pipe must declare the same message type. A value
+that shares its parts is written once for each use. The heap limit bounds
+allocations. A registry can also set a byte cap through `max_message`, based
+on the arguments before the message. If the flat form exceeds it, the
+callback receives `HostValue::MessageTooBig`.
 
 A callback returns `Result<HostCall, &'static str>`. `HostCall::Done`
 and an error complete the call as above. `HostCall::Pending(ticket)`
@@ -575,19 +579,28 @@ return after cancellation, in which case its result is discarded.
 
 ### The pipe between two VMs
 
-`micro-link` has what two VMs need to talk when each has its own heap. They
-share one `Pipe`: a ring of bytes each way, taken once when the pipe is made. A
-message is copied in and out, so no pointer crosses, and the room of the ring
-bounds what waits. `Calls` has the sends and receives of one VM that wait, in
-turn and with their times. The rules of both are in their documentation.
+`Link.start(args, room)` (`boards/link/link.agc`) runs the same program in
+another VM, with its own heap and tasks. No target uses the module yet.
+Each pair shares a `Pipe` with a ring of bytes each way. The room is 1 byte
+to 16 MiB per ring. `Link` uses that room to cap the flat form of a message
+and returns `link.too_big` if it exceeds the cap.
 
-The `Line` port is all that a target writes: a lock, and a wake that is not lost
-when it comes before the wait. Its contract, for threads and for two cores, is
-in `link/src/lib.rs`, and the fake line of the tests checks what its user owes.
+`Calls` queues sends that wait for room and receives that wait for a message.
+Other tasks can run while a call waits. A message taken by a cancelled receive
+goes back to its place if the task had yet to read it. Two VMs that only send
+with no time limit can wait for ever once both rings are full.
 
-Two VMs can wait for each other for ever: both ways are full and the only task
-of each one sends with no limit of time. Nothing breaks that wait. A program
-needs a task that receives, or a limit on its sends.
+`Machine` starts a VM and gives it a pipe. `Line` locks the pipe and wakes
+the other side after releasing the lock. The wait takes back the news flag
+before `drive` serves calls, so news during service ends the next wait.
+`drive` runs each turn without holding the module state, so VM hooks can
+use it.
+
+The peer guard in `Links` leaves the pipe on every exit. Keep `Links`
+outside loading and running the VM so a load failure or panic tells the
+other VM that it crashed. A normal finish records its outcome before the
+guard drops. Queued messages still arrive, then calls receive the end as a
+result, with a reason for `link.crashed`.
 
 ## 4. Data flow
 
@@ -875,6 +888,7 @@ crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built
 fixtures/board/<name>.agc + .agcb                programs of the board modules
+fixtures/link/<name>.agc + .agcb + .stdout       Link programs and output
 fixtures/net/<name>.agc + .agcb + .stdout        TCP programs and their output
 fixtures/android/<name>.agc + .agcb              programs of the Canvas module
 fixtures/android/canvas.frame + .shapes          the words of a frame of canvas.agc, and what Java reads

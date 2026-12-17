@@ -63,7 +63,9 @@ dependencies = [
 name = "micro-link"
 version = "0.3.0"
 dependencies = [
+ "micro-ports",
  "micro-testkit",
+ "micro-vm",
 ]
 
 [[package]]

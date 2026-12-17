@@ -123,6 +123,8 @@ impl Turn {
     }
 }
 
+type MessageLimit<'a> = &'a dyn Fn(&[micro_ports::HostValue]) -> usize;
+
 /// One task over a checked program. It borrows the file's bytes.
 pub struct Vm<'a> {
     program: Program<'a>,
@@ -130,6 +132,7 @@ pub struct Vm<'a> {
     links: Vec<Option<Builtin>>,
     host_links: Vec<Option<&'a micro_ports::HostFunction<'a>>>,
     on_cancel: Option<&'a dyn Fn(micro_ports::HostCancel)>,
+    max_message: Option<MessageLimit<'a>>,
     structs: Vec<Rc<StructType>>,
     variants: Vec<object::Variant>,
     /// What makes an `Error`, when the program has the record.
@@ -259,6 +262,7 @@ impl<'a> Vm<'a> {
             links,
             host_links,
             on_cancel: registry.cancel_hook(),
+            max_message: registry.message_hook(),
             structs,
             variants,
             error_kit,

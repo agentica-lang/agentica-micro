@@ -165,20 +165,26 @@ impl Pipe {
         }
     }
 
+    /// The bytes of the largest message.
+    pub fn room(&self) -> usize {
+        self.parent.ring.len().saturating_sub(HEADER)
+    }
+
     /// Whether a message of `size` bytes can ever pass.
     pub fn fits(&self, size: usize) -> bool {
         self.parent.fits(size)
     }
 
+    pub(crate) fn send_end(&mut self, side: Side) -> Option<End> {
+        (*self.ended(side.other())).or_else(|| self.lane(side).closed.then_some(End::Closed))
+    }
+
     /// Copies a whole message in, or nothing of it.
     pub fn put(&mut self, side: Side, message: &[u8]) -> (Put, bool) {
-        if let Some(end) = *self.ended(side.other()) {
+        if let Some(end) = self.send_end(side) {
             return (Put::Over(end), false);
         }
         let lane = self.lane(side);
-        if lane.closed {
-            return (Put::Over(End::Closed), false);
-        }
         let header = match u32::try_from(message.len()) {
             Ok(size) if lane.fits(message.len()) => size.to_le_bytes(),
             _ => return (Put::TooBig, false),

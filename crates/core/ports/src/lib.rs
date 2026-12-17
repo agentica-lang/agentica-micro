@@ -102,7 +102,7 @@ pub enum HostType {
     Resource(&'static str),
     /// A value of the type that the program's own declaration names, in the
     /// flat form of [`HostValue::Message`]. Not inside another type (it fails
-    /// at load), but [`HostReturn::Result`] can hold it.
+    /// at load), but a Result that is returned can hold it.
     Message,
     Int,
     Int8,
@@ -145,6 +145,9 @@ pub enum HostValue {
     /// A copy of a value with no pointer into its VM, for another VM that
     /// runs the same program. The host moves the bytes and never reads them.
     Message(Vec<u8>),
+    /// In the place of a message over `HostRegistry::max_message`. Only the
+    /// VM makes it, for a callback to refuse.
+    MessageTooBig,
 }
 
 /// How one host call ends. `Pending` parks the calling task until the
@@ -195,11 +198,14 @@ pub struct HostFunction<'a> {
     pub call: &'a dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>,
 }
 
+type MessageLimit<'a> = &'a dyn Fn(&[HostValue]) -> usize;
+
 /// What a board gives `Vm::load_with_registry`: its functions, and the
 /// hook that hears about every abandoned parked call.
 pub struct HostRegistry<'a> {
     functions: &'a [HostFunction<'a>],
     on_cancel: Option<&'a dyn Fn(HostCancel)>,
+    max_message: Option<MessageLimit<'a>>,
 }
 
 impl<'a> HostRegistry<'a> {
@@ -207,6 +213,7 @@ impl<'a> HostRegistry<'a> {
         Self {
             functions,
             on_cancel: None,
+            max_message: None,
         }
     }
 
@@ -226,6 +233,21 @@ impl<'a> HostRegistry<'a> {
             on_cancel: Some(hook),
             ..self
         }
+    }
+
+    /// The most bytes of a message that the program gives to a function, by
+    /// the arguments before it. The VM stops there: a small value that shares
+    /// its parts can be huge once it is flat. Without it the heap limit is the
+    /// only bound. The hook must not allocate and cannot touch the VM.
+    pub fn max_message(self, hook: MessageLimit<'a>) -> Self {
+        Self {
+            max_message: Some(hook),
+            ..self
+        }
+    }
+
+    pub fn message_hook(&self) -> Option<MessageLimit<'a>> {
+        self.max_message
     }
 
     pub fn functions(&self) -> &'a [HostFunction<'a>] {

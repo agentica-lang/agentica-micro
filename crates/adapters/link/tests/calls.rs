@@ -7,37 +7,15 @@
     clippy::cast_possible_truncation
 )]
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
-use micro_link::{Answer, Calls, End, Line, Pipe, Received, Sent, Side};
+use micro_link::{Answer, Calls, End, Received, Sent};
 use micro_testkit::Counting;
 
-#[global_allocator]
-static COUNTING: Counting = Counting;
+mod fake;
 
-/// Both ends of a pipe on one thread. It holds its user to the contract of
-/// `Line`: no `change` inside another, and no memory asked for or freed there.
-struct FakeLine {
-    pipe: Rc<RefCell<Pipe>>,
-    news: Rc<[Cell<bool>; 2]>,
-    side: Side,
-}
-
-impl Line for FakeLine {
-    fn change<R>(&self, change: impl FnOnce(&mut Pipe, Side) -> (R, bool)) -> R {
-        let mut pipe = self.pipe.try_borrow_mut().expect("a change in a change");
-        let memory = || (Counting::attempts(), Counting::live());
-        let before = memory();
-        let (result, news) = change(&mut pipe, self.side);
-        assert_eq!(memory(), before, "memory moved with the lock held");
-        drop(pipe);
-        if news {
-            self.news[self.side.other() as usize].set(true);
-        }
-        result
-    }
-}
+use fake::FakeLine;
 
 struct Pair {
     ends: [Calls<FakeLine>; 2],
@@ -45,15 +23,8 @@ struct Pair {
 }
 
 fn pair(room: usize) -> Pair {
-    let pipe = Rc::new(RefCell::new(Pipe::new(room).unwrap()));
-    let news = Rc::new([Cell::new(false), Cell::new(false)]);
-    let ends = [Side::Parent, Side::Child].map(|side| {
-        Calls::new(FakeLine {
-            pipe: pipe.clone(),
-            news: news.clone(),
-            side,
-        })
-    });
+    let ([one, two], news) = FakeLine::pair(room);
+    let ends = [Calls::new(one), Calls::new(two)];
     Pair { ends, news }
 }
 
@@ -212,6 +183,10 @@ fn each_end_wakes_every_call_that_waits() {
     assert_eq!(one.send(0, vec![0], 0, 9), Ok(Some(Sent::Done)));
     assert_eq!(one.send(1, vec![1], 0, 9), Ok(None));
     one.close();
+    assert_eq!(
+        one.send(2, vec![2], 0, 0),
+        Ok(Some(Sent::Over(End::Closed)))
+    );
     let closed = Answer::Sent(Sent::Over(End::Closed));
     assert_eq!(all_done(one, 0), [(1, closed)]);
 }
