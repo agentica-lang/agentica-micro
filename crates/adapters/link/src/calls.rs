@@ -61,8 +61,9 @@ fn try_send<L: Line>(line: &L, message: &[u8]) -> Option<Sent> {
 
 /// One VM's end of a pipe. Sends go out in the order they came, and
 /// receives take in the order they came: only the first one tries, and a later
-/// one waits even if it could end now. The VM calls `next_done` until it gives `None` after news, when
-/// `next_deadline` has passed, and after a `cancel` or a `close` of its own.
+/// one waits even if it could end now. The VM calls `next_done` until it gives
+/// `None` after news, when `next_deadline` has passed, and after a `cancel` or
+/// a `close` of its own.
 pub struct Calls<L> {
     line: L,
     sends: Vec<Waiting<Vec<u8>>>,
@@ -102,11 +103,17 @@ impl<L: Line> Calls<L> {
             if let Some(sent) = try_send(&self.line, &message) {
                 return Ok(Some(sent));
             }
-        } else if !self
-            .line
-            .change(|pipe, _| (pipe.fits(message.len()), false))
-        {
-            return Ok(Some(Sent::TooBig));
+        } else {
+            let refused = self.line.change(|pipe, side| {
+                let sent = pipe
+                    .send_end(side)
+                    .map(Sent::Over)
+                    .or_else(|| (!pipe.fits(message.len())).then_some(Sent::TooBig));
+                (sent, false)
+            });
+            if refused.is_some() {
+                return Ok(refused);
+            }
         }
         if until_ns <= now_ns {
             return Ok(Some(Sent::TimedOut));
@@ -119,6 +126,15 @@ impl<L: Line> Calls<L> {
             what: message,
         });
         Ok(None)
+    }
+
+    pub(crate) fn room(&self) -> usize {
+        self.line.change(|pipe, _| (pipe.room(), false))
+    }
+
+    pub(crate) fn oversized(&self) -> Sent {
+        self.line
+            .change(|pipe, side| (pipe.send_end(side).map_or(Sent::TooBig, Sent::Over), false))
     }
 
     /// Takes the next message now, or waits as `send` does.
@@ -214,6 +230,13 @@ impl<L: Line> Calls<L> {
         let sends = self.sends.iter().map(|call| call.until_ns);
         let receives = self.receives.iter().map(|call| call.until_ns);
         sends.chain(receives).min()
+    }
+
+    /// Whether `ticket` waits here, or holds a message that may be unread.
+    pub fn knows(&self, ticket: u64) -> bool {
+        self.sends.iter().any(|call| call.ticket == ticket)
+            || self.receives.iter().any(|call| call.ticket == ticket)
+            || self.unread.iter().any(|(of, _)| *of == ticket)
     }
 
     /// The task of `ticket` is gone. A send that waited sends nothing. The

@@ -9,11 +9,12 @@ Architecture: `docs/design.md`.
 ```text
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  hosted (shared std), board (no_std: the Serial, Gpio and Screen
-                  host modules of the boards), link (no_std: the pipe between
-                  two VMs), plus one crate per target:
+                  host modules of the boards), link (no_std: pipes, the Link
+                  host module and the loop that serves it), plus one crate per target:
                   native wasi browser esp32s3 pico qemu android
 boards/           the host module declarations (.agc) a target ships: qemu/
-                  esp32s3/ android/ (with its UI kit, ui.agc and ui/)
+                  esp32s3/ android/ (with its UI kit, ui.agc and ui/), and
+                  link/ (the Link declaration for programs to copy)
 checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
@@ -21,7 +22,8 @@ fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
                   builtins/ (grids from Python peers),
                   cli/ (files of the command line tests), board/ (programs
                   of the board modules), android/ (programs of the Canvas
-                  module), net/ (TCP programs), conformance/ (the manifest and
+                  module), net/ (TCP programs), link/ (two VMs),
+                  conformance/ (the manifest and
                   skip list of the goldens, and the ones that pass)
 .agents/skills/   micro-development: recipes in references/
                   micro-release: version PR, binaries and release checks
@@ -61,7 +63,7 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
   or sleeps (`#![no_std]`, `#![forbid(unsafe_code)]`). The machine comes in
   through `micro-ports` traits. The core never waits: it returns a status.
 - Dependencies point inward: adapters use `vm` and `ports` (`qemu` and `hosted` also
-  `micro-board`); `vm` the other core crates; `link`, `diag` and
+  `micro-board`); `vm` the other core crates; `diag` and
   `ports` nothing; dev: `micro-testkit` only. The architecture test enforces
   it; a new crate or edge changes it and the design.
 - The loader trusts bytecode from the pinned compiler: a malformed or hostile

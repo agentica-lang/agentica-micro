@@ -13,6 +13,8 @@ use micro_value::Value;
 
 use super::Vm;
 
+const HEAP_DIAGNOSTIC: &str =
+    "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n";
 const STACK_HEAD: usize = 15;
 const STACK_TAIL: usize = 5;
 
@@ -154,14 +156,20 @@ impl Vm<'_> {
     /// The plain diagnostic with its source line and caret.
     pub fn diagnostic_text(&self, d: &Diagnostic) -> Cow<'static, str> {
         if d.code == Code::RuntimeHeapLimit {
-            return Cow::Borrowed(
-                "agentica: RUNTIME-HEAP-LIMIT: the program needs more memory than --max-heap allows\n",
-            );
+            return Cow::Borrowed(HEAP_DIAGNOSTIC);
         }
         let mut out = String::new();
-        let _ = self.write_plain(&mut out, d, self.message(d.code), false);
-        let _ = self.write_runtime_stack(&mut out, d, false);
+        let _ = self.write_diagnostic(&mut out, d);
         Cow::Owned(out)
+    }
+
+    /// Writes the plain diagnostic, stopping when the writer refuses more text.
+    pub fn write_diagnostic(&self, out: &mut impl Write, d: &Diagnostic) -> fmt::Result {
+        if d.code == Code::RuntimeHeapLimit {
+            return out.write_str(HEAP_DIAGNOSTIC);
+        }
+        self.write_plain(out, d, self.message(d.code), false)?;
+        self.write_runtime_stack(out, d, false)
     }
 
     fn write_plain(

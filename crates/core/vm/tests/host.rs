@@ -1608,7 +1608,9 @@ fn a_message_inside_another_type_fails_at_load() {
     };
     for function in [
         echo(&[LIST], HostReturn::Value(T::Message)),
-        echo(&[T::Message], HostReturn::Value(T::Result(&T::Message))),
+        echo(&[T::Result(&T::Message)], HostReturn::Value(T::Message)),
+        echo(&[T::Message], HostReturn::Value(T::Optional(&T::Message))),
+        echo(&[T::Message], HostReturn::Result(T::Result(&T::Message))),
     ] {
         let functions = [function];
         let error = Vm::load_with_registry(program!("Message"), HostRegistry::new(&functions))
@@ -1616,8 +1618,73 @@ fn a_message_inside_another_type_fails_at_load() {
             .expect("nested message");
         assert_eq!(error.code(), Code::LoadHostNestedMessage);
     }
-    let functions = [echo(&[T::Message], HostReturn::Result(T::Message))];
-    assert!(Vm::load_with_registry(program!("Message"), HostRegistry::new(&functions)).is_ok());
+    for returns in [
+        HostReturn::Result(T::Message),
+        HostReturn::Value(T::Result(&T::Message)),
+    ] {
+        let functions = [echo(&[T::Message], returns)];
+        assert!(Vm::load_with_registry(program!("Message"), HostRegistry::new(&functions)).is_ok());
+    }
+}
+
+#[test]
+fn a_message_stops_at_the_size_that_the_host_allows() {
+    let size = std::cell::Cell::new(0);
+    assert!(with_flat(&|flat| size.set(size.get().max(flat.len()))).is_ok());
+    for (bytes, max, fits) in [
+        (program!("Message").as_slice(), size.get(), true),
+        (program!("Message"), size.get() - 1, false),
+        (program!("shared"), 1000, false),
+    ] {
+        let refused = std::cell::Cell::new(false);
+        let call = |mut args: Vec<V>| {
+            refused.set(refused.get() | matches!(args[0], V::MessageTooBig));
+            args.pop().map(HostCall::Done).ok_or("missing argument")
+        };
+        let functions = [HostFunction {
+            call: &call,
+            ..FakeHost::echo(&[T::Message], T::Message)
+        }];
+        let max = |_: &[V]| max;
+        let registry = HostRegistry::new(&functions).max_message(&max);
+        let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
+        let exit = run_to_end(&mut vm, &mut FakeHost::new(), 1000, |_, _| panic!("parked"));
+        assert_eq!(exit == Ok(Exit::Code(0)), fits);
+        assert_eq!(refused.get(), !fits);
+    }
+}
+
+#[test]
+fn a_wide_message_is_refused_before_scheduling_its_children() {
+    for max in [0, 100] {
+        let refused = std::cell::Cell::new(false);
+        let call = |args: Vec<V>| {
+            refused.set(matches!(args[0], V::MessageTooBig));
+            Err("oversized")
+        };
+        let functions = [HostFunction {
+            call: &call,
+            ..FakeHost::echo(&[T::Message], T::Message)
+        }];
+        let cap = |_: &[V]| max;
+        let registry = HostRegistry::new(&functions).max_message(&cap);
+        let mut vm = Vm::load_with_registry(program!("wide-message"), registry).expect("load");
+        let mut host = FakeHost::new();
+        loop {
+            match vm.run(&mut host, 1000) {
+                Status::Waiting(wait) => {
+                    host.wait_for(wait.until_ns);
+                    break;
+                }
+                Status::Yielded => {}
+                status => panic!("{status:?}"),
+            }
+        }
+        let exit = Counting::with_limit(8192, || {
+            run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked"))
+        });
+        assert!(refused.get(), "{max}: {exit:?}");
+    }
 }
 
 #[test]

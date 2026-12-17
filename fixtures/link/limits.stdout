@@ -1,0 +1,10 @@
+2
+-1: the room must be 1 byte to 16 MiB
+0: the room must be 1 byte to 16 MiB
+16777217: the room must be 1 byte to 16 MiB
+link.too_big
+host: a timeout cannot be negative
+1: no more cores
+---
+Message(parts: [])
+link.closed: link: closed

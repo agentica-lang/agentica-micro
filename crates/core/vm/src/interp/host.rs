@@ -151,7 +151,10 @@ pub(super) fn check_types(
     function: &HostFunction<'_>,
 ) -> Result<(), LoadError> {
     let mut types: Vec<&'static T> = Vec::new();
-    let result = returned_type(function.returns);
+    let result = match function.returns {
+        HostReturn::Value(T::Result(T::Message)) => T::Message,
+        returns => returned_type(returns),
+    };
     let mut roots = function
         .params
         .iter()
@@ -341,7 +344,8 @@ impl Vm<'_> {
                 for (index, ty) in params.iter().enumerate() {
                     let index = start.saturating_add(index);
                     if matches!(ty, T::Message) {
-                        args.push(V::Message(self.flatten(index, turn)?));
+                        let max = self.max_message.map_or(usize::MAX, |max| max(&args));
+                        args.push(self.flatten(index, max, turn)?);
                         continue;
                     }
                     let value = self.state.registers.get(index).ok_or(INTERNAL)?;

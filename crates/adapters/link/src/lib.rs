@@ -1,15 +1,25 @@
 //! What two VMs that share no heap need to talk: a bounded `Pipe` of messages
-//! each way, and the `Calls` of one VM that wait on it. The target gives the
-//! lock and the wake through `Line`.
+//! each way, the `Calls` of one VM that wait on it, the `Link` host module that
+//! a program uses, and `drive`, the loop that runs a program with it. The
+//! target gives the lock and the wake through `Line`, and the cores through
+//! `Machine`.
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate self as micro_link;
+#[cfg(test)]
+extern crate std;
 
 mod calls;
+mod drive;
+mod module;
 mod pipe;
 
 pub use calls::{Answer, Calls, Received, Sent};
+pub use drive::{Halt, drive};
+pub use module::{Links, MAX_ROOM, Machine};
 pub use pipe::{End, MAX_REASON, Next, Pipe, Put, Side};
 
 /// One VM's end of a pipe: the lock, and the wake of the other VM. A target
@@ -39,8 +49,8 @@ pub use pipe::{End, MAX_REASON, Next, Pipe, Put, Side};
 ///   counts for the next time. It never touches the other VM, its heap or its
 ///   calls.
 /// - Every way out of a VM calls `Calls::leave`: its end, a failure, a file that
-///   does not load, an early return and a panic. A guard that leaves when it
-///   drops covers them all. The other VM waits for ever without it.
+///   does not load, an early return and a panic. `Links` does it when it drops.
+///   The other VM waits for ever without it.
 /// - A panic with the lock held must not lock the other VM out. With a `std`
 ///   mutex take the pipe out of the poison (`PoisonError::into_inner`): a
 ///   message counts only once it is whole, so the pipe is sound.
