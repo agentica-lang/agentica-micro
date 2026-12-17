@@ -18,6 +18,8 @@
   buttons, switches, checkboxes, choices, sliders, progress bars, text fields,
   rows, columns, boxes, spacers and scrolls. Its loop is the one of
   agentica-tui, so a program that uses it needs `agentica install`.
+  `fixtures/android/storybook.agc` has a page for each widget, and the hub
+  opens it.
 
 ## [0.3.0-beta.2] - 2026-12-17
 

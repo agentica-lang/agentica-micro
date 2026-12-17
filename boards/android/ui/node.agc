@@ -32,7 +32,7 @@ enum Node[Msg]
   Fill(Node[Msg])
   ## Free room that fills.
   Spacer
-  ## A child that may be higher than its room; in a row or a column it fills. With another key it is another one,
+  ## A child that may be higher than its room; in a row or a column it fills, with no `Fill` around it. With another key it is another one,
   ## that starts at its top.
   Scroll(String, Node[Msg])
   Text(String, Look, Align)

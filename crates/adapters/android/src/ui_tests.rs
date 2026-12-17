@@ -36,9 +36,13 @@ fn value(tree: i32, number: i32, serial: i32, value: i32, text: &str) -> Event {
 
 /// Takes frames until the tree of this version.
 fn tree(surface: &Surface, version: u32) -> Vec<u32> {
+    frame(surface, |frame| frame.get(1) == Some(&version))
+}
+
+fn frame(surface: &Surface, is_it: impl Fn(&[u32]) -> bool) -> Vec<u32> {
     loop {
         match surface.take() {
-            Taken::Frame(frame) if frame.get(1) == Some(&version) => return frame.to_vec(),
+            Taken::Frame(frame) if is_it(&frame) => return frame.to_vec(),
             Taken::Ended => panic!("the program ended"),
             _ => std::thread::yield_now(),
         }
@@ -217,12 +221,19 @@ fn the_storybook_plays_to_its_end() {
         let mut version = 1;
         let mut shown = widgets(&tree(surface, 1));
         let mut serial = 0;
-        let mut send = |number: usize, sent: i32, text: &str, is_press: bool| {
+        // A press has a number here too: ticks make trees of their own.
+        let mut send = |number: usize, sent: i32| {
             serial += 1;
-            let serial = if is_press { 0 } else { serial };
-            surface.push(value(version, number as i32, serial, sent, text));
-            version += 1;
-            let shown = widgets(&tree(surface, version as u32));
+            surface.push(value(
+                version,
+                number as i32,
+                serial,
+                sent,
+                "ñandú 😀 and more",
+            ));
+            let frame = frame(surface, |frame| frame.get(2) == Some(&(serial as u32)));
+            version = frame[1] as i32;
+            let shown = widgets(&frame);
             kinds.extend(shown.iter().map(|widget| widget.0));
             let is_empty =
                 |widget: &&(u32, u32, Vec<String>)| widget.0 == CHOICE && widget.2.is_empty();
@@ -234,27 +245,27 @@ fn the_storybook_plays_to_its_end() {
             .collect();
         for open in opens {
             pages += 1;
-            shown = send(open, 0, "", true);
+            shown = send(open, 0);
             // Twice, so the component is used with the last options too.
             for _ in 0..2 {
                 let mut number = 0;
                 while let Some((kind, _, texts)) = shown.get(number).cloned() {
                     let values = match kind {
                         BUTTON if texts != ["Back"] => vec![0],
-                        7 | 8 => vec![0, 1],
+                        7 | 8 => vec![1, 0],
                         CHOICE => (0..texts.len() as i32).collect(),
                         10 => vec![0, 500, 1000],
                         12 => vec![0],
                         _ => vec![],
                     };
                     for sent in values {
-                        shown = send(number, sent, "ñandú 😀 and more", kind == BUTTON);
+                        shown = send(number, sent);
                     }
                     number += 1;
                 }
             }
             let back = shown.iter().position(|widget| widget.2 == ["Back"]);
-            send(back.unwrap(), 0, "", true);
+            send(back.unwrap(), 0);
         }
     });
     assert_eq!(pages, 11);

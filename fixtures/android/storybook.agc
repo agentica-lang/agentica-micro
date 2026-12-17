@@ -67,6 +67,8 @@ enum Msg
   Typed(String)
   Secret(String)
   Clear
+  Moving(Bool)
+  Tick
 end
 
 struct Model
@@ -82,12 +84,19 @@ struct Model
   value: Float = 0.5
   typed: String = ""
   secret: String = ""
+  moving: Bool = false
   log: List[String] = []
 end
 
 def open() -> Void
-  app = Ui.App(model: Model(), update: &update, view: &view, back: some(Msg.Back))
+  app = Ui.App(model: Model(), update: &update, view: &view, back: some(Msg.Back), subscriptions: some(&subscriptions))
   _ = Ui.run(app).unwrap!
+end
+
+def subscriptions(model: Model) -> List[Ui.Sub[Msg]]
+  return [Ui.Sub.Tick(50, Msg.Tick)] if model.moving
+
+  []
 end
 
 def update(model: Model, msg: Msg) -> Ui.Step[Model, Msg]
@@ -97,6 +106,7 @@ def update(model: Model, msg: Msg) -> Ui.Step[Model, Msg]
 
       Ui.Step(model: Model())
     Msg.Open(page) -> Ui.Step(model: Model(page: page))
+    Msg.Tick -> Ui.Step(model: changed(model, msg))
     _ -> Ui.Step(model: changed(model, msg).with(log: noted(model.log, msg)))
   end
 end
@@ -124,6 +134,11 @@ def changed(model: Model, msg: Msg) -> Model
     Msg.Typed(text) -> model.with(typed: ruled(model.style, text))
     Msg.Secret(text) -> model.with(secret: text)
     Msg.Clear -> model.with(typed: "", secret: "", on: false, value: 0.0, picked: 0)
+    Msg.Moving(on) -> model.with(moving: on)
+    Msg.Tick ->
+      return model.with(value: 0.0) if model.value >= 1.0
+
+      model.with(value: model.value + 0.01)
     Msg.Open(_), Msg.Back, Msg.Tapped -> model
   end
 end
@@ -240,7 +255,12 @@ def controls(model: Model) -> List[Node[Msg]]
     Page.Toggle, Page.Checkbox -> [words_of(model), enabled(model), wide(model)]
     Page.Choice -> [words_of(model), style(model, ["2", "3", "12", "None"]), enabled(model), wide(model)]
     Page.Slider -> [ranges(model), ends(HIGHS[model.range]), enabled(model)]
-    Page.Progress -> [Ui.slider(model.value, 0.0, 1.0, ->(value) { Msg.Moved(value) }), ends(1.0)]
+    Page.Progress ->
+      [
+        Ui.slider(model.value, 0.0, 1.0, ->(value) { Msg.Moved(value) }),
+        ends(1.0),
+        Ui.toggle("Moving", model.moving, ->(on) { Msg.Moving(on) }),
+      ]
     Page.Field -> [style(model, ["As typed", "Capitals", "8 letters"]), Ui.button("Clear", Msg.Clear), enabled(model)]
     Page.Form -> []
     Page.Layout -> [words_of(model)]
