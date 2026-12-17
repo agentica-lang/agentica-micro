@@ -20,7 +20,7 @@ use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to
 
 /// The badge panel behind the `Screen` module: the board-generic
 /// trait lives with the shared `Screen` table in `micro-board`.
-pub use micro_board::screen::Panel;
+pub use micro_board::screen::{GifError, Panel};
 
 /// The GIF decoder the firmware plays on the panel.
 pub mod gif;
@@ -416,9 +416,10 @@ fn screen_load_gif(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall
     let Some(panel) = inner.panel.as_deref_mut() else {
         return Err("no screen here");
     };
-    if !panel.gif_open(gif) {
-        return Err("no screen to play on");
-    }
+    panel.gif_open(gif).map_err(|error| match error {
+        GifError::NoScreen => "no screen to play on",
+        GifError::Undecodable => "cannot play that gif",
+    })?;
     let id = inner.next_id;
     inner.next_id = id.saturating_add(1);
     inner.clip = Some(id);

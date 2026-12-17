@@ -39,7 +39,13 @@ RGB565 (`0` black, `65535` white). Coordinates clamp to -512..1024,
 sizes to 0..1024, line width to 1..16, colors to 0..65535; off-panel
 drawing is clipped.
 
-The firmware embeds each GIF of `fixtures/esp32s3/gifs/` at build time, named by its file stem: `demo.gif` is `"demo"`. A name has only `a-z`, `0-9`, `_` and `-`; any other name fails the build. Add a GIF to that folder and rebuild to play it. Play one by name:
+The firmware embeds every GIF of `fixtures/esp32s3/gifs/` at build
+time, so each one adds its bytes to the image (the build prints the
+count and the total). A GIF is named by its file stem: `demo.gif` is
+`"demo"`. Every file there must be `NAME.gif`, a plain file with a
+GIF87a or GIF89a header, and NAME has only `a-z`, `0-9`, `_` and `-`;
+anything else fails the build. Add a GIF to that folder and rebuild
+to play it. Play one by name:
 
 ```agentica
 case Screen.load_gif("demo")
@@ -91,7 +97,8 @@ key = Screen.key()   # a key byte, or -1 when none is down
 Failures are host errors handled with `case`: drawing outside draw
 mode, `next` on a closed clip, a second `load_gif`, an unknown mode, a
 call with no panel. `load_gif` with a name the firmware does not embed
-fails with "no gif named that". The hosted runner's stub fails
+fails with "no gif named that", and with a GIF that does not decode
+with "cannot play that gif". The hosted runner's stub fails
 `load_gif` (any name), `next` and the draws with "no screen here";
 under QEMU `load_gif` fails with "no screen to play on" for a known
 name and the draws with "draw mode is off". In both, `close` and

@@ -19,6 +19,7 @@ mod console {
     use core::cell::RefCell;
 
     use super::Canvas;
+    use micro_esp32s3::GifError;
     use micro_esp32s3::gif::Gif;
 
     use embedded_graphics::Drawable as _;
@@ -64,7 +65,7 @@ mod console {
             self.0.borrow_mut().stop();
         }
 
-        fn gif_open(&mut self, gif: &'static [u8]) -> bool {
+        fn gif_open(&mut self, gif: &'static [u8]) -> Result<(), GifError> {
             self.0.borrow_mut().open_gif(gif)
         }
 
@@ -585,22 +586,18 @@ mod console {
 
         /// Opens an embedded GIF for the `Screen` module and
         /// shows its first frame.
-        fn open_gif(&mut self, bytes: &'static [u8]) -> bool {
+        fn open_gif(&mut self, bytes: &'static [u8]) -> Result<(), GifError> {
             if !self.ensure_canvas() {
-                return false;
+                return Err(GifError::NoScreen);
             }
-            let Some(mut gif) = Gif::new(bytes) else {
-                return false;
-            };
-            let Some(first) = gif.next_frame() else {
-                return false;
-            };
+            let mut gif = Gif::new(bytes).ok_or(GifError::Undecodable)?;
+            let first = gif.next_frame().ok_or(GifError::Undecodable)?;
             self.gif_delay = Some((u32::from(first) * 10).max(20));
             let was = self.gif.replace(gif);
             drop(was);
             self.draw_gif();
             self.present();
-            true
+            Ok(())
         }
 
         /// Shows the next GIF frame and returns its delay in

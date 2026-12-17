@@ -19,14 +19,19 @@ mod tests {
     #[test]
     fn names_are_file_stems_sorted_once() {
         let names: alloc::vec::Vec<&str> = TABLE.iter().map(|(name, _)| *name).collect();
-        assert!(names.contains(&"demo"), "{names:?}");
+        assert!(
+            names.contains(&"demo") && names.contains(&"dot"),
+            "{names:?}"
+        );
         assert!(names.windows(2).all(|pair| pair[0] < pair[1]), "{names:?}");
     }
 
     #[test]
     fn a_name_finds_its_gif_and_nothing_else() {
-        let demo = find("demo").and_then(Gif::new).expect("the demo gif");
-        assert_eq!(demo.size(), (160, 190));
+        for (name, size) in [("demo", (160, 190)), ("dot", (1, 1))] {
+            let gif = find(name).and_then(Gif::new).expect(name);
+            assert_eq!(gif.size(), size, "{name}");
+        }
         for name in ["", "nope", "Demo", "demo.gif", "demo-160x190"] {
             assert!(find(name).is_none(), "{name}");
         }
