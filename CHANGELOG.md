@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 
 - An Android app (`crates/adapters/android`): `just android PROGRAM.agcb`
@@ -20,6 +22,11 @@
   An app listens to a timer with `subscriptions` (`Ui.Sub.Tick`).
   `fixtures/android/storybook.agc` has a page for each widget, and the hub
   opens it.
+
+### Known limits
+
+- The Android app is for arm64 phones with memory pages of 4 KB. It is not
+  built for those with pages of 16 KB.
 
 ## [0.3.0-beta.2] - 2026-12-17
 
@@ -132,7 +139,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.3.0-beta.2...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.3.0...HEAD
+[0.3.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.3.0-beta.2...0.3.0
 [0.3.0-beta.2]:
   https://github.com/agentica-lang/agentica-micro/compare/0.3.0-beta.1...0.3.0-beta.2
 [0.3.0-beta.1]:
