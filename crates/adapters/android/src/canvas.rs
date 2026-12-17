@@ -23,6 +23,7 @@ const TEXT: u32 = 6;
 
 const ARGUMENTS: &str = "unexpected arguments";
 const TOO_BIG: &str = "the frame has too many shapes";
+const PRESENTING: &str = "a frame waits for the screen already: only one task may present";
 
 type Call = Result<HostCall, &'static str>;
 
@@ -35,8 +36,8 @@ pub struct Canvas<'a> {
 struct State {
     words: Vec<u32>,
     next_ticket: u64,
-    /// The tasks waiting for their frame to be taken.
-    parked: Vec<u64>,
+    /// The call waiting for its frame to be taken.
+    parked: Option<u64>,
 }
 
 fn number(x: f64) -> u32 {
@@ -73,11 +74,11 @@ pub fn clear(out: &mut Vec<u32>, color: u32) {
 
 impl State {
     fn shape(&mut self, op: u32, args: &[HostValue]) -> Call {
+        self.reserve(1 + args.len())?;
         let words = words(args)?;
-        let start = self.words.len();
         self.words.push(op);
         self.words.extend(words);
-        self.drawn(start)
+        Ok(HostCall::Done(HostValue::Void))
     }
 
     fn polygon(&mut self, args: &[HostValue]) -> Call {
@@ -90,14 +91,14 @@ impl State {
         if *count < 6 || count % 2 != 0 {
             return Err("a polygon needs 3 points or more, as x and y pairs");
         }
-        let start = self.words.len();
+        self.reserve(3 + count)?;
         self.words.extend([POLYGON, *color as u32, *count as u32]);
         self.words
             .extend(points.iter().filter_map(|point| match point {
                 HostNode::Scalar(HostValue::Float(x)) => Some(number(*x)),
                 _ => None,
             }));
-        self.drawn(start)
+        Ok(HostCall::Done(HostValue::Void))
     }
 
     fn text(&mut self, args: &[HostValue]) -> Call {
@@ -113,24 +114,24 @@ impl State {
         else {
             return Err(ARGUMENTS);
         };
-        let start = self.words.len();
+        self.reserve(7 + line.len().div_ceil(4))?;
         text(
             &mut self.words,
             [*x, *y, *size, *anchor],
             *color as u32,
             line,
         );
-        self.drawn(start)
+        Ok(HostCall::Done(HostValue::Void))
     }
 
-    /// Takes back the shape written from `start` when it does not fit, so
-    /// the list always holds whole shapes.
-    fn drawn(&mut self, start: usize) -> Call {
-        if self.words.len() > MAX_WORDS {
-            self.words.truncate(start);
+    /// Refuses a shape of `count` words that does not fit, before any of it
+    /// is written, so the list always holds whole shapes.
+    fn reserve(&mut self, count: usize) -> Result<(), &'static str> {
+        if count > MAX_WORDS - self.words.len() {
             return Err(TOO_BIG);
         }
-        Ok(HostCall::Done(HostValue::Void))
+        self.words.reserve(count);
+        Ok(())
     }
 }
 
@@ -162,25 +163,28 @@ impl<'a> Canvas<'a> {
 
     fn present(&self) -> Call {
         let mut state = self.state.borrow_mut();
+        if state.parked.is_some() {
+            return Err(PRESENTING);
+        }
         let frame = std::mem::take(&mut state.words);
         state.words.reserve(frame.len());
         self.surface.present(frame);
         let ticket = state.next_ticket;
         state.next_ticket += 1;
-        state.parked.push(ticket);
+        state.parked = Some(ticket);
         Ok(HostCall::Pending(ticket))
     }
 
     pub fn waits(&self) -> bool {
-        !self.state.borrow().parked.is_empty()
+        self.state.borrow().parked.is_some()
     }
 
-    /// The tickets to complete: all of them once the frame is taken.
-    pub fn shown(&self) -> Vec<u64> {
+    /// The ticket to complete, once the frame is taken.
+    pub fn shown(&self) -> Option<u64> {
         if !self.waits() || !self.surface.frame_taken() {
-            return Vec::new();
+            return None;
         }
-        std::mem::take(&mut self.state.borrow_mut().parked)
+        self.state.borrow_mut().parked.take()
     }
 
     /// Runs `body` with the registry of the module; the VM that uses it
@@ -258,7 +262,7 @@ impl<'a> Canvas<'a> {
             self.state
                 .borrow_mut()
                 .parked
-                .retain(|ticket| *ticket != cancel.ticket);
+                .take_if(|ticket| *ticket == cancel.ticket);
         };
         body(HostRegistry::new(&functions).on_cancel(&cancel))
     }

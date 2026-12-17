@@ -207,20 +207,23 @@ site:
 
 verify: fmt-check lint test targets doc
 
+android_build_tools := "35.0.0"
+android_platform := "android-35"
+android_ndk := "27.2.12479018"
+
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
-# signed with a debug key made on the first run. Needs a JDK and, under
-# ANDROID_HOME (default ~/android/sdk), build-tools, a platform and the NDK.
+# signed with the debug key of the Android tools, made if there is none. Needs
+# a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
 android PROGRAM="fixtures/android/hub.agcb":
     #!/usr/bin/env bash
     set -euo pipefail
     sdk=${ANDROID_HOME:-$HOME/android/sdk}
-    newest() { find "$1" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1; }
-    tools=$(newest "$sdk/build-tools")
-    platform=$(newest "$sdk/platforms")/android.jar
-    ndk=$(newest "$sdk/ndk")/toolchains/llvm/prebuilt/linux-x86_64/bin
+    tools=$sdk/build-tools/{{android_build_tools}}
+    platform=$sdk/platforms/{{android_platform}}/android.jar
+    ndk=$sdk/ndk/{{android_ndk}}/toolchains/llvm/prebuilt/linux-x86_64/bin
     app=crates/adapters/android/app
     out=target/android
-    key=$out/debug.keystore
+    key=$HOME/.android/debug.keystore
     rustup target add aarch64-linux-android
     CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/aarch64-linux-android26-clang \
         cargo build --locked --release --target aarch64-linux-android -p micro-android
@@ -235,7 +238,8 @@ android PROGRAM="fixtures/android/hub.agcb":
         -A "$out/build/assets" -o "$out/build/app.apk" "$out/build/res.zip"
     javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/build/classes" \
         $(find "$app/java" -name '*.java')
-    # The round trip of a frame: Rust writes canvas.frame (cargo test), Java reads it.
+    # The round trip of a frame: cargo test checks that Rust writes the words
+    # of canvas.frame, and this that Java reads them.
     javac --release 17 -classpath "$out/build/classes" -d "$out/build/test" \
         $(find "$app/test" -name '*.java')
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
@@ -243,10 +247,14 @@ android PROGRAM="fixtures/android/hub.agcb":
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
         $(find "$out/build/classes" -name '*.class')
     (cd "$out/build" && jar --update --file app.apk -C dex classes.dex lib)
-    [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android \
-        -alias debug -keyalg RSA -validity 10000 -dname "CN=Android Debug"
+    if [ ! -e "$key" ]; then
+        mkdir -p "$(dirname "$key")"
+        keytool -genkeypair -keystore "$key" -storepass android -alias androiddebugkey \
+            -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+    fi
     "$tools/zipalign" -f -p 4 "$out/build/app.apk" "$out/build/aligned.apk"
-    "$tools/apksigner" sign --ks "$key" --ks-pass pass:android \
+    "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
+        --ks-pass pass:android --key-pass pass:android \
         --out "$out/agentica-micro.apk" "$out/build/aligned.apk"
     ls -l "$out/agentica-micro.apk"
 

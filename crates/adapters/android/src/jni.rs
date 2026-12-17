@@ -62,7 +62,8 @@ fn play(program: &[u8]) {
         Ok(()) => SURFACE.end(),
         Err(message) => {
             log(&message);
-            SURFACE.fail(failure_frame(&message, SURFACE.size().0));
+            SURFACE.wait_visible();
+            SURFACE.fail(failure_frame(&message, SURFACE.size()));
         }
     }
 }
@@ -79,6 +80,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_start(
     if !SURFACE.begin() {
         return;
     }
+    panic::set_hook(Box::new(|info| log(&info.to_string())));
     let length = usize::try_from(length).unwrap_or(0);
     // SAFETY: as the function's contract says; the bytes are copied here.
     let program = unsafe { slice::from_raw_parts(address(env, program), length) }.to_vec();

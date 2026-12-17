@@ -1,8 +1,15 @@
 # The screen and the touch input of the Android app (micro's android
 # adapter). Positions and sizes are in dp from the top left corner, so a
 # finger covers about 48 on any phone. Colors are 0xAARRGGBB.
+#
+# A frame holds about 37,000 lines, or 52,000 circles. A shape past that is
+# refused with RUNTIME-HOST, and the frame keeps what it had.
+#
+# One task draws: they all share the frame, and `present` is refused with
+# RUNTIME-HOST while another task waits in it.
 
-# A finger on the screen, the back button, or nothing new.
+# A finger on the screen, the back button, or nothing new. A touch that the
+# system takes away, such as by a gesture, ends with Up(-1.0, -1.0).
 enum Event
   Down(Float, Float)
   Move(Float, Float)
@@ -27,7 +34,8 @@ host module Canvas
   # A line with round ends.
   def line(x1: Float, y1: Float, x2: Float, y2: Float, width: Float, color: Int) -> Void
 
-  # A filled polygon through the points, given as x1, y1, x2, y2...
+  # A filled polygon through the points, given as x1, y1, x2, y2... Fewer
+  # than 3 points, or an x without its y, is RUNTIME-HOST.
   def polygon(points: List[Float], color: Int) -> Void
 
   # One line of text on the baseline `y`. `anchor` is where `x` falls in
@@ -38,6 +46,7 @@ host module Canvas
   # that presents runs at the screen's rate.
   def present() -> Void
 
-  # The oldest input not read yet. Never waits.
+  # The oldest input not read yet. Never waits. Past 256 unread events the
+  # oldest Move is dropped, and the oldest event when there is no Move.
   def event() -> Event
 end

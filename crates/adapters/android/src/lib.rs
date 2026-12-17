@@ -2,7 +2,10 @@
 //! program on its own thread, `surface` is what it shares with the UI
 //! thread, `canvas` the `Canvas` host module and `jni` the calls from Java.
 
+#![deny(unsafe_code)]
+
 mod canvas;
+#[allow(unsafe_code)]
 mod jni;
 mod run;
 mod surface;
