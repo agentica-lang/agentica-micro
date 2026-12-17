@@ -1,7 +1,9 @@
+net.failed
 echo
 net.eof
 net.timeout
 net.refused
+net.failed
 echo
 net.eof
 net.timeout

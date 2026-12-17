@@ -12,6 +12,10 @@ def result(answer: Result[String]) -> Void
 end
 
 def main() -> Void
+  case TCP.connect("", 80, 2000)
+    ok(socket) -> TCP.close(socket)
+    error(e) -> puts(e.kind)
+  end
   listener = TCP.listen("127.0.0.1", 0).unwrap!
   port = TCP.local_port(listener)
   task = Task.spawn(&echo, listener)
