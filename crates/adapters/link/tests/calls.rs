@@ -128,6 +128,27 @@ fn a_call_whose_time_ends_in_the_queue_does_nothing_when_its_turn_comes() {
 }
 
 #[test]
+fn a_call_that_comes_first_after_its_time_had_no_turn() {
+    let mut pair = pair(1);
+    let [one, two] = &mut pair.ends;
+    assert_eq!(one.send(0, vec![0], 0, 0), Ok(Some(Sent::Done)));
+    assert_eq!(one.send(1, vec![1], 0, 100), Ok(None));
+    assert_eq!(one.send(2, vec![2], 0, 5), Ok(None));
+    assert_eq!(two.receive(0, 10, 0), Ok(Some(message(&[0]))));
+    one.cancel(1, None);
+    let late = Answer::Sent(Sent::TimedOut);
+    assert_eq!(all_done(one, 10), [(2, late)]);
+
+    assert_eq!(two.receive(1, 10, 100), Ok(None));
+    assert_eq!(two.receive(2, 10, 15), Ok(None));
+    assert_eq!(one.send(3, vec![3], 20, 0), Ok(Some(Sent::Done)));
+    two.cancel(1, None);
+    let late = Answer::Received(Received::TimedOut);
+    assert_eq!(all_done(two, 20), [(2, late)]);
+    assert_eq!(two.receive(3, 20, 0), Ok(Some(message(&[3]))));
+}
+
+#[test]
 fn a_cancelled_call_sends_nothing_and_gives_its_message_back() {
     let mut pair = pair(20);
     let [one, two] = &mut pair.ends;
@@ -207,95 +228,148 @@ fn a_message_that_the_heap_refuses_stays() {
     assert_eq!(two.receive(3, 0, 0), Ok(Some(message(&[7; 1000]))));
 }
 
-/// Two VMs that look at their calls only when the contract tells them to. In
-/// each step a side without news must have nothing to do, or a wake was lost.
+/// Two VMs that look at their calls only when the contract tells them to.
+struct Run {
+    pair: Pair,
+    now: u64,
+    waiting: [Vec<u64>; 2],
+    /// What each side sent for sure, and what came out at the other.
+    sent: [Vec<u64>; 2],
+    came: [Vec<u64>; 2],
+    ended: bool,
+}
+
+impl Run {
+    fn answer(&mut self, side: usize, ticket: u64, answer: Answer) {
+        self.waiting[side].retain(|other| *other != ticket);
+        match answer {
+            Answer::Sent(Sent::Done) => self.sent[side].push(ticket),
+            Answer::Received(Received::Message(bytes)) => {
+                let ticket = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+                self.came[1 - side].push(ticket);
+            }
+            Answer::Sent(Sent::TimedOut) | Answer::Received(Received::TimedOut) => {}
+            Answer::Sent(Sent::Over(_)) | Answer::Received(Received::Over(_)) if self.ended => {}
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// One send or receive; `true` when it waits.
+    fn call(&mut self, side: usize, ticket: u64, message: Option<usize>, wait: u64) -> bool {
+        let (calls, now) = (&mut self.pair.ends[side], self.now);
+        let done = if let Some(more) = message {
+            let mut bytes = ticket.to_le_bytes().to_vec();
+            bytes.resize(8 + more, 0);
+            let sent = calls.send(ticket, bytes, now, now + wait);
+            sent.unwrap().map(Answer::Sent)
+        } else {
+            let received = calls.receive(ticket, now, now + wait);
+            received.unwrap().map(Answer::Received)
+        };
+        let waits = done.is_none();
+        self.waiting[side].push(ticket);
+        if let Some(answer) = done {
+            self.answer(side, ticket, answer);
+        }
+        waits
+    }
+
+    /// Serves the sides that have news or a call at its time, and no other.
+    fn settle(&mut self) {
+        let due = |run: &Self, side: usize| {
+            let deadline = run.pair.ends[side].next_deadline();
+            run.pair.news[side].take() || deadline.is_some_and(|due| due <= run.now)
+        };
+        while let Some(side) = (0..2).find(|side| due(self, *side)) {
+            for (ticket, answer) in all_done(&mut self.pair.ends[side], self.now) {
+                self.answer(side, ticket, answer);
+            }
+            let deadline = self.pair.ends[side].next_deadline();
+            assert!(deadline.is_none_or(|due| due > self.now), "past its time");
+        }
+    }
+}
+
+/// In each step a side without news must have nothing to do, or a wake was
+/// lost. Each run ends with calls that wait, when a side closes or leaves.
 #[test]
 fn no_wake_is_lost_and_what_is_sent_comes_once_in_order() {
-    let mut pair = pair(40);
     let mut seed = 1u64;
     let mut random = |below: u64| {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         (seed >> 33) % below
     };
-    let mut waiting: [Vec<u64>; 2] = Default::default();
-    // What each side sent for sure, and what came out at the other.
-    let mut sent: [Vec<u64>; 2] = Default::default();
-    let mut came: [Vec<u64>; 2] = Default::default();
-    let (mut now, mut waited) = (0, 0);
-    for ticket in 1..40_000u64 {
-        let me = random(2) as usize;
-        let until = now + random(30);
-        let calls = &mut pair.ends[me];
-        let mut answers = Vec::new();
-        let mut waits = false;
-        match random(9) {
-            0..=3 => {
-                let mut bytes = ticket.to_le_bytes().to_vec();
-                bytes.resize(8 + random(33) as usize, 0);
-                let done = calls.send(ticket, bytes, now, until).unwrap();
-                waits = done.is_none();
-                answers.extend(done.map(|sent| (ticket, Answer::Sent(sent))));
+    let (mut waited, mut sent, mut cut) = (0, 0, 0);
+    for round in 0..200 {
+        let mut run = Run {
+            pair: pair(40),
+            now: 0,
+            waiting: Default::default(),
+            sent: Default::default(),
+            came: Default::default(),
+            ended: false,
+        };
+        for ticket in 1..200 {
+            let side = random(2) as usize;
+            match random(9) {
+                0..=3 => {
+                    let more = Some(random(33) as usize);
+                    waited += usize::from(run.call(side, ticket, more, random(30)));
+                }
+                4..=6 => waited += usize::from(run.call(side, ticket, None, random(30))),
+                7 if !run.waiting[side].is_empty() => {
+                    let index = random(run.waiting[side].len() as u64) as usize;
+                    let ticket = run.waiting[side].swap_remove(index);
+                    run.pair.ends[side].cancel(ticket, None);
+                    run.pair.news[side].set(true);
+                }
+                _ => run.now += random(8),
             }
-            4..=6 => {
-                let done = calls.receive(ticket, now, until).unwrap();
-                waits = done.is_none();
-                answers.extend(done.map(|got| (ticket, Answer::Received(got))));
-            }
-            7 if !waiting[me].is_empty() => {
-                let index = random(waiting[me].len() as u64) as usize;
-                calls.cancel(waiting[me].swap_remove(index), None);
-                pair.news[me].set(true);
-            }
-            _ => now += random(8),
-        }
-        if waits {
-            waiting[me].push(ticket);
-            waited += 1;
-        }
-        let mut mine = me;
-        loop {
-            for (ticket, answer) in answers.drain(..) {
-                waiting[mine].retain(|other| *other != ticket);
-                match answer {
-                    Answer::Sent(Sent::Done) => sent[mine].push(ticket),
-                    Answer::Received(Received::Message(bytes)) => {
-                        let ticket = u64::from_le_bytes(bytes[..8].try_into().unwrap());
-                        came[1 - mine].push(ticket);
-                    }
-                    Answer::Sent(Sent::TimedOut) | Answer::Received(Received::TimedOut) => {}
-                    other => panic!("{other:?}"),
+            run.settle();
+            if random(4) == 0 {
+                for calls in &mut run.pair.ends {
+                    assert_eq!(calls.next_done(run.now), None, "a lost wake");
                 }
             }
-            let due = |side: &usize| {
-                let deadline = pair.ends[*side].next_deadline();
-                pair.news[*side].take() || deadline.is_some_and(|due| due <= now)
-            };
-            let Some(side) = (0..2).find(due) else {
-                break;
-            };
-            mine = side;
-            answers = all_done(&mut pair.ends[side], now);
-            let deadline = pair.ends[side].next_deadline();
-            assert!(deadline.is_none_or(|due| due > now), "a call past its time");
         }
-        if random(4) == 0 {
-            for calls in &mut pair.ends {
-                assert_eq!(calls.next_done(now), None, "a lost wake");
+        // No call ends by its time now: only the end can wake them.
+        let side = random(2) as usize;
+        run.call(1 - side, 1000, None, 1 << 40);
+        run.call(1 - side, 1001, Some(32), 1 << 40);
+        run.call(1 - side, 1002, Some(32), 1 << 40);
+        run.call(side, 1003, Some(32), 1 << 40);
+        run.settle();
+        cut += run.waiting[1 - side].len();
+        run.ended = true;
+        let leaves = round % 2 == 0;
+        if leaves {
+            // Its program is gone, and its calls with it.
+            run.pair.ends[side].leave(End::Ended, "");
+            for ticket in run.waiting[side].drain(..) {
+                run.pair.ends[side].cancel(ticket, None);
+            }
+        } else {
+            for calls in &run.pair.ends {
+                calls.close();
             }
         }
-    }
-    for (side, calls) in pair.ends.iter_mut().enumerate().rev() {
-        for ticket in waiting[side].drain(..) {
-            calls.cancel(ticket, None);
+        run.settle();
+        for side in 0..2 {
+            while run.came[1 - side].len() < run.sent[1 - side].len() && !leaves {
+                assert!(!run.call(side, 1004, None, 0));
+            }
         }
-        while let Ok(Some(Received::Message(bytes))) = calls.receive(0, now, now) {
-            came[1 - side].push(u64::from_le_bytes(bytes[..8].try_into().unwrap()));
+        while leaves && run.came[side].len() < run.sent[side].len() {
+            assert!(!run.call(1 - side, 1004, None, 0));
         }
+        assert_eq!(run.waiting, [vec![], vec![]], "a call outlived the pipe");
+        assert_eq!(run.came[side], run.sent[side]);
+        // What the side that left did not take is lost, and nothing else.
+        assert!(run.sent[1 - side].starts_with(&run.came[1 - side]));
+        sent += run.sent[side].len();
     }
     assert!(
-        waited > 5_000 && sent[0].len() > 2_000,
-        "{waited} {}",
-        sent[0].len()
+        waited > 5_000 && sent > 2_000 && cut > 200,
+        "{waited} {sent} {cut}"
     );
-    assert_eq!(sent, came);
 }

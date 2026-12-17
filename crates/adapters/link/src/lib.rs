@@ -32,8 +32,18 @@ pub use pipe::{End, MAX_REASON, Next, Pipe, Put, Side};
 ///   that VM's wait. News that comes before the wait starts ends it at once, so
 ///   the wait looks for it under a lock of its own, or a flag that the wait
 ///   takes back. One news can stand for many, and a wait may also end without.
-/// - The VM that gets news calls `Calls::next_done` until it gives `None`. It
-///   never touches the other VM, its heap or its calls.
+/// - An interrupt handler only sets that flag or wakes its core. It never calls
+///   `change`, also not for the VM of its own core, which may hold the lock.
+/// - The VM that gets news takes the flag back first and then calls
+///   `Calls::next_done` until it gives `None`, so news that comes meanwhile
+///   counts for the next time. It never touches the other VM, its heap or its
+///   calls.
+/// - Every way out of a VM calls `Calls::leave`: its end, a failure, a file that
+///   does not load, an early return and a panic. A guard that leaves when it
+///   drops covers them all. The other VM waits for ever without it.
+/// - A panic with the lock held must not lock the other VM out. With a `std`
+///   mutex take the pipe out of the poison (`PoisonError::into_inner`): a
+///   message counts only once it is whole, so the pipe is sound.
 /// - The memory of the pipe belongs to neither heap: the last of the two ends
 ///   to go frees it, on whichever thread or core that is.
 pub trait Line {

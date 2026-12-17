@@ -89,8 +89,9 @@ impl Lane {
         at.checked_sub(self.ring.len()).unwrap_or(at)
     }
 
-    fn write(&mut self, bytes: &[u8]) {
-        let at = self.at(self.used);
+    /// Writes after what waits. It counts only once `used` says so.
+    fn write(&mut self, skip: usize, bytes: &[u8]) {
+        let at = self.at(self.used.saturating_add(skip));
         let tail = self.ring.len().saturating_sub(at);
         let (first, rest) = bytes.split_at(bytes.len().min(tail));
         for (at, part) in [(at, first), (0, rest)] {
@@ -99,7 +100,6 @@ impl Lane {
                 slot.copy_from_slice(part);
             }
         }
-        self.used = self.used.saturating_add(bytes.len());
     }
 
     /// `size` bytes after `skip`, in the one or two parts that the ring has.
@@ -188,8 +188,9 @@ impl Pipe {
             lane.writer_waits = true;
             return (Put::Full, false);
         }
-        lane.write(&header);
-        lane.write(message);
+        lane.write(0, &header);
+        lane.write(HEADER, message);
+        lane.used = lane.used.saturating_add(size);
         (Put::Done, core::mem::take(&mut lane.reader_waits))
     }
 
@@ -229,12 +230,13 @@ impl Pipe {
         !core::mem::replace(&mut self.lane(side).closed, true)
     }
 
-    /// `side` is gone: it neither sends nor takes. The first end counts.
+    /// `side` is gone, so its own way closes too. The first end counts.
     pub fn leave(&mut self, side: Side, end: End, reason: &str) -> bool {
         if self.ended(side).is_some() {
             return false;
         }
         *self.ended(side) = Some(end);
+        self.lane(side).closed = true;
         if end == End::Crashed {
             let cut = reason.floor_char_boundary(MAX_REASON);
             self.reason.clear();
@@ -315,6 +317,7 @@ mod tests {
         let long = "é".repeat(MAX_REASON);
         assert!(crashed.leave(Side::Child, End::Crashed, &long));
         assert!(!crashed.leave(Side::Child, End::Ended, "later"));
+        assert_eq!(crashed.put(Side::Child, b"").0, Put::Over(End::Closed));
         assert_eq!(crashed.put(Side::Parent, b"").0, Put::Over(End::Crashed));
         assert_eq!(take(&mut crashed, Side::Parent).0, b"last");
         assert_eq!(crashed.next(Side::Parent), Next::Over(End::Crashed));

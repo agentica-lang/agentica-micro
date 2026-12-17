@@ -26,9 +26,10 @@ The core is `no_std`. It uses Rust without the standard library, and only
 `alloc`, the part that allows heap memory.
 
 ```text
-  adapters    native   wasi   browser   esp32s3   pico   android   board
+  adapters    native   wasi   browser   esp32s3   pico   android   board   link
   (outside)   one crate per target: a host, an entry point, the wait;
-              board: the host modules that the boards share
+              board: the host modules that the boards share;
+              link: the pipe between two VMs
                           | depend inward
                           v
   core        vm --> builtins --> value --+
@@ -552,27 +553,17 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
 
 `micro-link` has what two VMs need to talk when each has its own heap. They
 share one `Pipe`: a ring of bytes each way, taken once when the pipe is made. A
-message is copied in and out, so no pointer crosses.
-
-- The room bounds the bytes that wait, 4 more for each message included. A
-  message that would not fit in an empty pipe is `TooBig` at once, as waiting
-  does not help. One that fits later waits, up to its time.
-- Sends end in the order they came, and so do receives: only the first one that
-  waits tries. One whose time ends while it waits for its turn does nothing,
-  also when its turn comes in the same pass. A copy is whole or not made, so a
-  timeout never breaks the pipe.
-- A side can close its way and go on receiving, or leave (it ended or crashed,
-  with its words). What it sent before still comes first. Then each call of the
-  other side says why there is no more.
-- A change says whether it is news for the other VM. It is only when a call
-  there found no room or no message, or at an end, so a busy VM is not woken for
-  each message.
-- A message that a cancelled receive had taken goes back to its place.
+message is copied in and out, so no pointer crosses, and the room of the ring
+bounds what waits. `Calls` has the sends and receives of one VM that wait, in
+turn and with their times. The rules of both are in their documentation.
 
 The `Line` port is all that a target writes: a lock, and a wake that is not lost
-when it comes before the wait. Its contract for threads and for two cores is in
-its documentation (`link/src/lib.rs`). The fake line of the tests checks it: no
-change inside another, and no memory asked for or freed with the lock held.
+when it comes before the wait. Its contract, for threads and for two cores, is
+in `link/src/lib.rs`, and the fake line of the tests checks what its user owes.
+
+Two VMs can wait for each other for ever: both ways are full and the only task
+of each one sends with no limit of time. Nothing breaks that wait. A program
+needs a task that receives, or a limit on its sends.
 
 ## 4. Data flow
 
