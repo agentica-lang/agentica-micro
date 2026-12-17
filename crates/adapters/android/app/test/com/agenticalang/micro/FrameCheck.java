@@ -54,4 +54,9 @@ final class FrameCheck implements Frame.Shapes {
     public void text(float x, float y, float size, float anchor, int color, String text) {
         print("text", x, y, size, anchor, color, text);
     }
+
+    @Override
+    public void clip(float x, float y, float w, float h) {
+        print("clip", x, y, w, h);
+    }
 }

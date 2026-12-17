@@ -1,9 +1,10 @@
 //! The native methods of `Native.java`. They take numbers and direct
-//! buffers only, so the one JNI function needed is the buffer's address.
+//! buffers only. The VM thread is a Java thread, so it may call Java: only
+//! `Native.width`, the width of a text, which no native library gives.
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::Arc;
-use std::{panic, ptr, slice, thread};
+use std::{panic, ptr, slice};
 
 use crate::canvas::MAX_WORDS;
 use crate::run::{failure_frame, run};
@@ -11,25 +12,105 @@ use crate::surface::{Event, Surface, Taken};
 
 static SURFACE: Surface = Surface::new();
 
-const STACK: usize = 8 * 1024 * 1024;
-
-/// The place of `GetDirectBufferAddress` in the JNI function table.
+/// Places in the JNI function table.
+const EXCEPTION_CLEAR: usize = 17;
+const GET_STATIC_METHOD_ID: usize = 113;
+const CALL_STATIC_FLOAT_METHOD_A: usize = 137;
+const EXCEPTION_CHECK: usize = 228;
 const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
 
 type Env = *const *const *const c_void;
 type Object = *mut c_void;
+
+/// The JNI function at `$place` as the given type.
+///
+/// Safety: `$env` is the calling thread's JNI environment, and the JNI
+/// specification gives that place that signature.
+macro_rules! jni {
+    ($env:expr, $place:expr, $function:ty) => {
+        std::mem::transmute::<*const c_void, $function>(*(*$env).add($place))
+    };
+}
 
 /// # Safety
 /// `env` is the calling thread's JNI environment and `buffer` a live direct
 /// `ByteBuffer`.
 unsafe fn address(env: Env, buffer: Object) -> *mut u8 {
     type Function = unsafe extern "system" fn(Env, Object) -> *mut c_void;
-    // SAFETY: the JNI specification fixes the table, its order and the
-    // signature of this entry.
-    unsafe {
-        let entry = *(*env).add(GET_DIRECT_BUFFER_ADDRESS);
-        let function = std::mem::transmute::<*const c_void, Function>(entry);
-        function(env, buffer).cast()
+    // SAFETY: as the function's contract says.
+    unsafe { jni!(env, GET_DIRECT_BUFFER_ADDRESS, Function)(env, buffer).cast() }
+}
+
+/// An argument of a call into Java.
+#[repr(C)]
+union Argument {
+    int: i32,
+    float: f32,
+    whole: i64,
+}
+
+/// `Native.width`, for the thread and the call of `Native.run` it is made in.
+struct Width {
+    env: Env,
+    class: Object,
+    method: *mut c_void,
+    text: *mut u8,
+    room: usize,
+}
+
+impl Width {
+    const NAME: &CStr = c"width";
+    const SIGNATURE: &CStr = c"(IF)F";
+
+    /// # Safety
+    /// `env` is the calling thread's JNI environment, `class` is
+    /// `Native.class` and `text` a direct buffer of `room` bytes; all of them
+    /// outlive the value.
+    unsafe fn new(env: Env, class: Object, text: Object, room: i32) -> Self {
+        type Function =
+            unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> *mut c_void;
+        // SAFETY: as the function's contract says; the names end in a zero.
+        let (method, text) = unsafe {
+            let find = jni!(env, GET_STATIC_METHOD_ID, Function);
+            let method = find(env, class, Self::NAME.as_ptr(), Self::SIGNATURE.as_ptr());
+            (method, address(env, text))
+        };
+        Self {
+            env,
+            class,
+            method,
+            text,
+            room: usize::try_from(room).unwrap_or(0),
+        }
+    }
+
+    fn of(&self, size: f32, text: &str) -> Result<f32, &'static str> {
+        type Call = unsafe extern "system" fn(Env, Object, *mut c_void, *const Argument) -> f32;
+        type Check = unsafe extern "system" fn(Env) -> u8;
+        type Clear = unsafe extern "system" fn(Env);
+        let length = i32::try_from(text.len()).ok();
+        let Some(int) = length.filter(|_| text.len() <= self.room) else {
+            return Err("a text to measure has more than 64 KiB");
+        };
+        if self.method.is_null() {
+            return Err("the app cannot measure text");
+        }
+        let mut arguments = [Argument { whole: 0 }, Argument { whole: 0 }];
+        arguments[0].int = int;
+        arguments[1].float = size;
+        // SAFETY: `new` got the environment of this thread (a raw pointer, so
+        // the value cannot leave it) and the method's signature; the text
+        // fits the buffer, which only this thread uses.
+        unsafe {
+            ptr::copy_nonoverlapping(text.as_ptr(), self.text, text.len());
+            let call = jni!(self.env, CALL_STATIC_FLOAT_METHOD_A, Call);
+            let width = call(self.env, self.class, self.method, arguments.as_ptr());
+            if jni!(self.env, EXCEPTION_CHECK, Check)(self.env) != 0 {
+                jni!(self.env, EXCEPTION_CLEAR, Clear)(self.env);
+                return Err("the app could not measure a text");
+            }
+            Ok(width)
+        }
     }
 }
 
@@ -63,8 +144,10 @@ fn log(line: &str) {
     eprintln!("{line}");
 }
 
-fn play(program: &[u8]) {
-    let result = panic::catch_unwind(|| run(program, &SURFACE, log))
+fn play(program: &[u8], width: &Width) {
+    let measure = |size: f32, text: &str| width.of(size, text);
+    let running = || run(program, &SURFACE, &measure, log);
+    let result = panic::catch_unwind(panic::AssertUnwindSafe(running))
         .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
     match result {
         Ok(()) => SURFACE.end(),
@@ -76,28 +159,35 @@ fn play(program: &[u8]) {
     }
 }
 
-/// # Safety
-/// Called by the JVM; `program` is a direct buffer of at least `length` bytes.
+/// 1 when the caller is to call `run`, 0 when a program runs already.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_start(
+pub extern "system" fn Java_com_agenticalang_micro_Native_begin(_: Env, _: Object) -> u8 {
+    SURFACE.begin().into()
+}
+
+/// # Safety
+/// Called by the JVM after `begin`, once; `program` is a direct buffer of at
+/// least `length` bytes and `text` one of `room` bytes that no other thread
+/// uses.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_run(
     env: Env,
-    _: Object,
+    class: Object,
     program: Object,
     length: i32,
+    text: Object,
+    room: i32,
 ) {
-    if !SURFACE.begin() {
-        return;
-    }
     panic::set_hook(Box::new(|info| log(&info.to_string())));
-    // SAFETY: as the function's contract says.
-    let program = unsafe { copied(env, program, length) };
-    let thread = thread::Builder::new()
-        .name("agentica".into())
-        .stack_size(STACK)
-        .spawn(move || play(&program));
-    if thread.is_err() {
-        SURFACE.end();
-    }
+    // SAFETY: as the function's contract says; a native method's arguments
+    // are alive until it returns.
+    let (program, width) = unsafe {
+        (
+            copied(env, program, length),
+            Width::new(env, class, text, room),
+        )
+    };
+    play(&program, &width);
 }
 
 /// Copies the next frame into `out` and returns its words, 0 when there is

@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Input the program has not read. Past this the oldest move is dropped, or
 /// the oldest touch or back. Typed input goes last, the newest first, so
@@ -45,6 +45,15 @@ pub enum Taken {
     Ended,
 }
 
+/// What ends a wait of the VM thread.
+#[derive(Clone, Copy)]
+pub struct Wish {
+    /// The presented frame was taken.
+    pub frame: bool,
+    /// Input or another size than this one, up to that time.
+    pub input: Option<(Instant, (f32, f32))>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Idle,
@@ -76,6 +85,10 @@ struct State {
 }
 
 impl State {
+    fn has_input(&self, size: (f32, f32)) -> bool {
+        !self.events.is_empty() || self.size != size
+    }
+
     fn ask_keyboard(&mut self, open: bool) {
         self.keyboard = open;
         self.keyboard_asked = true;
@@ -198,6 +211,8 @@ impl Surface {
             state.phase = Phase::Ended;
         }
         state.queue(event);
+        drop(state);
+        self.changed.notify_all();
     }
 
     /// Queues what was typed or pasted; a line break and any other control
@@ -207,6 +222,7 @@ impl Surface {
         let taken = text.floor_char_boundary(MAX_PASTE);
         let mut rest = &text[..taken];
         let mut state = self.lock();
+        self.changed.notify_all();
         while !rest.is_empty() {
             let (part, after) = rest.split_at(rest.floor_char_boundary(MAX_TEXT));
             if !state.queue(Event::Text(part.chars().map(clean).collect())) {
@@ -272,10 +288,20 @@ impl Surface {
         );
     }
 
-    /// Blocks until `limit` is up or, when `for_frame`, the frame is taken.
-    pub fn wait(&self, limit: Option<Duration>, for_frame: bool) {
-        let waiting = |state: &mut State| !for_frame || state.next.is_some();
-        match limit {
+    /// Whether there is input to read, or the size is not `size`.
+    pub fn has_input(&self, size: (f32, f32)) -> bool {
+        self.lock().has_input(size)
+    }
+
+    /// Blocks until `limit` is up or the wish comes true.
+    pub fn wait(&self, limit: Option<Duration>, wish: Option<Wish>) {
+        let input = wish.and_then(|wish| wish.input);
+        let waiting = |state: &mut State| {
+            let taken = wish.is_some_and(|wish| wish.frame) && state.next.is_none();
+            !taken && !input.is_some_and(|(_, size)| state.has_input(size))
+        };
+        let due = input.map(|(until, _)| until.saturating_duration_since(Instant::now()));
+        match limit.into_iter().chain(due).min() {
             Some(limit) => drop(self.changed.wait_timeout_while(self.lock(), limit, waiting)),
             None => drop(self.changed.wait_while(self.lock(), waiting)),
         }
