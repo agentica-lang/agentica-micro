@@ -17,7 +17,9 @@ with a hyphen makes a GitHub pre-release.
 
 1. Bump `[workspace.package].version` in `Cargo.toml`. Run `cargo check` and
    `cargo metadata --manifest-path crates/adapters/qemu/Cargo.toml`
-   to refresh both lockfiles. Check that only workspace versions changed.
+   to refresh both lockfiles, and put the version in the `micro-` packages of
+   `crates/adapters/esp32s3/Cargo.lock`. Check that only workspace versions
+   changed.
 2. In `CHANGELOG.md`, move the Unreleased entries to
    `## [X.Y.Z] - YYYY-MM-DD` with the PR date. Leave an empty
    `## [Unreleased]` above it. Link Unreleased to `compare/X.Y.Z...HEAD`
