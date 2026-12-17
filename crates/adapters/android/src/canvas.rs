@@ -11,7 +11,7 @@ use micro_ports::{
 
 use crate::surface::{Event, Surface};
 
-/// The most words a frame may take.
+/// The most words a frame may take; `Native.java` has the same limit.
 pub const MAX_WORDS: usize = 1 << 18;
 
 const CLEAR: u32 = 1;

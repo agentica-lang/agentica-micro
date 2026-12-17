@@ -84,6 +84,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         private final Painter painter = new Painter();
         private final float density = getResources().getDisplayMetrics().density;
 
+        /** The pointer that the program follows: the first one down. */
+        private int finger = MotionEvent.INVALID_POINTER_ID;
+
         Screen(Context context) {
             super(context);
         }
@@ -103,16 +106,30 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
         @Override
         public boolean onTouchEvent(MotionEvent event) {
+            int index = event.getActionIndex();
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    send(Native.DOWN, event);
+                    finger = event.getPointerId(index);
+                    send(Native.DOWN, event, index);
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    send(Native.MOVE, event);
+                    index = event.findPointerIndex(finger);
+                    if (index >= 0) {
+                        send(Native.MOVE, event, index);
+                    }
                     break;
+                case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_UP:
+                    if (event.getPointerId(index) == finger) {
+                        finger = MotionEvent.INVALID_POINTER_ID;
+                        send(Native.UP, event, index);
+                    }
+                    break;
                 case MotionEvent.ACTION_CANCEL:
-                    send(Native.UP, event);
+                    if (finger != MotionEvent.INVALID_POINTER_ID) {
+                        finger = MotionEvent.INVALID_POINTER_ID;
+                        Native.event(Native.UP, -1, -1);
+                    }
                     break;
                 default:
                     break;
@@ -120,8 +137,8 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             return true;
         }
 
-        private void send(int kind, MotionEvent event) {
-            Native.event(kind, event.getX() / density, event.getY() / density);
+        private void send(int kind, MotionEvent event, int index) {
+            Native.event(kind, event.getX(index) / density, event.getY(index) / density);
         }
     }
 }
