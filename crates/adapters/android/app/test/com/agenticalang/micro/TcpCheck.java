@@ -1,5 +1,6 @@
 package com.agenticalang.micro;
 
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -7,7 +8,12 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyStore;
 import java.util.Arrays;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
 
 public final class TcpCheck {
     private static int open(Sockets net, int op, long id, int port) {
@@ -56,6 +62,69 @@ public final class TcpCheck {
             try (ServerSocket rebound = listen(port)) {
                 if (rebound.getLocalPort() != port) throw new AssertionError("listener still open");
             }
+        }
+        checkUntrustedTls();
+    }
+
+    private static void checkUntrustedTls() throws Exception {
+        Path ksPath = Path.of("target/android/test-tls.p12");
+        Files.createDirectories(ksPath.getParent());
+        Files.deleteIfExists(ksPath);
+        char[] pass = "changeit".toCharArray();
+        try {
+            Process keytool = new ProcessBuilder(
+                    "keytool", "-genkeypair",
+                    "-keystore", ksPath.toString(),
+                    "-storetype", "PKCS12",
+                    "-storepass", "changeit",
+                    "-alias", "test",
+                    "-keyalg", "RSA",
+                    "-keysize", "2048",
+                    "-validity", "1",
+                    "-dname", "CN=localhost")
+                    .redirectErrorStream(true)
+                    .start();
+            if (keytool.waitFor() != 0) throw new AssertionError("keytool failed");
+
+            KeyStore ks = KeyStore.getInstance("PKCS12");
+            try (InputStream in = Files.newInputStream(ksPath)) {
+                ks.load(in, pass);
+            }
+            KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            kmf.init(ks, pass);
+            SSLContext ssl = SSLContext.getInstance("TLS");
+            ssl.init(kmf.getKeyManagers(), null, null);
+
+            try (SSLServerSocket server = (SSLServerSocket) ssl.getServerSocketFactory()
+                    .createServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))) {
+                server.setSoTimeout(3000);
+                Thread peer = new Thread(() -> {
+                    try (SSLSocket client = (SSLSocket) server.accept()) {
+                        client.startHandshake();
+                    } catch (Throwable ignored) {}
+                });
+                peer.start();
+
+                if (!Native.begin(3)) throw new AssertionError("previous run still active");
+                Sockets net = new Sockets(3);
+                byte[] host = "localhost".getBytes(StandardCharsets.UTF_8);
+                ByteBuffer in = ByteBuffer.allocate(4 + host.length);
+                in.putInt(host.length).put(host).flip();
+                ByteBuffer reply = ByteBuffer.allocate(512);
+                int result;
+                do {
+                    result = net.exchange(Sockets.CONNECT_TLS, 1, server.getLocalPort(), in, reply);
+                    Thread.yield();
+                } while (result == -1);
+                if (result != -7) {
+                    throw new AssertionError("expected untrusted TLS refusal (-7), got " + result);
+                }
+                net.exchange(Sockets.CLOSE, 1, 0, null, null);
+                net.finish();
+                peer.join(2000);
+            }
+        } finally {
+            Files.deleteIfExists(ksPath);
         }
     }
 }

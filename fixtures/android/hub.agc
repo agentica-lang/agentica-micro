@@ -544,7 +544,8 @@ def head(socket: TCP.Socket) -> Result[String]
 end
 
 def request() -> Result[String]
-  socket = try TCP.connect("example.com", 80, 5000)
+  tls = try TLS.client_context(TLS.ClientOptions(alpn: ["http/1.1"]))
+  socket = try TLS.connect("example.com", 443, tls, 5000)
   reply = head(socket)
   TCP.close(socket)
   reply
@@ -558,7 +559,7 @@ def network_page() -> Void
     Canvas.clear(BACKGROUND)
     header("Network", elapsed)
     Canvas.rect(16.0, 84.0, Canvas.width() - 32.0, 54.0, 10.0, PANEL)
-    Canvas.text(32.0, 118.0, 16.0, 0.0, WHITE, "Connect to example.com:80")
+    Canvas.text(32.0, 118.0, 16.0, 0.0, WHITE, "Connect to example.com:443 (TLS)")
     Canvas.text(16.0, 174.0, 14.0, 0.0, WHITE, text)
     Canvas.present()
     Canvas.wait(1000)
