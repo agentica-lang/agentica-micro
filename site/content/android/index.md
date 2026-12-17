@@ -104,9 +104,9 @@ the program that was there before.
 
 This is the Elm loop of
 [agentica-tui](https://www.agentica-lang.com/agentica-tui/elm-loop/), with a
-phone as its screen. `Ui.run` shows `view(model)`. A press on a button gives
-the message of that button to `update`, which gives the next model, and the
-screen shows `view` again.
+phone as its screen. `Ui.run` shows `view(model)`. A press on a button, or a
+new value of a widget, gives a message to `update`, which gives the next model,
+and the screen shows `view` again.
 
 - `view` gives the whole tree each time. Android keeps its views for the parts
   that stay in the same place and are of the same kind, so a list keeps how
@@ -194,23 +194,121 @@ def main() -> Void
 end
 ```
 
-Compile and run it as `counter.agc` above. A tree has at most 2,000 widgets,
-256 KiB of text and 14 levels.
+Compile and run it as `counter.agc` above.
 
 ## Widgets
 
 | Widget | Call | Notes |
 | --- | --- | --- |
 | Text | `Ui.text(text, look, align)` | One line, cut with "…" where it does not fit. |
-| Button | `Ui.button(label, msg, tone, enabled)` | Gives `msg` to `update` when pressed. Disabled when `enabled` is false. |
+| Button | `Ui.button(label, msg, tone, enabled)` | Gives `msg` to `update` when pressed. |
+| Toggle | `Ui.toggle(label, on, change, enabled)` | A switch. |
+| Checkbox | `Ui.checkbox(label, on, change, enabled)` | A mark. |
+| Choice | `Ui.choice(options, selected, change, enabled)` | One of some options: up to 4 side by side, more as a list. |
+| Slider | `Ui.slider(value, low, high, change, enabled)` | A number from `low` to `high` in 1,000 steps. In a row it fills. |
+| Progress | `Ui.progress(done)` | How much is done, from 0.0 to 1.0. In a row it fills. |
+| Text field | `Ui.field(key, text, change, hint, password, enabled)` | One line to type in. In a row it fills. |
 
 `look` is `Ui.Look.Body`, `Title` or `Note`. `align` is `Ui.Align.Start`,
-`Middle` or `End`. `tone` is `Ui.Tone.Strong` or `Quiet`.
+`Middle` or `End`. `tone` is `Ui.Tone.Strong` or `Quiet`. A widget with
+`enabled` false is shown disabled and says nothing.
 
-<!-- widgets: toggle, checkbox, choice, slider, progress, text field -->
+![The list of widgets: text, button, toggle, checkbox, choice and text field, each with a short note and an Open button.](components.webp) ![The button screen: a wide button, a row of four choices, a strong and a quiet button, and switches for enabled and wide.](button.webp) ![A form with a name, a hidden password, a choice of three sizes, a volume slider, a switch and two buttons.](form.webp)
 
 A bound `Ui.text` or `Ui.button` needs its type when it is not an argument,
 such as `title: Node[Msg] = Ui.text("Hi")`.
+
+### Values
+
+A widget with a value (toggle, checkbox, choice, slider, field) takes a
+`change` function. It gets the new value and gives a message, so a value goes
+back to the model like a press: `->(on) { Msg.Show(on) }`. `update` puts it in
+the model, and `view` shows the value of the model.
+
+So the model decides. A widget shows the value of the model once the app has
+answered all that the user did with it. Text typed fast is never lost, and an
+app may refuse a value: `update` gives the model back as it was, and the widget
+goes back to the old value. In the form below, a name of more than 8
+characters is refused.
+
+A field has a key, and two fields have two keys. The field keeps its focus and
+the keyboard while it is in the same place of the tree, so a text above it that
+comes and goes, such as an error, should be there also when it is empty. With
+`password` true the characters are hidden; the form shows them while its
+switch is on. A field holds 8,000 characters at most, and `change` gets the
+whole text after each change.
+
+```agentica
+import Ui from "boards/android/ui"
+import {Node} from "boards/android/ui"
+
+MAX_NAME = 8
+
+enum Msg
+  Name(String)
+  Pass(String)
+  Show(Bool)
+  Size(Int)
+  Volume(Float)
+  Send
+end
+
+struct Model
+  name: String = ""
+  pass: String = ""
+  show: Bool = false
+  size: Int = 1
+  volume: Float = 5.0
+  sent: Int = 0
+end
+
+def update(model: Model, msg: Msg) -> Ui.Step[Model, Msg]
+  after = changed(model, msg)
+  Ui.Step(model: after)
+end
+
+def changed(model: Model, msg: Msg) -> Model
+  case msg
+    Msg.Name(name) if name.length <= MAX_NAME -> model.with(name: name)
+    Msg.Name(_) -> model
+    Msg.Pass(pass) -> model.with(pass: pass)
+    Msg.Show(show) -> model.with(show: show)
+    Msg.Size(size) -> model.with(size: size)
+    Msg.Volume(volume) -> model.with(volume: volume)
+    Msg.Send -> model.with(sent: model.sent + 1)
+  end
+end
+
+def view(model: Model) -> Node[Msg]
+  name = Ui.field("name", model.name, ->(text) { Msg.Name(text) }, "Name")
+  hide = not model.show
+  pass = Ui.field("pass", model.pass, ->(t) { Msg.Pass(t) }, "Password", hide)
+  show = Ui.toggle("Show", model.show, ->(on) { Msg.Show(on) })
+  sizes = Ui.choice(["S", "M", "L"], model.size, ->(i) { Msg.Size(i) })
+  volume = Ui.slider(model.volume, 0.0, 10.0, ->(v) { Msg.Volume(v) })
+  sent: Node[Msg] = Ui.text("Sent #{model.sent} times", Ui.Look.Note)
+  Node.Scroll(
+    "form",
+    Node.Box(
+      Node.Col([
+        name,
+        pass,
+        show,
+        sizes,
+        Node.Row([Ui.text("Volume"), volume]),
+        Ui.progress(model.volume / 10.0),
+        Ui.button("Send", Msg.Send),
+        sent,
+      ]),
+    ),
+  )
+end
+
+def main() -> Void
+  app = Ui.App(model: Model(), update: &update, view: &view)
+  _ = Ui.run(app).unwrap!
+end
+```
 
 ## Canvas
 
@@ -325,8 +423,13 @@ and a longer typing program is
 ## Limits
 
 - One program per app, in portrait, for arm64 only.
+- A tree has at most 2,000 widgets, 256 KiB of text and 14 levels; past that
+  the program ends with `RUNTIME-HOST`.
+- A press says nothing when no button is in that place any more, or after 64
+  new trees while the finger was down. A slider held still for so long says
+  nothing more until the finger is down again.
 - The VM is the same as on the other targets: the `core` profile, with no
-  files, network or processes (see [Compatibility](compatibility.md)), and a
+  files, network or processes (see [Compatibility](../compatibility.md)), and a
   heap of 256 MiB at most, then `RUNTIME-HEAP-LIMIT`.
 - One task draws, and one task waits in `Canvas.wait`; another one gets
   `RUNTIME-HOST`.
