@@ -4,6 +4,9 @@
 
 ### Added
 
+- Android programs support `Link` (`boards/link/link.agc`) with up to 16 VMs,
+  each with a 256 MiB heap budget. The hub's Cores page compares 1, 2 and 4 VMs
+  while animating.
 - Android programs can connect over TLS as a client (`TLS.client_context`,
   `TLS.connect`, `TLS.alpn`), using the system trust store. The hub's Network
   page connects to `example.com:443` over TLS.

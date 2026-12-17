@@ -214,8 +214,8 @@ fn run_vm<L: FnMut(&str)>(
         log,
         line: Vec::new(),
     };
-    let mut vm = Vm::load_with_registry(bytes, registry)
-        .map_err(|e| format!("invalid bytecode: {e}"))?;
+    let mut vm =
+        Vm::load_with_registry(bytes, registry).map_err(|e| format!("invalid bytecode: {e}"))?;
     if let Some(net) = net {
         vm.set_net(net);
     }
@@ -952,12 +952,7 @@ pub mod tests {
                 let ui_surface = Arc::clone(&surface);
                 let ui = scope.spawn(move || drain(&ui_surface, &[]));
                 let end = End(&surface);
-                let result = run(
-                    LINK_TEST,
-                    Arc::clone(&surface),
-                    None,
-                    Arc::new(|_| {}),
-                );
+                let result = run(LINK_TEST, Arc::clone(&surface), None, Arc::new(|_| {}));
                 drop(end);
                 assert_eq!(result, Ok(()));
                 ui.join().unwrap()
