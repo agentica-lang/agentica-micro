@@ -138,7 +138,10 @@ def shield(cx: Float, top: Float, size: Float) -> Void
   Canvas.line(cx - size * 0.12, bar, cx + size * 0.12, bar, thick, WHITE)
 end
 
-def row_top(index: Int) -> Float = 220.0 + index.to_f * 78.0
+# The menu is 620 high; a lower screen shrinks it, so the last row is there.
+def menu_scale() -> Float = (Canvas.height() / 620.0).clamp(0.0, 1.0)
+
+def row_top(index: Int) -> Float = (220.0 + index.to_f * 78.0) * menu_scale()
 
 def icon(index: Int, x: Float, y: Float, color: Int) -> Void
   case index
@@ -168,25 +171,26 @@ end
 
 def draw_menu(pressed: Int, time: Float) -> Void
   w = Canvas.width()
+  s = menu_scale()
   Canvas.clear(BACKGROUND)
-  Canvas.circle(w / 2.0, 84.0, 74.0 + Math.sin(time * 2.0) * 5.0, 0x30F01538)
-  shield(w / 2.0, 34.0, 100.0)
-  Canvas.text(w / 2.0, 180.0, 26.0, 0.5, WHITE, "Agentica Micro")
+  Canvas.circle(w / 2.0, 84.0 * s, (74.0 + Math.sin(time * 2.0) * 5.0) * s, 0x30F01538)
+  shield(w / 2.0, 34.0 * s, 100.0 * s)
+  Canvas.text(w / 2.0, 180.0 * s, 26.0 * s, 0.5, WHITE, "Agentica Micro")
   for index in 0...ITEMS.size
     color = PALETTE[index]
     slide = (1.0 - ((time - index.to_f * 0.08) / 0.35).clamp(0.0, 1.0)) * w
     x = 16.0 + slide
     y = row_top(index)
-    Canvas.rect(x, y, w - 32.0, 66.0, 14.0, if_pressed(index == pressed))
-    Canvas.rect(x, y + 14.0, 4.0, 38.0, 2.0, color)
-    icon(index, x + 36.0, y + 32.0, color)
-    Canvas.text(x + 68.0, y + 29.0, 18.0, 0.0, WHITE, ITEMS[index])
-    Canvas.text(x + 68.0, y + 49.0, 13.0, 0.0, GREY, HINTS[index])
+    Canvas.rect(x, y, w - 32.0, 66.0 * s, 14.0 * s, row_color(index == pressed))
+    Canvas.rect(x, y + 14.0 * s, 4.0, 38.0 * s, 2.0, color)
+    icon(index, x + 36.0, y + 32.0 * s, color)
+    Canvas.text(x + 68.0, y + 29.0 * s, 18.0 * s, 0.0, WHITE, ITEMS[index])
+    Canvas.text(x + 68.0, y + 49.0 * s, 13.0 * s, 0.0, GREY, HINTS[index])
   end
   Canvas.present()
 end
 
-def if_pressed(pressed: Bool) -> Int
+def row_color(pressed: Bool) -> Int
   return 0xFF34344A if pressed
   PANEL
 end
@@ -194,7 +198,7 @@ end
 def row_at(y: Float) -> Int
   for index in 0...ITEMS.size
     top = row_top(index)
-    return index if y >= top and y < top + 66.0
+    return index if y >= top and y < top + 66.0 * menu_scale()
   end
   -1
 end
@@ -211,8 +215,9 @@ def choose() -> Int
         if row_at(y) != pressed
           pressed = -1
         end
-      Event.Up(_, _) ->
-        return pressed if pressed >= 0
+      Event.Up(_, y) ->
+        return pressed if pressed >= 0 and row_at(y) == pressed
+        pressed = -1
       Event.Back -> return -1
       Event.Idle -> draw_menu(pressed, (Time.monotonic_ms() - started).to_f / 1000.0)
     end
@@ -277,6 +282,7 @@ def cube_demo() -> Void
   held = false
   last_x = 0.0
   last_y = 0.0
+  moved = 0
   pace = new_pace()
   while true
     event = Canvas.event()
@@ -295,7 +301,14 @@ def cube_demo() -> Void
         spin_y = (y - last_y) * 0.4
         last_x = x
         last_y = y
-      Event.Up(_, _) -> held = false
+        moved = Time.monotonic_ms()
+      Event.Up(_, _) ->
+        held = false
+        # A finger that rested before it lifted leaves the cube still.
+        if Time.monotonic_ms() - moved > 100
+          spin_x = 0.0
+          spin_y = 0.0
+        end
       _ ->
         pace = tick(pace)
         if not held
@@ -405,9 +418,9 @@ def bounce(ball: Ball, step: Float, w: Float, h: Float) -> Ball
 end
 
 def balls_demo() -> Void
-  w = Canvas.width()
-  h = Canvas.height()
-  balls = (0...8).map { |_| new_ball(between(40.0, w - 40.0), between(100.0, h / 2.0)) }
+  balls = (0...8).map do |_|
+    new_ball(between(40.0, Canvas.width() - 40.0), between(100.0, Canvas.height() / 2.0))
+  end
   pace = new_pace()
   while true
     event = Canvas.event()
@@ -418,6 +431,8 @@ def balls_demo() -> Void
       Event.Idle ->
         pace = tick(pace)
         step = pace.step
+        w = Canvas.width()
+        h = Canvas.height()
         balls = balls.map { |ball| bounce(ball, step, w, h) }
         Canvas.clear(BACKGROUND)
         for ball in balls
@@ -453,11 +468,19 @@ def draw_paint(strokes: List[Stroke], color: Int) -> Void
   Canvas.present()
 end
 
+# Past 4000 the oldest strokes go: a frame holds about 37,000 lines.
+def add_stroke(strokes: List[Stroke], stroke: Stroke) -> List[Stroke]
+  return strokes.drop(500).push(stroke) if strokes.size >= 4000
+  strokes.push(stroke)
+end
+
 def paint_demo() -> Void
   strokes: List[Stroke] = []
   color = PALETTE[2]
   drawing = false
   changed = true
+  width = 0.0
+  height = 0.0
   last_x = 0.0
   last_y = 0.0
   while true
@@ -477,20 +500,22 @@ def paint_demo() -> Void
           drawing = true
           last_x = x
           last_y = y
-          strokes = strokes.push(Stroke(x1: x, y1: y, x2: x, y2: y, color: color))
+          strokes = add_stroke(strokes, Stroke(x1: x, y1: y, x2: x, y2: y, color: color))
         end
       Event.Move(x, y) ->
         if drawing
           changed = true
-          strokes = strokes.push(Stroke(x1: last_x, y1: last_y, x2: x, y2: y, color: color))
+          strokes = add_stroke(strokes, Stroke(x1: last_x, y1: last_y, x2: x, y2: y, color: color))
           last_x = x
           last_y = y
         end
       Event.Up(_, _) -> drawing = false
       Event.Back -> return
       Event.Idle ->
-        if changed
+        if changed or Canvas.width() != width or Canvas.height() != height
           changed = false
+          width = Canvas.width()
+          height = Canvas.height()
           draw_paint(strokes, color)
         else
           Task.sleep(10)

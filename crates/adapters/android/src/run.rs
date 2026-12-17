@@ -321,6 +321,81 @@ mod tests {
         assert_eq!(play(bytes, &[Event::Back]).0, Ok(()));
     }
 
+    /// Takes frames until one is of the screen named `title`: its words.
+    fn shows(surface: &Surface, title: &str) -> Option<usize> {
+        const MENU: &str = "Agentica Micro";
+        for _ in 0..10_000_000 {
+            match surface.take() {
+                Taken::Frame(frame) => {
+                    let has = |text: &str| {
+                        let mut words = Vec::new();
+                        canvas::text(&mut words, [0.0; 4], 0, text);
+                        let words = &words[7..];
+                        frame.windows(words.len()).any(|at| at == words)
+                    };
+                    if has(title) && has(MENU) == (title == MENU) {
+                        return Some(frame.len());
+                    }
+                }
+                Taken::Nothing => std::thread::yield_now(),
+                Taken::Ended => return None,
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn the_hub_opens_each_row_and_leaves() {
+        const HUB: &[u8] = include_bytes!("../../../../fixtures/android/hub.agcb");
+        let down = |surface: &Surface, y| surface.push(Event::Down(200.0, y));
+        let (result, steps, _) = play_with(HUB, |surface, _| {
+            let mut steps = vec![("menu", shows(surface, "Agentica Micro").is_some())];
+            down(surface, 250.0);
+            surface.push(Event::Up(-1.0, -1.0));
+            // The frame on its way may be from before the touch.
+            let after = (0..4).all(|_| shows(surface, "Agentica Micro").is_some());
+            steps.push(("a cancelled touch", after));
+            let mut open = |title, y| {
+                down(surface, y);
+                surface.push(Event::Up(200.0, y));
+                steps.push((title, shows(surface, title).is_some()));
+                if title == "Finger paint" {
+                    down(surface, 300.0);
+                    let mut words = None;
+                    for _ in 0..40 {
+                        // Half of the queue: the last batch may be unread.
+                        (0..120).for_each(|x| surface.push(Event::Move(x as f32, 300.0)));
+                        words = shows(surface, title);
+                    }
+                    steps.push((
+                        "at most 4000 strokes",
+                        words.is_some_and(|words| words < 4100 * 7),
+                    ));
+                    surface.push(Event::Up(1.0, 300.0));
+                }
+                down(surface, 20.0);
+                surface.push(Event::Up(200.0, 20.0));
+                steps.push(("menu", shows(surface, "Agentica Micro").is_some()));
+            };
+            for (row, title) in ["3D cube", "Fireworks", "Bouncing balls", "Finger paint"]
+                .into_iter()
+                .enumerate()
+            {
+                open(title, 250.0 + 78.0 * row as f32);
+            }
+            surface.resize(400.0, 310.0);
+            open("About", (220.0 + 78.0 * 4.0 + 33.0) / 2.0);
+            while surface.take() != Taken::Ended {
+                surface.push(Event::Back);
+                std::thread::yield_now();
+            }
+            steps
+        });
+        assert_eq!(result, Ok(()));
+        let failed: Vec<_> = steps.iter().filter(|(_, ok)| !ok).collect();
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
     #[test]
     fn a_failure_frame_fits_the_screen() {
         let lines = "a message\n".repeat(40_000);
