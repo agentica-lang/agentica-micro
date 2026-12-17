@@ -175,6 +175,24 @@ explicit stacks with fallible growth. A failure to allocate in the VM is
 `RUNTIME-HEAP-LIMIT`. Dropping the flat buffer takes constant stack space.
 These rules belong to micro.
 
+`HostType::Message` is a value of whatever type the program's own declaration
+names: the adapter registers it with no list of fields, and the checker knows
+the type. `HostValue::Message` holds the value in a flat form, for another VM
+that runs the same file: for each value a tag, then a number, a length or the
+index of a struct or a variant in the program. The adapter moves the bytes and
+does not read them. It is not a file format and has no version. A value that
+holds a resource, a Float32 or a UInt64 raises `RUNTIME-HOST`, before the
+callback runs. `HostReturn::Result(HostType::Message)` is allowed; a message
+inside another type fails at load with `LOAD-HOST-NESTED-MESSAGE`.
+
+The VM trusts the bytes as little as any other answer of a callback. A count is
+checked against the bytes that are left before any room is asked for, no walk
+recurses, and bytes that are not exactly one value raise `RUNTIME-HOST`. The VM
+cannot see that a value has another type than the one declared. The program may
+then fail later or read a wrong value, such as another field, but never panic:
+all the functions that share a pipe declare the same type. A value that shares its parts is written once
+for each use, so the heap limit bounds it.
+
 A callback returns `Result<HostCall, &'static str>`. `HostCall::Done`
 and an error complete the call as above. `HostCall::Pending(ticket)`
 parks the calling task, as described below.
@@ -468,8 +486,8 @@ text.
 
 `Vm::set_net(&net)` gives the VM a network. It is optional, like the host
 registry, and not a part of `Host`: a target without one needs no code, and its
-`TCP` calls fail with `RUNTIME-UNSUPPORTED-BUILTIN`. No adapter has one yet; the
-tests use `FakeNet`, a network in memory.
+`TCP` calls fail with `RUNTIME-UNSUPPORTED-BUILTIN`. The native adapter has one,
+and the tests also use `FakeNet`, a network in memory.
 
 The VM picks a number for each socket and listener, and the port keeps what the
 number means. A call never blocks: it gives its result, an error, or `None` when
@@ -493,7 +511,8 @@ An adapter with threads keeps to these rules:
   `write` has counted still goes out. A close that can block runs elsewhere. The
   close of a listener also closes the connections that no `accept` took.
 - The adapter bounds the bytes it holds: a fixed amount read ahead, and one write
-  under way for each socket. They are outside the VM's region (section 5).
+  under way for each socket. An idle connection should hold little, as these
+  bytes may count for the memory limit (section 5).
 - A dropped adapter closes what is open, as a run that stops early leaves it.
 
 The VM owns the rules, which are the ones of the C VM:
@@ -510,6 +529,23 @@ The VM owns the rules, which are the ones of the C VM:
 
 The write buffer (`TCP.write`, `write_bytes`, `flush` and `write_limit`) is
 outside the profile.
+
+The native adapter (Linux) uses blocking `std` sockets with threads:
+
+- One thread looks up the host and connects or listens, and ends with that. A
+  cancelled one goes on until the system gives up, which is about two minutes for
+  each address that does not answer, and then closes what it opened. The exit of
+  the program waits for no thread.
+- A connection has a reader from its first read to the end of the input, and a
+  writer from its first send. A listener has one thread for each address. The
+  close of the socket ends them.
+- A connection holds at most three parts of 64 KiB of input and one of 256 KiB of
+  output, and nothing of them when idle. They count for `--max-heap`, as all
+  host I/O does (section 5). A listener address holds at most two connections
+  that no `accept` took. The stack of a reader has another 64 KiB in use, which
+  does not count, as no thread stack does.
+- News of sockets and of standard input come through one queue, so one wait ends
+  on either, with no polling.
 
 ## 4. Data flow
 
@@ -693,7 +729,11 @@ values). This section covers the run. The loader has its own budget (section 4).
   the run finish. The Memory port reports the bytes left for allocations on the
   VM thread. Host I/O bypasses the cap, because Rust's I/O and channel
   allocations can abort when refused. These allocations still count toward the
-  VM's budget.
+  VM's budget, as those of other threads do, from the next read of the Memory
+  port on. In between the VM thread sees only its own, because some of its
+  allocations abort when refused and come right after a probe that found room.
+  So a run can pass the limit by what the other threads and host I/O hold (for
+  sockets, see section 3), and then ends at the next `STEP`.
 - **Ask before a big allocation.** Big buffers grow with `try_reserve`. It asks
   the real allocator, fragmentation included, and it fails softly. The run then
   ends with `RUNTIME-HEAP-LIMIT`. That is the code, and exit 70, of the C VM
@@ -794,7 +834,7 @@ crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built
 fixtures/board/<name>.agc + .agcb                programs of the board modules
-fixtures/net/<name>.agc + .agcb + .stdout        TCP programs, with the output of the C VM
+fixtures/net/<name>.agc + .agcb + .stdout        TCP programs and their output
 fixtures/android/<name>.agc + .agcb              programs of the Canvas module
 fixtures/android/canvas.frame + .shapes          the words of a frame of canvas.agc, and what Java reads
 fixtures/android/widgets.frame + .tree           the words of a tree of widgets.agc, and what Java reads

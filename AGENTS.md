@@ -88,9 +88,10 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
 ## Tests
 
 - Fast, in memory, fixture-driven: no sleep, real clock, network or path outside
-  `fixtures/`. Time moves by `FakeHost::wait_for`. `cargo test --workspace` must
-  stay under about 30 s on the runner; the full `--max-steps` sweep runs only
-  under `MICRO_SLOW=1`.
+  `fixtures/`. Time moves by `FakeHost::wait_for`. Only the TCP tests of the
+  native binary use a network: localhost on port 0, with no tight times.
+  `cargo test --workspace` must stay under about 30 s on the runner; the full
+  `--max-steps` sweep runs only under `MICRO_SLOW=1`.
 - Tables, not one function per case. An empty table or an orphan `.expect`
   fails. `MICRO_CASE=name` runs one row; `MICRO_BLESS=1` rewrites `.expect`
   files and the conformance MANIFEST (read the diff). A reader and a writer of

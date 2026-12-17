@@ -100,6 +100,10 @@ pub enum HostType {
     /// it ("Board.Counter") when two modules declare the same short name.
     /// A return type holds it bare or under Optional and Result only.
     Resource(&'static str),
+    /// A value of the type that the program's own declaration names, in the
+    /// flat form of [`HostValue::Message`]. Not inside another type (it fails
+    /// at load), but [`HostReturn::Result`] can hold it.
+    Message,
     Int,
     Int8,
     Int16,
@@ -138,6 +142,9 @@ pub enum HostValue {
     /// shares its handle: one release comes after the last copy drops.
     /// Reuse an id only after its release is drained.
     Resource(u64),
+    /// A copy of a value with no pointer into its VM, for another VM that
+    /// runs the same program. The host moves the bytes and never reads them.
+    Message(Vec<u8>),
 }
 
 /// How one host call ends. `Pending` parks the calling task until the
@@ -321,7 +328,8 @@ pub type NetResult<T> = Result<Option<T>, NetError>;
 ///
 /// The adapter bounds what it holds: it reads a fixed amount ahead and stops
 /// until the VM takes it, accepts a fixed number of connections ahead, and has
-/// one write under way for each socket. When it is dropped it closes what is
+/// one write under way for each socket. An idle socket should hold little, as
+/// these bytes may count for the memory limit. When it is dropped it closes what is
 /// still open, as a run that stops early leaves that to it.
 pub trait Net {
     /// The first call for `id` starts to connect it.

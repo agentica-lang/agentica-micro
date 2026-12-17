@@ -13,11 +13,17 @@ the core profile fails only when called.
 
 The core profile is the one of the pinned release's bytecode spec (§18.5.1) plus `Bytes`: `String#bytes` (also of an interpolation), `Bytes.from_list`, `+`, `Bytes.concat`, `length`, `empty?`, `[i]`, `slice`, `take`, `drop`, `index`, `to_i`, `to_a`, `==` and `String.from_bytes`. `Bytes.build`, `decode`, `scrub` and `incomplete_utf8_length` are outside it.
 
+The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address` and `remote_port`. `write`, `write_bytes`, `flush` and `write_limit` are outside it. `TCP` works on the native command line. WASI, the browser, the boards and Android have no network yet, so there a `TCP` call fails with `RUNTIME-UNSUPPORTED-BUILTIN`. The results and error texts are those of the C VM, with these differences:
+
+- The text of a system error is always in English. The C VM follows the locale of the system.
+- The input that the adapter reads ahead and the output on its way, up to 448 KiB for a connection, count for `--max-heap`. An idle connection holds none. Each connection that reads also has a thread, whose stack (at least 64 KiB in use) does not count.
+- Input that the adapter has read ahead counts as read by the program. A close with such input left ends the connection normally, where the C VM may reset it.
+
 The conformance manifest records 510 golden programs and their expected results.
 
-The `core` class has 237 programs supported by the core profile. Sixteen of them are covered by other goldens and are not run. Six `TCP` programs wait for a target with a network.
+The `core` class has 237 programs supported by the core profile. Sixteen of them are covered by other goldens and are not run.
 
-The `outside` class has 223 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, network, processes, and FFI.
+The `outside` class has 223 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, TLS and UDP, processes, and FFI.
 
 The `refused` class has 50 programs whose bytecode the loader rejects, including unsupported 64-bit unsigned values, 32-bit floats, and lazy values.
 
