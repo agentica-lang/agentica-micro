@@ -25,6 +25,7 @@ pub enum Op {
     Alpn,
     CloseWrite,
     CleanEof,
+    Probe,
 }
 
 pub trait Bridge {
@@ -122,6 +123,13 @@ impl<B: Bridge> Net for Sockets<'_, B> {
         })
     }
 
+    fn probe(&self, id: u64) -> NetResult<bool> {
+        host_io(|| {
+            self.call(Op::Probe, id, 0, &[], &mut [0; REPLY])
+                .map(|state| state.map(|idle| idle != 0))
+        })
+    }
+
     fn write(&self, id: u64, bytes: &[u8]) -> NetResult<usize> {
         host_io(|| {
             let mut sending = self.sending.borrow_mut();
@@ -154,7 +162,8 @@ impl<B: Bridge> Net for Sockets<'_, B> {
 
     fn close_write(&self, id: u64) {
         host_io(|| {
-            self.bridge.call(Op::CloseWrite, id, 0, &[], &mut []);
+            self.bridge
+                .call(Op::CloseWrite, id, 0, &[], &mut [0; REPLY]);
         });
     }
 
@@ -215,7 +224,7 @@ impl<B: Bridge> Tls for Sockets<'_, B> {
     }
 
     fn clean_eof(&self, id: u64) -> bool {
-        host_io(|| self.bridge.call(Op::CleanEof, id, 0, &[], &mut []) > 0)
+        host_io(|| self.bridge.call(Op::CleanEof, id, 0, &[], &mut [0; REPLY]) > 0)
     }
 }
 
@@ -283,6 +292,43 @@ mod tests {
         assert_eq!(lines[0], "40000");
         assert!(lines.iter().any(|line| line.contains("line")));
         assert_eq!(sockets.bridge.1.get(), 7);
+    }
+
+    #[test]
+    fn idle_probe_waits_for_the_bridge_and_keeps_input() {
+        struct Peer(Cell<usize>);
+        impl Bridge for Peer {
+            fn finish(&self) {}
+            fn call(&self, op: Op, _: u64, _: u64, _: &[u8], out: &mut [u8]) -> i32 {
+                let step = self.0.get();
+                self.0.set(step + 1);
+                match (op, step) {
+                    (Op::Probe, 0) => -1,
+                    (Op::Probe, 1) => 0,
+                    (Op::Read, 2) => {
+                        out[0] = b'x';
+                        1
+                    }
+                    (Op::CloseWrite, 3) | (Op::CleanEof, 4) => {
+                        assert!(
+                            !out.is_empty(),
+                            "JNI needs an output buffer to dispatch this operation"
+                        );
+                        1
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+        let surface = Surface::new();
+        let sockets = Sockets::new(&surface, Peer(Cell::new(0)));
+        assert_eq!(sockets.probe(1), Ok(None));
+        assert_eq!(sockets.probe(1), Ok(Some(false)));
+        let mut byte = [0];
+        assert_eq!(sockets.read(1, &mut byte), Ok(Some(1)));
+        assert_eq!(byte, *b"x");
+        sockets.close_write(1);
+        assert!(sockets.clean_eof(1));
     }
 
     #[test]

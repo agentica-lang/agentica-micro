@@ -56,6 +56,8 @@ pub(super) struct NetWait {
     /// The text or the bytes of a send, and how many of them are out.
     sending: Option<(Value, usize)>,
     flush: Option<Flush>,
+    #[cfg(feature = "http")]
+    pub(super) head_scan: micro_builtins::http::ResponseScan,
 }
 
 pub(super) enum End {
@@ -84,12 +86,17 @@ impl Input {
         id: u64,
         want: Option<usize>,
     ) -> Result<bool, Code> {
+        let room = want
+            .map_or(0, |n| n.saturating_sub(self.pending().len()))
+            .clamp(READ_AHEAD, READ_MOST);
+        self.fill_room(port, id, room)
+    }
+
+    pub(super) fn fill_room(&mut self, port: &dyn Net, id: u64, room: usize) -> Result<bool, Code> {
         self.data.drain(..self.start);
         self.start = 0;
         let have = self.data.len();
-        let room = want
-            .map_or(0, |n| n.saturating_sub(have))
-            .clamp(READ_AHEAD, READ_MOST);
+
         self.data.try_reserve(room).map_err(|_| HEAP)?;
         self.data.resize(have.saturating_add(room), 0);
         let got = port.read(id, self.data.get_mut(have..).unwrap_or_default());
@@ -194,6 +201,7 @@ pub(super) struct Socket {
     flushers: Vec<(TaskKey, usize)>,
     /// Closed for the program, and open until its last flusher ends.
     closing: bool,
+    half_close_pending: bool,
 }
 
 impl Socket {
@@ -266,16 +274,33 @@ impl Socket {
             }
             self.rest = None;
         }
-        if self.out.is_empty() {
-            return;
+        if !self.out.is_empty() {
+            match push(port, self.id, &self.out, &mut self.out_sent) {
+                Ok(false) => return,
+                Ok(true) => {}
+                Err(error) => self.out_error = Some(error),
+            }
+            self.out = Vec::new();
+            self.out_sent = 0;
         }
-        match push(port, self.id, &self.out, &mut self.out_sent) {
-            Ok(false) => return,
-            Ok(true) => {}
-            Err(error) => self.out_error = Some(error),
+        self.finish_half_close(port);
+    }
+
+    #[cfg(feature = "http")]
+    pub(super) fn request_half_close(&mut self, port: &dyn Net) {
+        self.half_close_pending = true;
+        self.finish_half_close(port);
+    }
+
+    fn finish_half_close(&mut self, port: &dyn Net) {
+        if self.half_close_pending
+            && self.rest.is_none()
+            && self.out.is_empty()
+            && self.queues[1].is_empty()
+        {
+            self.half_close_pending = false;
+            port.close_write(self.id);
         }
-        self.out = Vec::new();
-        self.out_sent = 0;
     }
 
     fn end(&mut self, port: &dyn Net, linger: bool) {
@@ -426,6 +451,7 @@ impl<'a> Network<'a> {
             queues: Default::default(),
             flushers: Vec::new(),
             closing: false,
+            half_close_pending: false,
         });
     }
 
@@ -543,10 +569,14 @@ impl<'a> Network<'a> {
         task: TaskKey,
         parked: Option<&NetWait>,
     ) -> Result<(), Code> {
+        let port = self.port;
         let Some(socket) = self.find_any(id) else {
             return Ok(());
         };
         socket.leave(scheduler, task, parked)?;
+        if let Some(port) = port {
+            socket.finish_half_close(port);
+        }
         self.end_closing(scheduler, id)
     }
 }
@@ -561,6 +591,8 @@ impl NetWait {
             expired: false,
             sending: None,
             flush: None,
+            #[cfg(feature = "http")]
+            head_scan: Default::default(),
         }
     }
 
@@ -1286,5 +1318,43 @@ impl Call<'_> {
         } else {
             Ok(Some(timer_deadline(self.now_ms, timeout.unsigned_abs())))
         })
+    }
+}
+
+#[cfg(all(test, feature = "http"))]
+mod tests {
+    use super::*;
+    use micro_testkit::FakeNet;
+
+    #[test]
+    fn half_close_waits_for_the_write_acknowledgement() -> Result<(), Code> {
+        let port = FakeNet::default();
+        assert!(matches!(port.listen(1, "localhost", 8000), Ok(Some(_))));
+        assert!(matches!(
+            Net::connect(&port, 2, "localhost", 8000),
+            Ok(None)
+        ));
+        assert!(matches!(
+            Net::connect(&port, 2, "localhost", 8000),
+            Ok(Some(_))
+        ));
+        assert!(matches!(port.accept(1, 3), Ok(Some(_))));
+        let mut net = Network::default();
+        net.insert(
+            2,
+            TaskKey {
+                index: 0,
+                generation: 0,
+            },
+        );
+        let socket = net.find(2).ok_or(INTERNAL)?;
+        socket.buffer(b"last")?;
+        socket.pump(&port);
+        socket.request_half_close(&port);
+        assert!(matches!(port.read(3, &mut [0; 4]), Ok(Some(4))));
+        assert!(matches!(port.read(3, &mut [0; 4]), Ok(None)));
+        socket.pump(&port);
+        assert!(matches!(port.read(3, &mut [0; 4]), Ok(Some(0))));
+        Ok(())
     }
 }

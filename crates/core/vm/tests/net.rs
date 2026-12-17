@@ -67,6 +67,31 @@ fn programs_print_what_the_c_vm_prints_and_close_every_socket() {
     }
 }
 
+#[cfg(feature = "http")]
+#[test]
+fn http_response_deadline_uses_the_fake_clock() {
+    use micro_ports::Net;
+
+    let net = FakeNet::default();
+    let mut host = FakeHost::default();
+    let bytes = include_bytes!("../../../../fixtures/net/http_client.agcb");
+    let mut vm = Vm::load(bytes).unwrap();
+    vm.set_net(&net);
+    vm.set_args(&["http://127.0.0.1:8000", "timeout"]).unwrap();
+    let listener = u64::MAX;
+    assert!(matches!(
+        net.listen(listener, "localhost", 8000),
+        Ok(Some(_))
+    ));
+    assert_eq!(
+        finish(&mut vm, &mut host, &net, 10_000, false),
+        Status::Finished(Exit::Code(0))
+    );
+    assert_eq!(host.stdout(), b"timeout: error(net.timeout, none)\n");
+    net.close(listener, Vec::new());
+    assert_eq!(net.open(), 0);
+}
+
 #[test]
 fn tcp_is_unsupported_without_a_network() {
     let (_, bytes, _) = programs!("waits")[0];

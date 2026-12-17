@@ -95,9 +95,13 @@ impl Vm<'_> {
             | Http::CleanEof
             | Http::CloseWrite
             | Http::ConnectContext => {
-                self.net_builtin(host, start, arity, turn, false, false, |vm, call, wait| {
-                    vm.http_net_step(op, call, wait)
-                })
+                let mut units = 0;
+                let flow =
+                    self.net_builtin(host, start, arity, turn, false, false, |vm, call, wait| {
+                        vm.http_net_step(op, call, wait, &mut units)
+                    });
+                turn.charge(units);
+                flow
             }
         }
     }
@@ -120,30 +124,40 @@ impl Vm<'_> {
             return Err(INTERNAL.into());
         }
 
-        let mut pairs = Vec::new();
-        pairs
-            .try_reserve_exact(headers_list.len())
-            .map_err(|_| HEAP)?;
-        for item in headers_list.iter() {
-            let (_, fields) = item.as_struct().ok_or(WRONG_TAG)?;
-            let [name_val, value_val] = fields else {
-                return Err(INTERNAL.into());
-            };
-            let name = name_val.as_str().ok_or(WRONG_TAG)?;
-            let value = value_val.as_str().ok_or(WRONG_TAG)?;
-            pairs.push((name, value));
-        }
-
-        match encode_request(
+        let bad = core::cell::Cell::new(None);
+        let headers = headers_list.iter().map(|item| {
+            let pair = (|| -> Result<_, Fault> {
+                let (_, fields) = item.as_struct().ok_or(WRONG_TAG)?;
+                let [name, value] = fields else {
+                    return Err(INTERNAL.into());
+                };
+                Ok((
+                    name.as_str().ok_or(WRONG_TAG)?,
+                    value.as_str().ok_or(WRONG_TAG)?,
+                ))
+            })();
+            pair.unwrap_or_else(|code| {
+                bad.set(Some(code));
+                ("", "")
+            })
+        });
+        let mut work = 0;
+        let result = encode_request(
             scheme,
             host,
             port,
             method,
             target,
-            pairs.into_iter(),
+            headers,
             body.len(),
             max_body,
-        ) {
+            &mut work,
+        );
+        turn.charge(work / 64);
+        if let Some(fault) = bad.take() {
+            return Err(fault);
+        }
+        match result {
             Ok(encoded) => {
                 turn.charge(encoded.len() / 64);
                 let text = Value::try_owned_string(encoded).map_err(|_| HEAP)?;
@@ -302,7 +316,17 @@ impl Vm<'_> {
                     full: false,
                 };
                 write!(msg, "{} {}", err.code(), err.text()).map_err(|_| HEAP)?;
-                self.http_error_result(err.code(), &msg.text)
+                let text = Value::try_owned_string(msg.text).map_err(|_| HEAP)?;
+                let Some(kit) = &self.error_kit else {
+                    return Value::try_result(false, text).map_err(|_| HEAP.into());
+                };
+                let code = self.optional(Some(Value::int(err.code())))?;
+                let kind = if err.code() == 413 || err.code() == 431 {
+                    "http.too_large"
+                } else {
+                    "http.protocol"
+                };
+                Ok(kit.system_failure(kind, text, Some(code), None, &self.call_place()?)?)
             }
         }
     }
@@ -326,9 +350,10 @@ impl Vm<'_> {
         op: Http,
         call: &Call<'_>,
         wait: Option<NetWait>,
+        units: &mut usize,
     ) -> Result<Step, Fault> {
         match op {
-            Http::ReadResponse => self.http_read_response(call, wait),
+            Http::ReadResponse => self.http_read_response(call, wait, units),
             Http::Idle => self.http_idle(call, wait),
             Http::CleanEof => {
                 let id = call.id(SOCKET)?;
@@ -340,8 +365,8 @@ impl Vm<'_> {
             }
             Http::CloseWrite => {
                 let id = call.id(SOCKET)?;
-                if self.net.find(id).is_some() {
-                    call.port.close_write(id);
+                if let Some(socket) = self.net.find(id) {
+                    socket.request_half_close(call.port);
                 }
                 Ok(Step::Done(Value::void()))
             }
@@ -387,9 +412,14 @@ impl Vm<'_> {
         if !has_turn {
             return Ok(Step::Park(NetWait::new(id, Side::Read, deadline, false)));
         }
-        let _ = socket.input.fill(call.port, id, Some(1))?;
-        let idle = socket.input.pending().is_empty() && socket.input.end.is_none();
-        Ok(Step::Ok(Value::bool(idle)))
+        if !socket.input.pending().is_empty() || socket.input.end.is_some() {
+            return Ok(Step::Ok(Value::bool(false)));
+        }
+        match call.port.probe(id) {
+            Ok(None) => Ok(Step::Park(NetWait::new(id, Side::Read, deadline, true))),
+            Ok(Some(idle)) => Ok(Step::Ok(Value::bool(idle))),
+            Err(_) => Ok(Step::Ok(Value::bool(false))),
+        }
     }
 
     #[allow(clippy::disallowed_methods, reason = "exact capacity reserved")]
@@ -397,6 +427,7 @@ impl Vm<'_> {
         &mut self,
         call: &Call<'_>,
         wait: Option<NetWait>,
+        units: &mut usize,
     ) -> Result<Step, Fault> {
         let head_only = call.args[1].as_bool().ok_or(WRONG_TAG)?;
         let limit_raw = call.int(2)?;
@@ -419,16 +450,26 @@ impl Vm<'_> {
             return Ok(SOCKET_CLOSED);
         };
         let has_turn = socket.enter(Side::Read, call.task)?;
-        let parked = Ok(Step::Park(NetWait::new(id, Side::Read, deadline, has_turn)));
+        let mut parked = NetWait::new(id, Side::Read, deadline, has_turn);
         if !has_turn {
-            return parked;
+            return Ok(Step::Park(parked));
         }
+        let mut scan = wait.map(|wait| wait.head_scan).unwrap_or_default();
 
         loop {
             let pending = socket.input.pending();
-            let window = pending.len().min(MAX_HEAD.saturating_add(1));
-            let slice = pending.get(..window).unwrap_or_default();
-            if !slice.is_empty() || socket.input.end.is_some() {
+            let before = scan.scanned();
+            let complete = scan.advance(pending);
+            *units = units.saturating_add((scan.scanned() / 64).saturating_sub(before / 64));
+            if let Err(err) = complete {
+                socket
+                    .input
+                    .consume(pending.len().min(MAX_HEAD.saturating_add(1)));
+                return Ok(Step::Done(self.http_error(err)?));
+            }
+            if complete == Ok(true) {
+                let window = scan.scanned();
+                let slice = pending.get(..window).unwrap_or_default();
                 match parse_response_head(slice).map_err(|_| HEAP)? {
                     HeadParse::Ok { used, mut head } => {
                         let closes = match apply_response_framing(&mut head, head_only, limit) {
@@ -442,6 +483,9 @@ impl Vm<'_> {
                         header_vals
                             .try_reserve_exact(head.fields.len())
                             .map_err(|_| HEAP)?;
+                        *units = units
+                            .saturating_add(head.fields.len())
+                            .saturating_add(window / 64);
                         for field in &head.fields {
                             let name_s = lower_name_to_string(field.name).map_err(|_| HEAP)?;
                             let val_s = latin1_to_string(field.value).map_err(|_| HEAP)?;
@@ -495,35 +539,29 @@ impl Vm<'_> {
                         socket.input.consume(window);
                         return Ok(Step::Done(self.http_error(err)?));
                     }
-                    HeadParse::Incomplete => {
-                        if let Some(end) = &socket.input.end {
-                            if slice.is_empty() {
-                                return match end {
-                                    End::Failed(err) => {
-                                        Ok(Step::System(READ_FAILED, copy_net_error(err)?, None))
-                                    }
-                                    End::Eof => Ok(Step::Fail("net.eof", "network: end of input")),
-                                };
-                            }
-                            return match end {
-                                End::Failed(err) => {
-                                    Ok(Step::System(READ_FAILED, copy_net_error(err)?, None))
-                                }
-                                End::Eof => Ok(Step::Fail(
-                                    "http.closed",
-                                    "http: connection closed before the response was complete",
-                                )),
-                            };
-                        }
-                        if pending.len() > MAX_HEAD {
-                            socket.input.consume(window);
-                            return Ok(Step::Done(self.http_error(HttpError::BlockTooLarge)?));
-                        }
-                    }
+                    HeadParse::Incomplete => return Err(INTERNAL.into()),
                 }
             }
-            if !socket.input.fill(call.port, id, None)? {
-                return parked;
+            if let Some(end) = &socket.input.end {
+                let step = match end {
+                    End::Failed(err) => Step::System(READ_FAILED, copy_net_error(err)?, None),
+                    End::Eof if pending.is_empty() => {
+                        Step::Fail("net.eof", "network: end of input")
+                    }
+                    End::Eof => Step::Fail(
+                        "http.closed",
+                        "http: connection closed before the response was complete",
+                    ),
+                };
+                socket.input.consume(scan.scanned());
+                return Ok(step);
+            }
+            if !socket
+                .input
+                .fill_room(call.port, id, scan.allowance().min(4096))?
+            {
+                parked.head_scan = scan;
+                return Ok(Step::Park(parked));
             }
         }
     }

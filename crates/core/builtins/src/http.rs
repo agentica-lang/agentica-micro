@@ -281,6 +281,70 @@ fn next_line(buf: &[u8], from: usize) -> LineScan<'_> {
     }
 }
 
+#[derive(Default)]
+pub struct ResponseScan {
+    scanned: usize,
+    line_start: usize,
+    block_start: usize,
+    count: usize,
+}
+
+impl ResponseScan {
+    pub fn scanned(&self) -> usize {
+        self.scanned
+    }
+
+    pub fn allowance(&self) -> usize {
+        let line = self.line_start.saturating_add(MAX_LINE).saturating_add(2);
+        let block = if self.block_start == 0 {
+            MAX_HEAD
+        } else {
+            self.block_start.saturating_add(MAX_BLOCK)
+        };
+        line.min(block).saturating_sub(self.scanned)
+    }
+
+    pub fn advance(&mut self, buf: &[u8]) -> Result<bool, HttpError> {
+        for &byte in buf.get(self.scanned..).unwrap_or_default() {
+            self.scanned = self.scanned.saturating_add(1);
+            let line_len = self.scanned.saturating_sub(self.line_start);
+            if byte == b'\n' {
+                if line_len < 2 || buf.get(self.scanned.saturating_sub(2)) != Some(&b'\r') {
+                    return Err(HttpError::BareLf);
+                }
+                if line_len > MAX_LINE.saturating_add(2) {
+                    return Err(HttpError::LineTooLong);
+                }
+                if self.block_start == 0 {
+                    let line = buf
+                        .get(..self.scanned.saturating_sub(2))
+                        .unwrap_or_default();
+                    parse_response_line(line)?;
+                    self.block_start = self.scanned;
+                } else if line_len == 2 {
+                    return Ok(true);
+                } else {
+                    self.count = self.count.saturating_add(1);
+                    if self.count > MAX_HEADERS {
+                        return Err(HttpError::TooManyHeaders);
+                    }
+                }
+                self.line_start = self.scanned;
+            }
+            if self.allowance() == 0 {
+                return Err(
+                    if self.scanned.saturating_sub(self.block_start) >= MAX_BLOCK {
+                        HttpError::BlockTooLarge
+                    } else {
+                        HttpError::LineTooLong
+                    },
+                );
+            }
+        }
+        Ok(false)
+    }
+}
+
 fn version_shape(v: &[u8]) -> bool {
     v.len() > 5
         && v.starts_with(b"HTTP/")
@@ -315,7 +379,7 @@ fn parse_response_line(line: &[u8]) -> Result<(u8, i64), HttpError> {
     if !digits.iter().all(u8::is_ascii_digit) {
         return Err(HttpError::Head);
     }
-    if tail.first().is_some_and(|&b| b != b' ') {
+    if tail.first().is_some_and(|&b| b != b' ') || !tail.iter().copied().all(is_value_byte) {
         return Err(HttpError::Head);
     }
     let status = i64::from(digits.first().copied().unwrap_or(b'0').saturating_sub(b'0'))
@@ -556,15 +620,17 @@ pub fn encode_request<'a, I>(
     headers: I,
     body_len: usize,
     max_body_bytes: i64,
+    work: &mut usize,
 ) -> Result<String, EncodeError>
 where
-    I: Iterator<Item = (&'a str, &'a str)>,
+    I: Iterator<Item = (&'a str, &'a str)> + Clone,
 {
     if scheme != "http" && scheme != "https" {
         return Err(EncodeError::Argument(
             "http: the scheme must be http or https",
         ));
     }
+    *work = work.saturating_add(host.len().min(253));
     if !host_text(host) {
         return Err(EncodeError::Argument("http: invalid host"));
     }
@@ -581,12 +647,14 @@ where
             message: "http: request body exceeds max_body_bytes",
         });
     }
+    *work = work.saturating_add(method.len());
     if !is_token(method.as_bytes()) || method == "CONNECT" {
         return Err(EncodeError::Protocol {
             status: 400,
             message: "http: invalid method",
         });
     }
+    *work = work.saturating_add(target.len());
     if target.is_empty() || target.bytes().any(|b| !(33..=126).contains(&b)) {
         return Err(EncodeError::Protocol {
             status: 400,
@@ -594,46 +662,44 @@ where
         });
     }
 
-    let mut out = String::new();
-    let push_str = |buf: &mut String, s: &str| -> Result<(), EncodeError> {
-        buf.try_reserve(s.len()).map_err(|_| EncodeError::Heap)?;
-        buf.push_str(s);
-        Ok(())
-    };
-
-    push_str(&mut out, method)?;
-    push_str(&mut out, " ")?;
-    push_str(&mut out, target)?;
-    push_str(&mut out, " HTTP/1.1\r\n")?;
-
-    let block_start = out.len();
-    let mut block_count = 1usize;
-    let mut block_extra = 0usize;
-
-    push_str(&mut out, "Host: ")?;
     let literal = host.contains(':');
-    if literal {
-        push_str(&mut out, "[")?;
-    }
-    push_str(&mut out, host)?;
-    if literal {
-        push_str(&mut out, "]")?;
-    }
     let default_port = if scheme == "https" { 443 } else { 80 };
-    if port_u16 != default_port {
-        out.try_reserve(8).map_err(|_| EncodeError::Heap)?;
-        let _ = write!(out, ":{port_u16}");
+    let has_port = port_u16 != default_port;
+    let has_length = body_len > 0 || matches!(method, "POST" | "PUT" | "PATCH");
+    let mut count = 1usize.saturating_add(usize::from(has_length));
+    let mut block = host.len().saturating_add(10);
+    if literal {
+        block = block.saturating_add(2);
     }
-    push_str(&mut out, "\r\n")?;
-
-    let post = matches!(method, "POST" | "PUT" | "PATCH");
-    if body_len > 0 || post {
-        out.try_reserve(48).map_err(|_| EncodeError::Heap)?;
-        let _ = write!(out, "Content-Length: {body_len}\r\n");
-        block_count = block_count.saturating_add(1);
+    if has_port {
+        block = block
+            .saturating_add(2)
+            .saturating_add(usize::try_from(port_u16.ilog10()).unwrap_or_default());
     }
-
-    for (name, value) in headers {
+    if has_length {
+        block = block.saturating_add(19).saturating_add(
+            usize::try_from(body_len.checked_ilog10().unwrap_or_default()).unwrap_or_default(),
+        );
+    }
+    let mut extra = 0usize;
+    for (name, value) in headers.clone() {
+        count = count.saturating_add(1);
+        *work = work.saturating_add(64);
+        if count > MAX_HEADERS {
+            return Err(EncodeError::Protocol {
+                status: 431,
+                message: "http: too many headers",
+            });
+        }
+        let mut line = name.len().saturating_add(2);
+        let too_long = EncodeError::Protocol {
+            status: 431,
+            message: "http: a header line is too large",
+        };
+        if line > MAX_LINE {
+            return Err(too_long);
+        }
+        *work = work.saturating_add(name.len());
         if !is_token(name.as_bytes()) {
             return Err(EncodeError::Protocol {
                 status: 400,
@@ -646,59 +712,55 @@ where
                 message: "http: Host, Content-Length, Transfer-Encoding and Connection are set by the client",
             });
         }
-        let line_start = out.len();
-        push_str(&mut out, name)?;
-        push_str(&mut out, ": ")?;
-        let mut line_extra = 0usize;
         for ch in value.chars() {
-            let cp = u32::from(ch);
-            if cp > 255 || !is_value_byte(u8::try_from(cp).unwrap_or(0)) {
+            *work = work.saturating_add(ch.len_utf8());
+            line = line.saturating_add(1);
+            if line > MAX_LINE {
+                return Err(too_long);
+            }
+            if !u8::try_from(u32::from(ch)).is_ok_and(is_value_byte) {
                 return Err(EncodeError::Protocol {
                     status: 400,
                     message: "http: header values must be Latin-1 text without control characters",
                 });
             }
-            line_extra = line_extra.saturating_add(ch.len_utf8().saturating_sub(1));
+            extra = extra.saturating_add(ch.len_utf8().saturating_sub(1));
         }
-        push_str(&mut out, value)?;
-        push_str(&mut out, "\r\n")?;
-        block_extra = block_extra.saturating_add(line_extra);
-        let wire_line = out
-            .len()
-            .saturating_sub(line_start)
-            .saturating_sub(line_extra);
-        if wire_line > MAX_LINE.saturating_add(2) {
+        block = block.saturating_add(line).saturating_add(2);
+        if block > MAX_BLOCK {
             return Err(EncodeError::Protocol {
                 status: 431,
-                message: "http: a header line is too large",
-            });
-        }
-        block_count = block_count.saturating_add(1);
-        if block_count > MAX_HEADERS {
-            return Err(EncodeError::Protocol {
-                status: 431,
-                message: "http: too many headers",
+                message: "http: headers are too large",
             });
         }
     }
 
-    push_str(&mut out, "\r\n")?;
-    if block_count > MAX_HEADERS {
-        return Err(EncodeError::Protocol {
-            status: 431,
-            message: "http: too many headers",
-        });
-    }
-    let wire_block = out
+    let mut out = String::new();
+    let capacity = method
         .len()
-        .saturating_sub(block_start)
-        .saturating_sub(block_extra);
-    if wire_block > MAX_BLOCK {
-        return Err(EncodeError::Protocol {
-            status: 431,
-            message: "http: headers are too large",
-        });
+        .saturating_add(target.len())
+        .saturating_add(12)
+        .saturating_add(block)
+        .saturating_add(extra);
+    out.try_reserve_exact(capacity)
+        .map_err(|_| EncodeError::Heap)?;
+    let _ = write!(out, "{method} {target} HTTP/1.1\r\nHost: ");
+    if literal {
+        let _ = write!(out, "[{host}]");
+    } else {
+        out.push_str(host);
     }
+    if has_port {
+        let _ = write!(out, ":{port_u16}");
+    }
+    out.push_str("\r\n");
+    if has_length {
+        let _ = write!(out, "Content-Length: {body_len}\r\n");
+    }
+    for (name, value) in headers {
+        let _ = write!(out, "{name}: {value}\r\n");
+    }
+    out.push_str("\r\n");
     Ok(out)
 }
 
@@ -997,6 +1059,22 @@ impl ChunkDecoder {
 #[cfg(test)]
 #[allow(clippy::type_complexity)]
 mod tests {
+    #[allow(clippy::too_many_arguments)]
+    fn encode_request<'a>(
+        scheme: &str,
+        host: &str,
+        port: i64,
+        method: &str,
+        target: &str,
+        headers: impl Iterator<Item = (&'a str, &'a str)> + Clone,
+        body: usize,
+        limit: i64,
+    ) -> Result<String, EncodeError> {
+        super::encode_request(
+            scheme, host, port, method, target, headers, body, limit, &mut 0,
+        )
+    }
+
     use super::*;
 
     #[test]
@@ -1191,7 +1269,7 @@ mod tests {
                 false,
             ),
             (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 5, 5\r\n\r\n",
+                b"HTTP/1.1 200 Ol\xe9\r\nContent-Length: 5, 5\r\n\r\n",
                 false,
                 200,
                 Frame::Length,
@@ -1283,6 +1361,8 @@ mod tests {
         }
 
         let err_cases: &[(&[u8], bool, HttpError)] = &[
+            (b"HTTP/1.1 200 OK\0\r\n\r\n", false, HttpError::Head),
+            (b"HTTP/1.1 200 O\rK\r\n\r\n", false, HttpError::Head),
             (b"HTTP/1.1 200 OK\n\n", false, HttpError::BareLf),
             (b"HTTP/2.0 200 OK\r\n\r\n", false, HttpError::Version),
             (b"HTTP/1.1 101 Switching\r\n\r\n", false, HttpError::Upgrade),
@@ -1329,6 +1409,39 @@ mod tests {
             };
             assert_eq!(got_err, exp_err, "{:?}", core::str::from_utf8(raw));
         }
+    }
+
+    #[test]
+    fn oversized_request_stops_visiting_headers() {
+        let visited = core::cell::Cell::new(0);
+        let headers = core::iter::repeat_n(("X", "v"), 98)
+            .chain(core::iter::repeat(("!", "\0")))
+            .inspect(|_| visited.set(visited.get() + 1));
+        let result = encode_request("http", "h", 80, "POST", "/", headers, 0, 1024);
+        assert!(matches!(
+            result,
+            Err(EncodeError::Protocol { status: 431, .. })
+        ));
+        assert_eq!(visited.get(), 99);
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn response_scan_is_linear_across_single_byte_reads() {
+        let mut bytes = b"HTTP/1.1 200 OK\r\n".to_vec();
+        for _ in 0..15 {
+            bytes.extend_from_slice(b"X: ");
+            bytes.extend(core::iter::repeat_n(b'a', 4091));
+            bytes.extend_from_slice(b"\r\n");
+        }
+        bytes.extend_from_slice(b"\r\n");
+        let mut scan = ResponseScan::default();
+        for end in 1..bytes.len() {
+            assert_eq!(scan.advance(&bytes[..end]), Ok(false));
+            assert_eq!(scan.scanned(), end);
+        }
+        assert_eq!(scan.advance(&bytes), Ok(true));
+        assert_eq!(scan.scanned(), bytes.len());
     }
 
     #[test]

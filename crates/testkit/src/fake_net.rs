@@ -176,6 +176,21 @@ impl Net for FakeNet {
         })
     }
 
+    fn probe(&self, id: u64) -> NetResult<bool> {
+        self.with(|net| {
+            let end = &net.ends[net.sockets[&id]];
+            Ok(Some(end.input.is_empty() && !end.eof && !end.reset))
+        })
+    }
+
+    fn close_write(&self, id: u64) {
+        self.with(|net| {
+            let at = net.sockets[&id];
+            net.ends[at ^ 1].eof = true;
+            net.tell(at ^ 1);
+        });
+    }
+
     fn write(&self, id: u64, bytes: &[u8]) -> NetResult<usize> {
         self.with(|net| {
             let at = net.sockets[&id];

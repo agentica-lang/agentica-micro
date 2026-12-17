@@ -37,6 +37,14 @@ type Accepted = (TcpStream, SocketAddr);
 /// The chunks for a writing thread, and how each part of `WRITE_CHUNK` ended.
 type Output = (Sender<Vec<u8>>, Receiver<io::Result<()>>);
 
+type ReadResult = io::Result<Option<Vec<u8>>>;
+
+struct Reader {
+    requests: Sender<(usize, bool)>,
+    replies: Receiver<ReadResult>,
+    pending: bool,
+}
+
 enum State {
     Opening(Receiver<Result<Opened, NetError>>),
     Stream(Stream),
@@ -45,7 +53,9 @@ enum State {
 
 struct Stream {
     socket: Arc<TcpStream>,
-    input: Option<Receiver<io::Result<Vec<u8>>>>,
+    input: Option<Reader>,
+    terminal: Option<io::Error>,
+    eof: bool,
     chunk: Vec<u8>,
     used: usize,
     output: Option<Output>,
@@ -244,6 +254,8 @@ fn stream(socket: TcpStream) -> State {
     State::Stream(Stream {
         socket: Arc::new(socket),
         input: None,
+        terminal: None,
+        eof: false,
         chunk: Vec::new(),
         used: 0,
         output: None,
@@ -341,22 +353,33 @@ fn accept_all(link: &TcpListener, send: &SyncSender<Accepted>, tell: &Teller) {
     }
 }
 
-/// The buffer is on the stack, so a connection with no input holds no heap.
-fn read_all(mut socket: &TcpStream, send: &SyncSender<io::Result<Vec<u8>>>, tell: &Teller) {
+fn read_input(
+    mut socket: &TcpStream,
+    requests: Receiver<(usize, bool)>,
+    replies: Sender<ReadResult>,
+    tell: Teller,
+) {
     let mut chunk = [0; READ_CHUNK];
-    loop {
-        let got = match socket.read(&mut chunk) {
-            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            got => got.map(|n| chunk[..n].to_vec()),
-        };
-        let over = got.as_ref().map_or(true, Vec::is_empty);
-        if send.send(got).is_err() {
+    for (size, probe) in requests {
+        let timeout = probe.then_some(Duration::from_millis(1));
+        let got = socket.set_read_timeout(timeout).and_then(|()| {
+            loop {
+                match socket.read(&mut chunk[..size]) {
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e)
+                        if probe
+                            && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) =>
+                    {
+                        break Ok(None);
+                    }
+                    got => break got.map(|n| Some(chunk[..n].to_vec())),
+                }
+            }
+        });
+        if replies.send(got).is_err() {
             return;
         }
         tell.tell();
-        if over {
-            return;
-        }
     }
 }
 
@@ -383,21 +406,57 @@ fn write_all(
 }
 
 impl Stream {
-    fn read(&mut self, buf: &mut [u8], tell: Teller) -> NetResult<usize> {
-        if self.used == self.chunk.len() {
-            let input = match &self.input {
-                Some(input) => input,
-                None => {
-                    let (send, input) = sync_channel(1);
-                    let socket = self.socket.clone();
-                    start(move || read_all(&socket, &send, &tell))?;
-                    self.input.insert(input)
-                }
-            };
-            let Some(chunk) = answer(input)? else {
+    fn poll_input(&mut self, size: usize, probe: bool, tell: Teller) -> NetResult<bool> {
+        if self.used < self.chunk.len() || self.eof || self.terminal.is_some() {
+            return Ok(Some(false));
+        }
+        let reader = match &mut self.input {
+            Some(reader) => reader,
+            None => {
+                let (requests, asks) = channel();
+                let (answers, replies) = channel();
+                let socket = self.socket.clone();
+                start(move || read_input(&socket, asks, answers, tell))?;
+                self.input.insert(Reader {
+                    requests,
+                    replies,
+                    pending: false,
+                })
+            }
+        };
+        if reader.pending {
+            let Some(result) = answer(&reader.replies)? else {
                 return Ok(None);
             };
-            self.chunk = chunk.map_err(|e| failure(&e))?;
+            reader.pending = false;
+            match result {
+                Ok(Some(chunk)) => {
+                    self.eof = chunk.is_empty();
+                    self.chunk = chunk;
+                    return Ok(Some(false));
+                }
+                Err(error) => {
+                    self.terminal = Some(error);
+                    return Ok(Some(false));
+                }
+                Ok(None) if probe => return Ok(Some(true)),
+                Ok(None) => {}
+            }
+        }
+        reader
+            .requests
+            .send((size.min(READ_CHUNK), probe))
+            .map_err(|_| lost())?;
+        reader.pending = true;
+        Ok(None)
+    }
+
+    fn read(&mut self, buf: &mut [u8], tell: Teller) -> NetResult<usize> {
+        if self.poll_input(buf.len(), false, tell)?.is_none() {
+            return Ok(None);
+        }
+        if let Some(error) = &self.terminal {
+            return Err(failure(error));
         }
         let rest = &self.chunk[self.used..];
         let n = rest.len().min(buf.len());
@@ -524,6 +583,13 @@ impl Net for Sockets {
     fn read(&self, id: u64, buf: &mut [u8]) -> NetResult<usize> {
         host_io(|| match self.open.borrow_mut().get_mut(&id) {
             Some(State::Stream(stream)) => stream.read(buf, Teller(id, self.teller())),
+            _ => Err(lost()),
+        })
+    }
+
+    fn probe(&self, id: u64) -> NetResult<bool> {
+        host_io(|| match self.open.borrow_mut().get_mut(&id) {
+            Some(State::Stream(stream)) => stream.poll_input(1, true, Teller(id, self.teller())),
             _ => Err(lost()),
         })
     }

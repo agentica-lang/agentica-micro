@@ -115,17 +115,20 @@ fn find_codec(name: &str) -> Option<Kind> {
 
 fn unknown_codec(name: &str) -> Outcome {
     let mut text = String::new();
-    let suffix = "\"; the agentica-lang/charset package reads the encodings not built in";
-    let prefix = "unknown encoding \"";
+    let suffix = "; the agentica-lang/charset package reads the encodings not built in";
+    let prefix = "unknown encoding ";
     if text
         .try_reserve_exact(
             prefix
                 .len()
-                .saturating_add(name.len())
+                .saturating_add(name.len().saturating_mul(6))
+                .saturating_add(2)
                 .saturating_add(suffix.len()),
         )
         .is_err()
-        || write!(text, "{prefix}{name}{suffix}").is_err()
+        || write!(text, "{prefix}").is_err()
+        || micro_value::write_quoted(&mut text, name).is_err()
+        || write!(text, "{suffix}").is_err()
     {
         return HEAP;
     }

@@ -13,6 +13,11 @@ def main() -> Void
   args = System.args()
   base = args[0]
 
+  if List.size(args) > 1
+    show_resp("timeout", HTTP.get_response("#{base}/slow", HTTP.ClientOptions(timeout_ms: 100)))
+    return
+  end
+
   show_resp("get", HTTP.get_response("#{base}/get"))
   show_resp("post", HTTP.post_response("#{base}/post", "hello".bytes, [HTTP.Header(name: "X-Custom", value: "abc")]))
   show_resp("chunked", HTTP.get_response("#{base}/chunked"))
@@ -43,7 +48,8 @@ def main() -> Void
   puts("gzip: #{hg.status} enc=#{HTTP.header_values(hg.headers, "content-encoding")} bytes=#{gb.to_a}")
   HTTP.finish(conn)
 
-  # Early close and timeout
+  # Bad chunk, early close and timeout
+  show_resp("bad_chunk", HTTP.get_response("#{base}/bad-chunk"))
   show_resp("early_close", HTTP.get_response("#{base}/early-close"))
   show_resp("timeout", HTTP.get_response("#{base}/slow", HTTP.ClientOptions(timeout_ms: 100)))
 end

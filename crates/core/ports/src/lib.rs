@@ -417,6 +417,12 @@ pub trait Net {
     /// Copies what has come; 0 is the end of the input. `buf` is not empty.
     fn read(&self, id: u64, buf: &mut [u8]) -> NetResult<usize>;
 
+    /// Checks for idle input. A completed check reports true only if there are
+    /// no bytes, EOF or error. The next read still gets anything found.
+    fn probe(&self, _id: u64) -> NetResult<bool> {
+        Ok(Some(false))
+    }
+
     /// How many of `bytes` went out, at least one. An adapter may copy a part
     /// of them, answer `None` while it sends that one copy, also when asked
     /// again, and then its length: each call starts with the same bytes.

@@ -505,7 +505,10 @@ adapter's wait ends when there is news. `Net::tls` provides optional client TLS
 without it refuse `TLS` and `HttpWire.connect_context` calls with
 `RUNTIME-UNSUPPORTED-BUILTIN`. After a TLS handshake, the socket uses the same
 `read`, `write`, `close` and limits as plain TCP. `Net::close_write` closes the
-write half of a socket.
+write half of a socket after its buffered writes finish. `Net::probe` checks
+whether input is idle and keeps any bytes it finds. Response-head reads
+advance a scan across waits and take at most 4 KiB per read, within the space
+left for a line and the header block.
 
 The `http` feature of `micro-builtins` and `micro-vm` (off by default; on for
 native, Android and tests) enables the `std/http` client builtins
@@ -565,12 +568,12 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
   cancelled one goes on until the system gives up, which is about two minutes for
   each address that does not answer, and then closes what it opened. The exit of
   the program waits for no thread.
-- A connection has a reader from its first read to the end of the input, and a
+- A connection has a reader from its first read to close, and a
   writer from its first send. A listener has one thread for each address. The
   close of the socket ends them.
 - A closed connection with bytes of the write buffer keeps its writer, and has
   one thread that ends it at the limit. The run waits for them at its end.
-- A connection holds at most three parts of 64 KiB of input and one of 256 KiB of
+- A connection holds at most one part of 64 KiB of input and one of 256 KiB of
   output, and nothing of them when idle. A closed one holds what its write buffer
   had until that is out. VM write buffers count for `--max-heap` until close.
   A listener address holds at most two connections that no `accept`
@@ -588,10 +591,12 @@ has up to 30 seconds to send the remaining buffer. A recreated activity
 shows the same run, and its sockets live until that run ends. A DNS lookup
 may return after cancellation, in which case its result is discarded.
 
-For client TLS, Android connects a plain `Socket` first, wraps it in an
+For client TLS, Android connects a plain `Socket` first and wraps it in an
 `SSLSocket` with system trust, `HTTPS` hostname verification, SNI for hostnames
 (none for IP literals), TLSv1.2 and TLSv1.3 only, and ALPN on API 29 or higher.
-Because `SSLSocket.close` sends `close_notify` and can block or write, closing
+The transport records TCP EOF so a TLS read that ends on a bare FIN can
+report truncation. Because `SSLSocket.close` sends `close_notify` and can
+block or write, closing
 an `SSLSocket` (including one still handshaking) runs on a background thread
 instead of the VM thread.
 

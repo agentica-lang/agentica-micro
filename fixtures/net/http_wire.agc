@@ -23,5 +23,5 @@ def main() -> Void
   show_str("dec_latin1", Bytes.decode(Bytes.from_list([0xE9]).unwrap!, "iso-8859-1"))
   show_str("dec_cp1252", Bytes.decode(Bytes.from_list([0x80, 0x93]).unwrap!, "windows-1252"))
   show_str("dec_cp1252_err", Bytes.decode(Bytes.from_list([0x81]).unwrap!, "cp1252"))
-  show_str("dec_unknown", Bytes.decode("a".bytes, "unknown-99"))
+  show_str("dec_unknown", Bytes.decode("a".bytes, "unknown\n99"))
 end

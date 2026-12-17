@@ -1778,8 +1778,13 @@ fn http_wire_matches_official_vm() {
 fn http_client_end_to_end() {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+    use std::process::Stdio;
+    use std::time::Instant;
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (stop, stopped) = std::sync::mpsc::channel();
     let port = listener.local_addr().unwrap().port();
     let server = std::thread::spawn(move || {
         let read_req = |reader: &mut BufReader<std::net::TcpStream>| -> Option<(String, usize)> {
@@ -1806,8 +1811,23 @@ fn http_client_end_to_end() {
             Some((first, content_len))
         };
 
-        for _ in 0..9 {
-            let (mut stream, _) = listener.accept().unwrap();
+        while Instant::now() < deadline {
+            let (mut stream, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    let wait = stopped.recv_timeout(Duration::from_millis(5));
+                    if !matches!(wait, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                        break;
+                    }
+                    continue;
+                }
+                Err(error) => panic!("accept: {error}"),
+            };
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1));
+            stream.set_read_timeout(Some(remaining)).unwrap();
+            stream.set_write_timeout(Some(remaining)).unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             while let Some((line, len)) = read_req(&mut reader) {
                 let path = line.split_whitespace().nth(1).unwrap_or("");
@@ -1858,12 +1878,18 @@ fn http_client_end_to_end() {
                             b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\n\x1f\x8b\x08",
                         );
                     }
+                    "/bad-chunk" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\naXX",
+                        );
+                        break;
+                    }
                     "/early-close" => {
                         let _ = stream.write_all(b"HTTP/1.1 200 ");
                         break;
                     }
                     "/slow" => {
-                        std::thread::sleep(Duration::from_millis(400));
+                        let _ = reader.read(&mut [0]);
                         break;
                     }
                     _ => break,
@@ -1873,8 +1899,25 @@ fn http_client_end_to_end() {
     });
 
     let base = format!("http://127.0.0.1:{port}");
-    let out = net_program(&[], "http_client").arg(base).output().unwrap();
+    let mut child = net_program(&[], "http_client")
+        .arg(base)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut timed_out = false;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            timed_out = true;
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let out = child.wait_with_output().unwrap();
+    let _ = stop.send(());
     server.join().unwrap();
+    assert!(!timed_out, "HTTP client exceeded the test deadline");
     assert!(
         out.status.success(),
         "{}",
@@ -1891,6 +1934,7 @@ keep1: 200 one
 keep2: 200 two
 head: 200 len=0
 gzip: 200 enc=[\"gzip\"] bytes=[31, 139, 8]
+bad_chunk: error(http.protocol, some(400))
 early_close: error(http.closed, none)
 timeout: error(net.timeout, none)
 ";
