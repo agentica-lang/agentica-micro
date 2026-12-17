@@ -116,6 +116,8 @@ and the screen shows `view` again.
 - `Ui.Step(model: m, cmds: [...])` can also give commands: `Ui.Cmd.Run(fn)`
   calls `fn` in a task and gives its result to `update` as a message, and
   `Ui.Cmd.Quit` ends the app.
+- A `subscriptions` function of the model can ask for a message every so many
+  milliseconds (see [Ticks](#ticks)).
 - The back button ends the app. To get a message of it, give
   `back: some(msg)` to `Ui.App`.
 - `Ui.run` gives the last model when the app ends.
@@ -215,6 +217,17 @@ Compile and run it as `counter.agc` above.
 
 ![The list of widgets: text, button, toggle, checkbox, choice and text field, each with a short note and an Open button.](components.webp) ![The button screen: a wide button, a row of four choices, a strong and a quiet button, and switches for enabled and wide.](button.webp) ![A form with a name, a hidden password, a choice of three sizes, a volume slider, a switch and two buttons.](form.webp)
 
+The three screens above come from the storybook,
+[`fixtures/android/storybook.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/storybook.agc):
+a page for each widget with the live widget, controls for its options and the
+last messages that `update` got. Open it from the "Widgets" row of the demo
+hub, which `just android-run` starts when it has no program, or as an app of
+its own:
+
+```sh
+just android-run fixtures/android/storybook.agcb
+```
+
 A bound `Ui.text` or `Ui.button` needs its type when it is not an argument,
 such as `title: Node[Msg] = Ui.text("Hi")`.
 
@@ -306,6 +319,62 @@ end
 
 def main() -> Void
   app = Ui.App(model: Model(), update: &update, view: &view)
+  _ = Ui.run(app).unwrap!
+end
+```
+
+## Ticks
+
+`subscriptions` of `Ui.App` is a function of the model that lists what the app
+listens to. The one kind is `Ui.Sub.Tick(ms, msg)`: `msg` comes to `update` every
+`ms` milliseconds (10 or more) while the list has it. The list is asked again
+after each change of the model, so a tick can start and stop with the model.
+This stopwatch counts only while its switch is on:
+
+```agentica
+import Ui from "boards/android/ui"
+import {Node} from "boards/android/ui"
+
+TICK_MS = 100
+
+enum Msg
+  Tick
+  Run(Bool)
+  Reset
+end
+
+struct Model
+  running: Bool = false
+  tenths: Int = 0
+end
+
+def update(model: Model, msg: Msg) -> Ui.Step[Model, Msg]
+  after = case msg
+    Msg.Tick -> model.with(tenths: model.tenths + 1)
+    Msg.Run(running) -> model.with(running: running)
+    Msg.Reset -> Model()
+  end
+
+  Ui.Step(model: after)
+end
+
+def subscriptions(model: Model) -> List[Ui.Sub[Msg]]
+  return [Ui.Sub.Tick(TICK_MS, Msg.Tick)] if model.running
+
+  []
+end
+
+def view(model: Model) -> Node[Msg]
+  time = "#{model.tenths / 10}.#{model.tenths % 10} s"
+  shown: Node[Msg] = Ui.text(time, Ui.Look.Title, Ui.Align.Middle)
+  run = Ui.toggle("Running", model.running, ->(on) { Msg.Run(on) })
+  Node.Box(Node.Col([shown, run, Ui.button("Reset", Msg.Reset)]))
+end
+
+def main() -> Void
+  start = Model()
+  subs = some(&subscriptions)
+  app = Ui.App(model: start, update: &update, view: &view, subscriptions: subs)
   _ = Ui.run(app).unwrap!
 end
 ```
