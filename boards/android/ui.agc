@@ -24,8 +24,8 @@
 ## keeps in them: how far a list is scrolled, or an animation. A part is the same when it is in the same place of the
 ## tree and of the same kind. A component of your own is a function that gives a `Node`.
 ##
-## A press is for the widget that the finger came down on, also when the tree changes before it lifts. Past 64 new
-## trees in that time it says nothing.
+## A press is for the widget that the finger came down on, also when the tree changes before it lifts. It says
+## nothing when no button is in that place any more, or past 64 new trees in that time.
 ##
 ## A tree has 2,000 widgets, 256 KiB of text and 14 levels at most: past that the program ends with RUNTIME-HOST.
 

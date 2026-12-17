@@ -6,7 +6,7 @@ const MAX_TEXT: usize = 256 * 1024;
 
 /// Android measures some children twice, so each level may double the time of a
 /// layout: rows and columns in turn took 53 ms at 14 levels on a phone of 2018,
-/// and 361 ms at 18.
+/// and 361 ms at 18. It does not bound a tree that is deep and wide at once.
 const MAX_LEVELS: usize = 14;
 
 /// How many children and texts a widget has, by its kind: the numbers of

@@ -90,8 +90,8 @@ host module Canvas
   def present() -> Void
 
   # The oldest input not read yet. Never waits. Past 256 unread events the
-  # oldest Move is dropped, then the oldest touch or Back, and typed input
-  # only when nothing else is left. A long text comes as several Text
+  # oldest Move is dropped, then the oldest touch, Back or Widget, and typed
+  # input only when nothing else is left. A long text comes as several Text
   # events of at most 4 KiB; past 64 KiB its end is dropped.
   def event() -> Event
 

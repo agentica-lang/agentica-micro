@@ -15,7 +15,7 @@ final class Press {
         touched = true;
     }
 
-    /** The finger left the view, so it makes no click. */
+    /** The finger left the view, or the view was disabled under it: it makes no click. */
     void cancel() {
         touched = false;
     }

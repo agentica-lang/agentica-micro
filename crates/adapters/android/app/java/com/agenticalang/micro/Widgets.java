@@ -71,20 +71,29 @@ final class Widgets extends FrameLayout {
         return Math.round(size * density);
     }
 
-    /** Makes the child of `parent` at `index` show `node`; the tag of a view is the node it shows. */
+    /** The tag of a view. */
+    private static final class Shown {
+        Tree.Node node;
+        final Press press = new Press();
+    }
+
+    /** Makes the child of `parent` at `index` show `node`. */
     private void put(ViewGroup parent, int index, Tree.Node node) {
         View view = parent.getChildAt(index);
-        Tree.Node before = view == null ? null : (Tree.Node) view.getTag();
+        Shown shown = view == null ? null : (Shown) view.getTag();
+        Tree.Node before = shown == null ? null : shown.node;
         if (before == null || !node.follows(before)) {
             if (view != null) {
                 parent.removeViewAt(index);
             }
             before = null;
-            view = make(node);
+            shown = new Shown();
+            view = make(node, shown);
+            view.setTag(shown);
             parent.addView(view, index, place(parent, index, node));
         }
-        view.setTag(node);
-        update(view, before, node);
+        shown.node = node;
+        update(view, before, shown);
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < node.children.length; i++) {
@@ -113,7 +122,7 @@ final class Widgets extends FrameLayout {
         return at;
     }
 
-    private View make(Tree.Node node) {
+    private View make(Tree.Node node, Shown shown) {
         Context context = getContext();
         switch (node.kind) {
             case Tree.ROW: {
@@ -148,7 +157,7 @@ final class Widgets extends FrameLayout {
                 button.setMinimumHeight(dp(TOUCH));
                 button.setPadding(dp(PADDING), 0, dp(PADDING), 0);
                 button.setTextSize(TypedValue.COMPLEX_UNIT_SP, BODY_SIZE);
-                tellPresses(button);
+                tellPresses(button, shown);
                 return oneLine(button);
             }
             default:
@@ -157,7 +166,8 @@ final class Widgets extends FrameLayout {
     }
 
     /** Sets what changed; `before` is null for a new view. */
-    private void update(View view, Tree.Node before, Tree.Node node) {
+    private void update(View view, Tree.Node before, Shown shown) {
+        Tree.Node node = shown.node;
         if (!(view instanceof TextView)) {
             return;
         }
@@ -172,6 +182,11 @@ final class Widgets extends FrameLayout {
             boolean enabled = node.has(Tree.ENABLED);
             boolean strong = node.has(Tree.STRONG);
             text.setEnabled(enabled);
+            if (!enabled) {
+                // A finger on it makes no click, and the view does not hear it lift.
+                text.setPressed(false);
+                shown.press.cancel();
+            }
             text.setTextColor(!enabled ? MUTED : strong ? ON_ACCENT : WORDS);
             text.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(RIPPLE),
@@ -188,15 +203,15 @@ final class Widgets extends FrameLayout {
                 : node.has(Tree.END) ? Gravity.END : Gravity.START);
     }
 
-    private void tellPresses(View view) {
-        Press press = new Press();
+    private void tellPresses(View view, Shown shown) {
+        Press press = shown.press;
         float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
         view.setOnTouchListener((v, event) -> {
             float x = event.getX();
             float y = event.getY();
             int action = event.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
-                press.down(version, ((Tree.Node) v.getTag()).number);
+                press.down(version, shown.node.number);
             } else if (action == MotionEvent.ACTION_CANCEL
                     || x < -slop
                     || y < -slop
@@ -207,7 +222,7 @@ final class Widgets extends FrameLayout {
             return false;
         });
         view.setOnClickListener(v -> {
-            press.click(version, ((Tree.Node) v.getTag()).number);
+            press.click(version, shown.node.number);
             Native.press(press.tree, press.number);
         });
     }

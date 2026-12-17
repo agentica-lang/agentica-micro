@@ -11,6 +11,9 @@ final class PressCheck {
         press.down(2, 5);
         press.cancel();
         click("a finger that left, and then no finger", 3, 6, 3, 6);
+        press.down(5, 5);
+        press.cancel();
+        click("a button disabled under the finger, and then enabled", 7, 5, 7, 5);
         press.down(3, 5);
         press.down(4, 7);
         click("the last finger", 5, 8, 4, 7);
