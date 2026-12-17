@@ -339,7 +339,10 @@ fn write_all(
     tell: &Teller,
 ) {
     for chunk in chunks {
-        let _ = done.send(socket.write_all(&chunk));
+        let sent = socket.write_all(&chunk);
+        // Before the news, which may bring the next chunk.
+        drop(chunk);
+        let _ = done.send(sent);
         tell.tell();
     }
 }

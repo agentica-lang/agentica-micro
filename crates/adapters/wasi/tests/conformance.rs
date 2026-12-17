@@ -307,9 +307,9 @@ fn max_heap_limit_under_wasmtime() {
     assert_eq!(allowed.code, None);
 }
 
-/// Goldens skipped under WASI only, with the reason.
 const NO_NETWORK: &str = "WASI preview 1 has no connect or listen, so TCP is unsupported";
 
+/// Goldens skipped under WASI only, with the reason.
 const WASI_SKIP: &[(&str, &str)] = &[
     (
         "system-exit-255",

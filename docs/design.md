@@ -524,7 +524,8 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
 - A connection holds at most three parts of 64 KiB of input and one of 256 KiB of
   output, and nothing of them when idle. They count for `--max-heap`, as all
   host I/O does (section 5). A listener address holds at most two connections
-  that no `accept` took.
+  that no `accept` took. The stack of a reader has another 64 KiB in use, which
+  does not count, as no thread stack does.
 - News of sockets and of standard input come through one queue, so one wait ends
   on either, with no polling.
 
@@ -710,7 +711,11 @@ values). This section covers the run. The loader has its own budget (section 4).
   the run finish. The Memory port reports the bytes left for allocations on the
   VM thread. Host I/O bypasses the cap, because Rust's I/O and channel
   allocations can abort when refused. These allocations still count toward the
-  VM's budget.
+  VM's budget, as those of other threads do, from the next read of the Memory
+  port on. In between the VM thread sees only its own, because some of its
+  allocations abort when refused and come right after a probe that found room.
+  So a run can pass the limit by what the other threads and host I/O hold (for
+  sockets, see section 3), and then ends at the next `STEP`.
 - **Ask before a big allocation.** Big buffers grow with `try_reserve`. It asks
   the real allocator, fragmentation included, and it fails softly. The run then
   ends with `RUNTIME-HEAP-LIMIT`. That is the code, and exit 70, of the C VM

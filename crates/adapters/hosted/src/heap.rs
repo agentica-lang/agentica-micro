@@ -4,47 +4,77 @@ use std::num::NonZeroUsize;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+const NO_LIMIT: usize = usize::MAX;
+
+/// The live bytes of every thread.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
-    static LIMIT: Cell<usize> = const { Cell::new(0) };
+    /// The most that `LIVE` may be, on the thread of a run with a limit.
+    static LIMIT: Cell<usize> = const { Cell::new(NO_LIMIT) };
+    /// What this thread may still allocate. Only `available` looks at the other
+    /// threads, at a point where the VM can end the run: some allocations abort
+    /// when refused, and come right after a probe that found room.
+    static ROOM: Cell<usize> = const { Cell::new(NO_LIMIT) };
 }
 
+/// Runs `f` with no limit. What it keeps or frees counts from the next
+/// `available` on.
 pub fn host_io<T>(f: impl FnOnce() -> T) -> T {
-    let _limit = RunLimit(LIMIT.replace(0));
+    let _limit = RunLimit {
+        limit: LIMIT.get(),
+        room: ROOM.replace(NO_LIMIT),
+    };
     f()
 }
 
-pub struct RunLimit(usize);
+/// Puts back the limit that was there before.
+pub struct RunLimit {
+    limit: usize,
+    room: usize,
+}
 
 impl RunLimit {
     pub fn new(limit: Option<NonZeroUsize>) -> Self {
-        let ceiling = limit.map_or(0, |bytes| LIVE.load(Relaxed).saturating_add(bytes.get()));
-        Self(LIMIT.replace(ceiling))
+        let room = limit.map_or(NO_LIMIT, NonZeroUsize::get);
+        Self {
+            limit: LIMIT.replace(LIVE.load(Relaxed).saturating_add(room)),
+            room: ROOM.replace(room),
+        }
     }
 }
 
 impl Drop for RunLimit {
     fn drop(&mut self) {
-        LIMIT.set(self.0);
+        LIMIT.set(self.limit);
+        ROOM.set(self.room);
     }
 }
 
 pub fn available() -> usize {
-    let limit = LIMIT.get();
-    if limit == 0 {
-        usize::MAX
-    } else {
-        limit.saturating_sub(LIVE.load(Relaxed))
+    if ROOM.get() != NO_LIMIT {
+        ROOM.set(LIMIT.get().saturating_sub(LIVE.load(Relaxed)));
     }
+    ROOM.get()
 }
 
 fn reserve(bytes: usize) -> bool {
-    let limit = LIMIT.try_with(Cell::get).unwrap_or(0);
-    LIVE.fetch_update(Relaxed, Relaxed, |live| {
-        live.checked_add(bytes)
-            .filter(|next| limit == 0 || *next <= limit)
-    })
-    .is_ok()
+    let room = ROOM.try_with(Cell::get).unwrap_or(NO_LIMIT);
+    if room != NO_LIMIT {
+        let Some(left) = room.checked_sub(bytes) else {
+            return false;
+        };
+        ROOM.set(left);
+    }
+    LIVE.fetch_add(bytes, Relaxed);
+    true
+}
+
+fn release(bytes: usize) {
+    LIVE.fetch_sub(bytes, Relaxed);
+    let room = ROOM.try_with(Cell::get).unwrap_or(NO_LIMIT);
+    if room != NO_LIMIT {
+        ROOM.set(room.saturating_add(bytes));
+    }
 }
 
 /// Counting wrapper over the system allocator.
@@ -59,7 +89,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: the caller supplies a valid allocation layout.
         let allocated = unsafe { System.alloc(layout) };
         if allocated.is_null() {
-            LIVE.fetch_sub(layout.size(), Relaxed);
+            release(layout.size());
         }
         allocated
     }
@@ -71,7 +101,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: the caller supplies a valid allocation layout.
         let allocated = unsafe { System.alloc_zeroed(layout) };
         if allocated.is_null() {
-            LIVE.fetch_sub(layout.size(), Relaxed);
+            release(layout.size());
         }
         allocated
     }
@@ -79,7 +109,7 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn dealloc(&self, allocated: *mut u8, layout: Layout) {
         // SAFETY: the caller supplies a live System allocation and its layout.
         unsafe { System.dealloc(allocated, layout) };
-        LIVE.fetch_sub(layout.size(), Relaxed);
+        release(layout.size());
     }
 
     unsafe fn realloc(&self, allocated: *mut u8, layout: Layout, size: usize) -> *mut u8 {
@@ -95,7 +125,7 @@ unsafe impl GlobalAlloc for Counting {
             layout.size().saturating_sub(size)
         };
         if released > 0 {
-            LIVE.fetch_sub(released, Relaxed);
+            release(released);
         }
         resized
     }
@@ -139,5 +169,36 @@ mod tests {
         // SAFETY: shrunk is live and has the original layout again.
         unsafe { ALLOCATOR.dealloc(shrunk, layout) };
         assert_eq!(available(), 64);
+    }
+
+    #[test]
+    fn bytes_of_other_threads_are_refused_only_after_the_memory_check() {
+        let _test = ALLOCATOR_TEST.lock().unwrap();
+        let layout = Layout::from_size_align(64, 8).unwrap();
+        // SAFETY: the layout has a nonzero size and valid alignment.
+        let allocate = move || unsafe { ALLOCATOR.alloc(layout) };
+        // SAFETY: each block came from `allocate`.
+        let free = move |block| unsafe { ALLOCATOR.dealloc(block, layout) };
+        let _limit = RunLimit::new(NonZeroUsize::new(128));
+
+        // The value module probes for room, frees the probe, then allocates.
+        free(allocate());
+        let others = std::thread::spawn(move || [(); 2].map(|()| allocate() as usize));
+        let others = others.join().unwrap();
+        let mine = allocate();
+        assert!(!mine.is_null());
+
+        assert_eq!(available(), 0);
+        assert!(allocate().is_null());
+        for block in others {
+            free(block as *mut u8);
+        }
+        free(mine);
+        assert_eq!(available(), 128);
+
+        let kept = host_io(allocate);
+        assert_eq!(available(), 64);
+        host_io(|| free(kept));
+        assert_eq!(available(), 128);
     }
 }
