@@ -10,9 +10,8 @@
 - Text input in `Canvas`: `keyboard(open)` shows or hides the phone's
   keyboard, the events `Text`, `Backspace` and `Enter` are what is typed, and
   `height()` ends above the keyboard while it is open.
-- `Canvas.wait(ms)` waits for an event with no busy loop, the event `Resize`
-  tells of a new screen size, `Canvas.text_width` measures a text, and
-  `Canvas.clip` draws only inside a rectangle.
+- `Canvas.wait(ms)` waits for an event with no busy loop, and the event
+  `Resize` tells of a new screen size.
 - A UI kit for the Android app (`boards/android/ui.agc`): a program is a
   model, an `update` and a `view`, shown with Android's own widgets: text,
   buttons, switches, checkboxes, choices, sliders, progress bars, text fields,
