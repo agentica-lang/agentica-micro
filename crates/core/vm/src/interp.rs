@@ -200,6 +200,7 @@ impl<'a> Vm<'a> {
                     Value::try_string(s).map_err(|_| LoadError::TooMuchMemory)?
                 }
                 Constant::Bytes(b) => Value::try_bytes(b).map_err(|_| LoadError::TooMuchMemory)?,
+                Constant::UInt64(n) => Value::uint64(*n),
             });
         }
         let mut links = Vec::new();

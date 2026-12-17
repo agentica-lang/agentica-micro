@@ -135,7 +135,7 @@ declaration. The VM checks arguments and the callback's return against the
 registered types. `HostValue` carries Rust numbers, a bool, an owned String
 or a vector of bytes. Void can complete a call or a Result. Narrow integers
 must fit. UInt64 and Float32 can pass between host calls. The loader still
-refuses constants and type records of these two kinds.
+refuses Float32 constants and type records.
 
 Nested `HostType` descriptors borrow static data. A struct descriptor gives
 the type name and the types of its fields in declaration order. An enum

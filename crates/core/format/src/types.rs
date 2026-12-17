@@ -6,13 +6,12 @@ use crate::{IndexKind, Limit, LoadError, Table, cost};
 
 /// A type of the type table, used by typed JSON only. An operand of a
 /// container is an earlier type; the operand of `Struct`, `Enum` and
-/// `Instance` is an index into their own table. UInt64 and Float32 are
-/// refused at load, so they have no variant.
+/// `Instance` is an index into their own table. Float32 is refused at load, so
+/// it has no variant.
 ///
-/// The first fault differs from the C loader after a kind 17 or 18: they are
-/// refused at the kind byte, so any later fault, for example
-/// `[UInt64, kind 22]`, is `LOAD-UNSUPPORTED-UINT64` here and
-/// `LOAD-TYPE-KIND` in C.
+/// The first fault differs from the C loader after a kind 18: it is refused at
+/// the kind byte, so any later fault, for example `[Float32, kind 22]`, is
+/// `LOAD-UNSUPPORTED-FLOAT32` here and `LOAD-TYPE-KIND` in C.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Int,
@@ -32,6 +31,7 @@ pub enum Type {
     UInt8,
     UInt16,
     UInt32,
+    UInt64,
     Bytes,
     Nil,
     IntMap(u32),
@@ -84,7 +84,7 @@ pub(crate) fn read(r: &mut Reader<'_>, struct_count: usize) -> Result<Vec<Type>,
             14 => (Type::UInt8, 0),
             15 => (Type::UInt16, 0),
             16 => (Type::UInt32, 0),
-            17 => return Err(LoadError::UnsupportedUint64),
+            17 => (Type::UInt64, 0),
             18 => return Err(LoadError::UnsupportedFloat32),
             19 => (Type::Bytes, 0),
             20 => (Type::Nil, 0),

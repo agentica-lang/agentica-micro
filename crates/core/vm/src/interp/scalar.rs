@@ -43,6 +43,33 @@ impl Vm<'_> {
             .ok_or(WRONG_TAG)
     }
 
+    fn uint64(&self, base: usize, r: u16) -> Result<u64, Fault> {
+        self.register(base, usize::from(r))?
+            .as_uint64()
+            .ok_or(WRONG_TAG)
+    }
+
+    fn uint64_overflow(&mut self) -> Fault {
+        self.note = Some("UInt64 result is outside 0 to 18446744073709551615".into());
+        Code::RuntimeIntegerOverflow.into()
+    }
+
+    #[inline(never)]
+    fn unsigned_op(&mut self, base: usize, i: Instr) -> Result<(), Fault> {
+        let (x, y) = (self.uint64(base, i.b)?, self.uint64(base, i.c)?);
+        let value = match i.op {
+            Op::AddU => Value::uint64(x.checked_add(y).ok_or_else(|| self.uint64_overflow())?),
+            Op::SubU => Value::uint64(x.checked_sub(y).ok_or_else(|| self.uint64_overflow())?),
+            Op::MulU => Value::uint64(x.checked_mul(y).ok_or_else(|| self.uint64_overflow())?),
+            Op::DivU => Value::uint64(x.checked_div(y).ok_or(Code::RuntimeDivisionByZero)?),
+            Op::ModU => Value::uint64(x.checked_rem(y).ok_or(Code::RuntimeDivisionByZero)?),
+            Op::LtU => Value::bool(x < y),
+            Op::LeU => Value::bool(x <= y),
+            _ => return Err(INTERNAL.into()),
+        };
+        self.put(base, i.a, value)
+    }
+
     fn put(&mut self, base: usize, r: u16, value: Value) -> Result<(), Fault> {
         *self.register_mut(base, usize::from(r))? = value;
         Ok(())
@@ -124,6 +151,9 @@ impl Vm<'_> {
             Op::Eq => self.compare(base, i, Value::equal, false)?,
             Op::Ne => self.compare(base, i, Value::equal, true)?,
             Op::Same => self.compare(base, i, Value::same, false)?,
+            Op::AddU | Op::SubU | Op::MulU | Op::DivU | Op::ModU | Op::LtU | Op::LeU => {
+                self.unsigned_op(base, i)?
+            }
             _ => return Err(INTERNAL.into()),
         }
         Ok(Flow::Next)

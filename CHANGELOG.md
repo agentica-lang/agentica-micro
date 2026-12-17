@@ -4,6 +4,9 @@
 
 ### Added
 
+- `UInt64`: constants, types, arithmetic and comparison opcodes (`ADD_U` to
+  `LE_U`), `UInt64.*` builtins, `Int.to_uint64`/`to_uint64!`/`wrap_uint64`,
+  `Float.to_bits64`/`from_bits64`, sorting, map and set keys, and JSON.
 - Android programs support `Link` (`boards/link/link.agc`) with up to 16 VMs,
   each with a 256 MiB heap budget. The hub's Cores page compares 1, 2 and 4 VMs
   while animating.

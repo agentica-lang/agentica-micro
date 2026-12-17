@@ -26,11 +26,7 @@ fn profile() -> BTreeSet<String> {
         .collect()
 }
 
-const REFUSED: [&str; 3] = [
-    "LOAD-UNSUPPORTED-UINT64",
-    "LOAD-UNSUPPORTED-FLOAT32",
-    "LOAD-UNSUPPORTED-LAZY",
-];
+const REFUSED: [&str; 2] = ["LOAD-UNSUPPORTED-FLOAT32", "LOAD-UNSUPPORTED-LAZY"];
 
 /// A row of the manifest: the status and the reason.
 type Row = (String, String);
@@ -131,13 +127,13 @@ fn the_manifest_has_one_valid_row_per_golden() {
 }
 
 #[test]
-fn profile_has_212_distinct_key_arity_lines() {
+fn profile_has_230_distinct_key_arity_lines() {
     let text = fs::read_to_string(folder().join("PROFILE")).unwrap();
     let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(lines.len(), 212);
+    assert_eq!(lines.len(), 230);
     assert_eq!(
         lines.iter().collect::<BTreeSet<_>>().len(),
-        212,
+        230,
         "duplicate"
     );
     for line in lines {
@@ -196,7 +192,11 @@ fn a_file_is_classified_by_the_rule_of_18_7() {
     );
     assert_eq!(
         classify(&minimal(&[17], &[]), &profile),
-        ("refused".into(), "LOAD-UNSUPPORTED-UINT64".into())
+        ("core".into(), "-".into())
+    );
+    assert_eq!(
+        classify(&minimal(&[18], &[]), &profile),
+        ("refused".into(), "LOAD-UNSUPPORTED-FLOAT32".into())
     );
 }
 

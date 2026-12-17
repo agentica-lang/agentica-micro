@@ -9,6 +9,7 @@ generic-type-aliases	covered	covered by json-node, constants: type aliases are t
 heredoc	covered	covered by optionals, string-library, list-callbacks: heredocs are the front end; its bytecode uses only what the covers run
 imports-reexport	covered	covered by imports-named, optionals, constants: imports-named runs its two functions of one name from two modules and the function value; the re-export is front end and is not in the bytecode
 jit-map-literals	covered	covered by map-delete-order, bytes-interpolated, error-named, maps: its loop is for the JIT and the collector; the Bytes key hash is in map_values.rs
+math-functions	covered	covered by math-vectors: exp, log, log10, sin and cos are in builtins/tests/float.rs, within 1 ulp of their peer; the last bit of exp(1.0) differs from C (docs/design.md)
 one-line-def	covered	covered by lambdas: one-line defs are the front end; its bytecode uses only what the cover runs
 same-basename	covered	covered by imports-named, constants: module linking is the front end; imports-named has two functions of one name from two modules, but no two blocks of one name
 short-circuit-jumps	covered	covered by result-registers, struct-update-vectors: short circuits are conditional jumps, which every golden runs

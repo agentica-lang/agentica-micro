@@ -213,7 +213,6 @@ pub enum LoadError {
     ConstantKind {
         kind: u8,
     },
-    UnsupportedUint64,
     UnsupportedFloat32,
     /// A count above what a `u16` operand can hold, or the like.
     TooMany {
@@ -289,7 +288,6 @@ impl LoadError {
             Self::SpanPosition => Code::LoadSpanPosition,
             Self::SpanOrder => Code::LoadSpanOrder,
             Self::ConstantKind { .. } => Code::LoadConstantKind,
-            Self::UnsupportedUint64 => Code::LoadUnsupportedUint64,
             Self::UnsupportedFloat32 => Code::LoadUnsupportedFloat32,
             Self::TooMany { .. } => Code::LoadTooMany,
             Self::IndexOutOfRange { .. } => Code::LoadIndexOutOfRange,
@@ -366,7 +364,6 @@ impl fmt::Display for LoadError {
             Self::SpanPosition => f.write_str("a span line or column is outside its source"),
             Self::SpanOrder => f.write_str("a span starts after it ends"),
             Self::ConstantKind { kind } => write!(f, "constant kind {kind} is not known"),
-            Self::UnsupportedUint64 => f.write_str("UInt64 is not supported by this VM"),
             Self::UnsupportedFloat32 => f.write_str("Float32 is not supported by this VM"),
             Self::TooMany { what } => write!(f, "too many {what}"),
             Self::IndexOutOfRange { what } => write!(f, "a {what} index is out of range"),

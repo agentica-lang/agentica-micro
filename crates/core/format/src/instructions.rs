@@ -166,6 +166,13 @@ impl Checker<'_, '_, '_> {
             | Op::DivF
             | Op::LtF
             | Op::LeF
+            | Op::AddU
+            | Op::SubU
+            | Op::MulU
+            | Op::DivU
+            | Op::ModU
+            | Op::LtU
+            | Op::LeU
             | Op::Concat
             | Op::ListGet
             | Op::MapGet
@@ -286,9 +293,6 @@ impl Checker<'_, '_, '_> {
             }
             Op::Return | Op::NoMatch => self.register(a),
             Op::TryStep => Err(LoadError::UnsupportedLazy),
-            Op::AddU | Op::SubU | Op::MulU | Op::DivU | Op::ModU | Op::LtU | Op::LeU => {
-                Err(LoadError::UnsupportedUint64)
-            }
         }
     }
 }

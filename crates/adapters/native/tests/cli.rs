@@ -34,14 +34,14 @@ const ROWS: &[(&str, i32, &str)] = &[
     ("run ok", 0, ""),
     ("run --max-steps 99999999999999999999 -- ok", 0, ""),
     (
-        "run -- uint64",
+        "run -- float32",
         2,
-        "invalid bytecode: UInt64 is not supported",
+        "invalid bytecode: Float32 is not supported",
     ),
     (
-        "run --json -- uint64",
+        "run --json -- float32",
         2,
-        "invalid bytecode: UInt64 is not supported",
+        "invalid bytecode: Float32 is not supported",
     ),
     ("run -- bad-magic", 2, "invalid bytecode: not an .agcb file"),
     ("run -- missing", 2, "cannot read"),
@@ -63,7 +63,7 @@ fn the_command_line_exits_as_agentica_run_does() {
         let args: Vec<String> = line
             .split_whitespace()
             .map(|word| match word {
-                "ok" | "uint64" | "bad-magic" => fixture(word).display().to_string(),
+                "ok" | "float32" | "bad-magic" => fixture(word).display().to_string(),
                 "host-called" | "host-unused" | "hello-043" => {
                     program(&format!("{word}.agcb")).display().to_string()
                 }

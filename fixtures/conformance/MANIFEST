@@ -22,7 +22,7 @@ bdd-match-captures	core	-
 bdd-match-errors	core	-
 bdd-match-resolve	core	-
 bdd-tags	core	-
-bits-vectors	refused	LOAD-UNSUPPORTED-UINT64
+bits-vectors	outside	builtin Float.to_float32/1
 builtin-defaults	outside	builtin Zlib.crc32.bytes/2
 builtin-refs	outside	builtin Zlib.crc32.bytes/2
 bytes	outside	builtin Test.eq/2
@@ -39,7 +39,7 @@ callback-exit	core	-
 callback-overflow	core	-
 callback-unwrap	core	-
 calls	core	-
-case-float-zero	refused	LOAD-UNSUPPORTED-UINT64
+case-float-zero	core	-
 case-guards	core	-
 case-guards-error	core	-
 case-jump-table	core	-
@@ -90,7 +90,7 @@ ed25519-wrong-key	outside	builtin OpenSSL.PKey.generate_key/2
 empty-literals	core	-
 enum-derivations	core	-
 enums-case	core	-
-error-kinds	refused	LOAD-UNSUPPORTED-UINT64
+error-kinds	outside	builtin Path.join/1
 error-named	core	-
 error-record	outside	builtin File.read_text/2
 file-each-line	outside	builtin Path.join/1
@@ -118,7 +118,7 @@ files-remove-refusals-posix	outside	builtin Path.join/1
 files-remove-refusals-windows	outside	builtin Path.join/1
 files-seek	outside	builtin Path.join/1
 files-text	outside	builtin Path.join/1
-float-bits	refused	LOAD-UNSUPPORTED-UINT64
+float-bits	core	-
 float-clamp-nan	core	-
 float-convert	core	-
 float-division-by-zero	core	-
@@ -134,7 +134,7 @@ float32-literals	refused	LOAD-UNSUPPORTED-FLOAT32
 float32-vectors	refused	LOAD-UNSUPPORTED-FLOAT32
 fn-alias-block	core	-
 fn-field-call	core	-
-format	refused	LOAD-UNSUPPORTED-UINT64
+format	core	-
 generic-functions	core	-
 generic-structs	core	-
 generic-type-aliases	core	-
@@ -147,22 +147,22 @@ handle-task-return	outside	builtin File.open/3
 heredoc	core	-
 heredoc-error	core	-
 hmac	outside	builtin OpenSSL.HMAC.sha256_hexdigest.bytes/2
-http-client	refused	LOAD-UNSUPPORTED-UINT64
-http-client-cancel	refused	LOAD-UNSUPPORTED-UINT64
-http-client-extra-bytes	refused	LOAD-UNSUPPORTED-UINT64
-http-errors	refused	LOAD-UNSUPPORTED-UINT64
-http-json	refused	LOAD-UNSUPPORTED-UINT64
-http-server	refused	LOAD-UNSUPPORTED-UINT64
-http-server-cancelled-body	refused	LOAD-UNSUPPORTED-UINT64
-http-server-close	refused	LOAD-UNSUPPORTED-UINT64
-http-server-crash	refused	LOAD-UNSUPPORTED-UINT64
-http-server-owner-cancel	refused	LOAD-UNSUPPORTED-UINT64
-http-server-owner-crash	refused	LOAD-UNSUPPORTED-UINT64
-http-server-slow	refused	LOAD-UNSUPPORTED-UINT64
-http-server-spawn-owning	refused	LOAD-UNSUPPORTED-UINT64
-http-server-stream	refused	LOAD-UNSUPPORTED-UINT64
-http-server-stream-backed-up	refused	LOAD-UNSUPPORTED-UINT64
-http-server-stream-reason	refused	LOAD-UNSUPPORTED-UINT64
+http-client	outside	builtin HttpWire.encode_request/8
+http-client-cancel	outside	builtin HttpWire.encode_request/8
+http-client-extra-bytes	outside	builtin HttpWire.encode_request/8
+http-errors	outside	builtin HttpWire.encode_request/8
+http-json	outside	builtin JSON.schema/1
+http-server	outside	builtin HttpWire.encode_request/8
+http-server-cancelled-body	outside	builtin HttpWire.encode_request/8
+http-server-close	outside	builtin HttpWire.encode_request/8
+http-server-crash	outside	builtin Task.unobserved_crash/0
+http-server-owner-cancel	outside	builtin HttpWire.encode_request/8
+http-server-owner-crash	outside	builtin Task.spawn_owning/2
+http-server-slow	outside	builtin HttpWire.encode_request/8
+http-server-spawn-owning	outside	builtin Task.spawn_owning/2
+http-server-stream	outside	builtin HttpWire.encode_request/8
+http-server-stream-backed-up	outside	builtin HttpWire.encode_request/8
+http-server-stream-reason	outside	builtin HttpWire.encode_request/8
 implicit-return	core	-
 imports	core	-
 imports-named	core	-
@@ -196,7 +196,7 @@ json-decode-alias	outside	builtin JSON.decode/2
 json-decode-deep	outside	builtin JSON.decode/2
 json-decode-errors	outside	builtin JSON.decode/2
 json-decode-generic	outside	builtin JSON.decode/2
-json-decode-strict	refused	LOAD-UNSUPPORTED-UINT64
+json-decode-strict	outside	builtin JSON.decode/3
 json-deep	core	-
 json-default-vectors	outside	builtin JSON.decode/2
 json-defaults	outside	builtin JSON.decode/2
@@ -223,8 +223,8 @@ json-parse-equality	core	-
 json-parse-errors	core	-
 json-round-trip	core	-
 json-schema	outside	builtin JSON.schema/1
-json-sized	refused	LOAD-UNSUPPORTED-UINT64
-json-sized-vectors	refused	LOAD-UNSUPPORTED-UINT64
+json-sized	outside	builtin JSON.schema/1
+json-sized-vectors	outside	builtin JSON.decode/2
 json-strict-vectors	outside	builtin JSON.decode/3
 json-unwrap-error	core	-
 jwk-jws	outside	builtin Base64.urlsafe_decode64.bytes/1
@@ -248,15 +248,15 @@ list-chunks	core	-
 list-drop-count	core	-
 list-float32	refused	LOAD-UNSUPPORTED-FLOAT32
 list-float32-vectors	refused	LOAD-UNSUPPORTED-FLOAT32
-list-include	refused	LOAD-UNSUPPORTED-UINT64
-list-index	refused	LOAD-UNSUPPORTED-UINT64
+list-include	core	-
+list-index	core	-
 list-library	core	-
 list-repeat-count	core	-
 list-repeat-negative	core	-
 list-set-index	core	-
-list-sort-runs	refused	LOAD-UNSUPPORTED-UINT64
+list-sort-runs	core	-
 list-take-count	core	-
-list-unboxed	refused	LOAD-UNSUPPORTED-UINT64
+list-unboxed	outside	builtin JSON.decode/2
 list-vector	core	-
 lists	core	-
 logger-format	outside	builtin LogRegistry.floor/0
@@ -267,11 +267,11 @@ map-delete-order	core	-
 map-large	core	-
 map-library	core	-
 maps	core	-
-math-functions	refused	LOAD-UNSUPPORTED-UINT64
+math-functions	core	-
 math-helpers	core	-
 math-log-negative	core	-
 math-sqrt-negative	core	-
-math-vectors	refused	LOAD-UNSUPPORTED-UINT64
+math-vectors	core	-
 modulo-by-zero	core	-
 multiply-overflow	core	-
 named-arguments	outside	builtin Zlib.deflate.bytes/3
@@ -284,7 +284,7 @@ optional-unwrap-none	core	-
 optionals	core	-
 pipe-chain	core	-
 prelude-cost	outside	builtin __lazy_list/1
-prelude-enumerable	refused	LOAD-UNSUPPORTED-UINT64
+prelude-enumerable	core	-
 prelude-error-callback	core	-
 prelude-error-nested	core	-
 prelude-error-slice	core	-
@@ -314,7 +314,7 @@ range-enumerable	core	-
 range-size-overflow	core	-
 range-to-a-count	core	-
 ranges	core	-
-record-defaults	refused	LOAD-UNSUPPORTED-UINT64
+record-defaults	outside	builtin HttpWire.encode_request/8
 ref-new	outside	builtin Ref.new/0
 regex-literal	outside	builtin RegexEngine.search/7
 result-registers	core	-
@@ -340,7 +340,7 @@ sized-bits	outside	builtin Int.to_int8!/1
 sized-convert	outside	builtin Int.to_uint8!/1
 sized-divide-minimum	outside	builtin Int.to_int8!/1
 sized-sub-below-zero	outside	builtin Int.to_uint8!/1
-sized-uint64	refused	LOAD-UNSUPPORTED-UINT64
+sized-uint64	outside	builtin Int.to_uint32!/1
 sized-vectors	outside	builtin Int.to_int8/1
 sort-by-error	core	-
 spawn-denied	outside	builtin Process.spawn.options/3
@@ -354,9 +354,9 @@ stack-trace-prelude	core	-
 stack-trace-recursion	core	-
 stack-trace-tail	core	-
 stack-trace-task	core	-
-std-binary	refused	LOAD-UNSUPPORTED-UINT64
-std-binary-vectors	refused	LOAD-UNSUPPORTED-UINT64
-std-error-kinds	refused	LOAD-UNSUPPORTED-UINT64
+std-binary	refused	LOAD-UNSUPPORTED-FLOAT32
+std-binary-vectors	outside	builtin Int.to_uint8!/1
+std-error-kinds	refused	LOAD-UNSUPPORTED-LAZY
 std-queue	core	-
 std-regex	outside	builtin JSON.decode/2
 std-source	outside	builtin Std.source/1
@@ -373,7 +373,7 @@ string-repeat	core	-
 string-slice-range	core	-
 string-slice-walk	core	-
 string-to-float-invalid	core	-
-string-to-float-round-trip	outside	builtin Float.to_bits64/1
+string-to-float-round-trip	core	-
 string-to-int-invalid	core	-
 string-to-int-overflow	core	-
 strings	core	-
@@ -462,7 +462,7 @@ tcp-recv-no-limit	outside	builtin Bytes.decode/2
 tcp-tasks	core	-
 template-codec	outside	builtin JSON.schema/1
 term-decode	refused	LOAD-UNSUPPORTED-FLOAT32
-term-encode	refused	LOAD-UNSUPPORTED-UINT64
+term-encode	outside	builtin OpenSSL.Digest.hexencode.bytes/1
 test-assertions	outside	builtin Test.eq/2
 test-bad-index	outside	builtin Test.test/2
 test-bad-index-bytes	outside	builtin Test.test/2
@@ -470,7 +470,7 @@ test-bytes-message	outside	builtin Test.eq/2
 test-child	outside	builtin Process.channel_read_line/2
 test-crash-observed	outside	builtin Test.test/2
 test-direct	outside	builtin Test.test/2
-test-leftover-server	refused	LOAD-UNSUPPORTED-UINT64
+test-leftover-server	outside	builtin Test.test/2
 test-list	outside	builtin Test.test/2
 test-name-duplicate	outside	builtin Test.test/2
 test-name-empty	outside	builtin Test.test/2
@@ -501,9 +501,9 @@ unicode-error	core	-
 unwrap-control-error	core	-
 unwrap-error	core	-
 utf8-error-position	outside	builtin Bytes.decode/2
-value-equality	refused	LOAD-UNSUPPORTED-UINT64
-written-type-names	refused	LOAD-UNSUPPORTED-UINT64
-written-type-names-files	refused	LOAD-UNSUPPORTED-UINT64
+value-equality	core	-
+written-type-names	outside	builtin HttpWire.encode_request/8
+written-type-names-files	outside	builtin HttpWire.encode_request/8
 x25519	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
 young-steppers	outside	builtin String.edit_distance/2
 zlib-bytes	outside	builtin Zlib.deflate.bytes/3

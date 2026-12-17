@@ -391,7 +391,8 @@ fn default_fits(t: &Tables<'_, '_>, ty: Type, (kind, number): (u32, u32)) -> boo
             (Type::Int, Some(Constant::Int(_)))
             | (Type::Float, Some(Constant::Float(_)))
             | (Type::Bool, Some(Constant::Bool(_)))
-            | (Type::String, Some(Constant::String(_))) => true,
+            | (Type::String, Some(Constant::String(_)))
+            | (Type::UInt64, Some(Constant::UInt64(_))) => true,
             (ty, Some(&Constant::Int(value))) => narrow_range(ty)
                 .is_some_and(|(least, greatest)| (least..=greatest).contains(&value)),
             _ => false,

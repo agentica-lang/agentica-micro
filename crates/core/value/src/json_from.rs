@@ -97,6 +97,15 @@ fn item(input: Option<&Value>) -> Result<Item<'_>, EncodeJsonError> {
         Repr::Nil => JsonNode::Null,
         Repr::Bool(flag) => JsonNode::Bool(*flag),
         Repr::Int(number) => JsonNode::Int(*number),
+        Repr::UInt64(number) => match i64::try_from(*number) {
+            Ok(n) => JsonNode::Int(n),
+            Err(_) => {
+                let mut text = alloc::string::String::new();
+                text.try_reserve(20)?;
+                let _ = core::fmt::write(&mut text, format_args!("{number}"));
+                JsonNode::BigInt(text)
+            }
+        },
         Repr::Float(number) if number.is_finite() => JsonNode::Float {
             value: *number,
             rounded: *number as f32,

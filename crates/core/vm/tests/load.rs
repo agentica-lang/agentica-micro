@@ -46,7 +46,9 @@ fn load_goes_through_the_format_and_reports_its_code() {
 
 #[test]
 fn load_refuses_what_a_minimal_vm_does_not_run() {
+    let float32 = file_with_constants(&[1, 0, 0, 0, 9, 0, 0, 0, 0]);
+    assert_eq!(code_of(&float32), Some(Code::LoadUnsupportedFloat32));
     let uint64 = file_with_constants(&[1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]);
-    assert_eq!(code_of(&uint64), Some(Code::LoadUnsupportedUint64));
+    assert_eq!(code_of(&uint64), None);
     assert_eq!(code_of(&file_with_constants(&[0, 0, 0, 0])), None);
 }

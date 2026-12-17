@@ -19,6 +19,9 @@ pub enum Int {
     ShiftLeft,
     ShiftRight,
     ShiftRightUnsigned,
+    ToUInt64,
+    ToUInt64Bang,
+    WrapUInt64,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Int> {
@@ -34,6 +37,9 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Int> {
         ("Int.shift_left", 2) => Int::ShiftLeft,
         ("Int.shift_right", 2) => Int::ShiftRight,
         ("Int.shift_right_unsigned", 2) => Int::ShiftRightUnsigned,
+        ("Int.to_uint64", 1) => Int::ToUInt64,
+        ("Int.to_uint64!", 1) => Int::ToUInt64Bang,
+        ("Int.wrap_uint64", 1) => Int::WrapUInt64,
         _ => return None,
     })
 }
@@ -51,7 +57,7 @@ fn done(n: i64) -> Outcome {
     Outcome::Done(Value::int(n))
 }
 
-fn shift_count(count: i64) -> Result<u32, Outcome> {
+pub(crate) fn shift_count(count: i64) -> Result<u32, Outcome> {
     if count < 0 {
         return Err(BAD_COUNT);
     }
@@ -126,6 +132,9 @@ pub(crate) fn call(entry: Int, args: &[Value]) -> Outcome {
             Ok(c) => done(a.cast_unsigned().checked_shr(c).unwrap_or(0).cast_signed()),
             Err(failed) => failed,
         },
+        (Int::ToUInt64, ..) => crate::uint64::from_int(a, false),
+        (Int::ToUInt64Bang, ..) => crate::uint64::from_int(a, true),
+        (Int::WrapUInt64, ..) => Outcome::Done(Value::uint64(a.cast_unsigned())),
         _ => WRONG,
     }
 }

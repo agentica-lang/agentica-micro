@@ -3,8 +3,8 @@ use alloc::vec::Vec;
 use crate::reader::Reader;
 use crate::{LoadError, Table, cost};
 
-/// A constant of the table. UInt64 (kind 8) and Float32 (kind 9) are refused
-/// at load, so they have no variant.
+/// A constant of the table. Float32 (kind 9) is refused at load, so it has no
+/// variant.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Constant<'a> {
     Void,
@@ -14,6 +14,7 @@ pub enum Constant<'a> {
     Float(f64),
     String(&'a str),
     Bytes(&'a [u8]),
+    UInt64(u64),
 }
 
 #[allow(
@@ -39,7 +40,7 @@ fn constant<'a>(r: &mut Reader<'a>) -> Result<Constant<'a>, LoadError> {
         5 => Ok(Constant::Float(f64::from_bits(r.u64()?))),
         6 => Ok(Constant::String(r.str()?)),
         7 => Ok(Constant::Bytes(r.bytes()?)),
-        8 => Err(LoadError::UnsupportedUint64),
+        8 => Ok(Constant::UInt64(r.u64()?)),
         9 => Err(LoadError::UnsupportedFloat32),
         kind => Err(LoadError::ConstantKind { kind }),
     }
