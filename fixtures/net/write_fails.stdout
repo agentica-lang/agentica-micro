@@ -1,0 +1,5 @@
+error("could not write to the stream\n  system error: Broken pipe; errno=32", kind: "net.closed", code: 32)
+error("could not write to the stream\n  system error: Broken pipe; errno=32", kind: "net.closed", code: 32)
+error("could not write to the stream\n  system error: Broken pipe; errno=32", kind: "net.closed", code: 32)
+ok()
+ok("bye")

@@ -13,10 +13,13 @@ the core profile fails only when called.
 
 The core profile is the one of the pinned release's bytecode spec (§18.5.1) plus `Bytes`: `String#bytes` (also of an interpolation), `Bytes.from_list`, `+`, `Bytes.concat`, `length`, `empty?`, `[i]`, `slice`, `take`, `drop`, `index`, `to_i`, `to_a`, `==` and `String.from_bytes`. `Bytes.build`, `decode`, `scrub` and `incomplete_utf8_length` are outside it.
 
-The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address` and `remote_port`. `write`, `write_bytes`, `flush` and `write_limit` are outside it. `TCP` works on the native command line. WASI, the browser, the boards and Android have no network yet, so there a `TCP` call fails with `RUNTIME-UNSUPPORTED-BUILTIN`. The results and error texts are those of the C VM, with these differences:
+The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address`, `remote_port`, `write`, `write_bytes`, `flush` and `write_limit`. `TCP` works on the native command line. WASI, the browser, the boards and Android have no network yet, so there a `TCP` call fails with `RUNTIME-UNSUPPORTED-BUILTIN`. The results and error texts are those of the C VM, with these differences:
 
 - The text of a system error is always in English. The C VM follows the locale of the system.
 - The input that the adapter reads ahead and the output on its way, up to 448 KiB for a connection, count for `--max-heap`. An idle connection holds none. Each connection that reads also has a thread, whose stack (at least 64 KiB in use) does not count.
+- The write buffer counts for `--max-heap` too, also after a close, until its bytes are out.
+- A `TCP.write` to a peer that is gone gives its error at the next write, send or flush, as the C VM does with `--schedulers 1`. With more schedulers the C VM may give it at once.
+- A closed socket sends its write buffer for at most 30 seconds. There is no `--flush-timeout` to change that.
 - Input that the adapter has read ahead counts as read by the program. A close with such input left ends the connection normally, where the C VM may reset it.
 
 The conformance manifest records 510 golden programs and their expected results.

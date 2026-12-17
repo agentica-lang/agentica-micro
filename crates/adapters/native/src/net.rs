@@ -10,6 +10,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::fd::OwnedFd;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::mpsc::{channel, sync_channel};
 use std::thread;
@@ -25,12 +26,15 @@ const EAFNOSUPPORT: i32 = 97;
 /// The pause of an accept that failed for want of descriptors or memory.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
+/// How long a closed socket may take to send what its write buffer held.
+pub const LINGER: Duration = Duration::from_secs(30);
+
 /// What another thread tells the run: the socket with news, or standard input.
 pub type News = Option<u64>;
 
 type Opened = (State, Endpoint);
 type Accepted = (TcpStream, SocketAddr);
-/// The chunks for a writing thread, and how each one ended.
+/// The chunks for a writing thread, and how each part of `WRITE_CHUNK` ended.
 type Output = (Sender<Vec<u8>>, Receiver<io::Result<()>>);
 
 enum State {
@@ -60,17 +64,36 @@ pub struct Sockets {
     news: Receiver<News>,
     held: Cell<Option<u64>>,
     open: RefCell<HashMap<u64, State>>,
+    linger: Duration,
+    /// The bytes that closed sockets could not send.
+    dropped: Arc<AtomicUsize>,
+    /// Each closed socket that still sends holds the sender.
+    sending: RefCell<Option<Sender<()>>>,
+    sent: Receiver<()>,
 }
 
 impl Sockets {
-    pub fn new() -> Self {
+    pub fn new(linger: Duration) -> Self {
         let (tell, news) = channel();
+        let (sending, sent) = channel();
         Self {
             tell,
             news,
             held: Cell::new(None),
             open: RefCell::default(),
+            linger,
+            dropped: Arc::default(),
+            sending: RefCell::new(Some(sending)),
+            sent,
         }
+    }
+
+    /// Waits for the closed sockets that still send, each with a limit of its
+    /// own. The bytes that were dropped in the whole run.
+    pub fn finish(&self) -> usize {
+        self.sending.take();
+        let _ = self.sent.recv();
+        self.dropped.load(Relaxed)
     }
 
     pub fn teller(&self) -> Sender<News> {
@@ -338,12 +361,19 @@ fn write_all(
     done: &Sender<io::Result<()>>,
     tell: &Teller,
 ) {
-    for chunk in chunks {
-        let sent = socket.write_all(&chunk);
-        // Before the news, which may bring the next chunk.
-        drop(chunk);
-        let _ = done.send(sent);
-        tell.tell();
+    for mut chunk in chunks {
+        let mut at = 0;
+        while !chunk.is_empty() {
+            let end = chunk.len().min(at + WRITE_CHUNK);
+            let sent = socket.write_all(&chunk[at..end]);
+            at = end;
+            if at == chunk.len() || sent.is_err() {
+                // Before the news, which may bring the next chunk.
+                chunk = Vec::new();
+            }
+            let _ = done.send(sent);
+            tell.tell();
+        }
     }
 }
 
@@ -396,6 +426,48 @@ impl Stream {
         self.sending = chunk.len();
         chunks.send(chunk.to_vec()).map_err(|_| lost())?;
         Ok(None)
+    }
+}
+
+impl Stream {
+    /// Lets the writer send `unsent`, which starts with the write under way. A
+    /// thread ends that when `limit` is up, and counts what is left.
+    fn linger(
+        mut self,
+        mut unsent: Vec<u8>,
+        limit: Duration,
+        dropped: &Arc<AtomicUsize>,
+        hold: Option<Sender<()>>,
+    ) {
+        let mut left = unsent.len();
+        let under_way = std::mem::take(&mut self.sending).min(left);
+        unsent.drain(..under_way);
+        let lost = dropped.clone();
+        let socket = self.socket.clone();
+        let guard = self.output.take().map(|(chunks, done)| {
+            let _ = chunks.send(unsent);
+            move || {
+                let end = Instant::now() + limit;
+                let mut part = under_way;
+                while left > 0 {
+                    if part > 0 {
+                        let wait = end.saturating_duration_since(Instant::now());
+                        if !matches!(done.recv_timeout(wait), Ok(Ok(()))) {
+                            lost.fetch_add(left, Relaxed);
+                            let _ = socket.shutdown(Shutdown::Both);
+                            break;
+                        }
+                        left -= part;
+                    }
+                    part = left.min(WRITE_CHUNK);
+                }
+                drop(hold);
+            }
+        });
+        if guard.is_none_or(|guard| start(guard).is_err()) {
+            dropped.fetch_add(left, Relaxed);
+            let _ = self.socket.shutdown(Shutdown::Both);
+        }
     }
 }
 
@@ -458,12 +530,44 @@ impl Net for Sockets {
         })
     }
 
-    fn close(&self, id: u64) {
-        host_io(|| drop(self.open.borrow_mut().remove(&id)));
+    fn close(&self, id: u64, unsent: Vec<u8>) {
+        host_io(|| {
+            if let Some(State::Stream(stream)) = self.open.borrow_mut().remove(&id)
+                && !unsent.is_empty()
+            {
+                let hold = self.sending.borrow().clone();
+                stream.linger(unsent, self.linger, &self.dropped, hold);
+            }
+        });
     }
 
     fn ready(&self) -> Option<u64> {
         let next = || self.news.try_iter().flatten().next();
         host_io(|| self.held.take().or_else(next))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_socket_drops_what_its_peer_does_not_read_in_time() {
+        const UNSENT: usize = 64 * 1024 * 1024;
+        let peer = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = peer.local_addr().unwrap().port();
+        let sockets = Sockets::new(Duration::from_millis(200));
+        while sockets.connect(1, "127.0.0.1", port).unwrap().is_none() {
+            sockets.wait(None, true);
+            assert_eq!(sockets.ready(), Some(1));
+        }
+        let unsent = vec![0; UNSENT];
+        assert_eq!(sockets.write(1, &unsent).unwrap(), None);
+        sockets.close(1, unsent);
+        let dropped = sockets.finish();
+        let mut got = Vec::new();
+        peer.accept().unwrap().0.read_to_end(&mut got).unwrap();
+        // The part that was under way counts as dropped.
+        assert!(dropped > 0 && (UNSENT..=UNSENT + WRITE_CHUNK).contains(&(got.len() + dropped)));
     }
 }

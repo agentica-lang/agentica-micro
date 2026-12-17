@@ -354,12 +354,21 @@ pub trait Net {
     fn write(&self, id: u64, bytes: &[u8]) -> NetResult<usize>;
 
     /// Ends a socket or a listener: once for each id of a `connect` or a
-    /// `listen`, also a failed one, and of an `accept` that gave `Some`. An
-    /// operation under way is dropped: nobody asks for its result, and what a
-    /// `write` has not counted may be lost. What it has counted still goes out.
+    /// `listen`, also a failed one, and of an `accept` that gave `Some`. What
+    /// `write` has counted still goes out. Nobody asks for the result of an
+    /// operation under way.
+    ///
+    /// `unsent` is what the write buffer held. When it is empty, a write under
+    /// way is dropped and the socket ends at once. Otherwise the adapter sends
+    /// it after the close, for at most 30 seconds, and then drops the rest. It
+    /// starts with the bytes of a write under way, so a copy that still goes out
+    /// is not sent again. The call itself never waits: an adapter whose process
+    /// ends with the run waits for these bytes after it, within the same time,
+    /// and tells the user how many were dropped.
+    ///
     /// A listener takes with it the connections that no `accept` took.
     /// Where the platform's close can block, it runs on another thread.
-    fn close(&self, id: u64);
+    fn close(&self, id: u64, unsent: Vec<u8>);
 
     /// The next socket with news since it was last named here. One that is
     /// closed, or has nothing new, does no harm.
