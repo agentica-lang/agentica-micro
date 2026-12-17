@@ -40,6 +40,9 @@ final class Native {
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);
 
+    /** Copies the `pixels` colors of an image of the last frame read; false when it has no such image. */
+    static native boolean image(int id, ByteBuffer out, int pixels);
+
     /** `full` is the height with the keyboard closed. */
     static native void resize(float width, float height, float full);
 

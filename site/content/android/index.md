@@ -422,6 +422,45 @@ size. The shapes:
 | `Canvas.line(x1, y1, x2, y2, width, color)` | A line with round ends. |
 | `Canvas.polygon(points, color)` | A filled polygon through `x1, y1, x2, y2...`, 3 points or more. |
 | `Canvas.text(x, y, size, anchor, color, text)` | One line on the baseline `y`; `anchor` is where `x` falls in it: 0.0 start, 0.5 middle, 1.0 end. |
+| `Canvas.sprite(image, x, y, w, h)` | An image over the rectangle, with sharp pixels; a negative `w` mirrors it. |
+
+### Pixel art
+
+`Canvas.image(columns, pixels, palette)` makes an image from `Bytes`, in rows
+of `columns` pixels from the top left one. Each pixel is the place of its color
+in the palette, and `0x00000000` is a clear one. However many pixels it has, an
+image is drawn as one shape:
+
+```agentica
+import {Canvas, Event} from "boards/android/canvas"
+
+COLORS = [0x00000000, 0xFF4ADE80, 0xFF14141F]
+JELLY = [
+  0, 0, 1, 1, 1, 0, 0,
+  0, 1, 1, 1, 1, 1, 0,
+  1, 2, 1, 1, 2, 1, 1,
+  1, 1, 1, 1, 1, 1, 1,
+  1, 0, 1, 0, 1, 0, 1,
+]
+
+def main() -> Void
+  jelly = Canvas.image(7, Bytes.from_list(JELLY).unwrap!, COLORS)
+  Canvas.clear(0xFF05050C)
+  Canvas.sprite(jelly, 40.0, 80.0, 140.0, 100.0)
+  Canvas.sprite(jelly, 220.0, 80.0, -140.0, 100.0)
+  Canvas.present()
+  while Canvas.event() != Event.Back
+    Canvas.wait(1000)
+  end
+end
+```
+
+Make a sprite once and keep it. For a picture whose pixels change, such as a
+fire or a small screen, make the image again for each frame: an image goes away
+when the program drops it and no frame shows it. A shooter with sprites and a fire is
+[`fixtures/android/arcade.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/arcade.agc).
+
+### Input
 
 A program that draws only when something changes waits for input with
 `Canvas.wait(ms)`, then reads one event with `Canvas.event()`. The events are
@@ -547,7 +586,15 @@ and a longer typing program is
   heap of 256 MiB at most, then `RUNTIME-HEAP-LIMIT`.
 - One task draws, and one task waits in `Canvas.wait`; another one gets
   `RUNTIME-HOST`.
-- A frame holds about 37,000 lines or 52,000 circles.
+- A frame holds about 37,000 lines, 52,000 circles or 32,000 sprites.
+- Draw many sprites from few images: on a phone of 2018, a frame with 2,000
+  different small images takes some 0.12 seconds, and one with 2,000 sprites of
+  3 images 0.05.
+- An image has 1 to 2,048 pixels a side and at most 256 colors, and the images
+  take 17 MiB at most at a time (4 bytes for a pixel and 256 for an image);
+  past that the call gets `RUNTIME-HOST`. An image made again for each frame
+  needs room next to the one on the screen. Android 8 smooths the pixels of an
+  image.
 - At most 256 input events wait to be read; the oldest `Move` goes first.
 
 `puts`, errors and `IO.warn` go to the Android log. Read them with

@@ -12,11 +12,12 @@ RED = 0xFFFB4D5C
 YELLOW = 0xFFFACC15
 SCENES = ["SHOOTER", "PIXEL FIRE", "3D FLAME", "LOAD"]
 
-# A frame holds some 37,000 squares.
-MAX_SQUARES = 10000
+# A frame holds some 32,000 sprites.
+MAX_FLYERS = 10000
 
 # The shooter is this many pixels wide on any screen.
 COLUMNS = 72
+FIRE_COLUMNS = 36
 FOE_WIDTH = 9
 FOE_HEIGHT = 7
 SHIP = [
@@ -49,12 +50,11 @@ struct Pace
   cost: Int
 end
 
-# Pixels of one color side by side.
-struct Run
-  x: Float
-  y: Float
-  w: Float
-  color: Int
+# An image and its sides in pixels.
+struct Sprite
+  image: Canvas.Image
+  columns: Int
+  rows: Int
 end
 
 # A spark goes up from the fire again and again.
@@ -84,13 +84,13 @@ struct Camera
   scale: Float
 end
 
-# Squares that bounce: more of them while the screen keeps its rate.
-struct Square
+# Foes that bounce: more of them while the screen keeps its rate.
+struct Flyer
   x: Float
   y: Float
   vx: Float
   vy: Float
-  color: Int
+  kind: Int
 end
 
 struct Dot
@@ -117,9 +117,9 @@ struct Foe
 end
 
 struct Art
-  ship: List[Run]
-  foes: List[List[Run]]
-  steps: List[List[Run]]
+  ship: Sprite
+  foes: List[Sprite]
+  steps: List[Sprite]
 end
 
 # The shooter in its own pixels. `safe` is how long nothing hits the ship.
@@ -224,48 +224,35 @@ def color_of(letter: String) -> Int
   end
 end
 
-def sprite(rows: List[String]) -> List[Run]
-  runs: List[Run] = []
-  for y in 0...rows.size
-    runs = runs + runs_of(rows[y].chars.map { |letter| color_of(letter) }, y)
+# The letters of the rows are the pixels, so the palette has a color at the
+# code of each one.
+def sprite(rows: List[String]) -> Sprite
+  palette = (0...128).map { |_| 0 }
+  for letter in "wcbrgmoyk".chars
+    palette = palette.set(letter.bytes[0], color_of(letter))
   end
-  runs
+  new_sprite(rows[0].length, rows.join("").bytes, palette)
 end
 
-def runs_of(colors: List[Int], y: Int) -> List[Run]
-  runs: List[Run] = []
-  start = 0
-  for x in 1..colors.size
-    if x == colors.size or colors[x] != colors[start]
-      if colors[start] != 0
-        runs = runs.push(Run(x: start.to_f, y: y.to_f, w: (x - start).to_f, color: colors[start]))
-      end
-      start = x
+def new_sprite(columns: Int, pixels: Bytes, palette: List[Int]) -> Sprite
+  Sprite(image: Canvas.image(columns, pixels, palette), columns: columns, rows: pixels.length / columns)
+end
+
+def draw(sprite: Sprite, x: Float, y: Float, size: Float) -> Int
+  Canvas.sprite(sprite.image, x, y, sprite.columns.to_f * size, sprite.rows.to_f * size)
+  1
+end
+
+def label(text: String, color: Int) -> Sprite
+  letters = text.chars.map { |letter| FONT.get(letter, "00000") }
+  pixels: List[Int] = []
+  for y in 0...5
+    for letter in letters
+      bits = letter.slice(y, 1).to_i!()
+      pixels = pixels + [(bits / 4) % 2, (bits / 2) % 2, bits % 2, 0]
     end
   end
-  runs
-end
-
-# A little larger than its pixels, so no line shows between two of them.
-def draw(runs: List[Run], x: Float, y: Float, size: Float) -> Int
-  for run in runs
-    Canvas.rect(x + run.x * size, y + run.y * size, run.w * size + 0.5, size + 0.5, 0.0, run.color)
-  end
-  runs.size
-end
-
-def label(text: String, color: Int) -> List[Run]
-  runs: List[Run] = []
-  letters = text.chars
-  for index in 0...letters.size
-    left = (index * 4).to_f
-    for y in 0...5
-      bits = FONT.get(letters[index], "00000").slice(y, 1).to_i!()
-      cells = [((bits / 4) % 2) * color, ((bits / 2) % 2) * color, (bits % 2) * color]
-      runs = runs + runs_of(cells, y).map { |run| run.with(x: run.x + left) }
-    end
-  end
-  runs
+  new_sprite(letters.size * 4, Bytes.from_list(pixels).unwrap!, [0, color])
 end
 
 def draw_label(text: String, y: Float, size: Float, color: Int) -> Int
@@ -284,61 +271,60 @@ def fire_color(heat: Int) -> Int
   mix(0xFFF9A11B, 0xFFFFFBE6, (part - 0.75) / 0.25)
 end
 
-# The bottom row is the source.
-def new_fire(columns: Int, rows: Int) -> List[List[Int]]
-  cold = (0...columns).map { |_| 0 }
-  (1...rows).map { |_| cold }.push(cold.map { |_| 36 })
+# The heat of each cell, in rows. The bottom row is the source.
+def new_fire(rows: Int) -> List[Int]
+  cold = (0...((rows - 1) * FIRE_COLUMNS)).map { |_| 0 }
+  cold + (0...FIRE_COLUMNS).map { |_| 36 }
 end
 
 # Each cell takes the heat of one below it, moved by the wind and a bit colder.
-def burn(fire: List[List[Int]], winds: List[Int], seed: Int, cooling: Int) -> List[List[Int]]
-  last = fire.size - 1
-  above = (0...last).map { |y| burn_row(fire[y + 1], winds, noise(seed + y) % 900, cooling) }
-  # The source flickers, which makes tongues.
+def burn(fire: List[Int], winds: List[Int], seed: Int) -> List[Int]
+  source = fire.size - FIRE_COLUMNS
   start = noise(seed) % 900
-  source = (0...fire[last].size).map { |x| (fire[last][x] + winds[start + x] - 5).clamp(14, 36) }
-  above.push(source)
+  # The last cell has one at its right too.
+  below = fire.push(36)
+  left = FIRE_COLUMNS - 1
+  above = (0...source).map do |index|
+    wind = winds[start + index]
+    (below[index + left + wind % 3] - wind / 3).clamp(0, 36)
+  end
+
+  above + fire.drop(source)
 end
 
-def burn_row(below: List[Int], winds: List[Int], start: Int, cooling: Int) -> List[Int]
-  edge = below.size - 1
-  (0..edge).map do |x|
-    wind = winds[start + x]
-    (below[(x + wind % 3 - 1).clamp(0, edge)] - (wind / 3) % cooling).clamp(0, 36)
-  end
+# Where a cell takes its heat from, 0 to 2, and 3 for each degree it loses:
+# the flames end before the top row.
+def new_winds(rows: Int) -> List[Int]
+  loss = 54.0 / rows.to_f
+  (0...(rows * FIRE_COLUMNS + 900)).map do |index| noise(index + 7) % 3 + (loss + chance(index + 5000)).to_i!() * 3 end
 end
 
-def new_winds() -> List[Int] = (0...1000).map { |index| noise(index + 7) % 12 }
-
-def draw_fire(fire: List[List[Int]], colors: List[Int], bottom: Float, size: Float) -> Int
-  top = bottom - fire.size.to_f * size
-  shapes = 0
-  for y in 0...fire.size
-    shapes = shapes + draw(runs_of(fire[y].map { |heat| colors[heat] }, y), 0.0, top, size)
-  end
-  shapes
+# The whole fire is one shape.
+def draw_fire(fire: List[Int], colors: List[Int], size: Float) -> Int
+  cells = new_sprite(FIRE_COLUMNS, Bytes.from_list(fire).unwrap!, colors)
+  draw(cells, 0.0, Canvas.height() - cells.rows.to_f * size, size)
 end
 
 # A finger lights the cells around it.
-def light(fire: List[List[Int]], column: Int, row: Int) -> List[List[Int]]
-  for y in (row - 2).clamp(0, fire.size)...(row + 3).clamp(0, fire.size)
-    cells = fire[y]
-    for x in (column - 2).clamp(0, cells.size)...(column + 3).clamp(0, cells.size)
-      cells = cells.set(x, 36)
+def light(fire: List[Int], column: Int, row: Int) -> List[Int]
+  for y in (row - 2)..(row + 2)
+    for x in (column - 2)..(column + 2)
+      index = y * FIRE_COLUMNS + x
+      if x >= 0 and x < FIRE_COLUMNS and index >= 0 and index < fire.size
+        fire = fire.set(index, 36)
+      end
     end
-    fire = fire.set(y, cells)
   end
   fire
 end
 
 def fire_scene() -> Void
-  columns = 36
-  rows = 40
-  size = Canvas.width() / columns.to_f
+  size = Canvas.width() / FIRE_COLUMNS.to_f
+  rows = (Canvas.height() / size).to_i!() + 1
   top = Canvas.height() - rows.to_f * size
-  fire = new_fire(columns, rows)
+  fire = new_fire(rows)
   colors = (0..36).map(&fire_color)
-  winds = new_winds()
+  winds = new_winds(rows)
   seed = 1
   held = false
   column = 0
@@ -361,9 +347,9 @@ def fire_scene() -> Void
         if held
           fire = light(fire, column, row)
         end
-        fire = burn(fire, winds, seed, 4)
+        fire = burn(fire, winds, seed)
         Canvas.clear(BLACK)
-        shapes = draw_fire(fire, colors, Canvas.height(), size)
+        shapes = draw_fire(fire, colors, size)
         back_arrow()
         pace = show(pace, shapes)
       _ -> next
@@ -515,38 +501,38 @@ end
 
 # ---- load
 
-# No more than fit in MAX_SQUARES.
-def new_squares(from: Int, wanted: Int) -> List[Square]
-  count = wanted.clamp(0, MAX_SQUARES - from)
-  colors = [RED, YELLOW, 0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFF818CF8]
+# No more than fit in MAX_FLYERS.
+def new_flyers(from: Int, wanted: Int) -> List[Flyer]
+  count = wanted.clamp(0, MAX_FLYERS - from)
   (from...(from + count)).map do |index|
     seed = index * 10
-    Square(
-      x: between(seed, 0.0, Canvas.width() - 8.0),
-      y: between(seed + 1, BAR, Canvas.height() - 8.0),
+    Flyer(
+      x: between(seed, 0.0, Canvas.width() - 18.0),
+      y: between(seed + 1, BAR, Canvas.height() - 14.0),
       vx: between(seed + 2, -120.0, 120.0),
       vy: between(seed + 3, -120.0, 120.0),
-      color: colors[index % colors.size],
+      kind: index % 3,
     )
   end
 end
 
-def bounce(square: Square, step: Float, right: Float, bottom: Float) -> Square
-  x = square.x + square.vx * step
-  y = square.y + square.vy * step
-  vx = square.vx
-  vy = square.vy
+def bounce(flyer: Flyer, step: Float, right: Float, bottom: Float) -> Flyer
+  x = flyer.x + flyer.vx * step
+  y = flyer.y + flyer.vy * step
+  vx = flyer.vx
+  vy = flyer.vy
   if x < 0.0 or x > right
     vx = 0.0 - vx
   end
   if y < BAR or y > bottom
     vy = 0.0 - vy
   end
-  square.with(x: x.clamp(0.0, right), y: y.clamp(BAR, bottom), vx: vx, vy: vy)
+  flyer.with(x: x.clamp(0.0, right), y: y.clamp(BAR, bottom), vx: vx, vy: vy)
 end
 
 def load_scene() -> Void
-  squares = new_squares(0, 100)
+  foes = [sprite(BUG), sprite(EYES), sprite(JELLY)]
+  flyers = new_flyers(0, 100)
   best = 0
   seen_at = 0
   pace = new_pace()
@@ -554,15 +540,15 @@ def load_scene() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(_, _) -> squares = squares + new_squares(squares.size, 500)
+      Event.Down(_, _) -> flyers = flyers + new_flyers(flyers.size, 500)
       Event.Idle ->
-        right = (Canvas.width() - 8.0).clamp(0.0, 10000.0)
-        bottom = (Canvas.height() - 8.0).clamp(BAR, 10000.0)
+        right = (Canvas.width() - 18.0).clamp(0.0, 10000.0)
+        bottom = (Canvas.height() - 14.0).clamp(BAR, 10000.0)
         step = pace.step
-        squares = squares.map { |square| bounce(square, step, right, bottom) }
+        flyers = flyers.map { |flyer| bounce(flyer, step, right, bottom) }
         Canvas.clear(BLACK)
-        for square in squares
-          Canvas.rect(square.x, square.y, 8.0, 8.0, 0.0, square.color)
+        for flyer in flyers
+          Canvas.sprite(foes[flyer.kind].image, flyer.x, flyer.y, 18.0, 14.0)
         end
         back_arrow()
         Canvas.text(
@@ -571,15 +557,15 @@ def load_scene() -> Void
           14.0,
           0.5,
           WHITE,
-          "#{best} squares at 55 fps or more; tap for 500 more",
+          "#{best} sprites at 55 fps or more; tap for 500 more",
         )
 
-        pace = show(pace, squares.size)
+        pace = show(pace, flyers.size)
         if pace.since != seen_at and pace.fps > 0
           seen_at = pace.since
           if pace.fps >= 55
-            best = squares.size
-            squares = squares + new_squares(squares.size, 100)
+            best = flyers.size
+            flyers = flyers + new_flyers(flyers.size, 100)
           end
         end
       _ -> next
@@ -796,6 +782,8 @@ def shooter_scene() -> Void
   rows = (Canvas.height() - BAR) / size
   art = new_art()
   world = new_world(rows)
+  score = label("0", WHITE)
+  scored = 0
   aim = world.x
   ended = 0.0
   pace = new_pace()
@@ -820,7 +808,11 @@ def shooter_scene() -> Void
         end
         Canvas.clear(BLACK)
         shapes = draw_world(world, art, size)
-        shapes = shapes + draw(label("#{world.score}", WHITE), 48.0, 20.0, 4.0)
+        if world.score != scored
+          scored = world.score
+          score = label("#{scored}", WHITE)
+        end
+        shapes = shapes + draw(score, 48.0, 20.0, 4.0)
         for life in 0...world.lives
           Canvas.rect(118.0 + life.to_f * 12.0, 22.0, 8.0, 14.0, 0.0, RED)
         end
@@ -843,11 +835,10 @@ def row_top(index: Int) -> Float = Canvas.height() * 0.36 + index.to_f * 64.0
 
 # The scene that was picked; -1 to leave.
 def choose() -> Int
-  columns = 36
-  size = Canvas.width() / columns.to_f
-  fire = new_fire(columns, 15)
+  size = Canvas.width() / FIRE_COLUMNS.to_f
+  fire = new_fire(15)
   colors = (0..36).map(&fire_color)
-  winds = new_winds()
+  winds = new_winds(15)
   seed = 1
   title = label("ARCADE", YELLOW)
   under = label("ARCADE", RED)
@@ -863,9 +854,9 @@ def choose() -> Int
         end
       Event.Idle ->
         seed = seed + 97
-        fire = burn(fire, winds, seed, 5)
+        fire = burn(fire, winds, seed)
         Canvas.clear(BLACK)
-        shapes = draw_fire(fire, colors, Canvas.height(), size)
+        shapes = draw_fire(fire, colors, size)
         top = Canvas.height() * 0.15
         shapes = shapes + draw(under, wide + 4.0, top + 5.0, 13.0) + draw(title, wide, top, 13.0)
         for index in 0...names.size

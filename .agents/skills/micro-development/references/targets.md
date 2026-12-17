@@ -66,6 +66,9 @@ loses none. A new size is an event too (`Resize`), kept until the program reads
 it: one that comes between a read of the size and the wait is not missed.
 The `Canvas` host module (`boards/android/canvas.agc`) writes each frame as a
 list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
+An image is named in the words by its number; `Images.java` asks for its colors
+(`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
+on the screen.
 `unsafe` is allowed in `src/jni.rs` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,

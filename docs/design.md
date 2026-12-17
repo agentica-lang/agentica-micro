@@ -26,9 +26,10 @@ The core is `no_std`. It uses Rust without the standard library, and only
 `alloc`, the part that allows heap memory.
 
 ```text
-  adapters    native   wasi   browser   esp32s3   pico   android   board
+  adapters    native   wasi   browser   esp32s3   pico   android   board   link
   (outside)   one crate per target: a host, an entry point, the wait;
-              board: the host modules that the boards share
+              board: the host modules that the boards share;
+              link: the pipe between two VMs
                           | depend inward
                           v
   core        vm --> builtins --> value --+
@@ -61,7 +62,8 @@ them.
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
-| `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame, and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). | hosted, vm, ports |
+| `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, and the `Line` port for the lock and the wake. `no_std`. No adapter uses it yet. | nothing |
+| `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame, and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. | hosted, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -562,6 +564,22 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
 - News of sockets and of standard input come through one queue, so one wait ends
   on either, with no polling.
 
+### The pipe between two VMs
+
+`micro-link` has what two VMs need to talk when each has its own heap. They
+share one `Pipe`: a ring of bytes each way, taken once when the pipe is made. A
+message is copied in and out, so no pointer crosses, and the room of the ring
+bounds what waits. `Calls` has the sends and receives of one VM that wait, in
+turn and with their times. The rules of both are in their documentation.
+
+The `Line` port is all that a target writes: a lock, and a wake that is not lost
+when it comes before the wait. Its contract, for threads and for two cores, is
+in `link/src/lib.rs`, and the fake line of the tests checks what its user owes.
+
+Two VMs can wait for each other for ever: both ways are full and the only task
+of each one sends with no limit of time. Nothing breaks that wait. A program
+needs a task that receives, or a limit on its sends.
+
 ## 4. Data flow
 
 ```text
@@ -843,14 +861,14 @@ when both versions match.
 
 ```text
 crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
-crates/adapters/{hosted,board,native,wasi,browser,esp32s3,pico,android}/
+crates/adapters/{hosted,board,link,native,wasi,browser,esp32s3,pico,android}/
 crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built
 fixtures/board/<name>.agc + .agcb                programs of the board modules
 fixtures/net/<name>.agc + .agcb + .stdout        TCP programs and their output
 fixtures/android/<name>.agc + .agcb              programs of the Canvas module
-fixtures/android/canvas.frame                    the words of a frame of canvas.agc
+fixtures/android/canvas.frame + .shapes          the words of a frame of canvas.agc, and what Java reads
 fixtures/android/widgets.frame + .tree           the words of a tree of widgets.agc, and what Java reads
 fixtures/android/values.frame + .tree            the same, for the widgets with a value
 fixtures/android/storybook.agc                   each widget of the kit on a page; a test plays it to its end

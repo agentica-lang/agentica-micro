@@ -2,7 +2,6 @@
 //! buffers only.
 
 use std::ffi::c_void;
-use std::sync::Arc;
 use std::{panic, ptr, slice};
 
 use crate::canvas::MAX_WORDS;
@@ -111,13 +110,44 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
         Taken::Nothing => return 0,
         Taken::Ended => return -1,
     };
-    let frame = Arc::as_ref(&frame);
+    let frame = &frame.words;
     let words = frame.len().min(MAX_WORDS);
     // SAFETY: both sides hold `words` words, and bytes need no alignment.
     unsafe {
         ptr::copy_nonoverlapping(frame.as_ptr().cast::<u8>(), address(env, out), words * 4);
     }
     words as i32
+}
+
+/// Copies the colors of an image of the frame on the screen into `out`;
+/// `false` when that frame has none with this id and size.
+///
+/// # Safety
+/// Called by the JVM; `out` is a direct buffer of at least `pixels` words.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_image(
+    env: Env,
+    _: Object,
+    id: i32,
+    out: Object,
+    pixels: i32,
+) -> u8 {
+    let Some(image) = SURFACE.image(id as u32) else {
+        return 0;
+    };
+    let from = &image.pixels;
+    if usize::try_from(pixels) != Ok(from.len()) {
+        return 0;
+    }
+    // SAFETY: both sides hold `pixels` words, and bytes need no alignment.
+    unsafe {
+        ptr::copy_nonoverlapping(
+            from.as_ptr().cast::<u8>(),
+            address(env, out),
+            from.len() * 4,
+        );
+    }
+    1
 }
 
 #[unsafe(no_mangle)]
