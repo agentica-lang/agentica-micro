@@ -28,7 +28,7 @@ fn finish(vm: &mut Vm<'_>, host: &mut FakeHost, net: &FakeNet, steps: u32, late:
                 if late {
                     host.wait_for(wait.until_ns);
                 } else {
-                    net.wait(host, wait.until_ns);
+                    net.wait(host, wait.net, wait.until_ns);
                 }
             }
             end => return end,

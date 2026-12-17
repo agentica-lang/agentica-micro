@@ -30,4 +30,9 @@ def main() -> Void
   IO.inspect(TCP.send(near, "y", 5000))
   TCP.close(near)
   IO.inspect(Task.await(drained))
+  # With every socket closed, the news that is left must not end a wait.
+  TCP.close(far)
+  TCP.close_listener(listener)
+  Task.sleep(5)
+  puts("slept")
 end

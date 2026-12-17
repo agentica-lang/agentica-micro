@@ -349,6 +349,7 @@ pub trait Net {
     /// `listen`, also a failed one, and of an `accept` that gave `Some`. An
     /// operation under way is dropped: nobody asks for its result, and what a
     /// `write` has not counted may be lost. What it has counted still goes out.
+    /// A listener takes with it the connections that no `accept` took.
     /// Where the platform's close can block, it runs on another thread.
     fn close(&self, id: u64);
 

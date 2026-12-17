@@ -490,7 +490,8 @@ An adapter with threads keeps to these rules:
 - The id that `accept` gets counts only when it answers with a connection. Its
   error closes the listener, so the adapter tries again after one that passes.
 - `close` drops the operation under way, whose result nobody asks for. What
-  `write` has counted still goes out. A close that can block runs elsewhere.
+  `write` has counted still goes out. A close that can block runs elsewhere. The
+  close of a listener also closes the connections that no `accept` took.
 - The adapter bounds the bytes it holds: a fixed amount read ahead, and one write
   under way for each socket. They are outside the VM's region (section 5).
 - A dropped adapter closes what is open, as a run that stops early leaves it.

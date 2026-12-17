@@ -63,9 +63,10 @@ impl FakeNet {
         net.sockets.len() + net.listeners.len() + net.dialing.len()
     }
 
-    /// Moves the clock of `host`, unless there is news that ends the wait.
-    pub fn wait(&self, host: &mut FakeHost, until_ns: Option<u64>) {
-        if self.0.borrow().news.is_empty() {
+    /// Moves the clock of `host`, unless the VM waits for news (`Wait::net`) and
+    /// there is some.
+    pub fn wait(&self, host: &mut FakeHost, wants_news: bool, until_ns: Option<u64>) {
+        if !wants_news || self.0.borrow().news.is_empty() {
             host.wait_for(until_ns);
         }
     }
