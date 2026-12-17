@@ -57,7 +57,8 @@ and this VM loads and runs them. It trusts that bytecode from the pinned
 compiler: a bad file is the problem of whoever made it. The loader checks only
 what keeps the VM from panicking ([AGENTS.md](AGENTS.md), Rules).
 
-Pinned upstream release: `0.46.0`. A file from another release is refused
+Pinned upstream release: `0.46.0`. Files from 0.46.0 or newer, with the same
+format, are accepted; older ones are refused
 (`crates/core/format/src/version.rs`).
 
 ## Status
