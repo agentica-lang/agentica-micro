@@ -192,7 +192,7 @@ fn main() -> ExitCode {
         };
         Threads::run(
             (options, bytes),
-            micro_hosted::threads::MAX_VMS,
+            micro_hosted::threads::NATIVE_LIMIT,
             None,
             |links, (options, bytes), args, news| {
                 let options = cli::Options {

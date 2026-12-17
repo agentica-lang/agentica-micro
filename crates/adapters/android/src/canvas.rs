@@ -289,6 +289,7 @@ fn event_value(event: Option<Event>) -> Call {
     Ok(HostCall::Done(HostValue::Compound(tree)))
 }
 
+pub const IMAGE_RESOURCE: &str = "Image";
 const NO_SCREEN: &str = "only the first VM has the screen";
 
 type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
@@ -315,7 +316,7 @@ fn with_registry<R>(
             ("Idle", &[]),
         ],
     );
-    const IMAGE: HostType = HostType::Resource("Image");
+    const IMAGE: HostType = HostType::Resource(IMAGE_RESOURCE);
     let function = |key, params, returns, call| HostFunction {
         key,
         params,

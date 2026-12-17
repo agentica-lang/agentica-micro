@@ -7,8 +7,8 @@ use core::cell::RefCell;
 use core::fmt::{self, Write};
 
 use micro_ports::{
-    HostCall, HostCancel, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType,
-    HostValue,
+    HostCall, HostCancel, HostFunction, HostNode, HostRegistry, HostRelease, HostReturn, HostTree,
+    HostType, HostValue,
 };
 use micro_vm::{Code, Diagnostic, Exit, Vm};
 
@@ -316,18 +316,22 @@ impl<M: Machine> Links<M> {
 
     /// After each turn: forgets what the program has read, and leaves the
     /// peers that it let go of.
-    pub(crate) fn settle(&self, vm: &mut Vm<'_>) {
+    pub(crate) fn settle(&self, vm: &mut Vm<'_>, mut release: impl FnMut(HostRelease)) {
         let mut state = self.state.borrow_mut();
-        for release in vm.take_releases() {
+        for item in vm.take_releases() {
             // The first VM stays known: the program can ask for it again.
-            if release.name == PEER && release.id != PARENT {
-                state.children.retain(|peer| {
-                    let gone = peer.id == release.id;
-                    if gone {
-                        peer.calls.leave(End::Closed, "");
-                    }
-                    !gone
-                });
+            if item.name == PEER {
+                if item.id != PARENT {
+                    state.children.retain(|peer| {
+                        let gone = peer.id == item.id;
+                        if gone {
+                            peer.calls.leave(End::Closed, "");
+                        }
+                        !gone
+                    });
+                }
+            } else {
+                release(item);
             }
         }
         for peer in state.peers_mut() {

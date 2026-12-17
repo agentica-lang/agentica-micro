@@ -18,7 +18,10 @@ use micro_link::{End, Line, Machine, Pipe, Side};
 
 use crate::heap;
 
-pub const MAX_VMS: usize = 256;
+pub const NATIVE_LIMIT: (usize, &str) = (
+    256,
+    "Link: the limit is 256 VMs including the first VM and retained peers",
+);
 
 pub enum News {
     Stdin,
@@ -30,22 +33,27 @@ pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Wake {
     sender: Option<Sender<News>>,
-    notify: Option<Notify>,
+    on_ring: Option<Notify>,
+    on_stop: Option<Notify>,
     pending: AtomicBool,
     stopped: AtomicBool,
 }
 
 impl Wake {
     pub fn channel() -> (Arc<Self>, Receiver<News>) {
-        Self::channel_with_notify(None)
+        Self::channel_with_notify(None, None)
     }
 
-    pub fn channel_with_notify(notify: Option<Notify>) -> (Arc<Self>, Receiver<News>) {
+    pub fn channel_with_notify(
+        on_ring: Option<Notify>,
+        on_stop: Option<Notify>,
+    ) -> (Arc<Self>, Receiver<News>) {
         let (sender, receiver) = mpsc::channel();
         (
             Arc::new(Self {
                 sender: Some(sender),
-                notify,
+                on_ring,
+                on_stop,
                 pending: AtomicBool::new(false),
                 stopped: AtomicBool::new(false),
             }),
@@ -74,7 +82,7 @@ impl Wake {
         if let Some(sender) = &self.sender {
             let _ = sender.send(News::Link);
         }
-        if let Some(notify) = &self.notify {
+        if let Some(notify) = &self.on_stop {
             notify();
         }
     }
@@ -84,7 +92,7 @@ impl Wake {
             if let Some(sender) = &self.sender {
                 let _ = sender.send(News::Link);
             }
-            if let Some(notify) = &self.notify {
+            if let Some(notify) = &self.on_ring {
                 notify();
             }
         }
@@ -132,7 +140,7 @@ pub type ChildRun<P> =
 
 struct Program<P: Send + Sync + 'static> {
     shared: P,
-    max_vms: usize,
+    limit: (usize, &'static str),
     notify: Option<Notify>,
     child: ChildRun<P>,
     on_error: fn(&P, &str),
@@ -161,7 +169,7 @@ impl<P: Send + Sync + 'static> Threads<P> {
 
     pub fn run<R>(
         shared: P,
-        max_vms: usize,
+        limit: (usize, &'static str),
         notify: Option<Notify>,
         child: ChildRun<P>,
         on_error: fn(&P, &str),
@@ -169,13 +177,13 @@ impl<P: Send + Sync + 'static> Threads<P> {
     ) -> R {
         let program = Arc::new(Program {
             shared,
-            max_vms,
+            limit,
             notify: notify.clone(),
             child,
             on_error,
             slots: AtomicUsize::new(1),
         });
-        let (wake, news) = Wake::channel_with_notify(notify);
+        let (wake, news) = Wake::channel_with_notify(notify, None);
         let links = Links::new(Self::new(program.clone(), wake), None);
         first(&links, &program.shared, news)
     }
@@ -208,6 +216,9 @@ impl<P: Send + Sync + 'static> Machine for Threads<P> {
 
     fn start(&self, args: Vec<String>, room: usize) -> Result<ThreadLine<P>, &'static str> {
         heap::host_io(|| {
+            // Re-allocate outside the parent's heap budget so the child's
+            // drop does not leak bytes from the parent's room.
+            let args: Vec<String> = args.into_iter().map(|arg| arg.clone()).collect();
             let mut children = self.children.borrow_mut();
             let mut i = 0;
             while i < children.len() {
@@ -217,21 +228,18 @@ impl<P: Send + Sync + 'static> Machine for Threads<P> {
                     i += 1;
                 }
             }
-            let max_vms = self.program.max_vms;
+            let (max_vms, limit_error) = self.program.limit;
             self.program
                 .slots
                 .fetch_update(Relaxed, Relaxed, |n| (n < max_vms).then_some(n + 1))
-                .map_err(|_| match max_vms {
-                    16 => "Link: the limit is 16 VMs including the first VM and retained peers",
-                    _ => "Link: the limit is 256 VMs including the first VM and retained peers",
-                })?;
+                .map_err(|_| limit_error)?;
             let slot = Slot(self.program.clone());
             let pipe = Pipe::new(room).map_err(|_| "Link: no memory for the pipe")?;
             let shared = Arc::new(SharedPipe {
                 pipe: Mutex::new(pipe),
                 _slot: slot,
             });
-            let (wake, news) = Wake::channel_with_notify(self.program.notify.clone());
+            let (wake, news) = Wake::channel_with_notify(None, self.program.notify.clone());
             let parent = ThreadLine {
                 shared: shared.clone(),
                 other: self.wake.clone(),

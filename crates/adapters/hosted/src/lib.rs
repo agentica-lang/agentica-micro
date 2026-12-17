@@ -209,6 +209,7 @@ pub fn run_threaded<R: StdinReader, P: Send + Sync + 'static>(
                         host,
                         || links.machine().stopped(),
                         |vm, host| HostedRun(vm).run(host, TURN_STEPS),
+                        |_| {},
                         wait,
                     );
                     drop(limit);

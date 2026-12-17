@@ -1,4 +1,4 @@
-use micro_ports::Host;
+use micro_ports::{Host, HostRelease};
 use micro_vm::{Exit, Status, Vm, Wait};
 
 use crate::{Links, Machine};
@@ -20,6 +20,8 @@ pub enum Halt {
 /// so news that comes while the calls are served ends the next wait at once.
 /// `stopped` is asked before each turn and right before waiting.
 ///
+/// `release` receives any dropped host resource other than `Link.Peer`.
+///
 /// Call `Links::finish` with the result, once no heap limit is in force.
 pub fn drive<M: Machine, H: Host>(
     links: &Links<M>,
@@ -27,6 +29,7 @@ pub fn drive<M: Machine, H: Host>(
     host: &mut H,
     stopped: impl Fn() -> bool,
     mut turn: impl FnMut(&mut Vm<'_>, &mut H) -> Status,
+    mut release: impl FnMut(HostRelease),
     mut wait: impl FnMut(&mut H, Wait),
 ) -> Result<Exit, Halt> {
     while !stopped() {
@@ -35,7 +38,7 @@ pub fn drive<M: Machine, H: Host>(
         if let Status::Finished(exit) = status {
             return Ok(exit);
         }
-        links.settle(vm);
+        links.settle(vm, &mut release);
         match links.serve(vm, host.now_ns()) {
             Ok(false) => {}
             Ok(true) => continue,

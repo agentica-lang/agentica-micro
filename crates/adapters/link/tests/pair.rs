@@ -56,6 +56,7 @@ impl Running<'_, '_> {
             &mut self.host,
             || waits.get().is_some(),
             |vm, host| vm.run(host, TURN_STEPS),
+            |_| {},
             |_, wait| waits.set(Some(wait.until_ns)),
         );
         self.until = waits.get().flatten();
@@ -278,6 +279,7 @@ fn drive_checks_stopped_before_waiting() {
                     host: false,
                 })
             },
+            |_| {},
             |_host, _wait| panic!("wait must not be called after stop"),
         )
     });

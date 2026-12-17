@@ -10,8 +10,8 @@ use micro_hosted::threads::{News, Threads};
 use micro_hosted::{StdClock, heap};
 use micro_link::{Halt, Links};
 use micro_ports::{
-    Clock, CoarseClock, Console, HostCancel, HostRegistry, HostValue, Memory, Net, StdinRead,
-    WriteError,
+    Clock, CoarseClock, Console, HostCancel, HostRegistry, HostRelease, HostValue, Memory, Net,
+    StdinRead, WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
@@ -19,7 +19,10 @@ use crate::canvas::{self, Canvas};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
-const MAX_VMS: usize = 16;
+const VM_LIMIT: (usize, &str) = (
+    16,
+    "Link: the limit is 16 VMs including the first VM and retained peers",
+);
 
 /// The log of Android cuts a longer entry.
 const MAX_LINE: usize = 4000;
@@ -142,7 +145,7 @@ pub fn run(
     };
     Threads::run(
         program,
-        MAX_VMS,
+        VM_LIMIT,
         Some(Arc::new(move || notify_surface.notify())),
         run_child,
         |program, message| (program.log)(message),
@@ -205,6 +208,7 @@ fn run_vm<'a>(
     net: Option<&dyn Net>,
     registry: HostRegistry<'_>,
     turn: impl FnMut(&mut Vm<'_>, &mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>) -> Status,
+    release: impl FnMut(HostRelease),
     wait: impl FnMut(&mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>, micro_vm::Wait),
 ) -> Result<(), String> {
     let mut host = AppHost {
@@ -231,6 +235,7 @@ fn run_vm<'a>(
         &mut host,
         || links.machine().stopped(),
         turn,
+        release,
         wait,
     );
     drop(limit);
@@ -257,9 +262,6 @@ fn run_first(
                 |vm, host| {
                     surface.wait_visible();
                     let status = vm.run(host, TURN_STEPS);
-                    for release in vm.take_releases() {
-                        canvas.release(release.id);
-                    }
                     let mut woke = false;
                     while let Some(ticket) = heap::host_io(|| canvas.over()) {
                         woke = true;
@@ -271,6 +273,11 @@ fn run_first(
                         Status::Yielded
                     } else {
                         status
+                    }
+                },
+                |release| {
+                    if release.name == canvas::IMAGE_RESOURCE {
+                        canvas.release(release.id);
                     }
                 },
                 |host, wait| {
@@ -314,6 +321,7 @@ fn run_child(
                     }
                     vm.run(host, TURN_STEPS)
                 },
+                |_| {},
                 |host, wait| {
                     let now = host.now_ns();
                     match wait.until_ns {
@@ -1041,5 +1049,22 @@ pub mod tests {
             2,
             "{log:?}"
         );
+    }
+
+    #[test]
+    fn link_dropped_peers_free_slots_and_close_children() {
+        let (result, _, log) = play_with(LINK_TEST, |surface, _| {
+            surface.push(Event::Text("drop_many".into()));
+            drain(surface, &[])
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(log, ["dropped 20"]);
+
+        let (result, _, log) = play_with(LINK_TEST, |surface, _| {
+            surface.push(Event::Text("drop_closes_child".into()));
+            drain(surface, &[])
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(log, ["child link.closed"]);
     }
 }

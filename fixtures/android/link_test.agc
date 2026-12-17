@@ -5,6 +5,7 @@ enum Message
   Delayed(Int, Int)
   Forever
   Draw
+  WaitClose
 end
 
 host module Link
@@ -29,6 +30,12 @@ def worker(parent: Link.Peer) -> Void
           Task.sleep(1000)
         end
       ok(Message.Draw) -> Canvas.clear(0)
+      ok(Message.WaitClose) ->
+        case Link.recv(parent, 5000)
+          error(e) -> puts("child #{e.kind}")
+          ok(_) -> puts("child ok")
+        end
+        return
       error(_) -> return
     end
   end
@@ -61,6 +68,11 @@ def wake_test(peer: Link.Peer, ms: Int, n: Int, kind: String) -> Void
     "wait" -> Canvas.wait(5000)
     _ -> Task.sleep(5000)
   end
+end
+
+def start_and_drop() -> Void
+  peer = Result.unwrap!(Link.start([], 1024))
+  _ = Link.send(peer, Message.WaitClose, 5000)
 end
 
 def main() -> Void
@@ -105,6 +117,16 @@ def main() -> Void
             error(e) -> puts("#{e.kind}: #{e.message}")
             ok(_) -> puts("unexpected ok")
           end
+        "drop_many" ->
+          for i in 0...20
+            p = Result.unwrap!(Link.start([], 1024))
+            _ = Link.send(p, Message.Echo(i), 5000)
+            _ = Result.unwrap!(Link.recv(p, 5000))
+          end
+          puts("dropped 20")
+        "drop_closes_child" ->
+          start_and_drop()
+          Task.sleep(500)
         _ -> return
       end
   end
