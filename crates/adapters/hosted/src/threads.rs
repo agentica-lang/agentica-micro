@@ -170,7 +170,7 @@ impl Machine for Threads {
     type Line = ThreadLine;
 
     fn cores(&self) -> usize {
-        thread::available_parallelism().map_or(1, usize::from)
+        heap::host_io(|| thread::available_parallelism().map_or(1, usize::from))
     }
 
     fn start(&self, args: Vec<String>, room: usize) -> Result<ThreadLine, &'static str> {
