@@ -324,3 +324,70 @@ fn a_backward_jump_loops_and_every_pass_charges_a_step() {
         "err RUNTIME-STEP-LIMIT span=4 steps=3"
     );
 }
+
+fn u64k(n: u64) -> K {
+    K::UInt64(n)
+}
+
+#[test]
+fn uint64_arithmetic_and_comparisons() {
+    const MID: u64 = 1 << 63;
+    const MAX: u64 = u64::MAX;
+    check(vec![
+        (ADD_U, u64k(0), u64k(0), "ok 0 steps=1"),
+        (
+            ADD_U,
+            u64k(MID),
+            u64k(MID - 1),
+            "ok 18446744073709551615 steps=1",
+        ),
+        (ADD_U, u64k(MAX), u64k(1), OVERFLOW),
+        (ADD_U, u64k(MID), u64k(MID), OVERFLOW),
+        (
+            SUB_U,
+            u64k(MAX),
+            u64k(MID),
+            "ok 9223372036854775807 steps=1",
+        ),
+        (SUB_U, u64k(0), u64k(1), OVERFLOW),
+        (SUB_U, u64k(MID - 1), u64k(MID), OVERFLOW),
+        (MUL_U, u64k(MID), u64k(1), "ok 9223372036854775808 steps=1"),
+        (MUL_U, u64k(0), u64k(MAX), "ok 0 steps=1"),
+        (MUL_U, u64k(MID), u64k(2), OVERFLOW),
+        (MUL_U, u64k(MAX), u64k(2), OVERFLOW),
+        (DIV_U, u64k(MAX), u64k(MID), "ok 1 steps=1"),
+        (DIV_U, u64k(1), u64k(0), ZERO),
+        (
+            MOD_U,
+            u64k(MAX),
+            u64k(MID),
+            "ok 9223372036854775807 steps=1",
+        ),
+        (MOD_U, u64k(1), u64k(0), ZERO),
+        (LT_U, u64k(0), u64k(MID), "ok true steps=1"),
+        (LT_U, u64k(MID), u64k(MAX), "ok true steps=1"),
+        (LT_U, u64k(MAX), u64k(0), "ok false steps=1"),
+        (LE_U, u64k(MID), u64k(MID), "ok true steps=1"),
+        (LE_U, u64k(MAX), u64k(MID), "ok false steps=1"),
+        (EQ, u64k(MID), u64k(MID), "ok true steps=1"),
+        (EQ, u64k(0), u64k(MAX), "ok false steps=1"),
+        (NE, u64k(0), u64k(MAX), "ok true steps=1"),
+        (SAME, u64k(MAX), u64k(MAX), "ok true steps=1"),
+        (SAME, u64k(0), int(0), "ok false steps=1"),
+        (ADD_U, u64k(0), int(0), TAG),
+        (EQ, u64k(0), int(0), TAG),
+    ]);
+    let bytes = binary(ADD_U, u64k(MAX), u64k(1));
+    let mut vm = micro_vm::Vm::load(&bytes).unwrap();
+    let mut host = micro_testkit::FakeHost::new();
+    let micro_vm::Exit::Failed(d) =
+        micro_vm::run_to_end(&mut vm, &mut host, 10, |_, _| panic!("parked")).unwrap()
+    else {
+        panic!("expected failure");
+    };
+    assert_eq!(d.code, micro_vm::Code::RuntimeIntegerOverflow);
+    assert!(
+        vm.diagnostic_json(&d)
+            .contains("UInt64 result is outside 0 to 18446744073709551615")
+    );
+}

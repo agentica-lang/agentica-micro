@@ -51,7 +51,6 @@ codes! {
     LoadSpanPosition = "LOAD-SPAN-POSITION",
     LoadSpanOrder = "LOAD-SPAN-ORDER",
     LoadConstantKind = "LOAD-CONSTANT-KIND",
-    LoadUnsupportedUint64 = "LOAD-UNSUPPORTED-UINT64",
     LoadUnsupportedFloat32 = "LOAD-UNSUPPORTED-FLOAT32",
     LoadTooMany = "LOAD-TOO-MANY",
     LoadIndexOutOfRange = "LOAD-INDEX-OUT-OF-RANGE",

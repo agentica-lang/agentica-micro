@@ -27,6 +27,7 @@ mod stdio;
 mod string;
 mod tcp;
 mod time;
+mod uint64;
 
 use micro_diag::Code;
 use micro_ports::Host;
@@ -46,6 +47,7 @@ pub use result::{ErrorKit, Res};
 pub use string::Str;
 pub use tcp::{Tcp, Tls};
 pub use time::Time;
+pub use uint64::UInt64;
 
 /// An entry of the table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +90,7 @@ pub enum Builtin {
     Native(Nat),
     Result(Res),
     Time(Time),
+    UInt64(UInt64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,7 +214,8 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| native::link(key, arity).map(Builtin::Native))
                 .or_else(|| time::link(key, arity).map(Builtin::Time))
                 .or_else(|| tcp::link(key, arity).map(Builtin::Tcp))
-                .or_else(|| tcp::link_tls(key, arity).map(Builtin::Tls));
+                .or_else(|| tcp::link_tls(key, arity).map(Builtin::Tls))
+                .or_else(|| uint64::link(key, arity).map(Builtin::UInt64));
         }
     })
 }
@@ -263,6 +267,7 @@ impl Builtin {
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
             Builtin::Time(entry) => time::call(entry, host, args),
+            Builtin::UInt64(entry) => uint64::call(entry, args),
             Builtin::Result(_)
             | Builtin::Task(_)
             | Builtin::Channel(_)

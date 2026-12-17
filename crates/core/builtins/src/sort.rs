@@ -77,6 +77,8 @@ impl<'a> Keys<'a> {
         }
         let word: fn(&Value) -> Option<u64> = if first.as_float().is_some() {
             |k| k.as_float().map(float_order)
+        } else if first.as_uint64().is_some() {
+            |k| k.as_uint64()
         } else {
             |k| k.as_int().map(int_order)
         };

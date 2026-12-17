@@ -60,6 +60,13 @@ pub const PAYLOAD: u16 = 37;
 pub const STRUCT_WITH: u16 = 49;
 pub const JUMP_VARIANT: u16 = 53;
 pub const NO_MATCH: u16 = 54;
+pub const ADD_U: u16 = 55;
+pub const SUB_U: u16 = 56;
+pub const MUL_U: u16 = 57;
+pub const DIV_U: u16 = 58;
+pub const MOD_U: u16 = 59;
+pub const LT_U: u16 = 60;
+pub const LE_U: u16 = 61;
 
 pub enum K {
     Void,
@@ -69,6 +76,7 @@ pub enum K {
     Float(f64),
     Str(&'static str),
     Bytes(&'static [u8]),
+    UInt64(u64),
 }
 
 pub struct F {
@@ -232,6 +240,7 @@ fn assemble(
             K::Float(x) => out.extend([&[5][..], &x.to_bits().to_le_bytes()].concat()),
             K::Str(s) => out.extend([&[6][..], &text(s)].concat()),
             K::Bytes(b) => out.extend([&[7][..], &u32s(b.len()), b].concat()),
+            K::UInt64(n) => out.extend([&[8][..], &n.to_le_bytes()].concat()),
         }
     }
     out.extend(u32s(shapes.structs.len()));

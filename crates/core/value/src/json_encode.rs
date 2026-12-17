@@ -196,6 +196,7 @@ fn item<'a>(
         Repr::Nil => out.write_str("null")?,
         Repr::Bool(flag) => boolean(out, *flag)?,
         Repr::Int(number) => write!(out, "{number}")?,
+        Repr::UInt64(number) => write!(out, "{number}")?,
         Repr::Float(number) => float(out, *number)?,
         Repr::List(list) => {
             out.write_char('[')?;

@@ -148,7 +148,8 @@ pub(crate) fn call<H: Host>(
         | Builtin::Channel(_)
         | Builtin::Tcp(_)
         | Builtin::Tls(_)
-        | Builtin::Time(_) => WRONG,
+        | Builtin::Time(_)
+        | Builtin::UInt64(_) => WRONG,
     }
 }
 
@@ -202,6 +203,7 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console, units: &mut usize
         | Builtin::Channel(_)
         | Builtin::Tcp(_)
         | Builtin::Tls(_)
-        | Builtin::Time(_) => WRONG,
+        | Builtin::Time(_)
+        | Builtin::UInt64(_) => WRONG,
     }
 }

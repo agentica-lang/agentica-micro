@@ -4,6 +4,9 @@
 
 ### Added
 
+- `UInt64`: constants, types, arithmetic and comparison opcodes (`ADD_U` to
+  `LE_U`), `UInt64.*` builtins, `Int.to_uint64`/`to_uint64!`/`wrap_uint64`,
+  `Float.to_bits64`/`from_bits64`, sorting, map and set keys, and JSON.
 - Android programs can connect over TLS as a client (`TLS.client_context`,
   `TLS.connect`, `TLS.alpn`), using the system trust store. The hub's Network
   page connects to `example.com:443` over TLS.

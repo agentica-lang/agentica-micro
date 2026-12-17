@@ -110,6 +110,7 @@ fn same_key(a: &Value, b: &Value) -> bool {
     }
     match (&a.0, &b.0) {
         (Repr::Int(x), Repr::Int(y)) => x == y,
+        (Repr::UInt64(x), Repr::UInt64(y)) => x == y,
         (Repr::Bytes(x), Repr::Bytes(y)) => x == y,
         _ => false,
     }

@@ -23,6 +23,8 @@ pub enum Float {
     Log10,
     Sin,
     Cos,
+    ToBits64,
+    FromBits64,
 }
 
 pub(crate) fn link(key: &str, arity: u32) -> Option<Float> {
@@ -41,6 +43,8 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Float> {
         ("Math.log10", 1) => Float::Log10,
         ("Math.sin", 1) => Float::Sin,
         ("Math.cos", 1) => Float::Cos,
+        ("Float.to_bits64", 1) => Float::ToBits64,
+        ("Float.from_bits64", 1) => Float::FromBits64,
         _ => return None,
     })
 }
@@ -48,6 +52,7 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Float> {
 const FRACTION_BITS: u32 = 52;
 const EXPONENT_MASK: u64 = 0x7ff;
 const FRACTION_MASK: u64 = (1 << FRACTION_BITS) - 1;
+const CANONICAL_NAN64: u64 = 0x7ff8_0000_0000_0000;
 
 fn float(x: f64) -> Outcome {
     Outcome::Done(Value::float(x))
@@ -224,8 +229,24 @@ fn clamp(x: f64, low: f64, high: f64) -> Outcome {
 #[allow(clippy::cast_precision_loss)] // the round to nearest even is the rule
 pub(crate) fn call(entry: Float, args: &[Value]) -> Outcome {
     let float_at = |i: usize| args.get(i).and_then(Value::as_float);
+    if matches!(entry, Float::FromBits64) {
+        let Some(bits) = args.first().and_then(Value::as_uint64) else {
+            return WRONG;
+        };
+        let x = f64::from_bits(bits);
+        return float(if x.is_nan() {
+            f64::from_bits(CANONICAL_NAN64)
+        } else {
+            x
+        });
+    }
     match (entry, args.first().and_then(Value::as_int), float_at(0)) {
         (Float::FromInt, Some(n), _) => float(n as f64),
+        (Float::ToBits64, _, Some(x)) => Outcome::Done(Value::uint64(if x.is_nan() {
+            CANONICAL_NAN64
+        } else {
+            x.to_bits()
+        })),
         (Float::ToIntBang, _, Some(x)) => to_int(x, true),
         (Float::ToInt, _, Some(x)) => to_int(x, false),
         (Float::Abs, _, Some(x)) => float(x.abs()),
