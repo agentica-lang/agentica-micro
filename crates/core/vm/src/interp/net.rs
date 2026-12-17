@@ -37,6 +37,8 @@ pub(super) struct NetWait {
     socket: u64,
     side: Side,
     deadline_ms: Option<u64>,
+    /// Whether its operation is under way, or it waits for its turn.
+    has_turn: bool,
     expired: bool,
     /// The text or the bytes of a send, and how many of them are out.
     sending: Option<(Value, usize)>,
@@ -118,14 +120,14 @@ impl Input {
         if count == 0
             && let Some(End::Failed(error)) = &self.end
         {
-            return Ok(Step::read_failed(error));
+            return Step::read_failed(error);
         }
         let value = Value::try_bytes(pending.get(..count).unwrap_or_default());
         self.consume(count);
         Ok(Step::Ok(value.map_err(|_| HEAP)?))
     }
 
-    fn take_line(&mut self) -> Step {
+    fn take_line(&mut self) -> Result<Step, Code> {
         let feed = self.line_feed();
         let pending = self.pending();
         let (line, used) = match feed {
@@ -134,18 +136,18 @@ impl Input {
                 let line = line.strip_suffix(b"\r").unwrap_or(line);
                 (line, at.saturating_add(1))
             }
-            None if pending.len() > LIMIT => return Step::TooLong,
+            None if pending.len() > LIMIT => return Ok(Step::TooLong),
             None => match &self.end {
                 Some(End::Failed(error)) => return Step::read_failed(error),
                 _ if pending.is_empty() => {
-                    return Step::Fail("net.eof", "network: end of input");
+                    return Ok(Step::Fail("net.eof", "network: end of input"));
                 }
                 _ => (pending, pending.len()),
             },
         };
         let text = micro_builtins::from_utf8(line);
         self.consume(used);
-        Step::Text(text)
+        Ok(Step::Text(text))
     }
 }
 
@@ -177,11 +179,7 @@ impl Socket {
             queue.try_reserve(1).map_err(|_| HEAP)?;
             queue.push(task);
         }
-        Ok(self.has_turn(side, task))
-    }
-
-    fn has_turn(&mut self, side: Side, task: TaskKey) -> bool {
-        self.queue(side).first() == Some(&task) && (side == Side::Read || self.rest.is_none())
+        Ok(self.queue(side).first() == Some(&task) && (side == Side::Read || self.rest.is_none()))
     }
 
     fn leave(
@@ -231,6 +229,15 @@ impl<'a> Network<'a> {
     fn find(&mut self, id: u64) -> Option<&mut Socket> {
         let at = self.sockets.binary_search_by_key(&id, |s| s.id).ok()?;
         self.sockets.get_mut(at)
+    }
+
+    /// Whether the time of `wait` is up. A task that gets its turn after its
+    /// deadline does not start; the close of a socket in time goes first.
+    fn is_late(&mut self, wait: &NetWait, now_ms: u64) -> bool {
+        wait.expired
+            || !wait.has_turn
+                && wait.deadline_ms.is_some_and(|deadline| deadline <= now_ms)
+                && self.find(wait.socket).is_some()
     }
 
     /// The id for the next socket, with room for it in the table.
@@ -337,11 +344,12 @@ impl<'a> Network<'a> {
 }
 
 impl NetWait {
-    fn new(socket: u64, side: Side, deadline_ms: Option<u64>) -> Self {
+    fn new(socket: u64, side: Side, deadline_ms: Option<u64>, has_turn: bool) -> Self {
         Self {
             socket,
             side,
             deadline_ms,
+            has_turn,
             expired: false,
             sending: None,
         }
@@ -365,8 +373,17 @@ enum Step {
 }
 
 impl Step {
-    fn read_failed(error: &NetError) -> Self {
-        Step::System("could not read from the stream", error.clone(), None)
+    /// The error stays with the socket for the next read, so this is a copy.
+    #[allow(clippy::disallowed_methods, reason = "room reserved before the copy")]
+    fn read_failed(error: &NetError) -> Result<Self, Code> {
+        let mut text = String::new();
+        text.try_reserve_exact(error.text.len()).map_err(|_| HEAP)?;
+        text.push_str(&error.text);
+        let error = NetError {
+            text: text.into(),
+            ..*error
+        };
+        Ok(Step::System("could not read from the stream", error, None))
     }
 }
 
@@ -445,15 +462,20 @@ impl<'a> Vm<'a> {
         let call = Call {
             task,
             port,
-            now_ms: if wait.is_none() {
-                timer_now_ms(host)
-            } else {
-                0
-            },
+            now_ms: timer_now_ms(host),
             args: &args,
             arity,
         };
-        let step = self.tcp_step(op, &call, wait)?;
+        let step = match wait {
+            Some(wait) if self.net.is_late(&wait, call.now_ms) => {
+                // The peer may have a part of the operation under way.
+                if wait.has_turn && op != Tcp::Accept {
+                    self.net.close(&mut self.scheduler, wait.socket)?;
+                }
+                TIMED_OUT
+            }
+            wait => self.tcp_step(op, &call, wait)?,
+        };
         let parked = match &step {
             Step::Park(wait) => Some((wait.socket, wait.side)),
             _ => None,
@@ -607,7 +629,7 @@ impl<'a> Vm<'a> {
             let error = NetError {
                 kind: NetErrorKind::Failed,
                 code: Some(22),
-                text: String::from("Invalid argument"),
+                text: "Invalid argument".into(),
             };
             return Ok(Step::System(
                 NO_HOST,
@@ -623,10 +645,7 @@ impl<'a> Vm<'a> {
                 id
             }
         };
-        let opened = if wait.is_some_and(|wait| wait.expired) {
-            self.net.close(&mut self.scheduler, id)?;
-            return Ok(TIMED_OUT);
-        } else if listen {
+        let opened = if listen {
             call.port.listen(id, name, port)
         } else {
             call.port.connect(id, name, port)
@@ -637,7 +656,7 @@ impl<'a> Vm<'a> {
             Ok(Some(end)) => Ok(Step::Ok(connected(socket, &end)?)),
             Ok(None) => {
                 socket.enter(Side::Read, call.task)?;
-                Ok(Step::Park(NetWait::new(id, Side::Read, deadline)))
+                Ok(Step::Park(NetWait::new(id, Side::Read, deadline, true)))
             }
             Err(error) => {
                 self.net.close(&mut self.scheduler, id)?;
@@ -664,13 +683,11 @@ impl<'a> Vm<'a> {
             Ok(deadline) => deadline,
             Err(step) => return Ok(step),
         };
-        if wait.is_some_and(|wait| wait.expired) {
-            return Ok(TIMED_OUT);
-        }
         let next = self.net.next_id()?;
         let listener = self.net.find(id).ok_or(INTERNAL)?;
-        let parked = Ok(Step::Park(NetWait::new(id, Side::Read, deadline)));
-        if !listener.enter(Side::Read, call.task)? {
+        let has_turn = listener.enter(Side::Read, call.task)?;
+        let parked = Ok(Step::Park(NetWait::new(id, Side::Read, deadline, has_turn)));
+        if !has_turn {
             return parked;
         }
         match call.port.accept(id, next) {
@@ -685,16 +702,6 @@ impl<'a> Vm<'a> {
                 Ok(Step::System("network: accept failed", error, None))
             }
         }
-    }
-
-    /// The end of a wait whose time is up. A socket whose operation was under
-    /// way closes, as the peer may have part of it.
-    fn expired(&mut self, id: u64, side: Side, task: TaskKey) -> Result<Step, Fault> {
-        let socket = self.net.find(id).ok_or(INTERNAL)?;
-        if socket.has_turn(side, task) {
-            self.net.close(&mut self.scheduler, id)?;
-        }
-        Ok(TIMED_OUT)
     }
 
     /// A line, or with `want` at most that many bytes.
@@ -713,11 +720,9 @@ impl<'a> Vm<'a> {
         let Some(socket) = self.net.find(id) else {
             return Ok(SOCKET_CLOSED);
         };
-        if wait.is_some_and(|wait| wait.expired) {
-            return self.expired(id, Side::Read, call.task);
-        }
-        let parked = Ok(Step::Park(NetWait::new(id, Side::Read, deadline)));
-        if !socket.enter(Side::Read, call.task)? {
+        let has_turn = socket.enter(Side::Read, call.task)?;
+        let parked = Ok(Step::Park(NetWait::new(id, Side::Read, deadline, has_turn)));
+        if !has_turn {
             return parked;
         }
         while !socket.input.ready(want) {
@@ -727,7 +732,7 @@ impl<'a> Vm<'a> {
         }
         match want {
             Some(count) => Ok(socket.input.take_bytes(count)?),
-            None => Ok(socket.input.take_line()),
+            None => Ok(socket.input.take_line()?),
         }
     }
 
@@ -740,11 +745,9 @@ impl<'a> Vm<'a> {
         let Some(socket) = self.net.find(id) else {
             return Ok(SOCKET_CLOSED);
         };
-        if wait.as_ref().is_some_and(|wait| wait.expired) {
-            return self.expired(id, Side::Write, call.task);
-        }
-        let mut parked = NetWait::new(id, Side::Write, deadline);
-        if !socket.enter(Side::Write, call.task)? {
+        let has_turn = socket.enter(Side::Write, call.task)?;
+        let mut parked = NetWait::new(id, Side::Write, deadline, has_turn);
+        if !has_turn {
             return Ok(Step::Park(parked));
         }
         let mut sent = wait.and_then(|wait| wait.sending).map_or(0, |(_, n)| n);

@@ -5,12 +5,14 @@ use micro_ports::{Endpoint, Net, NetError, NetErrorKind, NetResult};
 
 use crate::{Counting, FakeHost};
 
+/// A host that never answers.
+const SILENT: &str = "10.255.255.1";
 /// The bytes a connection holds while its peer does not read.
 const ROOM: usize = 256 * 1024;
 
 /// An in-memory network of one machine: a program connects to its own
 /// listeners. Like an adapter with threads, it answers a connect and a write
-/// on the second call. The host `silence` never answers.
+/// on the second call. A close with input not read resets the connection.
 #[derive(Default)]
 pub struct FakeNet(RefCell<Loopback>);
 
@@ -20,6 +22,8 @@ struct Loopback {
     sockets: BTreeMap<u64, usize>,
     listeners: BTreeMap<u64, (u16, VecDeque<usize>)>,
     dialing: BTreeSet<u64>,
+    /// Every id so far: each one names one socket or listener, once.
+    used: BTreeSet<u64>,
     news: VecDeque<u64>,
     last_port: u16,
 }
@@ -30,13 +34,14 @@ struct End {
     id: Option<u64>,
     input: VecDeque<u8>,
     eof: bool,
+    reset: bool,
     closed: bool,
     sending: Vec<u8>,
     /// A write waits for room at the peer.
     blocked: bool,
 }
 
-fn failed(kind: NetErrorKind, code: i32, text: &str) -> NetError {
+fn failed(kind: NetErrorKind, code: i32, text: &'static str) -> NetError {
     NetError {
         kind,
         code: Some(code),
@@ -78,6 +83,7 @@ impl Loopback {
     fn end(&mut self, end: usize) {
         self.ends[end].closed = true;
         self.ends[end ^ 1].eof = true;
+        self.ends[end ^ 1].reset = !self.ends[end].input.is_empty();
         self.tell(end ^ 1);
     }
 }
@@ -86,10 +92,11 @@ impl Net for FakeNet {
     fn connect(&self, id: u64, host: &str, port: u16) -> NetResult<Endpoint> {
         self.with(|net| {
             if net.dialing.insert(id) {
-                net.news.extend((host != "silence").then_some(id));
+                assert!(net.used.insert(id), "id {id} again");
+                net.news.extend((host != SILENT).then_some(id));
                 return Ok(None);
             }
-            if host == "silence" {
+            if host == SILENT {
                 return Ok(None);
             }
             let mut listeners = net.listeners.iter_mut();
@@ -110,6 +117,7 @@ impl Net for FakeNet {
 
     fn listen(&self, id: u64, _: &str, port: u16) -> NetResult<Endpoint> {
         self.with(|net| {
+            assert!(net.used.insert(id), "id {id} again");
             net.last_port += 1;
             let port = if port == 0 {
                 40_000 + net.last_port
@@ -127,6 +135,7 @@ impl Net for FakeNet {
             let Some(end) = backlog.pop_front() else {
                 return Ok(None);
             };
+            assert!(net.used.insert(id), "id {id} again");
             net.ends[end].id = Some(id);
             net.sockets.insert(id, end);
             Ok(Some(local(50_000)))
@@ -139,6 +148,10 @@ impl Net for FakeNet {
             let at = net.sockets[&id];
             let end = &mut net.ends[at];
             if end.input.is_empty() {
+                if std::mem::take(&mut end.reset) {
+                    let closed = NetErrorKind::Closed;
+                    return Err(failed(closed, 104, "Connection reset by peer"));
+                }
                 return Ok(end.eof.then_some(0));
             }
             let count = end.input.len().min(buf.len());

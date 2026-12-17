@@ -6,7 +6,8 @@ use micro_vm::{Code, Exit, Run, Status, Vm};
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
-/// The `.stdout` files are what the C VM prints over real sockets.
+/// The `.stdout` files are what the C VM prints over real sockets, but for the
+/// two `turn_` programs, whose sources say why.
 macro_rules! programs {
     ($($name:literal),*) => {
         [$((
@@ -17,13 +18,18 @@ macro_rules! programs {
     };
 }
 
-fn finish(vm: &mut Vm<'_>, host: &mut FakeHost, net: &FakeNet, steps: u32) -> Status {
+/// With `late`, news and the next deadline come at the same moment.
+fn finish(vm: &mut Vm<'_>, host: &mut FakeHost, net: &FakeNet, steps: u32, late: bool) -> Status {
     loop {
         match vm.run(host, steps) {
             Status::Yielded => {}
             Status::Waiting(wait) => {
                 assert!(wait.net || wait.until_ns.is_some(), "nothing ends the wait");
-                net.wait(host, wait.until_ns);
+                if late {
+                    host.wait_for(wait.until_ns);
+                } else {
+                    net.wait(host, wait.until_ns);
+                }
             }
             end => return end,
         }
@@ -32,13 +38,15 @@ fn finish(vm: &mut Vm<'_>, host: &mut FakeHost, net: &FakeNet, steps: u32) -> St
 
 #[test]
 fn programs_print_what_the_c_vm_prints_and_close_every_socket() {
-    for (name, bytes, stdout) in programs!("owners", "waits", "sends") {
+    for (name, bytes, stdout) in
+        programs!("owners", "waits", "sends", "ends", "turn_send", "turn_read")
+    {
         for steps in [1, 7, 10_000] {
             let net = FakeNet::default();
             let mut host = FakeHost::default();
             let mut vm = Vm::load(bytes).unwrap();
             vm.set_net(&net);
-            let end = finish(&mut vm, &mut host, &net, steps);
+            let end = finish(&mut vm, &mut host, &net, steps, name == "turn_read");
             assert_eq!(end, Status::Finished(Exit::Code(0)), "{name} {steps}");
             assert_eq!(String::from_utf8_lossy(host.stdout()), stdout, "{name}");
             assert_eq!(net.open(), 0, "{name}");
@@ -59,24 +67,27 @@ fn tcp_is_unsupported_without_a_network() {
 
 #[test]
 fn a_heap_limit_at_any_point_ends_the_run_and_closes_every_socket() {
-    for (name, bytes, _) in programs!("owners", "waits", "sends") {
+    for (name, bytes, _) in programs!("owners", "waits", "sends", "ends", "turn_send", "turn_read")
+    {
         let mut ended = [0, 0];
-        for shift in 12..26 {
+        for room in (12..26).map(|shift| 1 << shift) {
             let net = FakeNet::default();
             let mut host = FakeHost::new();
             let mut vm = Vm::load(bytes).unwrap();
             vm.set_net(&net);
-            let end = Counting::with_limit(1 << shift, || finish(&mut vm, &mut host, &net, 10_000));
+            let end = Counting::with_limit(room, || {
+                finish(&mut vm, &mut host, &net, 10_000, name == "turn_read")
+            });
             match end {
                 Status::Finished(Exit::Code(0)) => ended[0] += 1,
                 Status::Finished(Exit::Failed(error)) => {
-                    assert_eq!(error.code, Code::RuntimeHeapLimit, "{name} {shift}");
+                    assert_eq!(error.code, Code::RuntimeHeapLimit, "{name} {room}");
                     ended[1] += 1;
                 }
-                other => panic!("{name} {shift}: {other:?}"),
+                other => panic!("{name} {room}: {other:?}"),
             }
             Counting::with_limit(0, || drop(vm));
-            assert_eq!(net.open(), 0, "{name} {shift}");
+            assert_eq!(net.open(), 0, "{name} {room}");
         }
         assert!(ended.iter().all(|n| *n > 0), "{name}: {ended:?}");
     }

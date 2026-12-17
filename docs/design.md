@@ -476,17 +476,24 @@ number means. A call never blocks: it gives its result, an error, or `None` when
 it is not done. The VM then parks the task, and runs the call again when
 `Net::ready` names the socket. `Wait::net` is true while a task waits on a
 socket or a cancelled send has bytes left, so the adapter's wait ends when there
-is news. TLS fits as one more way to open a socket: the rest of the port carries
-plain bytes.
+is news. The port carries plain bytes, which leaves room for TLS: another way to
+open a socket, with errors of its own.
 
 An adapter with threads keeps to these rules:
 
-- Only the thread of the VM calls the port. The other threads leave a result
-  for the next call and end the wait; they never call the VM.
-- `close` ends a socket at once and drops the operation under way, whose result
-  nobody asks for. What `write` has counted still goes out.
+- Only the thread of the VM calls the port. The other threads never call the VM:
+  they store a result, then let `ready` name the socket, then end the wait.
+- News that comes before the wait starts ends it at once: the wait checks for it
+  under its lock. News ends a wait only when `Wait::net` is true.
+- News of a socket repeats its read and its write. A `write` whose copy still
+  goes out answers `None` again.
+- The id that `accept` gets counts only when it answers with a connection. Its
+  error closes the listener, so the adapter tries again after one that passes.
+- `close` drops the operation under way, whose result nobody asks for. What
+  `write` has counted still goes out. A close that can block runs elsewhere.
 - The adapter bounds the bytes it holds: a fixed amount read ahead, and one write
   under way for each socket. They are outside the VM's region (section 5).
+- A dropped adapter closes what is open, as a run that stops early leaves it.
 
 The VM owns the rules, which are the ones of the C VM:
 
@@ -495,7 +502,8 @@ The VM owns the rules, which are the ones of the C VM:
 - `read_line` keeps at most 1 MiB with no line end. Input is read in parts of 4
   to 64 KiB, so memory grows with what came and not with what was asked.
 - A timeout closes the socket if its operation was under way, as the peer may
-  have a part of it. The rest of a cancelled send goes on for the same reason.
+  have a part of it. The rest of a cancelled send goes on for the same reason. A
+  task that only waited for its turn leaves the socket open.
 - A socket closes once: on `TCP.close`, when the task that opened it ends (also
   by a crash or a cancel), or at the end of the run.
 
