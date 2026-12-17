@@ -32,6 +32,7 @@ const PRESENTING: &str = "a frame waits for the screen already: only one task ma
 
 const ONLY_WIDGETS: &str = "a tree takes widgets and no shapes";
 const NO_TREE: &str = "a widget needs a tree: call `tree` first";
+const NO_LAST: &str = "the last frame was no tree";
 const NOT_WHOLE: &str = "the tree lacks some of its widgets";
 
 type Call = Result<HostCall, &'static str>;
@@ -196,11 +197,13 @@ impl State {
         Ok(HostCall::Done(HostValue::Void))
     }
 
-    fn start_tree(&mut self) -> Call {
+    /// `words` are those of the widgets that `tree` has already.
+    fn start_tree(&mut self, tree: Tree, words: &[u32]) -> Call {
         self.version = self.version.wrapping_add(1);
         self.words.clear();
         self.words.extend([TREE, self.version as u32]);
-        self.tree = Some(Tree::default());
+        self.words.extend(words);
+        self.tree = Some(tree);
         Ok(HostCall::Done(HostValue::Int(self.version.into())))
     }
 
@@ -377,7 +380,16 @@ impl<'a> Canvas<'a> {
                 state.shape(CLEAR, &args)
             })
         };
-        let tree = |_: Vec<HostValue>| draw(&State::start_tree);
+        let tree = |_: Vec<HostValue>| draw(&|state| state.start_tree(Tree::default(), &[]));
+        let same_tree = |_: Vec<HostValue>| {
+            let last = self.surface.last();
+            match last.as_ref().map(|frame| frame.as_slice()) {
+                Some([TREE, _, words @ ..]) => {
+                    draw(&|state| state.start_tree(Tree::whole(), words))
+                }
+                _ => Err(NO_LAST),
+            }
+        };
         let widget = |args: Vec<HostValue>| draw(&|state| state.widget(&args));
         let rect = |args: Vec<HostValue>| draw(&|state| state.shape(RECT, &args));
         let circle = |args: Vec<HostValue>| draw(&|state| state.shape(CIRCLE, &args));
@@ -434,6 +446,7 @@ impl<'a> Canvas<'a> {
             function("Canvas.text_width", &[Float, String], Float, &text_width),
             function("Canvas.clip", &[Float, Float, Float, Float], Void, &clip),
             function("Canvas.tree", &[], Int, &tree),
+            function("Canvas.same_tree", &[], Int, &same_tree),
             function(
                 "Canvas.widget",
                 &[Int, Int, Int, Int, HostType::List(&String)],

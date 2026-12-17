@@ -58,19 +58,20 @@ fn a_press_is_for_the_tree_that_was_on_the_screen() {
         tree(surface, 1);
         surface.push(Event::Widget(1, DROP_1));
         tree(surface, 2);
-        // The second item is in the place of the first now. Both presses
-        // came before the user saw it, and the last one after.
+        // The second item is in the place of the first now, and these two
+        // presses came before the user saw it.
         surface.push(Event::Widget(1, DROP_1));
-        surface.push(Event::Widget(1, ADD));
         tree(surface, 3);
-        surface.push(Event::Widget(3, DROP_1));
+        surface.push(Event::Widget(1, ADD));
         tree(surface, 4);
+        surface.push(Event::Widget(4, DROP_1));
+        tree(surface, 5);
         // No such tree, no such widget, and one that says nothing.
         surface.push(Event::Widget(9, ADD));
-        surface.push(Event::Widget(4, 99));
-        surface.push(Event::Widget(4, TITLE));
-        surface.push(Event::Widget(4, ADD));
-        tree(surface, 5);
+        surface.push(Event::Widget(5, 99));
+        surface.push(Event::Widget(5, TITLE));
+        surface.push(Event::Widget(5, ADD));
+        tree(surface, 6);
     });
     assert_eq!(
         log,
@@ -85,13 +86,17 @@ fn a_press_is_for_the_tree_that_was_on_the_screen() {
 }
 
 #[test]
-fn an_equal_tree_is_not_sent_again() {
-    let (frames, log) = play(|surface| {
+fn a_tree_that_shows_the_same_has_a_version_of_its_own() {
+    let (again, log) = play(|surface| {
         tree(surface, 1);
         surface.push(Event::Widget(1, DROP_1));
-        tree(surface, 2);
+        let before = tree(surface, 2);
         // It is gone, so nothing changes.
         surface.push(Event::Widget(1, DROP_1));
+        let again = tree(surface, 3);
+        // No message, no frame.
+        surface.push(Event::Down(1.0, 1.0));
+        surface.resize(400.0, 700.0, 800.0);
         while surface.has_event() {
             std::thread::yield_now();
         }
@@ -99,9 +104,9 @@ fn an_equal_tree_is_not_sent_again() {
             std::thread::yield_now();
             surface.take() != Taken::Nothing
         });
-        more.count()
+        (before[2..] == again[2..], more.count())
     });
-    assert_eq!((frames, log.len()), (0, 2));
+    assert_eq!((again, log.len()), ((true, 0), 2));
 }
 
 #[test]
@@ -124,5 +129,5 @@ fn a_wrong_tree_is_an_error_and_never_shows() {
         .iter()
         .filter(|line| line.starts_with("task crashed"))
         .collect();
-    assert_eq!(refused.len(), 4, "{log:?}");
+    assert_eq!(refused.len(), 5, "{log:?}");
 }

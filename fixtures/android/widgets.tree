@@ -3,20 +3,20 @@ version 1
   1: kind 2 flags 0 value 0 null
     2: kind 0 flags 0 value 0 null
       3: kind 5 flags 0 value 1 Ñandú 😀
-      4: kind 3 flags 0 value 0 null
+      4: kind 3 flags 16 value 0 null
       5: kind 6 flags 3 value 0 Add
-  6: kind 4 flags 0 value 0 items
+  6: kind 4 flags 16 value 0 items
     7: kind 1 flags 0 value 0 null
       8: kind 2 flags 0 value 0 null
         9: kind 0 flags 0 value 0 null
-          10: kind 5 flags 0 value 0 Item 1, with a name that is longer than its room
+          10: kind 5 flags 16 value 0 Item 1, with a name that is longer than its room
           11: kind 6 flags 1 value 0 Drop
       12: kind 2 flags 0 value 0 null
         13: kind 0 flags 0 value 0 null
-          14: kind 5 flags 0 value 0 Item 2, with a name that is longer than its room
+          14: kind 5 flags 16 value 0 Item 2, with a name that is longer than its room
           15: kind 6 flags 0 value 0 Drop
       16: kind 2 flags 0 value 0 null
         17: kind 0 flags 0 value 0 null
-          18: kind 5 flags 0 value 0 Item 3, with a name that is longer than its room
+          18: kind 5 flags 16 value 0 Item 3, with a name that is longer than its room
           19: kind 6 flags 1 value 0 Drop
   20: kind 5 flags 4 value 2 3 items

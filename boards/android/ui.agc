@@ -24,7 +24,10 @@
 ## keeps in them: how far a list is scrolled, or an animation. A part is the same when it is in the same place of the
 ## tree and of the same kind. A component of your own is a function that gives a `Node`.
 ##
-## A tree has 2,000 widgets, 256 KiB of text and 50 levels at most: past that the program ends with RUNTIME-HOST.
+## A press is for the widget that the finger came down on, also when the tree changes before it lifts. Past 64 new
+## trees in that time it says nothing.
+##
+## A tree has 2,000 widgets, 256 KiB of text and 14 levels at most: past that the program ends with RUNTIME-HOST.
 
 import {Canvas, Event} from "canvas"
 import Loop from "pkg/tui/loop"
@@ -55,26 +58,40 @@ def run[M, Msg](app: App[M, Msg]) -> Result[M]
   # A cell of one value that only the loop's task uses: `draw` puts there the trees it sent, for `update`.
   trees: Channel[List[Sent[Msg]]] = Channel.new(1)
   _ = trees.send([], 0)
-  inner: Loop.App[M, Signal[Msg], Wire.Flat[Msg], Event] = Loop.App(
-    model: app.model,
-    update: ->(model: M, signal: Signal[Msg]) { update(app, trees, model, signal) },
-    view: ->(model: M) { Wire.flat(app.view.call(model), Wire.Flat()) },
-    subscriptions: ->(_model: M) { [Loop.Sub.Events(->(event: Event) { Signal.Phone(event) })] },
+  inner: Loop.App[Kit[M], Signal[Msg], Picture[Msg], Event] = Loop.App(
+    model: Kit(model: app.model),
+    update: ->(kit: Kit[M], signal: Signal[Msg]) { update(app, trees, kit, signal) },
+    view: ->(kit: Kit[M]) { Picture(flat: Wire.flat(app.view.call(kit.model), Wire.Flat()), count: kit.count) },
+    subscriptions: ->(_kit: Kit[M]) { [Loop.Sub.Events(->(event: Event) { Signal.Phone(event) })] },
     cmds: app.cmds.map { |cmd| lifted(cmd) },
   )
 
-  backend: Loop.Backend[Wire.Flat[Msg], Event, Seen] = Loop.Backend(
-    draw: ->(flat: Wire.Flat[Msg], before: Optional[Seen]) { draw(trees, flat, before) },
+  backend: Loop.Backend[Picture[Msg], Event, Seen] = Loop.Backend(
+    draw: ->(picture: Picture[Msg], before: Optional[Seen]) { draw(trees, picture, before) },
     next_event: ->(ms: Int) { next_event(ms) },
   )
 
-  Loop.program(backend, inner)
+  case Loop.program(backend, inner)
+    ok(kit) -> ok(kit.model)
+    error(e) -> error(e.message)
+  end
 end
 
 private
 
-# The trees a late press may belong to: the screen has the last one or the one before.
-MAX_SENT = 16
+# The trees a press may belong to: it is for the one that was on the screen when the finger came down.
+MAX_SENT = 64
+
+# `count` is how many messages `update` got.
+struct Kit[M]
+  model: M
+  count: Int = 0
+end
+
+struct Picture[Msg]
+  flat: Wire.Flat[Msg]
+  count: Int
+end
 
 enum Signal[Msg]
   Phone(Event)
@@ -83,7 +100,7 @@ end
 
 # The last tree that the screen got.
 struct Seen
-  version: Int
+  count: Int
   lines: List[Wire.Line]
 end
 
@@ -103,15 +120,15 @@ end
 def update[M, Msg](
   app: App[M, Msg],
   trees: Channel[List[Sent[Msg]]],
-  model: M,
+  kit: Kit[M],
   signal: Signal[Msg],
-) -> Loop.Step[M, Signal[Msg]]
+) -> Loop.Step[Kit[M], Signal[Msg]]
   said: Optional[Msg] = none
   case signal
     Signal.App(msg) -> said = some(msg)
     Signal.Phone(Event.Widget(version, number)) -> said = message(trees, version, number)
     Signal.Phone(Event.Back) ->
-      return Loop.Step(model: model, cmds: [Loop.Cmd.Quit]) if app.back.none?
+      return Loop.Step(model: kit, cmds: [Loop.Cmd.Quit]) if app.back.none?
 
       said = app.back
     Signal.Phone(_) -> nil
@@ -119,9 +136,9 @@ def update[M, Msg](
 
   case said
     some(msg) ->
-      after = app.update.call(model, msg)
-      Loop.Step(model: after.model, cmds: after.cmds.map { |cmd| lifted(cmd) })
-    none -> Loop.Step(model: model)
+      after = app.update.call(kit.model, msg)
+      Loop.Step(model: Kit(model: after.model, count: kit.count + 1), cmds: after.cmds.map { |cmd| lifted(cmd) })
+    none -> Loop.Step(model: kit)
   end
 end
 
@@ -136,16 +153,22 @@ def message[Msg](trees: Channel[List[Sent[Msg]]], version: Int, number: Int) -> 
   none
 end
 
-# A tree that shows the same is not sent again: its messages take the place of those it had.
-def draw[Msg](trees: Channel[List[Sent[Msg]]], flat: Wire.Flat[Msg], before: Optional[Seen]) -> Result[Seen]
-  version = case before
-    some(seen) if seen.lines == flat.lines -> seen.version
-    _ -> Wire.send(flat.lines)
+# With no message since the last tree there is nothing to show.
+def draw[Msg](trees: Channel[List[Sent[Msg]]], picture: Picture[Msg], before: Optional[Seen]) -> Result[Seen]
+  lines = picture.flat.lines
+  same = false
+  case before
+    some(seen) ->
+      return ok(seen) if seen.count == picture.count
+
+      same = seen.lines == lines
+    none -> nil
   end
 
-  others = trees.recv(0).unwrap!.filter { |sent| sent.version != version }
-  _ = trees.send(([Sent(version: version, nodes: flat.nodes)] + others).take(MAX_SENT), 0)
-  ok(Seen(version: version, lines: flat.lines))
+  version = Wire.send(lines, same)
+  others = trees.recv(0).unwrap!
+  _ = trees.send(([Sent(version: version, nodes: picture.flat.nodes)] + others).take(MAX_SENT), 0)
+  ok(Seen(count: picture.count, lines: lines))
 end
 
 def next_event(ms: Int) -> Result[Optional[Event]]

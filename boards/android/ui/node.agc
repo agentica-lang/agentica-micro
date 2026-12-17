@@ -21,15 +21,19 @@ end
 ## and the rest with the functions below. They are no functions because the checker passes the type of a tree down
 ## through a variant and not through a generic function, where `[Ui.text("a"), ...]` fails.
 enum Node[Msg]
-  ## Children side by side, in the middle of the row's height. Where they do not fit, the widest give way first.
+  ## Children side by side, in the middle of the row's height, each as wide as it needs. Where they do not fit the
+  ## last ones get less, or nothing: put a `Fill` around the one that gives way, such as a long text.
   Row(List[Node[Msg]])
   ## Children one under another, each with the whole width.
   Col(List[Node[Msg]])
   ## A child on a panel.
   Box(Node[Msg])
-  ## Takes the room that is left in a row or a column.
+  ## A child of a row or a column that takes the room the others leave. Several of them share it.
+  Fill(Node[Msg])
+  ## Free room that fills.
   Spacer
-  ## A child that may be higher than its room. With another key it is another one, that starts at its top.
+  ## A child that may be higher than its room; in a row or a column it fills. With another key it is another one,
+  ## that starts at its top.
   Scroll(String, Node[Msg])
   Text(String, Look, Align)
   Button(String, Msg, Tone, Bool)

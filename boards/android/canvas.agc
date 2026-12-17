@@ -77,9 +77,12 @@ host module Canvas
   # shapes, and gives its version. `ui.agc` is the module for it.
   def tree() -> Int
 
+  # A frame with the last tree again, under a new version that it gives.
+  def same_tree() -> Int
+
   # The next widget of the tree, each one before its children; `ui/wire.agc`
   # has the numbers. RUNTIME-HOST for one that does not fit where it is, or
-  # past 2,000 widgets, 256 KiB of text or 50 levels.
+  # past 2,000 widgets, 256 KiB of text or 14 levels.
   def widget(kind: Int, flags: Int, value: Int, children: Int, texts: List[String]) -> Void
 
   # Shows the frame and waits until the screen has taken it, so a loop

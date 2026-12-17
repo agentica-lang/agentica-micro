@@ -31,6 +31,7 @@ def nested(_model: Int) -> Node[Int]
 end
 
 def main() -> Void
+  refused(-> { Canvas.same_tree() })
   refused(-> { Canvas.widget(5, 0, 0, 0, ["no tree"]) })
   Canvas.tree()
   Canvas.widget(1, 0, 0, 2, [])

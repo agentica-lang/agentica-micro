@@ -256,6 +256,7 @@ android PROGRAM="fixtures/android/hub.agcb":
         < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TreeCheck \
         < fixtures/android/widgets.frame | diff fixtures/android/widgets.tree -
+    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PressCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
         $(find "$out/build/classes" -name '*.class')

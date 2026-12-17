@@ -281,6 +281,11 @@ impl Surface {
         self.lock().show(frame);
     }
 
+    /// The frame that was presented last in this run.
+    pub fn last(&self) -> Option<Frame> {
+        self.lock().last.clone()
+    }
+
     pub fn take(&self) -> Taken {
         let mut state = self.lock();
         let Some(frame) = state.next.take() else {

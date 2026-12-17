@@ -82,8 +82,9 @@ A frame is shapes or a tree of Android's own widgets, for the UI kit
 comes before `agentica compile`). `ui/wire.agc` gives each part a line,
 `src/tree.rs` checks the tree and its limits, `Tree.java` reads it and
 `Widgets.java` makes and updates the views, by their place in the tree. A press
-comes back with the version of its tree: the kit keeps the last ones, so a late
-press says what the user saw and nothing else. A new kind of widget changes
+comes back with the version of the tree that the finger came down on (`Press.java`):
+the kit keeps the last ones, so a late press says what the user saw and nothing
+else. Each message gives a version, also when the tree shows the same. A new kind of widget changes
 those four files, and gets a part in `fixtures/android/widgets.agc`, whose
 first tree is `widgets.frame` (checked by `cargo test`) and `widgets.tree` (the
 same words read by `TreeCheck`, in `just android`). `just android-check` checks
@@ -93,6 +94,10 @@ No test runs the views. On a phone, after a change of `Widgets.java` or
 `MainActivity.java`, try with `widgets.agcb`:
 
 - each widget, also disabled and with a long text, and a press on each;
+- a button held while its item goes away: the press is for that item;
+- a row in a row, updated twice, and a cut text made shorter: each has its
+  width again;
+- rows and columns in turn, 14 levels: no freeze;
 - a scroll that keeps its place when the tree changes;
 - the app hidden and opened again, and an activity made again in the same
   process (`am start --activity-clear-task`): they show the last tree;

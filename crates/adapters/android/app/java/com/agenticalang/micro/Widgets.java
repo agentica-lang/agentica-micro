@@ -7,14 +7,15 @@ import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import java.util.Arrays;
 
 /** Shows a tree as Android's own widgets. A view stays while a tree has the same kind in its place. */
 final class Widgets extends FrameLayout {
@@ -47,6 +48,8 @@ final class Widgets extends FrameLayout {
         super(context);
         setBackgroundColor(BACKGROUND);
         setVisibility(INVISIBLE);
+        // A touch beside the widgets is not for the screen under them.
+        setClickable(true);
     }
 
     void show(Tree tree) {
@@ -57,6 +60,9 @@ final class Widgets extends FrameLayout {
 
     /** Shapes take their place. */
     void clear() {
+        if (getVisibility() == INVISIBLE) {
+            return;
+        }
         removeAllViews();
         setVisibility(INVISIBLE);
     }
@@ -85,7 +91,10 @@ final class Widgets extends FrameLayout {
                 put(group, i, node.children[i]);
             }
             int extra = group.getChildCount() - node.children.length;
-            group.removeViews(node.children.length, extra);
+            // It asks for a layout, also when it has nothing to remove.
+            if (extra > 0) {
+                group.removeViews(node.children.length, extra);
+            }
         }
     }
 
@@ -93,11 +102,12 @@ final class Widgets extends FrameLayout {
         if (!(parent instanceof LinearLayout)) {
             return new LayoutParams(MATCH, parent == this ? MATCH : WRAP);
         }
-        boolean row = parent instanceof Row;
-        boolean spacer = node.kind == Tree.SPACER;
-        boolean fills = spacer || !row && node.kind == Tree.SCROLL;
+        boolean row = ((LinearLayout) parent).getOrientation() == LinearLayout.HORIZONTAL;
+        boolean fills = node.has(Tree.FILL);
+        // A spacer that takes the height of its row would take all there is.
+        int height = fills && !row || node.kind == Tree.SPACER ? 0 : WRAP;
         LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(
-                spacer ? 0 : row ? WRAP : MATCH, fills ? 0 : WRAP, fills ? 1 : 0);
+                !row ? MATCH : fills ? 0 : WRAP, height, fills ? 1 : 0);
         int gap = index == 0 ? 0 : dp(GAP);
         at.setMargins(row ? gap : 0, row ? 0 : gap, 0, 0);
         return at;
@@ -106,8 +116,12 @@ final class Widgets extends FrameLayout {
     private View make(Tree.Node node) {
         Context context = getContext();
         switch (node.kind) {
-            case Tree.ROW:
-                return new Row(context);
+            case Tree.ROW: {
+                LinearLayout row = new LinearLayout(context);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBaselineAligned(false);
+                return row;
+            }
             case Tree.COL: {
                 LinearLayout column = new LinearLayout(context);
                 column.setOrientation(LinearLayout.VERTICAL);
@@ -134,8 +148,7 @@ final class Widgets extends FrameLayout {
                 button.setMinimumHeight(dp(TOUCH));
                 button.setPadding(dp(PADDING), 0, dp(PADDING), 0);
                 button.setTextSize(TypedValue.COMPLEX_UNIT_SP, BODY_SIZE);
-                button.setOnClickListener(
-                        v -> Native.press(version, ((Tree.Node) v.getTag()).number));
+                tellPresses(button);
                 return oneLine(button);
             }
             default:
@@ -175,6 +188,30 @@ final class Widgets extends FrameLayout {
                 : node.has(Tree.END) ? Gravity.END : Gravity.START);
     }
 
+    private void tellPresses(View view) {
+        Press press = new Press();
+        float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+        view.setOnTouchListener((v, event) -> {
+            float x = event.getX();
+            float y = event.getY();
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                press.down(version, ((Tree.Node) v.getTag()).number);
+            } else if (action == MotionEvent.ACTION_CANCEL
+                    || x < -slop
+                    || y < -slop
+                    || x >= v.getWidth() + slop
+                    || y >= v.getHeight() + slop) {
+                press.cancel();
+            }
+            return false;
+        });
+        view.setOnClickListener(v -> {
+            press.click(version, ((Tree.Node) v.getTag()).number);
+            Native.press(press.tree, press.number);
+        });
+    }
+
     private static TextView oneLine(TextView text) {
         text.setSingleLine();
         text.setEllipsize(TextUtils.TruncateAt.END);
@@ -186,49 +223,5 @@ final class Widgets extends FrameLayout {
         shape.setColor(color);
         shape.setCornerRadius(dp(RADIUS));
         return shape;
-    }
-
-    /** Where the children do not fit, the widest give way first, down to one width for all. */
-    private static final class Row extends LinearLayout {
-        Row(Context context) {
-            super(context);
-            setGravity(Gravity.CENTER_VERTICAL);
-            setBaselineAligned(false);
-        }
-
-        @Override
-        protected void onMeasure(int width, int height) {
-            if (MeasureSpec.getMode(width) != MeasureSpec.UNSPECIFIED) {
-                share(MeasureSpec.getSize(width));
-            }
-            super.onMeasure(width, height);
-        }
-
-        private void share(int room) {
-            int[] widths = new int[getChildCount()];
-            for (int i = 0; i < widths.length; i++) {
-                View child = getChildAt(i);
-                child.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
-                widths[i] = child.getMeasuredWidth();
-                room -= ((LayoutParams) child.getLayoutParams()).leftMargin;
-            }
-            int[] sorted = widths.clone();
-            Arrays.sort(sorted);
-            int most = Integer.MAX_VALUE;
-            for (int i = 0; i < sorted.length; i++) {
-                int fair = Math.max(room, 0) / (sorted.length - i);
-                if (sorted[i] > fair) {
-                    most = fair;
-                    break;
-                }
-                room -= sorted[i];
-            }
-            for (int i = 0; i < widths.length; i++) {
-                LayoutParams at = (LayoutParams) getChildAt(i).getLayoutParams();
-                if (at.weight == 0) {
-                    at.width = widths[i] > most ? most : WRAP;
-                }
-            }
-        }
     }
 }

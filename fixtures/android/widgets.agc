@@ -33,7 +33,7 @@ def view(model: Model) -> Node[Msg]
 end
 
 def row(item: Int) -> Node[Msg]
-  name: Node[Msg] = Ui.text("Item #{item}, with a name that is longer than its room")
+  name: Node[Msg] = Node.Fill(Ui.text("Item #{item}, with a name that is longer than its room"))
   Node.Box(Node.Row([name, Ui.button("Drop", Msg.Drop(item), Ui.Tone.Quiet, item != 2)]))
 end
 

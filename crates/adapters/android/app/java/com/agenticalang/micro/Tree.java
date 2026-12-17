@@ -19,6 +19,9 @@ final class Tree {
     static final int MIDDLE = 4;
     static final int END = 8;
 
+    /** Takes the room that is left in its row or column. */
+    static final int FILL = 16;
+
     private static final int START = 8;
 
     static final class Node {
@@ -40,7 +43,9 @@ final class Tree {
 
         /** Whether the view of `before` can show this one. */
         boolean follows(Node before) {
-            return kind == before.kind && (kind != SCROLL || text.equals(before.text));
+            return kind == before.kind
+                    && has(FILL) == before.has(FILL)
+                    && (kind != SCROLL || text.equals(before.text));
         }
     }
 

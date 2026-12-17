@@ -4,8 +4,10 @@
 const MAX_WIDGETS: usize = 2000;
 const MAX_TEXT: usize = 256 * 1024;
 
-/// Each level is a few calls on the stack of the UI thread.
-const MAX_LEVELS: usize = 50;
+/// Android measures some children twice, so each level may double the time of a
+/// layout: rows and columns in turn took 53 ms at 14 levels on a phone of 2018,
+/// and 361 ms at 18.
+const MAX_LEVELS: usize = 14;
 
 /// How many children and texts a widget has, by its kind: the numbers of
 /// `boards/android/ui/wire.agc` and `Tree.java`.
@@ -35,6 +37,14 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// One that was checked before, and takes no more widgets.
+    pub fn whole() -> Self {
+        Self {
+            widgets: 1,
+            ..Self::default()
+        }
+    }
+
     pub fn is_whole(&self) -> bool {
         self.widgets > 0 && self.open.is_empty()
     }
@@ -70,7 +80,7 @@ impl Tree {
             return Err("the tree has more than 256 KiB of text");
         }
         if self.open.len() == MAX_LEVELS {
-            return Err("the tree has more than 50 levels");
+            return Err("the tree has more than 14 levels");
         }
         self.widgets += 1;
         self.text += bytes;
