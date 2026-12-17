@@ -505,7 +505,7 @@ mod tests {
 
             vm.run(&mut host, TURN_STEPS);
             assert!(!vm.host_open(FIRST_TICKET));
-            child.settle(&mut vm);
+            child.settle(&mut vm, |_| {});
             assert!(!knows());
         });
     }

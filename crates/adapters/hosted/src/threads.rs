@@ -218,7 +218,7 @@ impl<P: Send + Sync + 'static> Machine for Threads<P> {
         heap::host_io(|| {
             // Re-allocate outside the parent's heap budget so the child's
             // drop does not leak bytes from the parent's room.
-            let args: Vec<String> = args.into_iter().map(|arg| arg.clone()).collect();
+            let args: Vec<String> = args.iter().cloned().collect();
             let mut children = self.children.borrow_mut();
             let mut i = 0;
             while i < children.len() {
