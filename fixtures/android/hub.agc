@@ -1,5 +1,6 @@
 import {Canvas, Event} from "../../boards/android/canvas"
 import Storybook from "storybook"
+import Cores from "link"
 
 BACKGROUND = 0xFF0E0E14
 PANEL = 0xFF1C1C26
@@ -8,8 +9,8 @@ GREY = 0xFF8E8E9E
 DARK_RED = 0xFF940127
 RED = 0xFFF3143E
 LOGO_WHITE = 0xFFFAFAFA
-PALETTE = [0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFFFACC15, 0xFFFB7185, 0xFF818CF8, 0xFF60A5FA]
-ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "Widgets", "Network", "About"]
+PALETTE = [0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFFFACC15, 0xFFFB7185, 0xFF818CF8, 0xFF60A5FA, 0xFF38BDF8]
+ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "Widgets", "Network", "About", "Cores"]
 HINTS = [
   "drag to turn it",
   "tap the sky",
@@ -18,6 +19,7 @@ HINTS = [
   "look at each one",
   "send an HTTP request",
   "what is running here",
+  "run on more than one VM",
 ]
 HEADER = 64.0
 GRAVITY = 900.0
@@ -152,8 +154,8 @@ def logo_part(pixels: List[Float], left: Float, above: Float, s: Float, color: I
   Canvas.polygon(points, color)
 end
 
-# The menu is 776 high; a lower screen shrinks it, so the last row is there.
-def menu_scale() -> Float = (Canvas.height() / 776.0).clamp(0.0, 1.0)
+# The menu is 854 high; a lower screen shrinks it, so the last row is there.
+def menu_scale() -> Float = (Canvas.height() / 854.0).clamp(0.0, 1.0)
 
 def row_top(index: Int) -> Float = (220.0 + index.to_f * 78.0) * menu_scale()
 
@@ -619,6 +621,7 @@ def draw_about() -> Void
 end
 
 def main() -> Void
+  return if Cores.child_worker()
   while true
     case choose()
       0 -> cube_demo()
@@ -628,6 +631,7 @@ def main() -> Void
       4 -> Storybook.open()
       5 -> network_page()
       6 -> about_page()
+      7 -> Cores.open()
       _ -> return
     end
   end
