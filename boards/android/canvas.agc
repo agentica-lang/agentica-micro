@@ -42,6 +42,7 @@ end
 host module Canvas
   resource Image
 
+
   def width() -> Float
 
   # The height above the phone's keyboard while it is open.

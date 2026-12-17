@@ -54,7 +54,7 @@ impl Event {
 
 /// The words `canvas` writes and `Frame.java` reads, and the images they
 /// name.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Frame {
     pub words: Vec<u32>,
     pub images: BTreeMap<u32, Arc<Image>>,
@@ -76,7 +76,7 @@ impl From<Vec<u32>> for Frame {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Taken {
     Frame(Arc<Frame>),
     Nothing,

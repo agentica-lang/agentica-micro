@@ -4,6 +4,10 @@
 
 ### Added
 
+- `Canvas.image(columns, pixels, palette)` makes an image of the Android app
+  from pixels, and `Canvas.sprite(image, x, y, w, h)` draws it as one shape
+  with sharp pixels: a sprite, or the pixels of a fire or a small screen made
+  again for each frame. The arcade draws with them.
 - `fixtures/android/arcade.agc`: a pixel art shooter, a pixel fire, a 3D flame
   and a growing load, with the time that the VM takes for each frame.
 

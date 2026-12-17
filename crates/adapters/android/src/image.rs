@@ -66,6 +66,12 @@ impl Image {
     }
 }
 
+impl PartialEq for Image {
+    fn eq(&self, other: &Self) -> bool {
+        (self.columns, &self.pixels) == (other.columns, &other.pixels)
+    }
+}
+
 impl Drop for Image {
     fn drop(&mut self) {
         self.used

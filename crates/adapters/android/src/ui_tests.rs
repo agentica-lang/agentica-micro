@@ -42,7 +42,7 @@ fn tree(surface: &Surface, version: u32) -> Vec<u32> {
 fn frame(surface: &Surface, is_it: impl Fn(&[u32]) -> bool) -> Vec<u32> {
     loop {
         match surface.take() {
-            Taken::Frame(frame) if is_it(&frame) => return frame.to_vec(),
+            Taken::Frame(frame) if is_it(&frame.words) => return frame.words.clone(),
             Taken::Ended => panic!("the program ended"),
             _ => std::thread::yield_now(),
         }
@@ -318,7 +318,7 @@ fn a_wrong_tree_is_an_error_and_never_shows() {
         let mut frames = Vec::new();
         loop {
             match surface.take() {
-                Taken::Frame(frame) => frames.push(frame.to_vec()),
+                Taken::Frame(frame) => frames.push(frame.words.clone()),
                 Taken::Nothing => std::thread::yield_now(),
                 Taken::Ended => return frames,
             }
