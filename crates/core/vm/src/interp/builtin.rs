@@ -32,7 +32,11 @@ impl Vm<'_> {
     ) -> Result<Flow, Fault> {
         let builtin = self.program.builtins.get(index).ok_or(INTERNAL)?;
         let link = *self.links.get(index).ok_or(INTERNAL)?;
-        let present = |entry: &Builtin| self.net.present() || !matches!(entry, Builtin::Tcp(_));
+        let present = |entry: &Builtin| match entry {
+            Builtin::Tcp(_) => self.net.present(),
+            Builtin::Tls(_) => self.net.tls_present(),
+            _ => true,
+        };
         let Some(entry) = link.filter(present) else {
             if let Some(Some(function)) = self.host_links.get(index) {
                 return self
@@ -68,6 +72,7 @@ impl Vm<'_> {
             Builtin::Task(task) => return self.task_builtin(host, task, start, arity, turn),
             Builtin::Channel(channel) => return self.channel_builtin(host, channel, start, turn),
             Builtin::Tcp(op) => return self.tcp_builtin(host, op, start, arity, turn),
+            Builtin::Tls(op) => return self.tls_builtin(host, op, start, arity, turn),
             Builtin::EnumName | Builtin::EnumParse | Builtin::FailArg => {
                 self.vm_builtin(entry, start, arity, turn)?
             }

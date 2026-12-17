@@ -44,7 +44,7 @@ pub use native::{Machine, Nat, Next};
 pub use range::Rng;
 pub use result::{ErrorKit, Res};
 pub use string::Str;
-pub use tcp::Tcp;
+pub use tcp::{Tcp, Tls};
 pub use time::Time;
 
 /// An entry of the table.
@@ -62,6 +62,8 @@ pub enum Builtin {
     Channel(Channel),
     /// `TCP.*`: the interpreter holds the sockets.
     Tcp(Tcp),
+    /// `TLS.*`: client TLS over `TCP` sockets.
+    Tls(Tls),
     /// `System.args`: the program's arguments are the interpreter's state, so
     /// it answers this entry itself.
     Args,
@@ -208,7 +210,8 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| result::link(key, arity).map(Builtin::Result))
                 .or_else(|| native::link(key, arity).map(Builtin::Native))
                 .or_else(|| time::link(key, arity).map(Builtin::Time))
-                .or_else(|| tcp::link(key, arity).map(Builtin::Tcp));
+                .or_else(|| tcp::link(key, arity).map(Builtin::Tcp))
+                .or_else(|| tcp::link_tls(key, arity).map(Builtin::Tls));
         }
     })
 }
@@ -260,7 +263,11 @@ impl Builtin {
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
             Builtin::Time(entry) => time::call(entry, host, args),
-            Builtin::Result(_) | Builtin::Task(_) | Builtin::Channel(_) | Builtin::Tcp(_) => WRONG,
+            Builtin::Result(_)
+            | Builtin::Task(_)
+            | Builtin::Channel(_)
+            | Builtin::Tcp(_)
+            | Builtin::Tls(_) => WRONG,
             Builtin::JsonParse => json::parse(args),
             Builtin::JsonEncode => json::encode(args, units),
             Builtin::Json(entry) => json::call_metered(entry, args, units),

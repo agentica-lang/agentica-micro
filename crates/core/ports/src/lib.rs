@@ -317,7 +317,38 @@ pub enum NetErrorKind {
     TimedOut,
     /// The peer reset or closed the connection.
     Closed,
+    /// A TLS setup, certificate, or handshake failure.
+    Tls,
     Failed,
+}
+
+/// Options for a client `TLS.Context`, checked when it is built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TlsClientOptions<'a> {
+    pub ca_file: &'a str,
+    pub cert_file: &'a str,
+    pub key_file: &'a str,
+    pub alpn: &'a [String],
+}
+
+/// Client TLS over [`Net`] stream sockets.
+pub trait Tls {
+    /// Checks `options` for this target when building a `TLS.Context`.
+    fn check_client(&self, options: &TlsClientOptions<'_>) -> Result<(), NetError>;
+
+    /// Starts or polls a TLS client connection for `id`, with the rules of
+    /// [`Net::connect`].
+    fn connect(
+        &self,
+        id: u64,
+        host: &str,
+        port: u16,
+        options: &TlsClientOptions<'_>,
+    ) -> NetResult<Endpoint>;
+
+    /// The ALPN protocol selected in the handshake of `id`, or empty for none,
+    /// a plain socket, or a closed socket.
+    fn alpn(&self, id: u64) -> String;
 }
 
 /// The peer of a connection, or the local end of a listener.
@@ -404,4 +435,9 @@ pub trait Net {
     /// The next socket with news since it was last named here. One that is
     /// closed, or has nothing new, does no harm.
     fn ready(&self) -> Option<u64>;
+
+    /// Client TLS support, or `None` when the target has no TLS.
+    fn tls(&self) -> Option<&dyn Tls> {
+        None
+    }
 }

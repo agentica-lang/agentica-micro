@@ -2,10 +2,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-use micro_builtins::{Outcome, Tcp};
+use micro_builtins::{Outcome, Tcp, Tls as TlsOp};
 use micro_diag::Code;
-use micro_ports::{Endpoint, Host, Net, NetError, NetErrorKind};
-use micro_value::{Map, ResourceKey, TaskKey, Value};
+use micro_ports::{Endpoint, Host, Net, NetError, NetErrorKind, Tls, TlsClientOptions};
+use micro_value::{Map, ResourceKey, ResourceReleases, TaskKey, Value};
 
 use super::object::Sink;
 use super::task::{Scheduler, timer_deadline, timer_now_ms};
@@ -17,6 +17,7 @@ const READ_FAILED: &str = "could not read from the stream";
 const WRITE_FAILED: &str = "could not write to the stream";
 const SOCKET: &str = "TCP.Socket";
 const LISTENER: &str = "TCP.Listener";
+const TLS_CONTEXT: &str = "TLS.Context";
 /// The longest line, and the most bytes of one call.
 const LIMIT: usize = 1_048_576;
 /// What the write buffer holds before a write waits, unless the program says.
@@ -321,17 +322,62 @@ impl Socket {
     }
 }
 
+struct TlsContext {
+    id: u64,
+    ca_file: String,
+    cert_file: String,
+    key_file: String,
+    alpn: Vec<String>,
+}
+
+impl TlsContext {
+    fn options(&self) -> TlsClientOptions<'_> {
+        TlsClientOptions {
+            ca_file: &self.ca_file,
+            cert_file: &self.cert_file,
+            key_file: &self.key_file,
+            alpn: &self.alpn,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Network<'a> {
     port: Option<&'a dyn Net>,
     /// In the order of their ids.
     sockets: Vec<Socket>,
     last_id: u64,
+    contexts: Vec<TlsContext>,
+    context_releases: Option<ResourceReleases>,
+    last_context_id: u64,
 }
 
 impl<'a> Network<'a> {
     pub(super) fn present(&self) -> bool {
         self.port.is_some()
+    }
+
+    pub(super) fn tls_present(&self) -> bool {
+        self.port.is_some_and(|port| port.tls().is_some())
+    }
+
+    fn reap_contexts(&mut self) {
+        let Some(releases) = &self.context_releases else {
+            return;
+        };
+        while let Some(key) = releases.pop() {
+            if let Ok(at) = self
+                .contexts
+                .binary_search_by_key(&key.generation, |c| c.id)
+            {
+                self.contexts.remove(at);
+            }
+        }
+    }
+
+    fn find_context(&self, id: u64) -> Option<&TlsContext> {
+        let at = self.contexts.binary_search_by_key(&id, |c| c.id).ok()?;
+        self.contexts.get(at)
     }
 
     /// The socket of a handle.
@@ -423,10 +469,12 @@ impl<'a> Network<'a> {
         while let Some((port, mut socket)) = self.port.zip(self.sockets.pop()) {
             socket.end(port, true);
         }
+        self.contexts.clear();
     }
 
     /// Wakes the tasks of every socket with news.
     pub(super) fn poll(&mut self, scheduler: &mut Scheduler) -> Result<(), Code> {
+        self.reap_contexts();
         let Some(port) = self.port.filter(|_| !self.sockets.is_empty()) else {
             return Ok(());
         };
@@ -561,6 +609,7 @@ fn kind_name(kind: NetErrorKind) -> &'static str {
         NetErrorKind::Refused => "net.refused",
         NetErrorKind::TimedOut => "net.timeout",
         NetErrorKind::Closed => "net.closed",
+        NetErrorKind::Tls => "net.tls",
         NetErrorKind::Failed => "net.failed",
     }
 }
@@ -594,6 +643,45 @@ impl<'a> Vm<'a> {
         arity: usize,
         turn: &mut Turn,
     ) -> Result<Flow, Fault> {
+        let charge_write = matches!(
+            op,
+            Tcp::Send | Tcp::SendBytes | Tcp::Write | Tcp::WriteBytes
+        );
+        self.net_builtin(
+            host,
+            start,
+            arity,
+            turn,
+            charge_write,
+            op == Tcp::Accept,
+            |vm, call, wait| vm.tcp_step(op, call, wait),
+        )
+    }
+
+    pub(super) fn tls_builtin<H: Host>(
+        &mut self,
+        host: &H,
+        op: TlsOp,
+        start: usize,
+        arity: usize,
+        turn: &mut Turn,
+    ) -> Result<Flow, Fault> {
+        self.net_builtin(host, start, arity, turn, false, false, |vm, call, wait| {
+            vm.tls_step(op, call, wait)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn net_builtin<H: Host>(
+        &mut self,
+        host: &H,
+        start: usize,
+        arity: usize,
+        turn: &mut Turn,
+        charge_write: bool,
+        is_accept: bool,
+        run_step: impl FnOnce(&mut Self, &Call<'_>, Option<NetWait>) -> Result<Step, Fault>,
+    ) -> Result<Flow, Fault> {
         let task = self.scheduler.active_key()?;
         let port = self.net.port.ok_or(INTERNAL)?;
         let wait = self.scheduler.task(task)?.net.take();
@@ -602,14 +690,9 @@ impl<'a> Vm<'a> {
             .registers
             .get(start..start.saturating_add(arity))
             .ok_or(INTERNAL)?;
-        let args: [Value; 3] =
+        let args: [Value; 4] =
             core::array::from_fn(|n| window.get(n).cloned().unwrap_or(Value::void()));
-        if wait.is_none()
-            && matches!(
-                op,
-                Tcp::Send | Tcp::SendBytes | Tcp::Write | Tcp::WriteBytes
-            )
-        {
+        if wait.is_none() && charge_write {
             turn.charge(args[1].byte_units());
         }
         let id = match (&wait, args[0].resource_key()) {
@@ -626,7 +709,7 @@ impl<'a> Vm<'a> {
         let step = match wait {
             Some(wait) if self.net.is_late(&wait, call.now_ms) => {
                 // The peer may have a part of the operation under way.
-                if wait.has_turn && op != Tcp::Accept {
+                if wait.has_turn && !is_accept {
                     self.net.close(&mut self.scheduler, wait.socket, false)?;
                 }
                 TIMED_OUT
@@ -638,7 +721,7 @@ impl<'a> Vm<'a> {
                 Flush::Out => Step::Ok(Value::void()),
                 Flush::Failed(error) => Step::System(WRITE_FAILED, error, None),
             },
-            wait => self.tcp_step(op, &call, wait)?,
+            wait => run_step(self, &call, wait)?,
         };
         let parked = match &step {
             Step::Park(wait) => Some(wait),
@@ -836,6 +919,18 @@ impl<'a> Vm<'a> {
         } else {
             call.port.connect(id, name, port)
         };
+        self.finish_open(id, listen, deadline, call, number, opened)
+    }
+
+    fn finish_open(
+        &mut self,
+        id: u64,
+        listen: bool,
+        deadline: Option<u64>,
+        call: &Call<'_>,
+        number: i64,
+        opened: Result<Option<Endpoint>, NetError>,
+    ) -> Result<Step, Fault> {
         let socket = self.net.find(id).ok_or(INTERNAL)?;
         match opened {
             Ok(Some(end)) if listen => Ok(Step::Ok(handle(LISTENER, id, end.port)?)),
@@ -848,6 +943,7 @@ impl<'a> Vm<'a> {
                 self.net.close(&mut self.scheduler, id, false)?;
                 let head = match (error.kind, listen) {
                     (NetErrorKind::HostNotFound, _) => NO_HOST,
+                    (NetErrorKind::Tls, _) => "network: TLS connect failed",
                     (_, true) => "network: listen failed",
                     (_, false) => "network: connection failed",
                 };
@@ -858,6 +954,154 @@ impl<'a> Vm<'a> {
                 ))
             }
         }
+    }
+
+    fn tls_step(
+        &mut self,
+        op: TlsOp,
+        call: &Call<'_>,
+        wait: Option<NetWait>,
+    ) -> Result<Step, Fault> {
+        let tls = call.port.tls().ok_or(INTERNAL)?;
+        match op {
+            TlsOp::ClientContext => self.tls_client_context(tls, call),
+            TlsOp::Connect => self.tls_connect(tls, call, wait),
+            TlsOp::Alpn => {
+                let id = call.id(SOCKET)?;
+                let alpn = match self.net.find(id) {
+                    Some(_) => tls.alpn(id),
+                    None => String::new(),
+                };
+                Ok(Step::Done(text(&alpn)?))
+            }
+        }
+    }
+
+    #[allow(clippy::disallowed_methods, reason = "room reserved before pushing")]
+    fn tls_client_context(&mut self, tls: &dyn Tls, call: &Call<'_>) -> Result<Step, Fault> {
+        let (_, fields) = call.args[0].as_struct().ok_or(WRONG_TAG)?;
+        let [ca_val, cert_val, key_val, alpn_val] = fields else {
+            return Err(WRONG_TAG);
+        };
+        let ca_file = ca_val.as_str().ok_or(WRONG_TAG)?;
+        let cert_file = cert_val.as_str().ok_or(WRONG_TAG)?;
+        let key_file = key_val.as_str().ok_or(WRONG_TAG)?;
+        let alpn_list = alpn_val.as_list().ok_or(WRONG_TAG)?;
+
+        let mut wire_len = 0usize;
+        let mut alpn = Vec::new();
+        alpn.try_reserve_exact(alpn_list.len()).map_err(|_| HEAP)?;
+        for item in alpn_list.iter() {
+            let name = item.as_str().ok_or(WRONG_TAG)?;
+            if name.is_empty() || name.len() > 255 {
+                return Ok(Step::Fail(
+                    "argument",
+                    "network: an ALPN protocol name is 1 to 255 bytes",
+                ));
+            }
+            wire_len = wire_len.saturating_add(1).saturating_add(name.len());
+            if wire_len > 65_535 {
+                return Ok(Step::Fail(
+                    "argument",
+                    "network: the ALPN protocols take more than 65535 bytes",
+                ));
+            }
+            alpn.push(try_copy_str(name)?);
+        }
+        if ca_file.contains('\0') || cert_file.contains('\0') || key_file.contains('\0') {
+            return Ok(Step::Fail("argument", "network: path cannot contain NUL"));
+        }
+        if cert_file.is_empty() != key_file.is_empty() {
+            return Ok(Step::Fail(
+                "argument",
+                "network: cert_file and key_file go together",
+            ));
+        }
+
+        let options = TlsClientOptions {
+            ca_file,
+            cert_file,
+            key_file,
+            alpn: &alpn,
+        };
+        if let Err(error) = tls.check_client(&options) {
+            return Ok(Step::System(
+                "network: TLS client setup failed",
+                error,
+                None,
+            ));
+        }
+
+        self.net.reap_contexts();
+        if self.net.context_releases.is_none() {
+            self.net.context_releases = Some(ResourceReleases::try_new().map_err(|_| HEAP)?);
+        }
+        self.net.contexts.try_reserve(1).map_err(|_| HEAP)?;
+        let id = self.net.last_context_id.checked_add(1).ok_or(INTERNAL)?;
+        let key = ResourceKey {
+            index: 0,
+            generation: id,
+        };
+        let releases = self.net.context_releases.as_ref().ok_or(INTERNAL)?;
+        let handle = Value::try_resource(key, TLS_CONTEXT, releases).map_err(|_| HEAP)?;
+        let context = TlsContext {
+            id,
+            ca_file: try_copy_str(ca_file)?,
+            cert_file: try_copy_str(cert_file)?,
+            key_file: try_copy_str(key_file)?,
+            alpn,
+        };
+        self.net.last_context_id = id;
+        self.net.contexts.push(context);
+        Ok(Step::Ok(handle))
+    }
+
+    fn tls_connect(
+        &mut self,
+        tls: &dyn Tls,
+        call: &Call<'_>,
+        wait: Option<NetWait>,
+    ) -> Result<Step, Fault> {
+        let name = call.args[0].as_str().ok_or(WRONG_TAG)?;
+        let number = call.int(1)?;
+        let deadline = match call.deadline(3, &wait)? {
+            Ok(deadline) => deadline,
+            Err(step) => return Ok(step),
+        };
+        let Some(port) = u16::try_from(number).ok().filter(|&p| p > 0) else {
+            return Ok(Step::Fail("argument", "network: port must be 1..65535"));
+        };
+        let ctx_arg = &call.args[2];
+        let ctx_key = ctx_arg
+            .resource_key()
+            .filter(|_| ctx_arg.resource_name() == Some(TLS_CONTEXT))
+            .ok_or(WRONG_TAG)?;
+        if name.contains('\0') {
+            return Ok(Step::Fail("argument", "network: host cannot contain NUL"));
+        }
+        if name.is_empty() {
+            let error = NetError {
+                kind: NetErrorKind::Failed,
+                code: Some(22),
+                text: "Invalid argument".into(),
+            };
+            return Ok(Step::System(
+                NO_HOST,
+                error,
+                Some((call.args[0].clone(), number)),
+            ));
+        }
+        let id = match &wait {
+            Some(wait) => wait.socket,
+            None => {
+                let id = self.net.next_id()?;
+                self.net.insert(id, call.task);
+                id
+            }
+        };
+        let context = self.net.find_context(ctx_key.generation).ok_or(INTERNAL)?;
+        let opened = tls.connect(id, name, port, &context.options());
+        self.finish_open(id, false, deadline, call, number, opened)
     }
 
     fn accept(&mut self, call: &Call<'_>, wait: Option<NetWait>) -> Result<Step, Fault> {
@@ -975,11 +1219,19 @@ fn connected(socket: &mut Socket, peer: &Endpoint) -> Result<Value, Code> {
     handle(SOCKET, socket.id, 0)
 }
 
+#[allow(clippy::disallowed_methods, reason = "room reserved before the copy")]
+fn try_copy_str(s: &str) -> Result<String, Code> {
+    let mut out = String::new();
+    out.try_reserve_exact(s.len()).map_err(|_| HEAP)?;
+    out.push_str(s);
+    Ok(out)
+}
+
 struct Call<'c> {
     task: TaskKey,
     port: &'c dyn Net,
     now_ms: u64,
-    args: &'c [Value; 3],
+    args: &'c [Value; 4],
     arity: usize,
 }
 

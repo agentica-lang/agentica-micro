@@ -1,0 +1,16 @@
+argument: network: an ALPN protocol name is 1 to 255 bytes
+argument: network: path cannot contain NUL
+argument: network: cert_file and key_file go together
+net.tls: network: TLS client setup failed
+<TLS.Context>
+argument: network: timeout must be positive milliseconds
+argument: network: port must be 1..65535
+argument: network: host cannot contain NUL
+net.failed: network: host not found
+net.tls: network: TLS connect failed
+net.timeout: network: operation timed out
+false
+alpn=http/1.1
+hello!
+closed_alpn=
+plain_alpn=

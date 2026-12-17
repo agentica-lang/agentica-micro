@@ -19,6 +19,14 @@ pub enum Tcp {
     CloseListener,
 }
 
+/// Client TLS builtins handled by the interpreter's network table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tls {
+    ClientContext,
+    Connect,
+    Alpn,
+}
+
 pub(crate) fn link(key: &str, arity: u32) -> Option<Tcp> {
     Some(match (key, arity) {
         ("TCP.connect", 3) => Tcp::Connect,
@@ -37,6 +45,15 @@ pub(crate) fn link(key: &str, arity: u32) -> Option<Tcp> {
         ("TCP.write_limit", 2) => Tcp::WriteLimit,
         ("TCP.close", 1) => Tcp::Close,
         ("TCP.close_listener", 1) => Tcp::CloseListener,
+        _ => return None,
+    })
+}
+
+pub(crate) fn link_tls(key: &str, arity: u32) -> Option<Tls> {
+    Some(match (key, arity) {
+        ("TLS.client_context", 1) => Tls::ClientContext,
+        ("TLS.connect", 4) => Tls::Connect,
+        ("TLS.alpn", 1) => Tls::Alpn,
         _ => return None,
     })
 }

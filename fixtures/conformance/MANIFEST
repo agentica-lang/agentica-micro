@@ -488,9 +488,9 @@ time-strftime	outside	builtin Time.DateTime.new/8
 time-text	outside	builtin Time.DateTime.format_iso8601/1
 time-unix	outside	builtin Time.at/1
 times-callback-error	core	-
-tls-alpn	outside	builtin TLS.client_context/1
-tls-echo	outside	builtin TLS.connect/4
-tls-errors	outside	builtin TLS.client_context/1
+tls-alpn	outside	builtin TLS.server_context/1
+tls-echo	outside	builtin TLS.server_context/1
+tls-errors	outside	builtin TLS.server_context/1
 tls-upgrade	outside	builtin TLS.upgrade/4
 triple-des-cbc	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
 type-aliases	core	-
