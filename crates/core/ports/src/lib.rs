@@ -100,6 +100,9 @@ pub enum HostType {
     /// it ("Board.Counter") when two modules declare the same short name.
     /// A return type holds it bare or under Optional and Result only.
     Resource(&'static str),
+    /// A value of the type that the program's own declaration names, in the
+    /// flat form of [`HostValue::Message`]. Not inside another type.
+    Message,
     Int,
     Int8,
     Int16,
@@ -138,6 +141,9 @@ pub enum HostValue {
     /// shares its handle: one release comes after the last copy drops.
     /// Reuse an id only after its release is drained.
     Resource(u64),
+    /// A copy of a value with no pointer into its VM, for another VM that
+    /// runs the same program. The host moves the bytes and never reads them.
+    Message(Vec<u8>),
 }
 
 /// How one host call ends. `Pending` parks the calling task until the

@@ -41,7 +41,7 @@ fn object_error(error: ObjectError) -> Code {
     clippy::disallowed_methods,
     reason = "reserve before growing the work stack"
 )]
-fn push<A>(stack: &mut Vec<A>, item: A) -> Result<(), Code> {
+pub(super) fn push<A>(stack: &mut Vec<A>, item: A) -> Result<(), Code> {
     stack.try_reserve(1).map_err(|_| HEAP)?;
     stack.push(item);
     Ok(())
@@ -156,7 +156,7 @@ enum Job {
     Build(Shape, usize),
 }
 
-enum Shape {
+pub(super) enum Shape {
     List,
     Map,
     Optional,
@@ -167,6 +167,9 @@ enum Shape {
 
 impl Vm<'_> {
     pub(super) fn host_value(&mut self, value: V, ty: T, turn: &mut Turn) -> Result<Value, Code> {
+        if let (V::Message(bytes), T::Message) = (&value, ty) {
+            return self.rebuild(bytes, turn);
+        }
         let V::Compound(tree) = value else {
             return self.returned(value, ty);
         };
@@ -254,7 +257,7 @@ impl Vm<'_> {
         values.pop().ok_or(BAD)
     }
 
-    fn build_host(
+    pub(super) fn build_host(
         &self,
         shape: Shape,
         count: usize,

@@ -10,6 +10,7 @@ use micro_value::Value;
 
 use super::{Flow, INTERNAL, Turn, Vm};
 
+mod message;
 mod tree;
 
 pub(super) const BAD: Code = Code::RuntimeHost;
@@ -330,14 +331,15 @@ impl Vm<'_> {
             }
             None => {
                 let params = function.params;
-                let registers = self
-                    .state
-                    .registers
-                    .get(start..start.saturating_add(params.len()))
-                    .ok_or(INTERNAL)?;
                 let mut args = Vec::new();
                 args.try_reserve_exact(params.len()).map_err(|_| HEAP)?;
-                for (value, ty) in registers.iter().zip(params) {
+                for (index, ty) in params.iter().enumerate() {
+                    let index = start.saturating_add(index);
+                    if matches!(ty, T::Message) {
+                        args.push(V::Message(self.flatten(index, turn)?));
+                        continue;
+                    }
+                    let value = self.state.registers.get(index).ok_or(INTERNAL)?;
                     turn.charge(value.byte_units());
                     args.push(self.to_host(value, *ty, turn)?);
                 }

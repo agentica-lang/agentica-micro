@@ -175,6 +175,21 @@ explicit stacks with fallible growth. A failure to allocate in the VM is
 `RUNTIME-HEAP-LIMIT`. Dropping the flat buffer takes constant stack space.
 These rules belong to micro.
 
+`HostType::Message` is a value of whatever type the program's own declaration
+names: the adapter registers it with no list of fields, and the checker knows
+the type. `HostValue::Message` holds the value in a flat form, for another VM
+that runs the same file: for each value a tag, then a number, a length or the
+index of a struct or a variant in the program. The adapter moves the bytes and
+does not read them. It is not a file format and has no version. A value that
+holds a resource, a Float32 or a UInt64 raises `RUNTIME-HOST`.
+
+The VM trusts the bytes as little as any other answer of a callback. A count is
+checked against the bytes that are left before any room is asked for, no walk
+recurses, and bytes that are not exactly one value raise `RUNTIME-HOST`. The VM
+cannot see that a value has another type than the one declared: the program then
+fails where it uses the value. A value that shares its parts is written once
+for each use, so the heap limit bounds it.
+
 A callback returns `Result<HostCall, &'static str>`. `HostCall::Done`
 and an error complete the call as above. `HostCall::Pending(ticket)`
 parks the calling task, as described below.
