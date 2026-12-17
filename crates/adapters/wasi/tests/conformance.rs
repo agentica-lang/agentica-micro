@@ -308,10 +308,20 @@ fn max_heap_limit_under_wasmtime() {
 }
 
 /// Goldens skipped under WASI only, with the reason.
-const WASI_SKIP: &[(&str, &str)] = &[(
-    "system-exit-255",
-    "WASI preview 1 proc_exit accepts 0..126; wasmtime traps on others",
-)];
+const NO_NETWORK: &str = "WASI preview 1 has no connect or listen, so TCP is unsupported";
+
+const WASI_SKIP: &[(&str, &str)] = &[
+    (
+        "system-exit-255",
+        "WASI preview 1 proc_exit accepts 0..126; wasmtime traps on others",
+    ),
+    ("tcp-close", NO_NETWORK),
+    ("tcp-echo", NO_NETWORK),
+    ("tcp-errors", NO_NETWORK),
+    ("tcp-exit", NO_NETWORK),
+    ("tcp-limits", NO_NETWORK),
+    ("tcp-tasks", NO_NETWORK),
+];
 
 #[test]
 #[ignore = "requires wasmtime and release wasm32-wasip1 build; run via `just wasi`"]

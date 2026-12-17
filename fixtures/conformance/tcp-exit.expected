@@ -1,0 +1,12 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 90,
+  "stdout": [
+    "<TCP.Socket>",
+    "<TCP.Socket>",
+    "done",
+    ""
+  ],
+  "stderr": []
+}

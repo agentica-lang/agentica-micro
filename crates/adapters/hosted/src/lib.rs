@@ -10,7 +10,8 @@ use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use micro_ports::{
-    Clock, CoarseClock, Console, HostCall, HostRegistry, HostValue, Memory, StdinRead, WriteError,
+    Clock, CoarseClock, Console, HostCall, HostRegistry, HostValue, Memory, Net, StdinRead,
+    WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
@@ -153,6 +154,7 @@ pub fn run_with<R: StdinReader>(
     options: Options,
     bytes: &[u8],
     mut host: HostedHost<R>,
+    net: Option<&dyn Net>,
     wait: impl FnMut(&mut HostedHost<R>, Wait),
 ) -> Result<i32, String> {
     // The badge `Screen` module has no screen to play on here:
@@ -175,6 +177,9 @@ pub fn run_with<R: StdinReader>(
     );
     let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&screen_functions))
         .map_err(|e| format!("invalid bytecode: {e}"))?;
+    if let Some(net) = net {
+        vm.set_net(net);
+    }
     vm.set_json_diagnostics(options.json);
     vm.defer_task_summary();
     let program_name = options.file.to_string_lossy();

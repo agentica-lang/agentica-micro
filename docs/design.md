@@ -468,8 +468,8 @@ text.
 
 `Vm::set_net(&net)` gives the VM a network. It is optional, like the host
 registry, and not a part of `Host`: a target without one needs no code, and its
-`TCP` calls fail with `RUNTIME-UNSUPPORTED-BUILTIN`. No adapter has one yet; the
-tests use `FakeNet`, a network in memory.
+`TCP` calls fail with `RUNTIME-UNSUPPORTED-BUILTIN`. The native adapter has one,
+and the tests also use `FakeNet`, a network in memory.
 
 The VM picks a number for each socket and listener, and the port keeps what the
 number means. A call never blocks: it gives its result, an error, or `None` when
@@ -510,6 +510,20 @@ The VM owns the rules, which are the ones of the C VM:
 
 The write buffer (`TCP.write`, `write_bytes`, `flush` and `write_limit`) is
 outside the profile.
+
+The native adapter (Linux) uses blocking `std` sockets with threads:
+
+- One thread looks up the host and connects or listens, and ends with that. A
+  cancelled one goes on until the system gives up, which is about two minutes for
+  each address that does not answer, and then closes what it opened. The exit of
+  the program waits for no thread.
+- A connection has a reader from its first read to the end of the input, and a
+  writer from its first send. A listener has one thread for each address. The
+  close of the socket ends them.
+- A connection holds at most three parts of 64 KiB of input and one of 256 KiB of
+  output, and a listener address at most two connections that no `accept` took.
+- News of sockets and of standard input come through one queue, so one wait ends
+  on either, with no polling.
 
 ## 4. Data flow
 
@@ -794,7 +808,7 @@ crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built
 fixtures/board/<name>.agc + .agcb                programs of the board modules
-fixtures/net/<name>.agc + .agcb + .stdout        TCP programs, with the output of the C VM
+fixtures/net/<name>.agc + .agcb + .stdout        TCP programs and their output
 fixtures/android/<name>.agc + .agcb              programs of the Canvas module
 fixtures/android/canvas.frame                    the words of a frame of canvas.agc
 fixtures/android/widgets.frame + .tree           the words of a tree of widgets.agc, and what Java reads

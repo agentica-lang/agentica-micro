@@ -12,11 +12,5 @@ jit-map-literals	covered	covered by map-delete-order, bytes-interpolated, error-
 one-line-def	covered	covered by lambdas: one-line defs are the front end; its bytecode uses only what the cover runs
 same-basename	covered	covered by imports-named, constants: module linking is the front end; imports-named has two functions of one name from two modules, but no two blocks of one name
 short-circuit-jumps	covered	covered by result-registers, struct-update-vectors: short circuits are conditional jumps, which every golden runs
-tcp-close	pending: phase 8	known gap: no adapter has a network yet (issue #106)
-tcp-echo	pending: phase 8	known gap: no adapter has a network yet (issue #106)
-tcp-errors	pending: phase 8	known gap: no adapter has a network yet (issue #106)
-tcp-exit	pending: phase 8	known gap: no adapter has a network yet (issue #106)
-tcp-limits	pending: phase 8	known gap: no adapter has a network yet (issue #106)
-tcp-tasks	pending: phase 8	known gap: no adapter has a network yet (issue #106)
 test-report-run	covered	covered by test-report-exit, bdd-gherkin-arguments, maps: std/test code; its bytecode uses only what the covers run
 type-aliases	covered	covered by generic-functions: type aliases are the front end; its bytecode uses only what the cover runs

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- The `TCP` functions on the native command line, with the results and error
+  texts of the C VM: connect, listen and accept, lines and bytes, time limits.
+  A socket closes when the task that opened it ends. The write buffer
+  (`TCP.write`, `write_bytes`, `flush` and `write_limit`) and the targets with
+  no network give `RUNTIME-UNSUPPORTED-BUILTIN`.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
