@@ -165,6 +165,11 @@ impl Pipe {
         }
     }
 
+    /// The bytes of the largest message.
+    pub fn room(&self) -> usize {
+        self.parent.ring.len().saturating_sub(HEADER)
+    }
+
     /// Whether a message of `size` bytes can ever pass.
     pub fn fits(&self, size: usize) -> bool {
         self.parent.fits(size)

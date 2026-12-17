@@ -241,6 +241,10 @@ impl Vm<'_> {
                                 .ok_or(BAD)?;
                             schedule(&mut work, Shape::Variant(index), fields)?;
                         }
+                        (T::Message, Node::Scalar(V::Message(bytes))) => {
+                            let value = self.rebuild(&bytes, turn)?;
+                            push(&mut values, value)?;
+                        }
                         (_, Node::Scalar(value)) if !matches!(ty, T::Void) => {
                             let value = self.returned(value, ty)?;
                             turn.charge(value.byte_units());

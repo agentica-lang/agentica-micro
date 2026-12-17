@@ -7,7 +7,7 @@ use micro_diag::Code;
 use micro_value::Value;
 
 use super::tree::{Shape, push};
-use super::{BAD, HEAP, Turn, Vm};
+use super::{BAD, HEAP, Turn, V, Vm};
 
 const INT: u8 = 0;
 const FLOAT: u8 = 1;
@@ -23,30 +23,43 @@ const VARIANT: u8 = 10;
 const ERROR: u8 = 11;
 const OK: u8 = 12;
 
-fn put(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Code> {
-    out.try_reserve(bytes.len()).map_err(|_| HEAP)?;
-    out.extend_from_slice(bytes);
-    Ok(())
+/// The flat form as it grows, up to `max` bytes.
+struct Writer {
+    out: Vec<u8>,
+    max: usize,
+    /// It went past `max`: what is there is not whole.
+    over: bool,
 }
 
-/// A tag and a number in LEB128: 7 bits a byte, the low ones first.
-fn head(out: &mut Vec<u8>, tag: u8, mut n: u64) -> Result<(), Code> {
-    let mut bytes = [tag; 11];
-    let mut len = 1usize;
-    for slot in bytes.iter_mut().skip(1) {
-        let more = n > 0x7f;
-        *slot = n.to_le_bytes()[0] & 0x7f | if more { 0x80 } else { 0 };
-        len = len.saturating_add(1);
-        n >>= 7;
-        if !more {
-            break;
+impl Writer {
+    fn put(&mut self, bytes: &[u8]) -> Result<(), Code> {
+        self.over |= bytes.len() > self.max.saturating_sub(self.out.len());
+        if !self.over {
+            self.out.try_reserve(bytes.len()).map_err(|_| HEAP)?;
+            self.out.extend_from_slice(bytes);
         }
+        Ok(())
     }
-    put(out, bytes.get(..len).ok_or(BAD)?)
-}
 
-fn sized(out: &mut Vec<u8>, tag: u8, n: usize) -> Result<(), Code> {
-    head(out, tag, u64::try_from(n).map_err(|_| BAD)?)
+    /// A tag and a number in LEB128: 7 bits a byte, the low ones first.
+    fn head(&mut self, tag: u8, mut n: u64) -> Result<(), Code> {
+        let mut bytes = [tag; 11];
+        let mut len = 1usize;
+        for slot in bytes.iter_mut().skip(1) {
+            let more = n > 0x7f;
+            *slot = n.to_le_bytes()[0] & 0x7f | if more { 0x80 } else { 0 };
+            len = len.saturating_add(1);
+            n >>= 7;
+            if !more {
+                break;
+            }
+        }
+        self.put(bytes.get(..len).ok_or(BAD)?)
+    }
+
+    fn sized(&mut self, tag: u8, n: usize) -> Result<(), Code> {
+        self.head(tag, u64::try_from(n).map_err(|_| BAD)?)
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -90,58 +103,65 @@ struct Open {
 }
 
 impl Vm<'_> {
-    pub(super) fn flatten(&mut self, start: usize, turn: &mut Turn) -> Result<Vec<u8>, Code> {
-        let mut out = Vec::new();
+    pub(super) fn flatten(&mut self, start: usize, max: usize, turn: &mut Turn) -> Result<V, Code> {
+        let mut out = Writer {
+            out: Vec::new(),
+            max,
+            over: false,
+        };
         let mut work = Vec::new();
         push(&mut work, self.state.registers.get(start).ok_or(BAD)?)?;
         while let Some(value) = work.pop() {
             turn.charge(1usize.saturating_add(value.byte_units()));
             if let Some(n) = value.as_int() {
                 let zigzag = (n << 1) ^ (n >> 63);
-                head(&mut out, INT, u64::from_le_bytes(zigzag.to_le_bytes()))?;
+                out.head(INT, u64::from_le_bytes(zigzag.to_le_bytes()))?;
             } else if let Some(x) = value.as_float() {
-                put(&mut out, &[FLOAT])?;
-                put(&mut out, &x.to_le_bytes())?;
+                out.put(&[FLOAT])?;
+                out.put(&x.to_le_bytes())?;
             } else if let Some((ty, fields)) = value.as_struct() {
-                head(&mut out, STRUCT, ty.index().into())?;
+                out.head(STRUCT, ty.index().into())?;
                 for field in fields.iter().rev() {
                     push(&mut work, field)?;
                 }
             } else if let Some((ty, payload)) = value.as_variant() {
-                head(&mut out, VARIANT, ty.index().into())?;
+                out.head(VARIANT, ty.index().into())?;
                 for item in payload.iter().rev() {
                     push(&mut work, item)?;
                 }
             } else if let Some(list) = value.as_list() {
-                sized(&mut out, LIST, list.len())?;
+                out.sized(LIST, list.len())?;
                 for index in (0..list.len()).rev() {
                     push(&mut work, list.get(index).ok_or(BAD)?)?;
                 }
             } else if let Some(text) = value.as_str() {
-                sized(&mut out, STRING, text.len())?;
-                put(&mut out, text.as_bytes())?;
+                out.sized(STRING, text.len())?;
+                out.put(text.as_bytes())?;
             } else if let Some(bytes) = value.as_bytes() {
-                sized(&mut out, BYTES, bytes.len())?;
-                put(&mut out, bytes)?;
+                out.sized(BYTES, bytes.len())?;
+                out.put(bytes)?;
             } else if let Some(b) = value.as_bool() {
-                put(&mut out, &[if b { TRUE } else { FALSE }])?;
+                out.put(&[if b { TRUE } else { FALSE }])?;
             } else if let Some(map) = value.as_map() {
-                sized(&mut out, MAP, map.len())?;
+                out.sized(MAP, map.len())?;
                 for entry in map.entries().map_err(|_| HEAP)?.into_iter().rev() {
                     push(&mut work, entry.value())?;
                     push(&mut work, entry.key())?;
                 }
             } else if let Some((ok, item)) = value.as_result() {
-                put(&mut out, &[if ok { OK } else { ERROR }])?;
+                out.put(&[if ok { OK } else { ERROR }])?;
                 push(&mut work, item)?;
             } else if value.is_void() {
-                put(&mut out, &[VOID])?;
+                out.put(&[VOID])?;
             } else {
                 self.note = Some("a message cannot hold a resource, a Float32 or a UInt64".into());
                 return Err(BAD);
             }
+            if out.over {
+                return Ok(V::MessageTooBig);
+            }
         }
-        Ok(out)
+        Ok(V::Message(out.out))
     }
 
     pub(super) fn rebuild(&self, bytes: &[u8], turn: &mut Turn) -> Result<Value, Code> {
