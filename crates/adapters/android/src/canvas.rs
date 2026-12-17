@@ -1,6 +1,6 @@
 //! The `Canvas` host module (`boards/android/canvas.agc`). Drawing writes
 //! words into a list; `present` hands the list to the surface and parks the
-//! task until the UI thread takes it. `wait` parks until there is input.
+//! task until the UI thread takes it. `wait` parks until there is an event.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,7 +30,7 @@ const PRESENTING: &str = "a frame waits for the screen already: only one task ma
 
 type Call = Result<HostCall, &'static str>;
 
-const WAITING: &str = "another task waits for input already";
+const WAITING: &str = "another task waits for an event already";
 const NEGATIVE: &str = "a wait cannot be negative";
 
 /// The longest wait; a program that gets nothing waits again.
@@ -80,8 +80,6 @@ impl Widths {
 struct Waiting {
     ticket: u64,
     until: Instant,
-    /// The size when it began: a new one ends the wait, as input does.
-    size: (f32, f32),
 }
 
 #[derive(Default)]
@@ -205,6 +203,7 @@ fn event_value(event: Option<Event>) -> Call {
         Some(Event::Text(text)) => ("Text", vec![String(text)]),
         Some(Event::Backspace(_)) => ("Backspace", vec![]),
         Some(Event::Enter) => ("Enter", vec![]),
+        Some(Event::Resize) => ("Resize", vec![]),
         None => ("Idle", vec![]),
     };
     let mut tree = HostTree::default();
@@ -251,7 +250,6 @@ impl<'a> Canvas<'a> {
         state.waiting = Some(Waiting {
             ticket,
             until: Instant::now() + Duration::from_millis(ms.min(MAX_WAIT_MS)),
-            size: self.surface.size(),
         });
         Ok(HostCall::Pending(ticket))
     }
@@ -277,10 +275,10 @@ impl<'a> Canvas<'a> {
     /// What the parked calls wait for, if there is any.
     pub fn wish(&self) -> Option<Wish> {
         let state = self.state.borrow();
-        let input = state.waiting.as_ref().map(|wait| (wait.until, wait.size));
-        (state.parked.is_some() || input.is_some()).then_some(Wish {
+        let event = state.waiting.as_ref().map(|wait| wait.until);
+        (state.parked.is_some() || event.is_some()).then_some(Wish {
             frame: state.parked.is_some(),
-            input,
+            event,
         })
     }
 
@@ -292,7 +290,7 @@ impl<'a> Canvas<'a> {
         }
         let over = state
             .waiting
-            .take_if(|wait| Instant::now() >= wait.until || self.surface.has_input(wait.size));
+            .take_if(|wait| Instant::now() >= wait.until || self.surface.has_event());
         over.map(|wait| wait.ticket)
     }
 
@@ -311,6 +309,7 @@ impl<'a> Canvas<'a> {
                 ("Text", &[String]),
                 ("Backspace", &[]),
                 ("Enter", &[]),
+                ("Resize", &[]),
                 ("Idle", &[]),
             ],
         );

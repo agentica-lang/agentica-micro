@@ -17,6 +17,10 @@
 # Backspace removes the one character (as `String.length` counts them)
 # before the cursor, if there is one. A keyboard that corrects a word
 # sends the Backspaces and the new Text, so apply them in order.
+#
+# Resize says that `width()` or `height()` changed since the last one, such
+# as when the keyboard opens: read them again and draw. It is never dropped,
+# and comes before the input that waits.
 enum Event
   Down(Float, Float)
   Move(Float, Float)
@@ -25,6 +29,7 @@ enum Event
   Text(String)
   Backspace
   Enter
+  Resize
   Idle
 end
 
@@ -59,7 +64,8 @@ host module Canvas
   def text_width(size: Float, text: String) -> Float
 
   # From here on the frame draws only inside this rectangle. It takes the
-  # place of the last one: give the whole screen to end it.
+  # place of the last one: give the whole screen to end it. With no width or
+  # no height, or a negative one, nothing shows.
   def clip(x: Float, y: Float, w: Float, h: Float) -> Void
 
   # Shows the frame and waits until the screen has taken it, so a loop
@@ -72,10 +78,10 @@ host module Canvas
   # events of at most 4 KiB; past 64 KiB its end is dropped.
   def event() -> Event
 
-  # Waits until there is an event to read or the size of the screen changes,
-  # so many milliseconds at most. The other tasks run meanwhile. A program
-  # that draws only when something changes waits here. One task waits at a
-  # time: in another one, and with a negative time, it is RUNTIME-HOST.
+  # Waits until there is an event to read, so many milliseconds at most; not
+  # at all when there is one. The other tasks run meanwhile. A program that
+  # draws only when something changes waits here. One task waits at a time: in
+  # another one, and with a negative time, it is RUNTIME-HOST.
   def wait(timeout_ms: Int) -> Void
 
   # Shows or hides the phone's keyboard. Call it with `true` each time the

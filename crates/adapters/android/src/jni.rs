@@ -41,6 +41,8 @@ unsafe fn address(env: Env, buffer: Object) -> *mut u8 {
     unsafe { jni!(env, GET_DIRECT_BUFFER_ADDRESS, Function)(env, buffer).cast() }
 }
 
+type Clear = unsafe extern "system" fn(Env);
+
 /// An argument of a call into Java.
 #[repr(C)]
 union Argument {
@@ -69,10 +71,15 @@ impl Width {
     unsafe fn new(env: Env, class: Object, text: Object, room: i32) -> Self {
         type Function =
             unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> *mut c_void;
-        // SAFETY: as the function's contract says; the names end in a zero.
+        // SAFETY: as the function's contract says; the names end in a zero. A
+        // method that is not found leaves an exception, and no other call may
+        // be made with it pending.
         let (method, text) = unsafe {
             let find = jni!(env, GET_STATIC_METHOD_ID, Function);
             let method = find(env, class, Self::NAME.as_ptr(), Self::SIGNATURE.as_ptr());
+            if method.is_null() {
+                jni!(env, EXCEPTION_CLEAR, Clear)(env);
+            }
             (method, address(env, text))
         };
         Self {
@@ -87,7 +94,6 @@ impl Width {
     fn of(&self, size: f32, text: &str) -> Result<f32, &'static str> {
         type Call = unsafe extern "system" fn(Env, Object, *mut c_void, *const Argument) -> f32;
         type Check = unsafe extern "system" fn(Env) -> u8;
-        type Clear = unsafe extern "system" fn(Env);
         let length = i32::try_from(text.len()).ok();
         let Some(int) = length.filter(|_| text.len() <= self.room) else {
             return Err("a text to measure has more than 64 KiB");

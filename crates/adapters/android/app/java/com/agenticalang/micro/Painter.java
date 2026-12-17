@@ -70,7 +70,7 @@ final class Painter implements Frame.Shapes {
     public void clip(float x, float y, float w, float h) {
         canvas.restoreToCount(whole);
         canvas.save();
-        canvas.clipRect(x, y, x + w, y + h);
+        canvas.clipRect(x, y, x + Math.max(w, 0), y + Math.max(h, 0));
     }
 
     @Override

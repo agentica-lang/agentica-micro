@@ -345,21 +345,25 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_ends_with_input_a_new_size_or_its_time() {
+    fn a_wait_ends_with_an_event_or_its_time() {
         let bytes = include_bytes!("../../../../fixtures/android/waiting.agcb");
         let (result, _, log) = play_with(bytes, |surface, log| {
             let _ = log.recv();
             surface.push(Event::Enter);
-            let _ = log.recv();
+            let _ = (log.recv(), log.recv());
+            surface.resize(400.0, 300.0, 800.0);
+            surface.resize(400.0, 800.0, 800.0);
             surface.resize(400.0, 300.0, 800.0);
             drain(surface, &[])
         });
         assert!(result.unwrap_err().contains("RUNTIME-HOST"));
         assert_eq!(
-            log[..5],
+            log[..7],
             [
                 "beside",
                 "Event.Enter",
+                "800.0 high",
+                "Event.Resize",
                 "300.0 high, 10.0 wide",
                 "Event.Idle",
                 "again"
@@ -557,10 +561,14 @@ mod tests {
     #[test]
     fn a_full_queue_drops_moves_first() {
         let surface = Surface::new();
+        surface.resize(400.0, 800.0, 800.0);
+        assert_eq!(surface.pop(), None);
+        surface.resize(400.0, 300.0, 800.0);
         surface.push(Event::Down(0.0, 0.0));
         (0..300).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
         surface.push(Event::Up(1.0, 1.0));
         surface.push(Event::Back);
+        assert_eq!(surface.pop(), Some(Event::Resize));
         let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
         assert_eq!(events.len(), 256);
         assert_eq!(events[..2], [Event::Down(0.0, 0.0), Event::Move(47.0, 0.0)]);

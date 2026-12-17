@@ -26,6 +26,9 @@ pub enum Event {
     /// So many presses in a row; the program reads them one by one.
     Backspace(u32),
     Enter,
+    /// The size is another one. Kept apart from the queue, so it is never
+    /// dropped and comes once however often the size changed.
+    Resize,
 }
 
 impl Event {
@@ -50,8 +53,8 @@ pub enum Taken {
 pub struct Wish {
     /// The presented frame was taken.
     pub frame: bool,
-    /// Input or another size than this one, up to that time.
-    pub input: Option<(Instant, (f32, f32))>,
+    /// There is an event to read, or it is this late.
+    pub event: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -72,6 +75,8 @@ struct State {
     size: (f32, f32),
     /// The height with the keyboard closed.
     full: f32,
+    /// The program has not heard of the size.
+    resized: bool,
     events: VecDeque<Event>,
     /// Presented and not taken yet.
     next: Option<Frame>,
@@ -85,8 +90,8 @@ struct State {
 }
 
 impl State {
-    fn has_input(&self, size: (f32, f32)) -> bool {
-        !self.events.is_empty() || self.size != size
+    fn has_event(&self) -> bool {
+        self.resized || !self.events.is_empty()
     }
 
     fn ask_keyboard(&mut self, open: bool) {
@@ -136,6 +141,7 @@ impl Surface {
             state: Mutex::new(State {
                 size: (0.0, 0.0),
                 full: 0.0,
+                resized: false,
                 events: VecDeque::new(),
                 next: None,
                 last: None,
@@ -166,6 +172,7 @@ impl Surface {
         }
         state.size = (0.0, 0.0);
         state.full = 0.0;
+        state.resized = false;
         state.events.clear();
         state.next = None;
         state.last = None;
@@ -189,6 +196,8 @@ impl Surface {
 
     pub fn resize(&self, width: f32, height: f32, full: f32) {
         let mut state = self.lock();
+        // A run starts once there is a size, so the first one is no news.
+        state.resized |= state.size.0 > 0.0 && state.size != (width, height);
         state.size = (width, height);
         state.full = full;
         drop(state);
@@ -246,6 +255,9 @@ impl Surface {
 
     pub fn pop(&self) -> Option<Event> {
         let mut state = self.lock();
+        if std::mem::take(&mut state.resized) {
+            return Some(Event::Resize);
+        }
         if let Some(Event::Backspace(count @ 2..)) = state.events.front_mut() {
             *count -= 1;
             return Some(Event::Backspace(1));
@@ -288,19 +300,18 @@ impl Surface {
         );
     }
 
-    /// Whether there is input to read, or the size is not `size`.
-    pub fn has_input(&self, size: (f32, f32)) -> bool {
-        self.lock().has_input(size)
+    pub fn has_event(&self) -> bool {
+        self.lock().has_event()
     }
 
     /// Blocks until `limit` is up or the wish comes true.
     pub fn wait(&self, limit: Option<Duration>, wish: Option<Wish>) {
-        let input = wish.and_then(|wish| wish.input);
+        let event = wish.and_then(|wish| wish.event);
         let waiting = |state: &mut State| {
             let taken = wish.is_some_and(|wish| wish.frame) && state.next.is_none();
-            !taken && !input.is_some_and(|(_, size)| state.has_input(size))
+            !taken && !(event.is_some() && state.has_event())
         };
-        let due = input.map(|(until, _)| until.saturating_duration_since(Instant::now()));
+        let due = event.map(|until| until.saturating_duration_since(Instant::now()));
         match limit.into_iter().chain(due).min() {
             Some(limit) => drop(self.changed.wait_timeout_while(self.lock(), limit, waiting)),
             None => drop(self.changed.wait_while(self.lock(), waiting)),
