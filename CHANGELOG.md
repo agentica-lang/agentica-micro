@@ -7,6 +7,9 @@
 - An Android app (`crates/adapters/android`): `just android PROGRAM.agcb`
   builds an app around one program, which draws and reads touches through
   the new `Canvas` host module (`boards/android/canvas.agc`).
+- Text input in `Canvas`: `keyboard(open)` shows or hides the phone's
+  keyboard, the events `Text`, `Backspace` and `Enter` are what is typed, and
+  `height()` ends above the keyboard while it is open.
 
 ## [0.3.0-beta.2] - 2026-12-17
 

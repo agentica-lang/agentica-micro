@@ -69,6 +69,16 @@ the connected phone; without a program both take the demo hub,
 its output is in `adb logcat -s agentica`. `cargo test -p micro-android` tests
 all but the Java and JNI sides.
 
+`Canvas.keyboard` is a request that the UI thread picks up once a frame. A
+keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that
+text and turns each edit into Backspaces and new Text; `Keyboard.java` connects
+it to Android. `just android` runs `TypedCheck` over it: a new kind of edit gets
+a row there. `MainActivity.fit` takes the keyboard off `Canvas.height()` by the
+window's visible frame, as a full screen window is not resized for it on every
+version. Known limit: a keyboard cannot move the cursor or select, so its arrows
+and its swipe over the space bar do nothing. Try both on the phone with
+`fixtures/android/typing.agcb`.
+
 ## Local QEMU emulation
 
 `just qemu` builds `crates/adapters/qemu/` (`thumbv6m-none-eabi`) and runs it

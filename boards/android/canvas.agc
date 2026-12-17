@@ -10,16 +10,28 @@
 
 # A finger on the screen, the back button, or nothing new. A touch that the
 # system takes away, such as by a gesture, ends with Up(-1.0, -1.0).
+#
+# Text is what was typed, pasted or picked on the phone's keyboard, or
+# typed on a hardware one: 1 character or more, with no line breaks or
+# other control characters (they come as spaces). Put it at the cursor.
+# Backspace removes the one character (as `String.length` counts them)
+# before the cursor, if there is one. A keyboard that corrects a word
+# sends the Backspaces and the new Text, so apply them in order.
 enum Event
   Down(Float, Float)
   Move(Float, Float)
   Up(Float, Float)
   Back
+  Text(String)
+  Backspace
+  Enter
   Idle
 end
 
 host module Canvas
   def width() -> Float
+
+  # The height above the phone's keyboard while it is open.
   def height() -> Float
 
   # Fills the screen and drops what this frame drew before. A frame
@@ -47,6 +59,14 @@ host module Canvas
   def present() -> Void
 
   # The oldest input not read yet. Never waits. Past 256 unread events the
-  # oldest Move is dropped, and the oldest event when there is no Move.
+  # oldest Move is dropped, then the oldest touch or Back, and typed input
+  # only when nothing else is left. A long text comes as several Text
+  # events of at most 4 KiB; past 64 KiB its end is dropped.
   def event() -> Event
+
+  # Shows or hides the phone's keyboard. Call it with `true` each time the
+  # cursor is put somewhere, also when the keyboard is open: the next word
+  # starts there. The user may close it with the back button, which is then
+  # not a Back.
+  def keyboard(open: Bool) -> Void
 end

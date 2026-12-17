@@ -136,19 +136,22 @@ impl State {
 }
 
 fn event_value(event: Option<Event>) -> Call {
-    let (tag, at) = match event {
-        Some(Event::Down(x, y)) => ("Down", Some((x, y))),
-        Some(Event::Move(x, y)) => ("Move", Some((x, y))),
-        Some(Event::Up(x, y)) => ("Up", Some((x, y))),
-        Some(Event::Back) => ("Back", None),
-        None => ("Idle", None),
+    use HostValue::{Float, String};
+    let (tag, fields) = match event {
+        Some(Event::Down(x, y)) => ("Down", vec![Float(x.into()), Float(y.into())]),
+        Some(Event::Move(x, y)) => ("Move", vec![Float(x.into()), Float(y.into())]),
+        Some(Event::Up(x, y)) => ("Up", vec![Float(x.into()), Float(y.into())]),
+        Some(Event::Back) => ("Back", vec![]),
+        Some(Event::Text(text)) => ("Text", vec![String(text)]),
+        Some(Event::Backspace(_)) => ("Backspace", vec![]),
+        Some(Event::Enter) => ("Enter", vec![]),
+        None => ("Idle", vec![]),
     };
     let mut tree = HostTree::default();
     let mut push = |node| tree.try_push(node).map_err(|_| "the app is out of memory");
     push(HostNode::Variant("Event", tag))?;
-    if let Some((x, y)) = at {
-        push(HostNode::Scalar(HostValue::Float(x.into())))?;
-        push(HostNode::Scalar(HostValue::Float(y.into())))?;
+    for field in fields {
+        push(HostNode::Scalar(field))?;
     }
     Ok(HostCall::Done(HostValue::Compound(tree)))
 }
@@ -190,7 +193,7 @@ impl<'a> Canvas<'a> {
     /// Runs `body` with the registry of the module; the VM that uses it
     /// lives inside `body`.
     pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-        use HostType::{Float, Int, String, Void};
+        use HostType::{Bool, Float, Int, String, Void};
         const POINT: &[HostType] = &[Float, Float];
         const EVENT: HostType = HostType::Enum(
             "Event",
@@ -199,6 +202,9 @@ impl<'a> Canvas<'a> {
                 ("Move", POINT),
                 ("Up", POINT),
                 ("Back", &[]),
+                ("Text", &[String]),
+                ("Backspace", &[]),
+                ("Enter", &[]),
                 ("Idle", &[]),
             ],
         );
@@ -220,6 +226,13 @@ impl<'a> Canvas<'a> {
         let text = |args: Vec<HostValue>| draw(&|state| state.text(&args));
         let present = |_: Vec<HostValue>| heap::host_io(|| self.present());
         let event = |_: Vec<HostValue>| heap::host_io(|| event_value(self.surface.pop()));
+        let keyboard = |args: Vec<HostValue>| {
+            let [HostValue::Bool(open)] = args[..] else {
+                return Err(ARGUMENTS);
+            };
+            self.surface.ask_keyboard(open);
+            Ok(HostCall::Done(HostValue::Void))
+        };
         let function = |key, params, returns, call| HostFunction {
             key,
             params,
@@ -257,6 +270,7 @@ impl<'a> Canvas<'a> {
             ),
             function("Canvas.present", &[], Void, &present),
             function("Canvas.event", &[], EVENT, &event),
+            function("Canvas.keyboard", &[Bool], Void, &keyboard),
         ];
         let cancel = |cancel: micro_ports::HostCancel| {
             self.state

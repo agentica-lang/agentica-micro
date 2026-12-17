@@ -4,11 +4,17 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Choreographer;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,9 +23,12 @@ import java.nio.ByteOrder;
 
 /** Runs assets/main.agcb and shows its frames. */
 public final class MainActivity extends Activity implements Choreographer.FrameCallback {
+    /** Frames that outlast the keyboard's opening and closing. */
+    private static final int SETTLED = 60;
+
     private final ByteBuffer frame =
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
-    private View screen;
+    private Screen screen;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -62,6 +71,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     }
 
     @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) {
+            screen.keyboard.unfocused();
+        }
+    }
+
+    @Override
     public void doFrame(long time) {
         int words = Native.frame(frame);
         if (words < 0) {
@@ -72,6 +89,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             frame.limit(words * 4);
             screen.invalidate();
         }
+        int asked = Native.keyboard();
+        if (asked >= 0) {
+            screen.keyboard.ask(asked == 1);
+        }
+        boolean typing = screen.typing();
+        screen.keyboard.follow(typing);
+        screen.fit();
+        screen.settle(typing);
         Choreographer.getInstance().postFrameCallback(this);
     }
 
@@ -87,13 +112,92 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         /** The pointer that the program follows: the first one down. */
         private int finger = MotionEvent.INVALID_POINTER_ID;
 
+        final Keyboard keyboard = new Keyboard(this);
+
+        /** The height the program has: the keyboard covers the rest. */
+        private int free;
+
+        /** The height with the keyboard closed. */
+        private int full;
+
+        /** Frames with the keyboard closed and another height than `full`. */
+        private int lower;
+
+        private final Rect window = new Rect();
+        private final int[] place = new int[2];
+
         Screen(Context context) {
             super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setDefaultFocusHighlightEnabled(false);
         }
 
         @Override
         protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-            Native.resize(width / density, height / density);
+            // The system may be resizing the window for the keyboard.
+            full = keyboard.wanted() && width == oldWidth ? Math.max(full, height) : height;
+            resize(height);
+        }
+
+        private void resize(int height) {
+            free = height;
+            Native.resize(getWidth() / density, height / density, full / density);
+        }
+
+        private boolean covered() {
+            return free < getHeight();
+        }
+
+        /** Whether the keyboard is on the screen. */
+        boolean typing() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                return covered();
+            }
+            WindowInsets insets = getRootWindowInsets();
+            return insets != null && insets.isVisible(WindowInsets.Type.ime());
+        }
+
+        /**
+         * Follows the keyboard. From Android 11 the system may resize the view
+         * for it; before that it does not resize a full screen window. The
+         * visible frame ends above the keyboard in both.
+         */
+        void fit() {
+            if (!keyboard.wanted() && !covered()) {
+                return;
+            }
+            getWindowVisibleDisplayFrame(window);
+            getLocationOnScreen(place);
+            int above = window.bottom - place[1];
+            int height = above > 0 ? Math.min(above, getHeight()) : getHeight();
+            if (height != free) {
+                resize(height);
+            }
+        }
+
+        /** Takes a window made lower, once no keyboard can be moving. */
+        void settle(boolean typing) {
+            lower = typing || covered() || getHeight() == full ? 0 : lower + 1;
+            if (lower > SETTLED) {
+                full = getHeight();
+                resize(free);
+            }
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return keyboard.wanted();
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo info) {
+            return keyboard.connect(info);
+        }
+
+        @Override
+        public boolean onKeyDown(int code, KeyEvent event) {
+            return keyboard.key(code, event) || super.onKeyDown(code, event);
         }
 
         @Override
@@ -110,6 +214,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     finger = event.getPointerId(index);
+                    keyboard.touched();
                     send(Native.DOWN, event, index);
                     break;
                 case MotionEvent.ACTION_MOVE:

@@ -220,6 +220,7 @@ def choose() -> Int
         pressed = -1
       Event.Back -> return -1
       Event.Idle -> draw_menu(pressed, (Time.monotonic_ms() - started).to_f / 1000.0)
+      _ -> next
     end
   end
   -1
@@ -521,6 +522,7 @@ def paint_demo() -> Void
         else
           Task.sleep(10)
         end
+      _ -> next
     end
   end
 end
