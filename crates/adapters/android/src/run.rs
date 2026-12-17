@@ -201,11 +201,15 @@ fn finish_run(
     }
 }
 
+struct Launch<'a> {
+    args: &'a [String],
+    net: Option<&'a dyn Net>,
+}
+
 fn run_vm<'a>(
     links: &Links<Threads<AndroidProgram>>,
     program: &'a AndroidProgram,
-    args: &[String],
-    net: Option<&dyn Net>,
+    launch: Launch<'_>,
     registry: HostRegistry<'_>,
     turn: impl FnMut(&mut Vm<'_>, &mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>) -> Status,
     release: impl FnMut(HostRelease),
@@ -218,11 +222,11 @@ fn run_vm<'a>(
     };
     let mut vm = Vm::load_with_registry(&program.bytes, registry)
         .map_err(|e| format!("invalid bytecode: {e}"))?;
-    if let Some(net) = net {
+    if let Some(net) = launch.net {
         vm.set_net(net);
     }
     vm.defer_task_summary();
-    if let Err(d) = vm.set_args(args) {
+    if let Err(d) = vm.set_args(launch.args) {
         return Err(vm.diagnostic_text(&d).into_owned());
     }
     program
@@ -256,8 +260,7 @@ fn run_first(
             run_vm(
                 links,
                 program,
-                &[],
-                net,
+                Launch { args: &[], net },
                 registry,
                 |vm, host| {
                     surface.wait_visible();
@@ -311,8 +314,10 @@ fn run_child(
             run_vm(
                 links,
                 program,
-                &args,
-                None,
+                Launch {
+                    args: &args,
+                    net: None,
+                },
                 registry,
                 |vm, host| {
                     surface.wait_visible_until(|| links.machine().stopped());
