@@ -22,8 +22,10 @@
 # as when the keyboard opens: read them again and draw. It is never dropped,
 # and comes before the input that waits.
 #
-# Widget is a press on a widget of a tree (`Canvas.tree`): the version of the
-# tree that was on the screen, and the number of the widget in it.
+# Widget is the use of a widget of a tree (`Canvas.tree`): the version of the
+# tree that was on the screen, the number of the widget in it, the number of
+# the value it sends (0 for a press), the value, and the text of a field. Of
+# the values of one widget in a row, only the last unread one comes.
 enum Event
   Down(Float, Float)
   Move(Float, Float)
@@ -33,7 +35,7 @@ enum Event
   Backspace
   Enter
   Resize
-  Widget(Int, Int)
+  Widget(Int, Int, Int, Int, String)
   Idle
 end
 
@@ -74,11 +76,12 @@ host module Canvas
   def clip(x: Float, y: Float, w: Float, h: Float) -> Void
 
   # Starts a frame that is a tree of Android's own widgets in place of
-  # shapes, and gives its version. `ui.agc` is the module for it.
-  def tree() -> Int
+  # shapes, and gives its version. `heard` is the number of the last value
+  # that the program has answered. `ui.agc` is the module for it.
+  def tree(heard: Int) -> Int
 
   # A frame with the last tree again, under a new version that it gives.
-  def same_tree() -> Int
+  def same_tree(heard: Int) -> Int
 
   # The next widget of the tree, each one before its children; `ui/wire.agc`
   # has the numbers. RUNTIME-HOST for one that does not fit where it is, or

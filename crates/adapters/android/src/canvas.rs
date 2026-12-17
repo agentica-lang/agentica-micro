@@ -96,6 +96,8 @@ struct State {
     tree: Option<Tree>,
     /// The version of the last tree; a run has each one once.
     version: i32,
+    /// The last value that the run answered.
+    heard: i32,
     next_ticket: u64,
     /// The call waiting for its frame to be taken.
     parked: Option<u64>,
@@ -198,16 +200,21 @@ impl State {
     }
 
     /// `words` are those of the widgets that `tree` has already.
-    fn start_tree(&mut self, tree: Tree, words: &[u32]) -> Call {
+    fn start_tree(&mut self, args: &[HostValue], tree: Tree, words: &[u32]) -> Call {
+        let [HostValue::Int(heard)] = args else {
+            return Err(ARGUMENTS);
+        };
+        self.heard = self.heard.max(*heard as i32);
         self.version = self.version.wrapping_add(1);
         self.words.clear();
-        self.words.extend([TREE, self.version as u32]);
+        self.words
+            .extend([TREE, self.version as u32, self.heard as u32]);
         self.words.extend(words);
         self.tree = Some(tree);
         Ok(HostCall::Done(HostValue::Int(self.version.into())))
     }
 
-    /// Four numbers, then the texts: the limits of `Tree` keep a tree under
+    /// Four numbers, how many texts, and those: the limits of `Tree` keep it under
     /// `MAX_WORDS`.
     fn widget(&mut self, args: &[HostValue]) -> Call {
         use HostValue::{Compound, Int, String};
@@ -224,6 +231,7 @@ impl State {
         let tree = self.tree.as_mut().ok_or(NO_TREE)?;
         tree.add(*kind, *children, texts.clone())?;
         self.words.extend(words(numbers)?);
+        self.words.push(texts.clone().count() as u32);
         texts.for_each(|text| string(&mut self.words, text));
         Ok(HostCall::Done(HostValue::Void))
     }
@@ -253,7 +261,12 @@ fn event_value(event: Option<Event>) -> Call {
         Some(Event::Backspace(_)) => ("Backspace", vec![]),
         Some(Event::Enter) => ("Enter", vec![]),
         Some(Event::Resize) => ("Resize", vec![]),
-        Some(Event::Widget(tree, number)) => ("Widget", vec![Int(tree.into()), Int(number.into())]),
+        Some(Event::Widget(used)) => {
+            let numbers = [used.tree, used.number, used.serial, used.value];
+            let mut fields = Vec::from(numbers.map(|number| Int(number.into())));
+            fields.push(String(used.text));
+            ("Widget", fields)
+        }
         None => ("Idle", vec![]),
     };
     let mut tree = HostTree::default();
@@ -364,7 +377,7 @@ impl<'a> Canvas<'a> {
                 ("Backspace", &[]),
                 ("Enter", &[]),
                 ("Resize", &[]),
-                ("Widget", &[Int, Int]),
+                ("Widget", &[Int, Int, Int, Int, String]),
                 ("Idle", &[]),
             ],
         );
@@ -380,12 +393,13 @@ impl<'a> Canvas<'a> {
                 state.shape(CLEAR, &args)
             })
         };
-        let tree = |_: Vec<HostValue>| draw(&|state| state.start_tree(Tree::default(), &[]));
-        let same_tree = |_: Vec<HostValue>| {
+        let tree =
+            |args: Vec<HostValue>| draw(&|state| state.start_tree(&args, Tree::default(), &[]));
+        let same_tree = |args: Vec<HostValue>| {
             let last = self.surface.last();
             match last.as_ref().map(|frame| frame.as_slice()) {
-                Some([TREE, _, words @ ..]) => {
-                    draw(&|state| state.start_tree(Tree::whole(), words))
+                Some([TREE, _, _, words @ ..]) => {
+                    draw(&|state| state.start_tree(&args, Tree::whole(), words))
                 }
                 _ => Err(NO_LAST),
             }
@@ -445,8 +459,8 @@ impl<'a> Canvas<'a> {
             ),
             function("Canvas.text_width", &[Float, String], Float, &text_width),
             function("Canvas.clip", &[Float, Float, Float, Float], Void, &clip),
-            function("Canvas.tree", &[], Int, &tree),
-            function("Canvas.same_tree", &[], Int, &same_tree),
+            function("Canvas.tree", &[Int], Int, &tree),
+            function("Canvas.same_tree", &[Int], Int, &same_tree),
             function(
                 "Canvas.widget",
                 &[Int, Int, Int, Int, HostType::List(&String)],

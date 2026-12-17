@@ -10,16 +10,25 @@ const MAX_TEXT: usize = 256 * 1024;
 const MAX_LEVELS: usize = 14;
 
 /// How many children and texts a widget has, by its kind: the numbers of
-/// `boards/android/ui/wire.agc` and `Tree.java`.
-const KINDS: [(Children, usize); 7] = [
-    (Children::Any, 0),  // row
-    (Children::Any, 0),  // column
-    (Children::One, 0),  // box
-    (Children::None, 0), // spacer
-    (Children::One, 1),  // scroll
-    (Children::None, 1), // text
-    (Children::None, 1), // button
+/// `boards/android/ui/wire.agc` and `Tree.java`. An option is a view too.
+const KINDS: [(Children, usize); 13] = [
+    (Children::Any, 0),        // row
+    (Children::Any, 0),        // column
+    (Children::One, 0),        // box
+    (Children::None, 0),       // spacer
+    (Children::One, 1),        // scroll
+    (Children::None, 1),       // text
+    (Children::None, 1),       // button
+    (Children::None, 1),       // toggle
+    (Children::None, 1),       // checkbox
+    (Children::None, OPTIONS), // choice
+    (Children::None, 0),       // slider
+    (Children::None, 0),       // progress
+    (Children::None, 3),       // field
 ];
+
+/// Any number of texts.
+const OPTIONS: usize = usize::MAX;
 
 #[derive(Clone, Copy)]
 enum Children {
@@ -67,13 +76,14 @@ impl Tree {
             Children::One => children == 1,
             Children::Any => true,
         };
-        if !fits || count != *words {
+        let views = if *words == OPTIONS { 1 + count } else { 1 };
+        if !fits || *words != OPTIONS && count != *words {
             return Err("there is no such widget");
         }
         if self.is_whole() {
             return Err("the tree has all its widgets");
         }
-        if self.widgets == MAX_WIDGETS {
+        if views > MAX_WIDGETS - self.widgets {
             return Err("the tree has more than 2000 widgets");
         }
         if bytes > MAX_TEXT - self.text {
@@ -82,7 +92,7 @@ impl Tree {
         if self.open.len() == MAX_LEVELS {
             return Err("the tree has more than 14 levels");
         }
-        self.widgets += 1;
+        self.widgets += views;
         self.text += bytes;
         if let Some(left) = self.open.last_mut() {
             *left -= 1;
@@ -102,6 +112,7 @@ mod tests {
     const COL: i64 = 1;
     const BOX: i64 = 2;
     const TEXT: i64 = 5;
+    const CHOICE: i64 = 9;
 
     fn add(tree: &mut Tree, kind: i64, children: i64, texts: &[&str]) -> bool {
         tree.add(kind, children, texts.iter().copied()).is_ok()
@@ -146,5 +157,8 @@ mod tests {
         assert_eq!(count(TEXT, 0, ""), MAX_WIDGETS - 1);
         assert_eq!(count(TEXT, 0, &"x".repeat(MAX_TEXT / 2)), 2);
         assert_eq!(count(BOX, 1, ""), MAX_LEVELS - 1);
+        let options = [""; MAX_WIDGETS];
+        let choice = |options| add(&mut Tree::default(), CHOICE, 0, options);
+        assert!(choice(&[]) && choice(&options[1..]) && !choice(&options));
     }
 }

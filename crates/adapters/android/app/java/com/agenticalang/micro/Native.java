@@ -66,8 +66,11 @@ final class Native {
 
     static native void event(int kind, float x, float y);
 
-    /** A press on a widget, by its number in the tree of that version. */
-    static native void press(int tree, int number);
+    /**
+     * The use of a widget, by its number in the tree of that version. `serial` is the number of the value it sends, 0
+     * for a press. The text of a field is in UTF-8.
+     */
+    static native void widget(int tree, int number, int serial, int value, ByteBuffer text, int length);
 
     /** Text that was typed, in UTF-8. */
     static native void text(ByteBuffer text, int length);

@@ -249,13 +249,16 @@ android PROGRAM="fixtures/android/hub.agcb":
     javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/build/classes" \
         $(find "$app/java" -name '*.java')
     # The round trip of a frame: cargo test checks that Rust writes the words
-    # of canvas.frame and widgets.frame, and this that Java reads them.
+    # of the .frame files, and this that Java reads them.
     javac --release 17 -classpath "$out/build/classes" -d "$out/build/test" \
         $(find "$app/test" -name '*.java')
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
         < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
-    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TreeCheck \
-        < fixtures/android/widgets.frame | diff fixtures/android/widgets.tree -
+    for tree in widgets values; do
+        java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TreeCheck \
+            < fixtures/android/$tree.frame | diff fixtures/android/$tree.tree -
+    done
+    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.EchoCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PressCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
