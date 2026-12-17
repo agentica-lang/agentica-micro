@@ -193,7 +193,25 @@ fn a_long_drag_is_for_the_tree_it_started_in() {
 }
 
 /// A widget of a frame: its kind, its value and its texts.
-fn widgets(frame: &[u32]) -> Vec<(u32, u32, Vec<String>)> {
+type Shown = (u32, u32, Vec<String>);
+
+const BOX: u32 = 2;
+const CHOICE: u32 = 9;
+const PROGRESS: u32 = 11;
+
+/// What the user can send with it.
+fn values((kind, _, texts): &Shown) -> Vec<i32> {
+    match kind {
+        6 if texts != &["Back"] => vec![0],
+        7 | 8 => vec![1, 0],
+        &CHOICE => (0..texts.len() as i32).collect(),
+        10 => vec![0, 500, 1000],
+        12 => vec![0],
+        _ => vec![],
+    }
+}
+
+fn widgets(frame: &[u32]) -> Vec<Shown> {
     let mut words = frame[3..].iter().copied();
     let mut widgets = Vec::new();
     while let Some(kind) = words.next() {
@@ -210,13 +228,14 @@ fn widgets(frame: &[u32]) -> Vec<(u32, u32, Vec<String>)> {
     widgets
 }
 
+/// Uses each control of each page with every option, and the component of the
+/// page after each.
 #[test]
 fn the_storybook_plays_to_its_end() {
-    const BUTTON: u32 = 6;
-    const CHOICE: u32 = 9;
     let mut kinds = std::collections::BTreeSet::new();
     let mut pages = 0;
     let mut empty_choices = 0;
+    let mut texts = std::collections::BTreeSet::new();
     let ((), _) = play(STORYBOOK, |surface| {
         let mut version = 1;
         let mut shown = widgets(&tree(surface, 1));
@@ -235,8 +254,8 @@ fn the_storybook_plays_to_its_end() {
             version = frame[1] as i32;
             let shown = widgets(&frame);
             kinds.extend(shown.iter().map(|widget| widget.0));
-            let is_empty =
-                |widget: &&(u32, u32, Vec<String>)| widget.0 == CHOICE && widget.2.is_empty();
+            texts.extend(shown.iter().flat_map(|widget| widget.2.clone()));
+            let is_empty = |widget: &&Shown| widget.0 == CHOICE && widget.2.is_empty();
             empty_choices += shown.iter().filter(is_empty).count();
             shown
         };
@@ -246,22 +265,33 @@ fn the_storybook_plays_to_its_end() {
         for open in opens {
             pages += 1;
             shown = send(open, 0);
-            // Twice, so the component is used with the last options too.
-            for _ in 0..2 {
-                let mut number = 0;
-                while let Some((kind, _, texts)) = shown.get(number).cloned() {
-                    let values = match kind {
-                        BUTTON if texts != ["Back"] => vec![0],
-                        7 | 8 => vec![1, 0],
-                        CHOICE => (0..texts.len() as i32).collect(),
-                        10 => vec![0, 500, 1000],
-                        12 => vec![0],
-                        _ => vec![],
-                    };
-                    for sent in values {
-                        shown = send(number, sent);
+            // The first box under the header, up to the next one.
+            let stage = |shown: &[Shown]| {
+                let is_used = |&number: &usize| !values(&shown[number]).is_empty();
+                let inside = (8..shown.len()).take_while(|&number| shown[number].0 != BOX);
+                inside.filter(is_used).collect::<Vec<_>>()
+            };
+            for number in stage(&shown) {
+                for sent in values(&shown[number]) {
+                    shown = send(number, sent);
+                }
+            }
+            let after = stage(&shown).last().map_or(8, |number| number + 1);
+            let controls = shown[after..].to_vec();
+            for control in controls {
+                for sent in values(&control) {
+                    let is_it = |shown: &Shown| (shown.0, &shown.2) == (control.0, &control.2);
+                    let number = shown.iter().rposition(is_it).unwrap();
+                    shown = send(number, sent);
+                    if control.2 == ["Moving"] && sent == 1 {
+                        let bar =
+                            |shown: &[Shown]| shown.iter().find(|it| it.0 == PROGRESS).cloned();
+                        frame(surface, |frame| bar(&widgets(frame)) != bar(&shown));
                     }
-                    number += 1;
+                    if let Some(&number) = stage(&shown).first() {
+                        let last = *values(&shown[number]).last().unwrap();
+                        shown = send(number, last);
+                    }
                 }
             }
             let back = shown.iter().position(|widget| widget.2 == ["Back"]);
@@ -270,6 +300,14 @@ fn the_storybook_plays_to_its_end() {
     });
     assert_eq!(pages, 11);
     assert!(empty_choices > 0);
+    for text in [
+        "Msg.Picked(11)",
+        "Msg.Moved(100.0)",
+        "ÑANDÚ 😀 AND MORE",
+        "ñandú 😀 ",
+    ] {
+        assert!(texts.contains(text), "{text}");
+    }
     assert_eq!(kinds, (0..13).collect(), "each widget has a page");
 }
 

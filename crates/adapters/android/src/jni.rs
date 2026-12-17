@@ -11,29 +11,22 @@ use crate::surface::{Event, Surface, Taken, Widget};
 
 static SURFACE: Surface = Surface::new();
 
-/// Its place in the JNI function table.
-const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
-
 type Env = *const *const *const c_void;
 type Object = *mut c_void;
-
-/// The JNI function at `$place` as the given type.
-///
-/// Safety: `$env` is the calling thread's JNI environment, and the JNI
-/// specification gives that place that signature.
-macro_rules! jni {
-    ($env:expr, $place:expr, $function:ty) => {
-        std::mem::transmute::<*const c_void, $function>(*(*$env).add($place))
-    };
-}
 
 /// # Safety
 /// `env` is the calling thread's JNI environment and `buffer` a live direct
 /// `ByteBuffer`.
 unsafe fn address(env: Env, buffer: Object) -> *mut u8 {
     type Function = unsafe extern "system" fn(Env, Object) -> *mut c_void;
-    // SAFETY: as the function's contract says.
-    unsafe { jni!(env, GET_DIRECT_BUFFER_ADDRESS, Function)(env, buffer).cast() }
+    /// Its place in the JNI function table.
+    const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
+    // SAFETY: as the function's contract says, and the JNI specification
+    // gives that place that signature.
+    unsafe {
+        let function = *(*env).add(GET_DIRECT_BUFFER_ADDRESS);
+        std::mem::transmute::<*const c_void, Function>(function)(env, buffer).cast()
+    }
 }
 
 /// # Safety

@@ -67,7 +67,9 @@ struct App[M, Msg]
 end
 
 enum Sub[Msg]
-  ## The message every so many milliseconds (10 or more).
+  ## The message every so many milliseconds (10 or more). None come while the app is hidden, so a clock reads the time
+  ## and does not count them. Each one makes a new tree: with a short period a long press says nothing, as it is past
+  ## 64 trees.
   Tick(Int, Msg)
 end
 

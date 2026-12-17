@@ -172,7 +172,7 @@ def view(model: Model) -> Node[Msg]
 
   # The long one goes under its controls.
   if model.page == Page.Scroll
-    parts = parts.reverse
+    parts = [Node.Box(Node.Col(options)), log_box(model.log), stage(model)]
   end
 
   head: Node[Msg] = Node.Box(Node.Row([Ui.button("Back", Msg.Back, Ui.Tone.Quiet), Ui.text(name, Ui.Look.Title)]))

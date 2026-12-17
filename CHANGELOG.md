@@ -17,6 +17,7 @@
   buttons, switches, checkboxes, choices, sliders, progress bars, text fields,
   rows, columns, boxes, spacers and scrolls. Its loop is the one of
   agentica-tui, so a program that uses it needs `agentica install`.
+  An app listens to a timer with `subscriptions` (`Ui.Sub.Tick`).
   `fixtures/android/storybook.agc` has a page for each widget, and the hub
   opens it.
 

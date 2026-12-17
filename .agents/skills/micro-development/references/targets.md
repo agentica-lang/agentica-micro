@@ -90,14 +90,15 @@ own are answered and no finger is on it (`Echo.java`).
 
 A new kind of widget changes `ui/wire.agc`, `src/tree.rs`, `Tree.java` and
 `Widgets.java`, and gets a part in `fixtures/android/widgets.agc` or
-`values.agc` (those with a value). The first tree of each is its `.frame`
+`values.agc` (those with a value) and a page in `storybook.agc`. The first tree of each is its `.frame`
 (checked by `cargo test`) and its `.tree` (the same words read by `TreeCheck`,
 in `just android`). `just android-check` checks the types of it all.
 
 No test runs the views. On a phone, after a change of `Widgets.java` or
 `MainActivity.java`, try with `widgets.agcb` and `values.agcb`:
 
-- each widget, also disabled and with a long text, and a press on each;
+- the storybook (`hub.agcb`, "Widgets"): each page, with the long text, the empty
+  one, the disabled widget and the narrow one;
 - a field: fast typing, an emoji, an accent, a suggestion picked in the middle
   of a word, a text that the program refuses, and the keyboard over it; a
   password shown while it is typed; a tap on free room that is in no scroll
