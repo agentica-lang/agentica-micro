@@ -14,6 +14,7 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManagerFactory;
 
 public final class TcpCheck {
     private static int open(Sockets net, int op, long id, int port) {
@@ -65,6 +66,7 @@ public final class TcpCheck {
         }
         checkUntrustedTls();
         checkCloseDuringStalledHandshake();
+        checkGracefulTlsCloseWithFullBuffer();
     }
 
     private static void checkCloseDuringStalledHandshake() throws Exception {
@@ -86,6 +88,98 @@ public final class TcpCheck {
                     net.finish();
                 }
             }
+        }
+    }
+
+    private static void checkGracefulTlsCloseWithFullBuffer() throws Exception {
+        Path ksPath = Path.of("target/android/test-tls-trusted.p12");
+        Files.createDirectories(ksPath.getParent());
+        Files.deleteIfExists(ksPath);
+        char[] pass = "changeit".toCharArray();
+        SSLContext original = SSLContext.getDefault();
+        try {
+            Process keytool = new ProcessBuilder(
+                    "keytool", "-genkeypair",
+                    "-keystore", ksPath.toString(),
+                    "-storetype", "PKCS12",
+                    "-storepass", "changeit",
+                    "-alias", "test",
+                    "-keyalg", "RSA",
+                    "-keysize", "2048",
+                    "-validity", "1",
+                    "-dname", "CN=localhost",
+                    "-ext", "SAN=dns:localhost")
+                    .redirectErrorStream(true)
+                    .start();
+            if (keytool.waitFor() != 0) throw new AssertionError("keytool failed");
+
+            KeyStore ks = KeyStore.getInstance("PKCS12");
+            try (InputStream in = Files.newInputStream(ksPath)) {
+                ks.load(in, pass);
+            }
+            KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            kmf.init(ks, pass);
+            TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            tmf.init(ks);
+            SSLContext ssl = SSLContext.getInstance("TLS");
+            ssl.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
+            SSLContext.setDefault(ssl);
+
+            try (SSLServerSocket server = (SSLServerSocket) ssl.getServerSocketFactory()
+                    .createServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))) {
+                server.setSoTimeout(5000);
+                java.util.concurrent.CountDownLatch stopServer = new java.util.concurrent.CountDownLatch(1);
+                Thread peer = new Thread(() -> {
+                    try (SSLSocket client = (SSLSocket) server.accept()) {
+                        client.startHandshake();
+                        client.getInputStream().read();
+                        // Stop reading so the client's send buffer fills and close_notify blocks.
+                        stopServer.await();
+                    } catch (Throwable ignored) {}
+                });
+                peer.start();
+
+                Sockets net = new Sockets(5);
+                byte[] host = "localhost".getBytes(StandardCharsets.UTF_8);
+                ByteBuffer in = ByteBuffer.allocate(4 + host.length);
+                in.putInt(host.length).put(host).flip();
+                ByteBuffer reply = ByteBuffer.allocate(512);
+                int result;
+                do {
+                    result = net.exchange(Sockets.CONNECT_TLS, 1, server.getLocalPort(), in, reply);
+                    Thread.yield();
+                } while (result == -1);
+                if (result < 0) throw new AssertionError("trusted TLS connect failed: " + result);
+
+                // Send 1 byte so the peer enters its wait, then fill the buffer and close with a 200 ms linger.
+                ByteBuffer one = ByteBuffer.wrap(new byte[] { 'x' });
+                net.exchange(4, 1, 0, one, reply); // WRITE
+                while (net.exchange(5, 1, 0, null, reply) == -1) Thread.yield(); // SENT
+
+                byte[] tail = new byte[8 * 1024 * 1024];
+                net.exchange(Sockets.CLOSE, 1, 200L << 32, ByteBuffer.wrap(tail), null);
+
+                long deadline = System.currentTimeMillis() + 2000;
+                while (System.currentTimeMillis() < deadline) {
+                    boolean alive = Thread.getAllStackTraces().keySet().stream()
+                            .anyMatch(t -> t.isAlive() && (t.getName().equals("agentica TLS close")
+                                    || t.getName().equals("agentica TCP write")));
+                    if (!alive) break;
+                    Thread.sleep(25);
+                }
+                boolean stillAlive = Thread.getAllStackTraces().keySet().stream()
+                        .anyMatch(t -> t.isAlive() && (t.getName().equals("agentica TLS close")
+                                || t.getName().equals("agentica TCP write")));
+                stopServer.countDown();
+                peer.join(2000);
+                net.finish();
+                if (stillAlive) {
+                    throw new AssertionError("TLS close thread stayed alive past 200 ms lingerMs");
+                }
+            }
+        } finally {
+            SSLContext.setDefault(original);
+            Files.deleteIfExists(ksPath);
         }
     }
 

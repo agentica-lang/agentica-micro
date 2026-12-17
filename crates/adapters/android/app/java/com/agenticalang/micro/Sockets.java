@@ -384,37 +384,44 @@ final class Sockets {
         void close(ByteBuffer in, int copied, long lingerMs, boolean graceful) {
             closed = true;
             boolean isTls = socket instanceof SSLSocket || opening instanceof SSLSocket;
+            Socket plain = plainSocket;
             Future<?> timeout = null;
             try {
                 if (reader != null) reader.shutdownNow();
                 input = null;
-                if (in == null || !in.hasRemaining() || socket == null) {
+                boolean noTail = in == null || !in.hasRemaining() || socket == null;
+                if (isTls && lingerMs > 0) {
+                    timeout = deadlines.schedule(() -> shut(plain), lingerMs, TimeUnit.MILLISECONDS);
+                } else if (!isTls && !noTail) {
+                    timeout = deadlines.schedule(() -> dispose(false), lingerMs, TimeUnit.MILLISECONDS);
+                }
+                Future<?> deadline = timeout;
+                if (noTail) {
                     output = null;
                     if (writer != null) writer.shutdownNow();
                     if (isTls) {
-                        new Thread(() -> dispose(graceful), "agentica TLS close").start();
+                        new Thread(() -> {
+                            try { dispose(graceful); }
+                            finally { if (deadline != null) deadline.cancel(false); }
+                        }, "agentica TLS close").start();
                     } else {
                         dispose(graceful);
                     }
                     return;
                 }
                 byte[] tail = take(in);
-                Runnable onTimeout = isTls
-                        ? () -> new Thread(() -> dispose(false), "agentica TLS close").start()
-                        : () -> dispose(false);
-                timeout = deadlines.schedule(onTimeout, lingerMs, TimeUnit.MILLISECONDS);
-                Future<?> deadline = timeout;
                 if (writer == null) writer = worker("write");
                 writer.execute(() -> drain(tail, copied, deadline));
                 writer.shutdown();
             } catch (Throwable failed) {
+                if (timeout != null) timeout.cancel(false);
                 if (isTls) {
+                    shut(plain);
                     new Thread(() -> dispose(false), "agentica TLS close").start();
                 } else {
                     dispose(false);
                 }
                 output = null;
-                if (timeout != null) timeout.cancel(false);
                 if (writer != null) writer.shutdownNow();
             }
         }
@@ -432,7 +439,7 @@ final class Sockets {
             } catch (IOException ignored) {
             } finally {
                 dispose(true);
-                deadline.cancel(false);
+                if (deadline != null) deadline.cancel(false);
             }
         }
 
