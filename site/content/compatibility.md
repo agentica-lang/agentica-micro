@@ -13,7 +13,16 @@ the core profile fails only when called.
 
 The core profile is the one of the pinned release's bytecode spec (§18.5.1) plus `Bytes`: `String#bytes` (also of an interpolation), `Bytes.from_list`, `+`, `Bytes.concat`, `length`, `empty?`, `[i]`, `slice`, `take`, `drop`, `index`, `to_i`, `to_a`, `==` and `String.from_bytes`. `Bytes.build`, `decode`, `scrub` and `incomplete_utf8_length` are outside it.
 
-The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address`, `remote_port`, `write`, `write_bytes`, `flush` and `write_limit`. `TCP` works on the native command line. WASI, the browser, the boards and Android have no network yet, so there a `TCP` call fails with `RUNTIME-UNSUPPORTED-BUILTIN`. The results and error texts are those of the C VM, with these differences:
+The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address`, `remote_port`, `write`, `write_bytes`, `flush` and `write_limit`. `TCP` works on the native command line and Android. A `TCP` call on WASI,
+the browser or the boards fails with `RUNTIME-UNSUPPORTED-BUILTIN`.
+
+Android uses Java sockets. Error text comes from Java, and the system
+error number is present when Java exposes an errno. A listener uses the
+first address it can bind. The VM's write buffer counts against its heap
+limit, and the adapter's I/O copies use the Java heap.
+
+On the native command line the results and error texts are those of the
+C VM, with these differences:
 
 - The text of a system error is always in English. The C VM follows the locale of the system.
 - The input that the adapter reads ahead and the output on its way, up to 448 KiB for a connection, count for `--max-heap`. An idle connection holds none. Each connection that reads also has a thread, whose stack (at least 64 KiB in use) does not count.

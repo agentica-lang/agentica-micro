@@ -600,3 +600,18 @@ and a longer typing program is
 `puts`, errors and `IO.warn` go to the Android log. Read them with
 `adb logcat -s agentica`. A program that fails shows its diagnostic on the
 screen.
+
+## TCP
+
+An Android program can open TCP connections and listen for them with the
+Agentica `TCP` module. This program connects to a web server, sends a
+plain HTTP request and prints the first response line to the app log.
+
+```agentica
+def main() -> Void
+  socket = TCP.connect("example.com", 80, 5000).unwrap!
+  TCP.send(socket, "HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n", 5000).unwrap!
+  puts(TCP.read_line(socket, 5000).unwrap!)
+  TCP.close(socket)
+end
+```
