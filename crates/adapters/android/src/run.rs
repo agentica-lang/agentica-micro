@@ -529,6 +529,43 @@ pub mod tests {
         assert!(failed.is_empty(), "{failed:?}");
     }
 
+    /// A Back in the menu ends the program, so a scene that did not open
+    /// leaves the next one with no frames.
+    #[test]
+    fn the_arcade_plays_each_scene() {
+        const ARCADE: &[u8] = include_bytes!("../../../../fixtures/android/arcade.agcb");
+        let frames = |surface: &Surface, count| {
+            let mut left = count;
+            while left > 0 {
+                match surface.take() {
+                    Taken::Frame(_) => left -= 1,
+                    Taken::Nothing => std::thread::yield_now(),
+                    Taken::Ended => return false,
+                }
+            }
+            true
+        };
+        let (result, played, _) = play_with(ARCADE, |surface, _| {
+            let played = [0.0, 1.0, 2.0, 3.0].map(|row: f32| {
+                let y = 300.0 + 64.0 * row;
+                surface.push(Event::Down(200.0, y));
+                surface.push(Event::Up(200.0, y));
+                let opened = frames(surface, 10);
+                surface.push(Event::Down(120.0, 600.0));
+                surface.push(Event::Move(300.0, 500.0));
+                let played = opened && frames(surface, 60);
+                surface.push(Event::Back);
+                played && frames(surface, 3)
+            });
+            surface.push(Event::Back);
+            while surface.take() != Taken::Ended {
+                std::thread::yield_now();
+            }
+            played
+        });
+        assert_eq!((result, played), (Ok(()), [true; 4]));
+    }
+
     #[test]
     fn a_failure_frame_fits_the_screen() {
         let lines = "a message\n".repeat(40_000);

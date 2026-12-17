@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `fixtures/android/arcade.agc`: a pixel art shooter, a pixel fire, a 3D flame
+  and a growing load, with the time that the VM takes for each frame.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
