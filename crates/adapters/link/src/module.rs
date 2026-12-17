@@ -4,6 +4,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use core::fmt::{self, Write};
 
 use micro_ports::{
     HostCall, HostCancel, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType,
@@ -11,7 +12,7 @@ use micro_ports::{
 };
 use micro_vm::{Code, Diagnostic, Exit, Vm};
 
-use crate::{Answer, Calls, End, Halt, Line, Received, Sent};
+use crate::{Answer, Calls, End, Halt, Line, MAX_REASON, Received, Sent};
 
 /// The most room that a program can ask for, each way. Making a pipe writes
 /// all of it, so a larger one could take the memory of the whole machine.
@@ -50,7 +51,8 @@ pub struct Links<M: Machine> {
 }
 
 struct State<L: Line> {
-    peers: Vec<Peer<L>>,
+    parent: Option<Peer<L>>,
+    children: Vec<Peer<L>>,
     now_ns: u64,
     next_id: u64,
     next_ticket: u64,
@@ -107,12 +109,13 @@ fn failure(tree: HostTree, kind: &str, message: &str) -> Result<HostValue, &'sta
 
 impl<L: Line> Peer<L> {
     fn new(id: u64, line: L) -> Self {
-        let room = line.change(|pipe, _| (pipe.room(), false));
-        Self {
+        let mut peer = Self {
             id,
-            room,
+            room: 0,
             calls: Calls::new(line),
-        }
+        };
+        peer.room = peer.calls.room();
+        peer
     }
 
     fn answer(&self, tree: HostTree, answer: Answer) -> Result<HostValue, &'static str> {
@@ -148,10 +151,11 @@ impl<M: Machine> Links<M> {
     /// The module of a VM. `parent` is its end of the pipe to the VM that
     /// started it, `None` for the first one.
     pub fn new(machine: M, parent: Option<M::Line>) -> Self {
-        let peers = parent.into_iter().map(|line| Peer::new(PARENT, line));
+        let parent = parent.map(|line| Peer::new(PARENT, line));
         Self {
             state: RefCell::new(State {
-                peers: peers.collect(),
+                parent,
+                children: Vec::new(),
                 now_ns: 0,
                 next_id: PARENT.saturating_add(1),
                 next_ticket: FIRST_TICKET,
@@ -224,11 +228,11 @@ impl<M: Machine> Links<M> {
             _ => None,
         }));
         let mut state = self.state.borrow_mut();
-        state.peers.try_reserve(1).map_err(|_| NO_MEMORY)?;
+        state.children.try_reserve(1).map_err(|_| NO_MEMORY)?;
         let line = self.machine.start(texts, room)?;
         let id = state.next_id;
         state.next_id = id.saturating_add(1);
-        state.peers.push(Peer::new(id, line));
+        state.children.push(Peer::new(id, line));
         Ok(HostCall::Done(HostValue::Resource(id)))
     }
 
@@ -251,7 +255,7 @@ impl<M: Machine> Links<M> {
                 .send(ticket, message, now, until)
                 .map(|sent| sent.map(Answer::Sent))
                 .map_err(|_| NO_MEMORY),
-            HostValue::MessageTooBig => Ok(Some(Answer::Sent(Sent::TooBig))),
+            HostValue::MessageTooBig => Ok(Some(Answer::Sent(calls.oversized()))),
             _ => Err(ARGUMENTS),
         })
     }
@@ -317,7 +321,7 @@ impl<M: Machine> Links<M> {
         for release in vm.take_releases() {
             // The first VM stays known: the program can ask for it again.
             if release.name == PEER && release.id != PARENT {
-                state.peers.retain(|peer| {
+                state.children.retain(|peer| {
                     let gone = peer.id == release.id;
                     if gone {
                         peer.calls.leave(End::Closed, "");
@@ -326,7 +330,7 @@ impl<M: Machine> Links<M> {
                 });
             }
         }
-        for peer in &mut state.peers {
+        for peer in state.peers_mut() {
             peer.calls.forget(|ticket| vm.host_open(ticket));
         }
     }
@@ -335,7 +339,7 @@ impl<M: Machine> Links<M> {
     pub(crate) fn serve(&self, vm: &mut Vm<'_>, now_ns: u64) -> Result<bool, Diagnostic> {
         let mut state = self.state.borrow_mut();
         let mut woke = false;
-        for peer in &mut state.peers {
+        for peer in state.peers_mut() {
             while peer.calls.next_deadline().is_some() {
                 let tree =
                     room_for_answer().map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
@@ -351,7 +355,7 @@ impl<M: Machine> Links<M> {
     /// The first time at which a call that waits ends.
     pub(crate) fn next_deadline(&self) -> Option<u64> {
         let state = self.state.borrow();
-        let deadlines = state.peers.iter().map(|peer| peer.calls.next_deadline());
+        let deadlines = state.peers().map(|peer| peer.calls.next_deadline());
         deadlines.flatten().min()
     }
 
@@ -359,7 +363,11 @@ impl<M: Machine> Links<M> {
     /// for memory that it does not check, so lift a heap limit before.
     pub fn finish(&self, vm: &Vm<'_>, result: &Result<Exit, Halt>) {
         match (result, vm.task_summary()) {
-            (Ok(Exit::Failed(d)), _) => self.leave(End::Crashed, &vm.diagnostic_text(d)),
+            (Ok(Exit::Failed(d)), _) => {
+                let mut reason = Reason(String::with_capacity(MAX_REASON));
+                let _ = vm.write_diagnostic(&mut reason, d);
+                self.leave(End::Crashed, &reason.0);
+            }
             (Err(Halt::Stuck), _) => self.leave(End::Crashed, "nothing could run any more"),
             (Ok(Exit::Code(_)), Some(crash)) => self.leave(End::Crashed, crash),
             _ => self.leave(End::Ended, ""),
@@ -368,9 +376,23 @@ impl<M: Machine> Links<M> {
 
     /// Tells every peer that this VM is gone, and why. The first end counts.
     pub fn leave(&self, end: End, reason: &str) {
-        for peer in &self.state.borrow().peers {
+        for peer in self.state.borrow().peers() {
             peer.calls.leave(end, reason);
         }
+    }
+}
+
+struct Reason(String);
+
+impl Write for Reason {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let room = MAX_REASON.saturating_sub(self.0.len());
+        let end = text.floor_char_boundary(room.min(text.len()));
+        self.0.push_str(text.get(..end).unwrap_or_default());
+        if end < text.len() {
+            return Err(fmt::Error);
+        }
+        Ok(())
     }
 }
 
@@ -389,9 +411,18 @@ fn function<'a>(
 }
 
 impl<L: Line> State<L> {
+    fn peers(&self) -> impl Iterator<Item = &Peer<L>> {
+        self.parent.iter().chain(&self.children)
+    }
+
+    fn peers_mut(&mut self) -> impl Iterator<Item = &mut Peer<L>> {
+        self.parent.iter_mut().chain(&mut self.children)
+    }
+
     fn peer(&mut self, id: u64) -> Result<&mut Peer<L>, &'static str> {
-        let mut peers = self.peers.iter_mut();
-        peers.find(|peer| peer.id == id).ok_or("no such peer")
+        self.peers_mut()
+            .find(|peer| peer.id == id)
+            .ok_or("no such peer")
     }
 
     fn cancel(&mut self, cancel: HostCancel) {
@@ -399,7 +430,7 @@ impl<L: Line> State<L> {
             Some(Ok(HostValue::Compound(tree))) => tree.into_nodes().pop(),
             _ => None,
         };
-        for peer in &mut self.peers {
+        for peer in self.peers_mut() {
             if peer.calls.knows(cancel.ticket) {
                 let unread = match message.take() {
                     Some(HostNode::Scalar(HostValue::Message(message))) => Some(message),

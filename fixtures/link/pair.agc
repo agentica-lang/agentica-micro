@@ -73,6 +73,7 @@ def echo(parent: Link.Peer) -> Void
 end
 
 def other(parent: Link.Peer) -> Void
+  puts(System.args())
   echo(parent)
   # Two messages at once, for two calls that wait.
   Task.sleep(100)
@@ -109,7 +110,9 @@ def first(peer: Link.Peer) -> Result[Void]
   # other, whose message goes back for the next call.
   late: Channel[Task[Result[Message]]] = Channel.new(1)
   _early = Task.spawn do
+    before = Time.monotonic_ms()
     show(Link.recv(peer, 1000))
+    puts(Time.monotonic_ms() - before < 200)
     case late.recv(1000)
       ok(task) -> Task.cancel(task)
       error(_) -> puts("no task")
@@ -130,7 +133,7 @@ def first(peer: Link.Peer) -> Result[Void]
   end
   try Link.send(peer, Message.Num(7), 0)
   Link.close(peer)
-  show_sent(Link.send(peer, Message.Num(8), 0))
+  show_sent(Link.send(peer, Message.Text("x" * 3000), 0))
   show(Link.recv(peer, 1000))
   show(Link.recv(peer, 1000))
   show(Link.recv(peer, 1000))
@@ -141,7 +144,7 @@ def main() -> Void
   case Link.parent()
     some(parent) -> other(parent)
     none ->
-      case Link.start(["other"], 2000)
+      case Link.start(["other", "two words"], 2000)
         ok(peer) ->
           case first(peer)
             ok(_) -> puts("done")

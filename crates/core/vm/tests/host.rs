@@ -1655,6 +1655,39 @@ fn a_message_stops_at_the_size_that_the_host_allows() {
 }
 
 #[test]
+fn a_wide_message_is_refused_before_scheduling_its_children() {
+    for max in [0, 100] {
+        let refused = std::cell::Cell::new(false);
+        let call = |args: Vec<V>| {
+            refused.set(matches!(args[0], V::MessageTooBig));
+            Err("oversized")
+        };
+        let functions = [HostFunction {
+            call: &call,
+            ..FakeHost::echo(&[T::Message], T::Message)
+        }];
+        let cap = |_: &[V]| max;
+        let registry = HostRegistry::new(&functions).max_message(&cap);
+        let mut vm = Vm::load_with_registry(program!("wide-message"), registry).expect("load");
+        let mut host = FakeHost::new();
+        loop {
+            match vm.run(&mut host, 1000) {
+                Status::Waiting(wait) => {
+                    host.wait_for(wait.until_ns);
+                    break;
+                }
+                Status::Yielded => {}
+                status => panic!("{status:?}"),
+            }
+        }
+        let exit = Counting::with_limit(8192, || {
+            run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked"))
+        });
+        assert!(refused.get(), "{max}: {exit:?}");
+    }
+}
+
+#[test]
 fn hostile_messages_are_refused_before_they_take_memory() {
     // The tags of `host/message.rs`, and 2^64 - 1 as a size.
     let [void, string, bytes, list, map, record, variant, ok]: [u8; 8] = [4, 5, 6, 7, 8, 9, 10, 12];

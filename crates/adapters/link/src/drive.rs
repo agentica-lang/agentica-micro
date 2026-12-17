@@ -32,10 +32,10 @@ pub fn drive<M: Machine, H: Host>(
     while !stopped() {
         links.set_now(host.now_ns());
         let status = turn(vm, host);
-        links.settle(vm);
         if let Status::Finished(exit) = status {
             return Ok(exit);
         }
+        links.settle(vm);
         match links.serve(vm, host.now_ns()) {
             Ok(false) => {}
             Ok(true) => continue,

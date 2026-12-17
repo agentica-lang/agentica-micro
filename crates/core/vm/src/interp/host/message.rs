@@ -57,6 +57,10 @@ impl Writer {
         self.put(bytes.get(..len).ok_or(BAD)?)
     }
 
+    fn fits_children(&self, pending: usize, children: usize) -> bool {
+        !self.over && pending.saturating_add(children) <= self.max.saturating_sub(self.out.len())
+    }
+
     fn sized(&mut self, tag: u8, n: usize) -> Result<(), Code> {
         self.head(tag, u64::try_from(n).map_err(|_| BAD)?)
     }
@@ -121,16 +125,25 @@ impl Vm<'_> {
                 out.put(&x.to_le_bytes())?;
             } else if let Some((ty, fields)) = value.as_struct() {
                 out.head(STRUCT, ty.index().into())?;
+                if !out.fits_children(work.len(), fields.len()) {
+                    return Ok(V::MessageTooBig);
+                }
                 for field in fields.iter().rev() {
                     push(&mut work, field)?;
                 }
             } else if let Some((ty, payload)) = value.as_variant() {
                 out.head(VARIANT, ty.index().into())?;
+                if !out.fits_children(work.len(), payload.len()) {
+                    return Ok(V::MessageTooBig);
+                }
                 for item in payload.iter().rev() {
                     push(&mut work, item)?;
                 }
             } else if let Some(list) = value.as_list() {
                 out.sized(LIST, list.len())?;
+                if !out.fits_children(work.len(), list.len()) {
+                    return Ok(V::MessageTooBig);
+                }
                 for index in (0..list.len()).rev() {
                     push(&mut work, list.get(index).ok_or(BAD)?)?;
                 }
@@ -144,12 +157,18 @@ impl Vm<'_> {
                 out.put(&[if b { TRUE } else { FALSE }])?;
             } else if let Some(map) = value.as_map() {
                 out.sized(MAP, map.len())?;
+                if !out.fits_children(work.len(), map.len().saturating_mul(2)) {
+                    return Ok(V::MessageTooBig);
+                }
                 for entry in map.entries().map_err(|_| HEAP)?.into_iter().rev() {
                     push(&mut work, entry.value())?;
                     push(&mut work, entry.key())?;
                 }
             } else if let Some((ok, item)) = value.as_result() {
                 out.put(&[if ok { OK } else { ERROR }])?;
+                if !out.fits_children(work.len(), 1) {
+                    return Ok(V::MessageTooBig);
+                }
                 push(&mut work, item)?;
             } else if value.is_void() {
                 out.put(&[VOID])?;

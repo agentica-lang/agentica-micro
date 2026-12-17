@@ -1156,11 +1156,10 @@ impl Vm<'_> {
                     let summary = self
                         .unobserved_summary(self.scheduler.unobserved, first)
                         .map_err(Diagnostic::new)?;
-                    if self.defer_task_summary {
-                        self.task_summary = Some(summary);
-                    } else {
+                    if !self.defer_task_summary {
                         host.write_notice(summary.as_bytes());
                     }
+                    self.task_summary = Some(summary);
                     1
                 } else {
                     0

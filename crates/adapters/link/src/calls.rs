@@ -103,11 +103,15 @@ impl<L: Line> Calls<L> {
             if let Some(sent) = try_send(&self.line, &message) {
                 return Ok(Some(sent));
             }
-        } else if !self
-            .line
-            .change(|pipe, _| (pipe.fits(message.len()), false))
-        {
-            return Ok(Some(Sent::TooBig));
+        } else {
+            let refused = self.line.change(|pipe, side| {
+                let sent = (!pipe.fits(message.len()))
+                    .then(|| pipe.send_end(side).map_or(Sent::TooBig, Sent::Over));
+                (sent, false)
+            });
+            if refused.is_some() {
+                return Ok(refused);
+            }
         }
         if until_ns <= now_ns {
             return Ok(Some(Sent::TimedOut));
@@ -120,6 +124,15 @@ impl<L: Line> Calls<L> {
             what: message,
         });
         Ok(None)
+    }
+
+    pub(crate) fn room(&self) -> usize {
+        self.line.change(|pipe, _| (pipe.room(), false))
+    }
+
+    pub(crate) fn oversized(&self) -> Sent {
+        self.line
+            .change(|pipe, side| (pipe.send_end(side).map_or(Sent::TooBig, Sent::Over), false))
     }
 
     /// Takes the next message now, or waits as `send` does.

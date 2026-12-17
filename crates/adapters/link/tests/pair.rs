@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use micro_link::{End, Halt, Line, Links, MAX_REASON, Machine, Next, drive};
-use micro_ports::Clock;
+use micro_ports::{Clock, HostCancel, HostNode, HostRegistry, HostValue};
 use micro_testkit::FakeHost;
 use micro_vm::{Code, Exit, Run, TURN_STEPS, Vm};
 
@@ -72,6 +72,16 @@ impl Running<'_, '_> {
 /// Runs a program and the VM that it starts on this thread. A VM goes on only
 /// for news or for its time, so news that is lost stops the test.
 fn play(bytes: &[u8], room: usize) -> [(Exit, String); 2] {
+    play_with_args(bytes, room, &[], false, &Cell::new(false))
+}
+
+fn play_with_args(
+    bytes: &[u8],
+    room: usize,
+    args: &[String],
+    defer: bool,
+    unread_cancel: &Cell<bool>,
+) -> [(Exit, String); 2] {
     let ([line, other], news): (_, News) = FakeLine::pair(room);
     let machine = FakeMachine {
         line: RefCell::new(Some(line)),
@@ -80,6 +90,20 @@ fn play(bytes: &[u8], room: usize) -> [(Exit, String); 2] {
     let parent = Links::new(machine, None);
     let child = Links::new(FakeMachine::default(), Some(other));
     parent.with_registry(|first| {
+        let cancel = |cancel: HostCancel| {
+            if let Some(Ok(HostValue::Compound(tree))) = &cancel.outcome
+                && matches!(
+                    tree.nodes().last(),
+                    Some(HostNode::Scalar(HostValue::Message(_)))
+                )
+            {
+                unread_cancel.set(true);
+            }
+            first.cancel_hook().unwrap()(cancel);
+        };
+        let first = HostRegistry::new(first.functions())
+            .max_message(first.message_hook().unwrap())
+            .on_cancel(&cancel);
         child.with_registry(|second| {
             let mut vms = [(&parent, first), (&child, second)].map(|(links, registry)| Running {
                 links,
@@ -88,6 +112,10 @@ fn play(bytes: &[u8], room: usize) -> [(Exit, String); 2] {
                 until: None,
                 exit: None,
             });
+            vms[0].vm.set_args(args).unwrap();
+            if defer {
+                vms[1].vm.defer_task_summary();
+            }
             vms[0].step();
             let args = parent.machine().args.borrow().clone();
             vms[1].vm.set_args(&args).unwrap();
@@ -119,7 +147,12 @@ fn play(bytes: &[u8], room: usize) -> [(Exit, String); 2] {
 #[test]
 fn two_vms_talk_through_a_bounded_pipe() {
     let bytes = include_bytes!("../../../../fixtures/link/pair.agcb");
-    let [(first, one), (second, two)] = play(bytes, 2000);
+    let unread_cancel = Cell::new(false);
+    let [(first, one), (second, two)] = play_with_args(bytes, 2000, &[], false, &unread_cancel);
+    assert!(
+        unread_cancel.get(),
+        "the cancelled receive had no unread message"
+    );
     let text = format!("{one}---\n{two}");
     assert_eq!(text, include_str!("../../../../fixtures/link/pair.stdout"));
     assert_eq!(first, Exit::Code(0));
@@ -177,5 +210,48 @@ fn every_way_out_tells_the_other_vm() {
         let mut reason = String::with_capacity(MAX_REASON);
         parent.change(|pipe, _| (pipe.copy_reason(&mut reason), false));
         assert_eq!(reason.is_empty(), end == End::Ended, "{name}");
+    }
+}
+
+#[test]
+fn the_child_hears_how_its_parent_finished() {
+    let bytes = include_bytes!("../../../../fixtures/link/exit.agcb");
+    let rows = [("normal", "link.ended"), ("crash", "link.crashed")];
+    let actual = rows.map(|(mode, _)| {
+        let [_, (exit, text)] = play_with_args(bytes, 4, &[mode.into()], false, &Cell::new(false));
+        assert_eq!(exit, Exit::Code(0));
+        text
+    });
+    assert!(
+        rows.iter()
+            .zip(&actual)
+            .all(|((_, kind), text)| text.starts_with(kind)),
+        "{actual:?}"
+    );
+    for ((mode, kind), text) in rows.into_iter().zip(actual) {
+        assert_eq!(text.lines().nth(1), Some(kind), "{mode}: {text}");
+        if mode == "crash" {
+            assert!(text.contains("RUNTIME-INDEX-OUT-OF-RANGE"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn an_unobserved_crash_is_distinct_from_an_explicit_exit_one() {
+    let bytes = include_bytes!("../../../../fixtures/link/exit.agcb");
+    let rows = [("worker", false), ("exit", false), ("worker", true)];
+    let actual = rows.map(|(mode, defer)| {
+        let [(_, text), (exit, _)] =
+            play_with_args(bytes, 4, &[mode.into()], defer, &Cell::new(false));
+        assert_eq!(exit, Exit::Code(1));
+        text
+    });
+    for ((mode, defer), text) in rows.into_iter().zip(actual) {
+        if mode == "worker" {
+            assert!(text.starts_with("link.crashed:"), "{defer}: {text}");
+            assert!(text.contains("RUNTIME-INDEX-OUT-OF-RANGE"), "{text}");
+        } else {
+            assert!(text.starts_with("link.ended:"), "{text}");
+        }
     }
 }
