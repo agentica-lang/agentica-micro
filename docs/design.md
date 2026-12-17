@@ -61,7 +61,7 @@ them.
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
-| `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame, and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). | hosted, vm, ports |
+| `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame, and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. | hosted, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -836,7 +836,7 @@ fixtures/format/<area>/<case>.hex + .expect      hand built
 fixtures/board/<name>.agc + .agcb                programs of the board modules
 fixtures/net/<name>.agc + .agcb + .stdout        TCP programs and their output
 fixtures/android/<name>.agc + .agcb              programs of the Canvas module
-fixtures/android/canvas.frame                    the words of a frame of canvas.agc
+fixtures/android/canvas.frame + .shapes          the words of a frame of canvas.agc, and what Java reads
 fixtures/android/widgets.frame + .tree           the words of a tree of widgets.agc, and what Java reads
 fixtures/android/values.frame + .tree            the same, for the widgets with a value
 fixtures/android/storybook.agc                   each widget of the kit on a page; a test plays it to its end

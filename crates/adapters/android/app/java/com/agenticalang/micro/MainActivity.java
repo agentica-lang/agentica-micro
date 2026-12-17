@@ -97,6 +97,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 widgets.show(new Tree(frame));
                 // The screen under them has nothing to draw.
                 frame.limit(0);
+                if (screen.painter.images.clear()) {
+                    screen.invalidate();
+                }
             } else {
                 widgets.clear();
                 screen.invalidate();

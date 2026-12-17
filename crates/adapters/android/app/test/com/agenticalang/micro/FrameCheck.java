@@ -55,4 +55,9 @@ final class FrameCheck implements Frame.Shapes {
         print("text", x, y, size, anchor, color, text);
     }
 
+    @Override
+    public void sprite(int image, int columns, int rows, float x, float y, float w, float h) {
+        print("sprite", image, columns, rows, x, y, w, h);
+    }
+
 }
