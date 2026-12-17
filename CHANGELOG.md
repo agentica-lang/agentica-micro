@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- An Android app (`crates/adapters/android`): `just android PROGRAM.agcb`
+  builds an app around one program, which draws and reads touches through
+  the new `Canvas` host module (`boards/android/canvas.agc`).
+
 ## [0.3.0-beta.2] - 2026-12-17
 
 ### Changed

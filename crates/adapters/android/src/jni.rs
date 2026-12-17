@@ -1,0 +1,149 @@
+//! The native methods of `Native.java`. They take numbers and direct
+//! buffers only, so the one JNI function needed is the buffer's address.
+
+use std::ffi::c_void;
+use std::sync::Arc;
+use std::{panic, ptr, slice, thread};
+
+use crate::canvas::MAX_WORDS;
+use crate::run::{failure_frame, run};
+use crate::surface::{Event, Surface, Taken};
+
+static SURFACE: Surface = Surface::new();
+
+const STACK: usize = 8 * 1024 * 1024;
+
+/// The place of `GetDirectBufferAddress` in the JNI function table.
+const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
+
+type Env = *const *const *const c_void;
+type Object = *mut c_void;
+
+/// # Safety
+/// `env` is the calling thread's JNI environment and `buffer` a live direct
+/// `ByteBuffer`.
+unsafe fn address(env: Env, buffer: Object) -> *mut u8 {
+    type Function = unsafe extern "system" fn(Env, Object) -> *mut c_void;
+    // SAFETY: the JNI specification fixes the table, its order and the
+    // signature of this entry.
+    unsafe {
+        let entry = *(*env).add(GET_DIRECT_BUFFER_ADDRESS);
+        let function = std::mem::transmute::<*const c_void, Function>(entry);
+        function(env, buffer).cast()
+    }
+}
+
+#[cfg(target_os = "android")]
+fn log(line: &str) {
+    use std::ffi::{CString, c_char, c_int};
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+    }
+    const INFO: c_int = 4;
+    let Ok(line) = CString::new(line.replace('\0', "")) else {
+        return;
+    };
+    // SAFETY: both strings end in a zero byte and outlive the call.
+    unsafe {
+        __android_log_write(INFO, c"agentica".as_ptr(), line.as_ptr());
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn log(line: &str) {
+    eprintln!("{line}");
+}
+
+fn play(program: &[u8]) {
+    let result = panic::catch_unwind(|| run(program, &SURFACE, log))
+        .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
+    match result {
+        Ok(()) => SURFACE.end(),
+        Err(message) => {
+            log(&message);
+            SURFACE.fail(failure_frame(&message, SURFACE.size().0));
+        }
+    }
+}
+
+/// # Safety
+/// Called by the JVM; `program` is a direct buffer of at least `length` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_start(
+    env: Env,
+    _: Object,
+    program: Object,
+    length: i32,
+) {
+    if !SURFACE.begin() {
+        return;
+    }
+    let length = usize::try_from(length).unwrap_or(0);
+    // SAFETY: as the function's contract says; the bytes are copied here.
+    let program = unsafe { slice::from_raw_parts(address(env, program), length) }.to_vec();
+    let thread = thread::Builder::new()
+        .name("agentica".into())
+        .stack_size(STACK)
+        .spawn(move || play(&program));
+    if thread.is_err() {
+        SURFACE.end();
+    }
+}
+
+/// Copies the next frame into `out` and returns its words, 0 when there is
+/// none, or -1 when the program is over.
+///
+/// # Safety
+/// Called by the JVM; `out` is a direct buffer of `MAX_WORDS` words.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
+    env: Env,
+    _: Object,
+    out: Object,
+) -> i32 {
+    let frame = match SURFACE.take() {
+        Taken::Frame(frame) => frame,
+        Taken::Nothing => return 0,
+        Taken::Ended => return -1,
+    };
+    let frame = Arc::as_ref(&frame);
+    let words = frame.len().min(MAX_WORDS);
+    // SAFETY: both sides hold `words` words, and bytes need no alignment.
+    unsafe {
+        ptr::copy_nonoverlapping(frame.as_ptr().cast::<u8>(), address(env, out), words * 4);
+    }
+    words as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_resize(
+    _: Env,
+    _: Object,
+    width: f32,
+    height: f32,
+) {
+    SURFACE.resize(width, height);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_pause(_: Env, _: Object, paused: u8) {
+    SURFACE.pause(paused != 0);
+}
+
+/// `kind` is one of the constants of `Native.java`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_event(
+    _: Env,
+    _: Object,
+    kind: i32,
+    x: f32,
+    y: f32,
+) {
+    SURFACE.push(match kind {
+        0 => Event::Down(x, y),
+        1 => Event::Move(x, y),
+        2 => Event::Up(x, y),
+        _ => Event::Back,
+    });
+}
