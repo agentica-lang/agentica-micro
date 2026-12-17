@@ -139,11 +139,11 @@ generic-functions	core	-
 generic-structs	core	-
 generic-type-aliases	core	-
 guard-modifiers	core	-
-handle-cancel-closes	outside	builtin TCP.read_line/2
+handle-cancel-closes	outside	builtin Task.spawn_owning/2
 handle-close-flushed	outside	builtin File.open/3
-handle-spawn-owning	outside	builtin TCP.connect/3
-handle-spawn-owning-aggregate	outside	builtin TCP.send/3
-handle-task-return	outside	builtin TCP.connect/3
+handle-spawn-owning	outside	builtin Task.spawn_owning/2
+handle-spawn-owning-aggregate	outside	builtin Task.spawn_owning/2
+handle-task-return	outside	builtin File.open/3
 heredoc	core	-
 heredoc-error	core	-
 hmac	outside	builtin OpenSSL.HMAC.sha256_hexdigest.bytes/2
@@ -276,7 +276,7 @@ modulo-by-zero	core	-
 multiply-overflow	core	-
 named-arguments	outside	builtin Zlib.deflate.bytes/3
 negate-overflow	core	-
-nested-builtin-names	outside	builtin TCP.listen/2
+nested-builtin-names	outside	builtin Profile.measure/2
 nil-and-bool	core	-
 old-builtin-names	outside	builtin JSON.decode/2
 one-line-def	core	-
@@ -451,15 +451,15 @@ task-stdin	core	-
 task-steps	core	-
 task-trap-exit	outside	builtin Task.link/1
 task-trap-exit-late	outside	builtin Task.trap_exit/2
-tcp-close	outside	builtin TCP.read_line/2
-tcp-crash-delegate	outside	builtin TCP.send/3
-tcp-crash-echo	outside	builtin TCP.read_line/2
-tcp-echo	outside	builtin TCP.connect/3
-tcp-errors	outside	builtin TCP.listen/2
-tcp-exit	outside	builtin TCP.read_line/2
-tcp-limits	outside	builtin TCP.send/3
-tcp-recv-no-limit	outside	builtin TCP.recv_bytes.bytes/2
-tcp-tasks	outside	builtin TCP.connect/3
+tcp-close	core	-
+tcp-crash-delegate	outside	builtin Task.spawn_owning/2
+tcp-crash-echo	outside	builtin Task.spawn_owning/2
+tcp-echo	core	-
+tcp-errors	core	-
+tcp-exit	core	-
+tcp-limits	core	-
+tcp-recv-no-limit	outside	builtin Bytes.decode/2
+tcp-tasks	core	-
 template-codec	outside	builtin JSON.schema/1
 term-decode	refused	LOAD-UNSUPPORTED-FLOAT32
 term-encode	refused	LOAD-UNSUPPORTED-UINT64
@@ -491,7 +491,7 @@ times-callback-error	core	-
 tls-alpn	outside	builtin TLS.client_context/1
 tls-echo	outside	builtin TLS.connect/4
 tls-errors	outside	builtin TLS.client_context/1
-tls-upgrade	outside	builtin TCP.connect/3
+tls-upgrade	outside	builtin TLS.upgrade/4
 triple-des-cbc	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
 type-aliases	core	-
 udp-connect	outside	builtin UDP.bind/2

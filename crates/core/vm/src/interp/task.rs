@@ -40,6 +40,7 @@ enum Parked {
     Channel,
     Sleep,
     Stdin,
+    Net,
     /// `resource` is the resource type the call returns, if any.
     Host {
         ticket: u64,
@@ -166,6 +167,7 @@ pub(super) struct TaskSlot {
     await_timed_out: bool,
     pub(super) channel: super::channel::ChannelWait,
     host_outcome: Option<HostOutcome>,
+    pub(super) net: Option<super::net::NetWait>,
 }
 
 /// A completed host call its task has not read yet. `held` keeps the
@@ -362,6 +364,7 @@ impl Scheduler {
                 await_timed_out: false,
                 channel: super::channel::ChannelWait::default(),
                 host_outcome: None,
+                net: None,
             }),
         });
         Ok(Self {
@@ -433,7 +436,7 @@ impl Scheduler {
         }
     }
 
-    fn arm_timer(&mut self, key: TaskKey, deadline_ms: u64) -> Result<(), Code> {
+    pub(super) fn arm_timer(&mut self, key: TaskKey, deadline_ms: u64) -> Result<(), Code> {
         self.timers.arm(&mut self.slots, key, deadline_ms)
     }
 
@@ -461,6 +464,13 @@ impl Scheduler {
         self.start_pending_channel_timer(host)?;
         self.task(key)?.parked = Some(Parked::Channel);
         self.pending_channel_timer = Some((key, timeout_ms));
+        Ok(())
+    }
+
+    pub(super) fn park_net(&mut self, key: TaskKey, wait: super::net::NetWait) -> Result<(), Code> {
+        let task = self.task(key)?;
+        task.net = Some(wait);
+        task.parked = Some(Parked::Net);
         Ok(())
     }
 
@@ -597,6 +607,7 @@ impl Scheduler {
                 await_timed_out: false,
                 channel: super::channel::ChannelWait::default(),
                 host_outcome: None,
+                net: None,
             }),
         };
         if new {
@@ -732,6 +743,7 @@ impl Scheduler {
                 task.completion = None;
                 task.parked = None;
                 task.host_outcome = None;
+                task.net = None;
                 task.channel = super::channel::ChannelWait::default();
             }
         }
@@ -741,15 +753,24 @@ impl Scheduler {
     }
 }
 
-fn timer_now_ms(host: &impl Host) -> u64 {
+pub(super) fn timer_now_ms(host: &impl Host) -> u64 {
     host.now_ns() / NS_PER_MS
 }
 
-fn timer_deadline(now_ms: u64, duration_ms: u64) -> u64 {
+pub(super) fn timer_deadline(now_ms: u64, duration_ms: u64) -> u64 {
     now_ms.saturating_add(duration_ms).saturating_add(1)
 }
 
 impl Vm<'_> {
+    fn waiting(&self) -> Status {
+        Status::Waiting(Wait {
+            until_ns: self.scheduler.timers.next_due_ns(),
+            stdin: !self.scheduler.stdin.is_empty(),
+            host: self.scheduler.host_waiting(),
+            net: self.net.waiting(),
+        })
+    }
+
     fn fire_due_timers<H: Host>(&mut self, host: &H, sampled_ms: Option<u64>) -> Result<(), Code> {
         let Some(due) = self.scheduler.timers.next_due_ms() else {
             return Ok(());
@@ -766,6 +787,11 @@ impl Vm<'_> {
             let task = self.scheduler.task(key)?;
             match task.parked.take().ok_or(INTERNAL)? {
                 Parked::Sleep => {}
+                Parked::Net => {
+                    if let Some(wait) = &mut task.net {
+                        wait.expire();
+                    }
+                }
                 Parked::Channel => {
                     let channel = task.channel.channel.ok_or(INTERNAL)?;
                     let sending = task.channel.sending;
@@ -943,6 +969,9 @@ impl Vm<'_> {
         let task = self.scheduler.task(key)?;
         task.host_outcome = None;
         let parked = task.parked.take();
+        if let Some(wait) = task.net.take() {
+            self.net.cancel(&mut self.scheduler, key, wait)?;
+        }
         self.scheduler.disarm(key);
         match parked {
             Some(Parked::Await { target, .. }) => {
@@ -955,7 +984,7 @@ impl Vm<'_> {
                         queue.remove(scheduler, key)
                     })?;
             }
-            Some(Parked::Sleep | Parked::Channel | Parked::Host { .. }) => {}
+            Some(Parked::Sleep | Parked::Channel | Parked::Net | Parked::Host { .. }) => {}
         }
         self.channels.cancel_wait(
             &mut self.scheduler,
@@ -972,6 +1001,7 @@ impl Vm<'_> {
                 return Ok(());
             }
             let parent = task.family.parent;
+            self.net.close_owned(&mut self.scheduler, key)?;
             self.scheduler.complete(key, Completion::Cancelled)?;
             let Some(parent) = parent.filter(|_| cascade) else {
                 return Ok(());
@@ -1068,6 +1098,9 @@ impl Vm<'_> {
                     .with_run_queue(true, WaitQueue::wake_all)
                     .map_err(Diagnostic::new)?;
             }
+            self.net
+                .poll(&mut self.scheduler)
+                .map_err(Diagnostic::new)?;
             if self.scheduler.ready.is_empty() {
                 self.fire_due_timers(host, None).map_err(Diagnostic::new)?;
             }
@@ -1079,11 +1112,7 @@ impl Vm<'_> {
                 self.scheduler
                     .start_pending_channel_timer(host)
                     .map_err(Diagnostic::new)?;
-                return Ok(Status::Waiting(Wait {
-                    until_ns: self.scheduler.timers.next_due_ns(),
-                    stdin: !self.scheduler.stdin.is_empty(),
-                    host: self.scheduler.host_waiting(),
-                }));
+                return Ok(self.waiting());
             };
             self.state = mem::take(&mut self.scheduler.task(key).map_err(Diagnostic::new)?.state);
             self.scheduler.active = Some(key);
@@ -1142,6 +1171,9 @@ impl Vm<'_> {
             Flow::Done => {
                 let result = self.state.result.take().ok_or(Diagnostic::new(INTERNAL))?;
                 self.state = State::default();
+                self.net
+                    .close_owned(&mut self.scheduler, key)
+                    .map_err(Diagnostic::new)?;
                 self.scheduler
                     .complete(
                         key,
@@ -1185,11 +1217,7 @@ impl Vm<'_> {
             self.scheduler
                 .start_pending_channel_timer(host)
                 .map_err(Diagnostic::new)?;
-            return Ok(Status::Waiting(Wait {
-                until_ns: self.scheduler.timers.next_due_ns(),
-                stdin: !self.scheduler.stdin.is_empty(),
-                host: self.scheduler.host_waiting(),
-            }));
+            return Ok(self.waiting());
         }
         Ok(Status::Yielded)
     }
@@ -1208,6 +1236,7 @@ impl Vm<'_> {
         while let Some(child) = self.scheduler.task(key)?.family.children {
             self.cancel_tree(child, turn)?;
         }
+        self.net.close_owned(&mut self.scheduler, key)?;
         self.scheduler.crash_order = self.scheduler.crash_order.saturating_add(1);
         self.scheduler.unobserved = self.scheduler.unobserved.saturating_add(1);
         self.scheduler.complete(
@@ -1236,6 +1265,7 @@ impl Vm<'_> {
             *global = Value::void();
         }
         self.scheduler.stop();
+        self.net.stop();
         self.channels.stop();
         let _ = self.resources.reclaim();
         self.resources.stop();

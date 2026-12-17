@@ -23,6 +23,7 @@ fn wait(until_ns: Option<u64>, stdin: bool) -> Status {
         until_ns,
         stdin,
         host: false,
+        net: false,
     })
 }
 

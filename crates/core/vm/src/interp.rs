@@ -20,6 +20,7 @@ mod host;
 mod list;
 mod map;
 mod native;
+mod net;
 mod object;
 mod place;
 mod range;
@@ -149,6 +150,7 @@ pub struct Vm<'a> {
     scheduler: task::Scheduler,
     channels: channel::ChannelTable,
     resources: resource::Table,
+    net: net::Network<'a>,
     steps: u64,
     max_steps: Option<u64>,
     exit: Option<Exit>,
@@ -282,6 +284,7 @@ impl<'a> Vm<'a> {
             scheduler: task::Scheduler::new()?,
             channels: channel::ChannelTable::new()?,
             resources: resource::Table::new()?,
+            net: net::Network::default(),
             steps: 0,
             max_steps: None,
             exit: None,

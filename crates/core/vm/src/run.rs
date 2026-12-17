@@ -16,6 +16,8 @@ pub struct Wait {
     pub stdin: bool,
     /// A task is parked on a host call (`Vm::complete_host` wakes it).
     pub host: bool,
+    /// A socket may have news (`Net::ready`).
+    pub net: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +36,7 @@ impl Exit {
     }
 }
 
-/// Waiting with no deadline and no input to wait for: nothing can ever run.
+/// Waiting with no deadline, input or socket to wait for: nothing can ever run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stuck;
 
@@ -57,7 +59,7 @@ pub fn run_to_end<H: Host>(
     loop {
         match vm.run(host, budget) {
             Status::Yielded => {}
-            Status::Waiting(w) if w.until_ns.is_none() && !w.stdin => return Err(Stuck),
+            Status::Waiting(w) if w.until_ns.is_none() && !w.stdin && !w.net => return Err(Stuck),
             Status::Waiting(w) => wait(host, w),
             Status::Finished(exit) => return Ok(exit),
         }

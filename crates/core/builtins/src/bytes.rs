@@ -264,7 +264,8 @@ fn to_i(digits: &[u8]) -> Outcome {
     }
 }
 
-fn from_bytes(data: &[u8]) -> Outcome {
+/// The text of `data` in a Result, or the error of invalid UTF-8.
+pub fn from_utf8(data: &[u8]) -> Outcome {
     match core::str::from_utf8(data) {
         Ok(text) => Value::try_string(text).map_or(HEAP, ok),
         Err(e) => utf8_error(e.valid_up_to()),
@@ -425,7 +426,7 @@ pub(crate) fn call(entry: Byt, args: &[Value], units: &mut usize) -> Outcome {
             .first()
             .and_then(Value::as_str)
             .map_or(WRONG, |text| copied(text.as_bytes())),
-        Byt::FromBytes => bytes(0).map_or(WRONG, from_bytes),
+        Byt::FromBytes => bytes(0).map_or(WRONG, from_utf8),
         Byt::Interpolated => interpolated(args, units),
     }
 }

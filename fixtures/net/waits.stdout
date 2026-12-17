@@ -1,0 +1,15 @@
+ok("to b")
+ok("to a")
+error("network: operation timed out", kind: "net.timeout")
+error("network: end of input", kind: "net.eof")
+error("network: socket is closed", kind: "net.closed")
+error("network: socket is closed", kind: "net.closed")
+error("network: socket is closed", kind: "net.closed")
+ok(<Bytes 0>)
+ok("no end")
+error("network: end of input", kind: "net.eof")
+error("network: operation timed out", kind: "net.timeout")
+net.refused network: connection failed
+  host: 127.0.0.1
+  port: 1
+  system error: Connection refused; errno=111

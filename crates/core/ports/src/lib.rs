@@ -270,3 +270,76 @@ impl HostTree {
         Ok(())
     }
 }
+
+/// Why a network operation failed: what the program sees of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetError {
+    pub kind: NetErrorKind,
+    /// The system's error number, where there is one.
+    pub code: Option<i32>,
+    /// The system's words, such as `Connection refused`.
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetErrorKind {
+    HostNotFound,
+    Refused,
+    TimedOut,
+    /// The peer reset or closed the connection.
+    Closed,
+    Failed,
+}
+
+/// The peer of a connection, or the local end of a listener.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    /// The IP address as text, empty when unknown.
+    pub address: String,
+    pub port: u16,
+}
+
+/// `None` is an operation that is still under way.
+pub type NetResult<T> = Result<Option<T>, NetError>;
+
+/// Stream sockets, where the host has a network (`Vm::set_net`). The VM picks
+/// the ids, never twice the same, and keeps the timeouts and the owners.
+///
+/// No call blocks: one that cannot end now answers `None`, `ready` names its
+/// socket when there is news, and the VM makes the same call again.
+///
+/// Only the thread that runs the VM calls these methods. Other threads of an
+/// adapter may do the work; they leave a result for the next call and end the
+/// adapter's wait. They never call the VM.
+///
+/// The adapter bounds what it holds: it reads a fixed amount ahead and stops
+/// until the VM takes it, accepts a fixed number of connections ahead, and has
+/// one write under way for each socket.
+pub trait Net {
+    /// The first call for `id` starts to connect it.
+    fn connect(&self, id: u64, host: &str, port: u16) -> NetResult<Endpoint>;
+
+    /// The first call for `id` starts to listen; port 0 picks a free one.
+    fn listen(&self, id: u64, host: &str, port: u16) -> NetResult<Endpoint>;
+
+    /// Takes the next connection of `listener`, which becomes socket `id`.
+    fn accept(&self, listener: u64, id: u64) -> NetResult<Endpoint>;
+
+    /// Copies what has come; 0 is the end of the input. `buf` is not empty.
+    fn read(&self, id: u64, buf: &mut [u8]) -> NetResult<usize>;
+
+    /// How many of `bytes` went out, at least one. An adapter may copy a part
+    /// of them, answer `None` while it sends the copy, and then its length: the
+    /// next call starts with the same bytes.
+    fn write(&self, id: u64, bytes: &[u8]) -> NetResult<usize>;
+
+    /// Ends a socket or a listener at once, once for each id that `connect`,
+    /// `listen` or `accept` began. An operation under way is dropped: nobody
+    /// asks for its result, and what a `write` has not sent may be lost. What
+    /// `write` has counted still goes out. Never blocks.
+    fn close(&self, id: u64);
+
+    /// The next socket with news since it was last named here. One that is
+    /// closed, or has nothing new, does no harm.
+    fn ready(&self) -> Option<u64>;
+}

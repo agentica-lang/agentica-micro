@@ -1,5 +1,6 @@
 # The core profile of docs/vm/18-bytecode-format.md 18.5.1 of the pinned release, then
-# the Bytes pairs that micro adds to it (issue #104): key/arity.
+# the Bytes pairs (issue #104) and the TCP pairs (issue #106) that micro adds:
+# key/arity.
 puts/1
 IO.print/1
 IO.warn/1
@@ -192,3 +193,16 @@ String.interpolated.bytes/5
 String.interpolated.bytes/6
 String.interpolated.bytes/7
 String.interpolated.bytes/8
+TCP.connect/3
+TCP.listen/2
+TCP.accept/2
+TCP.local_port/1
+TCP.remote_address/1
+TCP.remote_port/1
+TCP.read_line/2
+TCP.recv_bytes.bytes/2
+TCP.recv_bytes.bytes/3
+TCP.send/3
+TCP.send_bytes.bytes/3
+TCP.close/1
+TCP.close_listener/1
