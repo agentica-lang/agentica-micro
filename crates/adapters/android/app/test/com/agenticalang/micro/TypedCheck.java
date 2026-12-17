@@ -88,6 +88,16 @@ final class TypedCheck implements Typed.Program {
             t.region(0, 3);
             t.commit("tri");
         });
+        check("all points and more", "", t -> {
+            t.commit(WOMAN);
+            t.erasePoints(Integer.MAX_VALUE);
+        });
+        check("a long text composed, then forgotten", "x".repeat(5_000) + "y", t -> {
+            t.compose("x".repeat(5_000));
+            t.finish();
+            t.region(0, 3);
+            t.commit("y");
+        });
         check("an empty field", "", t -> {
             t.backspace();
             t.erase(Integer.MAX_VALUE);

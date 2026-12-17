@@ -54,6 +54,9 @@ final class Typed {
 
     void finish() {
         region(0, 0);
+        if (text.length() > MAX_LENGTH) {
+            text = "";
+        }
     }
 
     void region(int from, int to) {
@@ -73,9 +76,6 @@ final class Typed {
         }
         put(added);
         finish();
-        if (text.length() > MAX_LENGTH) {
-            forget();
-        }
     }
 
     void enter() {
@@ -107,7 +107,8 @@ final class Typed {
     void erasePoints(int count) {
         int to = composing() ? start : text.length();
         int known = text.codePointCount(0, to);
-        erase(count <= known ? to - text.offsetByCodePoints(to, -Math.max(count, 0)) : count - known + to);
+        int points = clamp(count, MAX_LENGTH);
+        erase(points <= known ? to - text.offsetByCodePoints(to, -points) : points - known + to);
     }
 
     /** One press of a hardware backspace. */

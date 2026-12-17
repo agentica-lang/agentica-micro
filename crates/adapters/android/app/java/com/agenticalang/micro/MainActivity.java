@@ -23,6 +23,9 @@ import java.nio.ByteOrder;
 
 /** Runs assets/main.agcb and shows its frames. */
 public final class MainActivity extends Activity implements Choreographer.FrameCallback {
+    /** Frames that outlast the keyboard's opening and closing. */
+    private static final int SETTLED = 60;
+
     private final ByteBuffer frame =
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
     private Screen screen;
@@ -90,8 +93,10 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         if (asked >= 0) {
             screen.keyboard.ask(asked == 1);
         }
-        screen.keyboard.follow(screen.typing());
+        boolean typing = screen.typing();
+        screen.keyboard.follow(typing);
         screen.fit();
+        screen.settle(typing);
         Choreographer.getInstance().postFrameCallback(this);
     }
 
@@ -114,6 +119,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
         /** The height with the keyboard closed. */
         private int full;
+
+        /** Frames with the keyboard closed and another height than `full`. */
+        private int lower;
 
         private final Rect window = new Rect();
         private final int[] place = new int[2];
@@ -165,6 +173,15 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             int height = above > 0 ? Math.min(above, getHeight()) : getHeight();
             if (height != free) {
                 resize(height);
+            }
+        }
+
+        /** Takes a window made lower, once no keyboard can be moving. */
+        void settle(boolean typing) {
+            lower = typing || covered() || getHeight() == full ? 0 : lower + 1;
+            if (lower > SETTLED) {
+                full = getHeight();
+                resize(free);
             }
         }
 
