@@ -231,3 +231,14 @@ UInt64.shift_right/2
 UInt64.wrapping_add/2
 UInt64.wrapping_sub/2
 UInt64.wrapping_mul/2
+Bytes.decode/2
+String.encode/2
+HttpWire.encode_request/8
+HttpWire.read_response/4
+HttpWire.chunked/1
+HttpWire.chunk.bytes/3
+HttpWire.chunk_read/2
+HttpWire.clean_eof?/1
+HttpWire.close_write/1
+HttpWire.connect_context/4
+HttpWire.idle?/2

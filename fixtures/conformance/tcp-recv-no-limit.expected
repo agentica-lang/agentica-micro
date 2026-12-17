@@ -1,0 +1,18 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 227,
+  "stdout": [
+    "error(\"network: timeout must be positive milliseconds\", kind: \"argument\")",
+    "error(\"network: timeout must be positive milliseconds\", kind: \"argument\")",
+    "error(\"network: read size must be 1..1048576\", kind: \"argument\")",
+    "late",
+    "2^31 + 1",
+    "max Int",
+    "[\"a\", \"b\"]",
+    "kept",
+    "ok(<Bytes 0>)",
+    ""
+  ],
+  "stderr": []
+}

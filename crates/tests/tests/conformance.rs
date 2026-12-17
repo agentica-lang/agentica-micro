@@ -127,13 +127,13 @@ fn the_manifest_has_one_valid_row_per_golden() {
 }
 
 #[test]
-fn profile_has_230_distinct_key_arity_lines() {
+fn profile_has_241_distinct_key_arity_lines() {
     let text = fs::read_to_string(folder().join("PROFILE")).unwrap();
     let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(lines.len(), 230);
+    assert_eq!(lines.len(), 241);
     assert_eq!(
         lines.iter().collect::<BTreeSet<_>>().len(),
-        230,
+        241,
         "duplicate"
     );
     for line in lines {
@@ -183,8 +183,8 @@ fn a_file_is_classified_by_the_rule_of_18_7() {
         "core"
     );
     assert_eq!(
-        classify(&minimal(&[], &[("Bytes.decode", 2)]), &profile),
-        ("outside".into(), "builtin Bytes.decode/2".into())
+        classify(&minimal(&[], &[("Bytes.scrub", 2)]), &profile),
+        ("outside".into(), "builtin Bytes.scrub/2".into())
     );
     assert_eq!(
         classify(&minimal(&[0x0e], &[]), &profile).1,

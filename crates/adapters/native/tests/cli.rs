@@ -1761,3 +1761,138 @@ fn link_runs_and_joins_native_vms() {
         );
     }
 }
+
+#[test]
+fn http_wire_matches_official_vm() {
+    let out = net_program(&[], "http_wire").output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let expected = include_str!("../../../../fixtures/net/http_wire.stdout");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn http_client_end_to_end() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let read_req = |reader: &mut BufReader<std::net::TcpStream>| -> Option<(String, usize)> {
+            let mut first = String::new();
+            if reader.read_line(&mut first).ok()? == 0 {
+                return None;
+            }
+            let mut content_len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).ok()? == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':')
+                    && k.eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse().unwrap_or(0);
+                }
+            }
+            if content_len > 0 {
+                let mut body = vec![0u8; content_len];
+                reader.read_exact(&mut body).ok()?;
+            }
+            Some((first, content_len))
+        };
+
+        for _ in 0..9 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            while let Some((line, len)) = read_req(&mut reader) {
+                let path = line.split_whitespace().nth(1).unwrap_or("");
+                match path {
+                    "/get" => {
+                        let _ =
+                            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+                    }
+                    "/post" => {
+                        let body = format!("len={len}");
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    "/chunked" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nab\xC3\r\n2\r\n\xB1z\r\n0\r\nX-Tr: 1\r\n\r\n",
+                        );
+                    }
+                    "/no-length" => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\neof-body");
+                        break;
+                    }
+                    "/status404" => {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nnope");
+                    }
+                    "/redirect" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n",
+                        );
+                    }
+                    "/keep1" => {
+                        let _ =
+                            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none");
+                    }
+                    "/keep2" => {
+                        let _ =
+                            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\ntwo");
+                    }
+                    "/head" => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n");
+                    }
+                    "/gzip" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\n\x1f\x8b\x08",
+                        );
+                    }
+                    "/early-close" => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 ");
+                        break;
+                    }
+                    "/slow" => {
+                        std::thread::sleep(Duration::from_millis(400));
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
+    });
+
+    let base = format!("http://127.0.0.1:{port}");
+    let out = net_program(&[], "http_client").arg(base).output().unwrap();
+    server.join().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let expected = "\
+get: 200 hello
+post: 200 len=5
+chunked: 200 ab\u{00f1}z
+no_length: 200 eof-body
+error_status: 404 nope
+redirect: 302 [\"/next\"]
+keep1: 200 one
+keep2: 200 two
+head: 200 len=0
+gzip: 200 enc=[\"gzip\"] bytes=[31, 139, 8]
+early_close: error(http.closed, none)
+timeout: error(net.timeout, none)
+";
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
