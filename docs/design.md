@@ -745,6 +745,7 @@ crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built
 fixtures/board/<name>.agc + .agcb                programs of the board modules
+fixtures/android/<name>.agc + .agcb              programs of the Canvas module
 fixtures/conformance/MANIFEST, PROFILE, SKIP; <name>.agcb + .agc + .expected
                                                  upstream goldens, per phase
 ```

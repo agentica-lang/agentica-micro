@@ -34,7 +34,7 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    `.expected` from the tag. Each `.expected` change must be explained by the
    changelog. Strip the upstream `@fixtures/vm/` prefix from expected paths
    for files compiled by basename. Recompile the local goldens and the
-   bytecode in `fixtures/{cli,tasks,qemu}` from each fixture directory. Keep
+   bytecode in `fixtures/{cli,tasks,qemu,android}` from each fixture directory. Keep
    `fixtures/cli/hello-043.agcb` at 0.43.0 for the version refusal check.
 5. For each `covered` row of `SKIP`, diff the `.agc` and the `.expected`
    between the two tags, of the covered golden and of each of its covers. If
