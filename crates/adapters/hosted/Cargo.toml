@@ -11,7 +11,7 @@ micro-board.workspace = true
 micro-ports.workspace = true
 micro-vm.workspace = true
 
-[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 micro-link.workspace = true
 
 [dev-dependencies]

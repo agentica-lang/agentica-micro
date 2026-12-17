@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use micro_hosted::threads::Wake;
+
 use crate::image::Image;
 
 /// Input the program has not read. Past this the oldest move is dropped, or
@@ -383,9 +385,19 @@ impl Surface {
         self.lock().next.is_none()
     }
 
+    pub fn notify(&self) {
+        drop(self.lock());
+        self.changed.notify_all();
+    }
+
     /// Blocks while the app is hidden or has no size yet.
     pub fn wait_visible(&self) {
-        let hidden = |state: &mut State| state.paused || state.size.0 <= 0.0;
+        self.wait_visible_until(|| false);
+    }
+
+    /// Blocks while the app is hidden or has no size yet, or until `stopped`.
+    pub fn wait_visible_until(&self, stopped: impl Fn() -> bool) {
+        let hidden = |state: &mut State| (state.paused || state.size.0 <= 0.0) && !stopped();
         drop(
             self.changed
                 .wait_while(self.lock(), hidden)
@@ -398,16 +410,29 @@ impl Surface {
     }
 
     /// Blocks until `limit` is up or the wish comes true.
-    pub fn wait(&self, limit: Option<Duration>, wish: Option<Wish>, net: bool) {
+    pub fn wait(
+        &self,
+        limit: Option<Duration>,
+        wish: Option<Wish>,
+        net: bool,
+        link: Option<&Wake>,
+    ) {
         let event = wish.and_then(|wish| wish.event);
         let waiting = |state: &mut State| {
             let taken = wish.is_some_and(|wish| wish.frame) && state.next.is_none();
-            !taken && !(event.is_some() && state.has_event() || net && !state.news.is_empty())
+            let has_link = link.is_some_and(Wake::has_news);
+            !taken
+                && !(event.is_some() && state.has_event()
+                    || net && !state.news.is_empty()
+                    || has_link)
         };
         let due = event.map(|until| until.saturating_duration_since(Instant::now()));
         match limit.into_iter().chain(due).min() {
             Some(limit) => drop(self.changed.wait_timeout_while(self.lock(), limit, waiting)),
             None => drop(self.changed.wait_while(self.lock(), waiting)),
+        }
+        if let Some(wake) = link {
+            wake.received();
         }
     }
 }

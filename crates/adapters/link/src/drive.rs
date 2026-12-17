@@ -46,7 +46,7 @@ pub fn drive<M: Machine, H: Host>(
         };
         let due = links.next_deadline();
         next.until_ns = next.until_ns.into_iter().chain(due).min();
-        if next.until_ns.is_none() && !next.stdin && !next.net {
+        if next.until_ns.is_none() && !next.stdin && !next.net && !next.host {
             return Err(Halt::Stuck);
         }
         if stopped() {

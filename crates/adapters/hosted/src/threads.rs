@@ -13,11 +13,12 @@ use std::{
     thread::{self, JoinHandle},
 };
 
-use micro_link::{End, Line, Links, Machine, Pipe, Side};
+pub use micro_link::Links;
+use micro_link::{End, Line, Machine, Pipe, Side};
 
-use crate::{cli::Options, heap};
+use crate::heap;
 
-const MAX_VMS: usize = 256;
+pub const MAX_VMS: usize = 256;
 
 pub enum News {
     Stdin,
@@ -25,18 +26,26 @@ pub enum News {
     Link,
 }
 
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
 pub struct Wake {
-    sender: Sender<News>,
+    sender: Option<Sender<News>>,
+    notify: Option<Notify>,
     pending: AtomicBool,
     stopped: AtomicBool,
 }
 
 impl Wake {
     pub fn channel() -> (Arc<Self>, Receiver<News>) {
+        Self::channel_with_notify(None)
+    }
+
+    pub fn channel_with_notify(notify: Option<Notify>) -> (Arc<Self>, Receiver<News>) {
         let (sender, receiver) = mpsc::channel();
         (
             Arc::new(Self {
-                sender,
+                sender: Some(sender),
+                notify,
                 pending: AtomicBool::new(false),
                 stopped: AtomicBool::new(false),
             }),
@@ -45,40 +54,63 @@ impl Wake {
     }
 
     pub fn sender(&self) -> Sender<News> {
-        self.sender.clone()
+        self.sender.as_ref().expect("channel wake").clone()
+    }
+
+    pub fn has_news(&self) -> bool {
+        self.pending.load(Acquire)
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(Acquire)
     }
 
     pub fn received(&self) {
         self.pending.swap(false, AcqRel);
     }
 
+    pub fn stop(&self) {
+        self.stopped.store(true, Release);
+        if let Some(sender) = &self.sender {
+            let _ = sender.send(News::Link);
+        }
+        if let Some(notify) = &self.notify {
+            notify();
+        }
+    }
+
     fn ring(&self) {
         if !self.pending.swap(true, Release) {
-            let _ = self.sender.send(News::Link);
+            if let Some(sender) = &self.sender {
+                let _ = sender.send(News::Link);
+            }
+            if let Some(notify) = &self.notify {
+                notify();
+            }
         }
     }
 }
 
-struct Slot(Arc<Program>);
+struct Slot<P: Send + Sync + 'static>(Arc<Program<P>>);
 
-impl Drop for Slot {
+impl<P: Send + Sync + 'static> Drop for Slot<P> {
     fn drop(&mut self) {
         self.0.slots.fetch_sub(1, Relaxed);
     }
 }
 
-struct SharedPipe {
+struct SharedPipe<P: Send + Sync + 'static> {
     pipe: Mutex<Pipe>,
-    _slot: Slot,
+    _slot: Slot<P>,
 }
 
-pub struct ThreadLine {
-    shared: Arc<SharedPipe>,
+pub struct ThreadLine<P: Send + Sync + 'static> {
+    shared: Arc<SharedPipe<P>>,
     other: Arc<Wake>,
     side: Side,
 }
 
-impl Line for ThreadLine {
+impl<P: Send + Sync + 'static> Line for ThreadLine<P> {
     fn change<R>(&self, change: impl FnOnce(&mut Pipe, Side) -> (R, bool)) -> R {
         let (result, news) = {
             let mut pipe = self
@@ -95,12 +127,15 @@ impl Line for ThreadLine {
     }
 }
 
-type Run = fn(&Links<Threads>, Options, &[u8], Receiver<News>, bool) -> Result<i32, String>;
+pub type ChildRun<P> =
+    fn(&Links<Threads<P>>, &P, Vec<String>, Receiver<News>) -> Result<(), String>;
 
-struct Program {
-    options: Options,
-    bytes: Vec<u8>,
-    run: Run,
+struct Program<P: Send + Sync + 'static> {
+    shared: P,
+    max_vms: usize,
+    notify: Option<Notify>,
+    child: ChildRun<P>,
+    on_error: fn(&P, &str),
     slots: AtomicUsize,
 }
 
@@ -109,14 +144,14 @@ struct Child {
     thread: JoinHandle<()>,
 }
 
-pub struct Threads {
-    program: Arc<Program>,
+pub struct Threads<P: Send + Sync + 'static> {
+    program: Arc<Program<P>>,
     wake: Arc<Wake>,
     children: RefCell<Vec<Child>>,
 }
 
-impl Threads {
-    fn new(program: Arc<Program>, wake: Arc<Wake>) -> Self {
+impl<P: Send + Sync + 'static> Threads<P> {
+    fn new(program: Arc<Program<P>>, wake: Arc<Wake>) -> Self {
         Self {
             program,
             wake,
@@ -124,32 +159,39 @@ impl Threads {
         }
     }
 
-    pub fn run(mut options: Options, bytes: Vec<u8>, run: Run) -> Result<i32, String> {
-        let args = std::mem::take(&mut options.args);
+    pub fn run<R>(
+        shared: P,
+        max_vms: usize,
+        notify: Option<Notify>,
+        child: ChildRun<P>,
+        on_error: fn(&P, &str),
+        first: impl FnOnce(&Links<Self>, &P, Receiver<News>) -> R,
+    ) -> R {
         let program = Arc::new(Program {
-            options,
-            bytes,
-            run,
+            shared,
+            max_vms,
+            notify: notify.clone(),
+            child,
+            on_error,
             slots: AtomicUsize::new(1),
         });
-        let (wake, news) = Wake::channel();
+        let (wake, news) = Wake::channel_with_notify(notify);
         let links = Links::new(Self::new(program.clone(), wake), None);
-        (program.run)(&links, program.options(args), &program.bytes, news, true)
+        first(&links, &program.shared, news)
     }
 
     pub fn wake(&self) -> &Arc<Wake> {
         &self.wake
     }
 
-    pub(crate) fn stopped(&self) -> bool {
-        self.wake.stopped.load(Acquire)
+    pub fn stopped(&self) -> bool {
+        self.wake.is_stopped()
     }
 
-    pub(crate) fn join_children(&self) {
+    pub fn join_children(&self) {
         let children = self.children.take();
         for child in &children {
-            child.wake.stopped.store(true, Release);
-            child.wake.ring();
+            child.wake.stop();
         }
         for child in children {
             let _ = child.thread.join();
@@ -157,23 +199,14 @@ impl Threads {
     }
 }
 
-impl Program {
-    fn options(&self, args: Vec<String>) -> Options {
-        Options {
-            args,
-            ..self.options.clone()
-        }
-    }
-}
-
-impl Machine for Threads {
-    type Line = ThreadLine;
+impl<P: Send + Sync + 'static> Machine for Threads<P> {
+    type Line = ThreadLine<P>;
 
     fn cores(&self) -> usize {
         heap::host_io(|| thread::available_parallelism().map_or(1, usize::from))
     }
 
-    fn start(&self, args: Vec<String>, room: usize) -> Result<ThreadLine, &'static str> {
+    fn start(&self, args: Vec<String>, room: usize) -> Result<ThreadLine<P>, &'static str> {
         heap::host_io(|| {
             let mut children = self.children.borrow_mut();
             let mut i = 0;
@@ -184,19 +217,21 @@ impl Machine for Threads {
                     i += 1;
                 }
             }
+            let max_vms = self.program.max_vms;
             self.program
                 .slots
-                .fetch_update(Relaxed, Relaxed, |n| (n < MAX_VMS).then_some(n + 1))
-                .map_err(
-                    |_| "Link: the limit is 256 VMs including the first VM and retained peers",
-                )?;
+                .fetch_update(Relaxed, Relaxed, |n| (n < max_vms).then_some(n + 1))
+                .map_err(|_| match max_vms {
+                    16 => "Link: the limit is 16 VMs including the first VM and retained peers",
+                    _ => "Link: the limit is 256 VMs including the first VM and retained peers",
+                })?;
             let slot = Slot(self.program.clone());
             let pipe = Pipe::new(room).map_err(|_| "Link: no memory for the pipe")?;
             let shared = Arc::new(SharedPipe {
                 pipe: Mutex::new(pipe),
                 _slot: slot,
             });
-            let (wake, news) = Wake::channel();
+            let (wake, news) = Wake::channel_with_notify(self.program.notify.clone());
             let parent = ThreadLine {
                 shared: shared.clone(),
                 other: self.wake.clone(),
@@ -204,17 +239,14 @@ impl Machine for Threads {
             };
             let live = shared.clone();
             let program = self.program.clone();
-            let options = program.options(args.clone());
             let child = Self::new(program.clone(), wake.clone());
             let thread = thread::Builder::new()
                 .name("agentica-vm".into())
                 .spawn(move || {
                     let _live = live;
                     let links = Links::new(child, Some(parent));
-                    if let Err(message) =
-                        (program.run)(&links, options, &program.bytes, news, false)
-                    {
-                        eprintln!("agentica: {message}");
+                    if let Err(message) = (program.child)(&links, &program.shared, args, news) {
+                        (program.on_error)(&program.shared, &message);
                         links.leave(End::Crashed, &message);
                     }
                 })
@@ -232,7 +264,7 @@ impl Machine for Threads {
     }
 }
 
-impl Drop for Threads {
+impl<P: Send + Sync + 'static> Drop for Threads<P> {
     fn drop(&mut self) {
         self.join_children();
     }

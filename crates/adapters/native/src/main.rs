@@ -150,33 +150,59 @@ impl StdinReader for NativeInput {
     }
 }
 
-fn main() -> ExitCode {
-    cli::run_cli(|options, bytes| {
-        Threads::run(options, bytes, |links, options, bytes, news, first| {
-            let sockets = Sockets::new(LINGER, links.machine().wake().clone(), news);
-            let host = HostedHost::new(NativeInput {
-                input: None,
-                tell: first.then(|| sockets.teller()),
-            });
-            let wait = |host: &mut HostedHost<NativeInput>, wait: Wait| {
-                let limit = wait
-                    .until_ns
-                    .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
-                let input = host.reader.input.as_mut().filter(|_| wait.stdin);
-                heap::host_io(|| {
-                    if input.is_none_or(Input::must_wait) {
-                        sockets.wait(limit, wait.net);
-                    }
-                });
-            };
-            run_threaded(links, options, bytes, host, &sockets, wait, || {
-                let dropped = sockets.finish();
-                (dropped > 0).then(|| {
-                    format!(
-                        "agentica: warning: closed sockets dropped {dropped} unsent bytes that the peer did not read in time\n"
-                    )
-                })
-            })
+fn run_vm(
+    links: &micro_hosted::threads::Links<Threads<(cli::Options, Vec<u8>)>>,
+    options: cli::Options,
+    bytes: &[u8],
+    news: Receiver<News>,
+    first: bool,
+) -> Result<i32, String> {
+    let sockets = Sockets::new(LINGER, links.machine().wake().clone(), news);
+    let host = HostedHost::new(NativeInput {
+        input: None,
+        tell: first.then(|| sockets.teller()),
+    });
+    let wait = |host: &mut HostedHost<NativeInput>, wait: Wait| {
+        let limit = wait
+            .until_ns
+            .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
+        let input = host.reader.input.as_mut().filter(|_| wait.stdin);
+        heap::host_io(|| {
+            if input.is_none_or(Input::must_wait) {
+                sockets.wait(limit, wait.net);
+            }
+        });
+    };
+    run_threaded(links, options, bytes, host, &sockets, wait, || {
+        let dropped = sockets.finish();
+        (dropped > 0).then(|| {
+            format!(
+                "agentica: warning: closed sockets dropped {dropped} unsent bytes that the peer did not read in time\n"
+            )
         })
+    })
+}
+
+fn main() -> ExitCode {
+    cli::run_cli(|mut options, bytes| {
+        let args = std::mem::take(&mut options.args);
+        let first_options = cli::Options {
+            args,
+            ..options.clone()
+        };
+        Threads::run(
+            (options, bytes),
+            micro_hosted::threads::MAX_VMS,
+            None,
+            |links, (options, bytes), args, news| {
+                let options = cli::Options {
+                    args,
+                    ..options.clone()
+                };
+                run_vm(links, options, bytes, news, false).map(|_| ())
+            },
+            |_, message| eprintln!("agentica: {message}"),
+            |links, (_, bytes), news| run_vm(links, first_options, bytes, news, true),
+        )
     })
 }

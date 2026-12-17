@@ -5,7 +5,7 @@ pub mod heap;
 #[cfg(target_os = "linux")]
 mod linux_clock;
 mod output;
-#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+#[cfg(not(target_family = "wasm"))]
 pub mod threads;
 
 use std::io::{self, ErrorKind};
@@ -177,8 +177,8 @@ pub fn run_with<R: StdinReader>(
 }
 
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
-pub fn run_threaded<R: StdinReader>(
-    links: &micro_link::Links<threads::Threads>,
+pub fn run_threaded<R: StdinReader, P: Send + Sync + 'static>(
+    links: &micro_link::Links<threads::Threads<P>>,
     options: Options,
     bytes: &[u8],
     host: HostedHost<R>,
