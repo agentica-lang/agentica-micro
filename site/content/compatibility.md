@@ -4,7 +4,7 @@ weight: 3
 description: How agentica-micro compares with the pinned Agentica C VM release.
 ---
 
-The loader accepts only bytecode from Agentica 0.45.0 (format 6).
+The loader accepts bytecode from Agentica 0.46.0 or newer, with format 6; older releases are refused.
 
 A program can declare a `host module`. If it calls a function the VM does
 not know, loading fails with exit 2 and the function name and arity, such as

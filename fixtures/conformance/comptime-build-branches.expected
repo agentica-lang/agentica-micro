@@ -1,0 +1,22 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 400,
+  "stdout": [
+    "ok(Pair(a: 1, b: 2))",
+    "error(\"zero b\")",
+    "ok(Pair(a: 3, b: 4))",
+    "error(\"zero b\")",
+    "error(\"not an Int\")",
+    "ok(Row(name: \"name\", size: 20))",
+    "error(\"big size\")",
+    "error(\"zero size\")",
+    "ok(Pair(a: 1, b: 2))",
+    "Stats(count: 4, area: 6, label: \"double 10\")",
+    "Stats(count: 0, area: 0, label: \"zero\")",
+    "Stats(count: 0, area: 7, label: \"negative\")",
+    "Stats(count: 1, area: 10, label: \"double 2\")",
+    ""
+  ],
+  "stderr": []
+}

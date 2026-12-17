@@ -44,7 +44,9 @@ none
 none
 ok("héllo")
 ok("")
-error("invalid or incomplete UTF-8", kind: "text.encoding")
-invalid or incomplete UTF-8
+error("invalid UTF-8 at byte 2", kind: "text.encoding", details: {"byte": "2"})
+invalid UTF-8 at byte 0
 false
 false
+invalid UTF-8 at byte 4
+invalid UTF-8 at byte 5

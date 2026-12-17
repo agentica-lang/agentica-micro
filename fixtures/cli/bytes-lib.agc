@@ -56,5 +56,7 @@ def main() -> Void
   puts(String.from_bytes(Bytes.from_list([195]).unwrap!).message)
   puts(String.from_bytes(Bytes.from_list([237, 160, 128]).unwrap!).ok?)
   puts(String.from_bytes(Bytes.from_list([192, 128]).unwrap!).ok?)
+  puts(String.from_bytes("x€".bytes + Bytes.from_list([192, 175]).unwrap!).message)
+  puts(String.from_bytes("a😀".bytes + Bytes.from_list([240, 159, 152]).unwrap!).message)
   puts(hi.at(6))
 end

@@ -6,7 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use micro_diag::Code;
-use micro_value::{List, Value};
+use micro_value::{List, Map, Value};
 
 use crate::convert::INT_RANGE;
 use crate::{HEAP, Outcome, WRONG};
@@ -267,8 +267,44 @@ fn to_i(digits: &[u8]) -> Outcome {
 fn from_bytes(data: &[u8]) -> Outcome {
     match core::str::from_utf8(data) {
         Ok(text) => Value::try_string(text).map_or(HEAP, ok),
-        Err(_) => error("text.encoding", "invalid or incomplete UTF-8"),
+        Err(e) => utf8_error(e.valid_up_to()),
     }
+}
+
+/// The `text.encoding` error of invalid UTF-8, as upstream 0.46.0 makes it
+/// (`agc_utf8_error`): the message names the first bad byte and
+/// `details["byte"]` holds it, so the valid prefix decodes with
+/// `data.slice(0, n)`.
+fn utf8_error(at: usize) -> Outcome {
+    const PREFIX: &str = "invalid UTF-8 at byte ";
+    let mut text = String::new();
+    if text.try_reserve(PREFIX.len().saturating_add(20)).is_err()
+        || core::fmt::write(&mut text, format_args!("{PREFIX}{at}")).is_err()
+    {
+        return HEAP;
+    }
+    let digits = text.get(PREFIX.len()..).unwrap_or_default();
+    let message = match Value::try_string(&text) {
+        Ok(value) => value,
+        Err(_) => return HEAP,
+    };
+    let key = match Value::try_string("byte") {
+        Ok(value) => value,
+        Err(_) => return HEAP,
+    };
+    let value = match Value::try_string(digits) {
+        Ok(value) => value,
+        Err(_) => return HEAP,
+    };
+    let map = match Map::try_build([(key, value)].into_iter()) {
+        Ok(map) => map,
+        Err(_) => return HEAP,
+    };
+    let details = match Value::try_map(map) {
+        Ok(value) => value,
+        Err(_) => return HEAP,
+    };
+    Outcome::ErrorResultWithDetails("text.encoding", message, details)
 }
 
 /// The texts of the parts first, then one copy of their total, as C does.

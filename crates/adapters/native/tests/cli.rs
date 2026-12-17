@@ -521,7 +521,7 @@ fn bytes_entries_print_as_the_c_vm_does() {
     let expected = fs::read_to_string(program("bytes-lib.expected")).unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.starts_with("bytes-lib.agc:59:14 error[RUNTIME-INDEX-OUT-OF-RANGE]"));
+    assert!(stderr.starts_with("bytes-lib.agc:61:14 error[RUNTIME-INDEX-OUT-OF-RANGE]"));
 }
 
 /// `bytes-cost.agcb` runs in 114 steps on the C VM of the pin

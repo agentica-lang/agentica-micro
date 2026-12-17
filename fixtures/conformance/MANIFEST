@@ -1,4 +1,4 @@
-# pin 0.45.0 goldens 503
+# pin 0.46.0 goldens 510
 add-overflow	core	-
 address-registry	outside	builtin Channel.address/1
 address-spawn-owning	outside	builtin Address.send/3
@@ -61,6 +61,7 @@ channel-unbounded	outside	builtin Channel.address/1
 closures	core	-
 cmac	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
 comptime-build	core	-
+comptime-build-branches	core	-
 comptime-fields	core	-
 comptime-generic	core	-
 constants	core	-
@@ -73,6 +74,7 @@ default-bytes	core	-
 default-constants	core	-
 default-params	core	-
 default-params-modules	core	-
+derivation	core	-
 derive	core	-
 derive-attribute	core	-
 derive-attribute-depth	core	-
@@ -458,6 +460,7 @@ tcp-exit	outside	builtin TCP.read_line/2
 tcp-limits	outside	builtin TCP.send/3
 tcp-recv-no-limit	outside	builtin TCP.recv_bytes.bytes/2
 tcp-tasks	outside	builtin TCP.connect/3
+template-codec	outside	builtin JSON.schema/1
 term-decode	refused	LOAD-UNSUPPORTED-FLOAT32
 term-encode	refused	LOAD-UNSUPPORTED-UINT64
 test-assertions	outside	builtin Test.eq/2
@@ -491,9 +494,13 @@ tls-errors	outside	builtin TLS.client_context/1
 tls-upgrade	outside	builtin TCP.connect/3
 triple-des-cbc	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
 type-aliases	core	-
+udp-connect	outside	builtin UDP.bind/2
+udp-echo	outside	builtin UDP.recvfrom/3
+udp-errors	outside	builtin UDP.bind/2
 unicode-error	core	-
 unwrap-control-error	core	-
 unwrap-error	core	-
+utf8-error-position	outside	builtin Bytes.decode/2
 value-equality	refused	LOAD-UNSUPPORTED-UINT64
 written-type-names	refused	LOAD-UNSUPPORTED-UINT64
 written-type-names-files	refused	LOAD-UNSUPPORTED-UINT64

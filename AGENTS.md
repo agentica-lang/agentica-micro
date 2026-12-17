@@ -75,8 +75,9 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
   when called (as the upstream spec, 18.5.1); it never gives a different
   result from the C VM.
 - One bytecode format and one upstream release, pinned in
-  `crates/core/format/src/version.rs` only; any other file is refused. Moving
-  the pin is its own PR. Spec: upstream `docs/vm/18-bytecode-format.md`.
+  `crates/core/format/src/version.rs` only; files from that release or newer,
+  with the same format, are accepted and older ones are refused. Moving the
+  pin is its own PR. Spec: upstream `docs/vm/18-bytecode-format.md`.
 - Dependencies: `core` and `alloc` first. A crate needs a reason, an exact
   version, a `[workspace.dependencies]` entry and an `EXTERNAL` row in the
   architecture test. The core takes no external crate except the approved

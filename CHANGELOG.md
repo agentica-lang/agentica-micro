@@ -8,6 +8,11 @@
   ESP32-S3 badge. The firmware embeds each GIF of `fixtures/esp32s3/gifs/`
   under its file stem (`demo.gif` is `"demo"`); an unknown name is an
   error.
+- **Breaking:** Run bytecode from Agentica 0.46.0 (format 6). Recompile
+  programs made with 0.45.x.
+- **Breaking:** `String.from_bytes` gives `invalid UTF-8 at byte N` (was
+  `invalid or incomplete UTF-8`) and `details["byte"]`, as the C VM 0.46.0
+  does.
 
 ## [0.3.0-beta.1] - 2026-12-16
 

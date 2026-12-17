@@ -70,7 +70,8 @@ fn call(key: &str, args: &[Value]) -> Seen {
         | Outcome::Wait
         | Outcome::Start(_)
         | Outcome::Optional(_)
-        | Outcome::ErrorResult(..) => {
+        | Outcome::ErrorResult(..)
+        | Outcome::ErrorResultWithDetails(..) => {
             panic!("{key} exited or waited")
         }
     }

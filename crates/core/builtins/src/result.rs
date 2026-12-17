@@ -38,22 +38,54 @@ impl ErrorKit {
     /// An `Error` of kind `argument` (a bad argument of a builtin), made at
     /// `place`.
     pub fn argument(&self, message: Value, place: &str) -> Result<Value, Outcome> {
-        self.build(&self.argument, message, place)
+        self.build(&self.argument, message, &self.details, place)
     }
 
     pub fn builtin_failure(&self, kind: &str, message: Value, place: &str) -> Result<Value, Code> {
+        self.builtin_failure_with_details(kind, message, None, place)
+    }
+
+    /// `details` is the Map of the Error, or `None` for the empty one.
+    pub fn builtin_failure_with_details(
+        &self,
+        kind: &str,
+        message: Value,
+        details: Option<Value>,
+        place: &str,
+    ) -> Result<Value, Code> {
+        self.failure(
+            kind,
+            message,
+            details.as_ref().unwrap_or(&self.details),
+            place,
+        )
+    }
+
+    fn failure(
+        &self,
+        kind: &str,
+        message: Value,
+        details: &Value,
+        place: &str,
+    ) -> Result<Value, Code> {
         let kind = Value::try_string(kind).map_err(|_| Code::RuntimeHeapLimit)?;
-        self.build(&kind, message, place)
+        self.build(&kind, message, details, place)
             .and_then(|error| Value::try_result(false, error).map_err(|_| HEAP))
             .map_err(|_| Code::RuntimeHeapLimit)
     }
 
-    fn build(&self, kind: &Value, message: Value, place: &str) -> Result<Value, Outcome> {
+    fn build(
+        &self,
+        kind: &Value,
+        message: Value,
+        details: &Value,
+        place: &str,
+    ) -> Result<Value, Outcome> {
         let fields = [
             kind.clone(),
             message,
             self.none.clone(),
-            self.details.clone(),
+            details.clone(),
             self.none.clone(),
             located(place)?,
         ];
@@ -178,7 +210,7 @@ fn made(value: &Value, kit: Option<&ErrorKit>, place: &str) -> Result<Value, Out
         }
     } else {
         value.as_str().ok_or(WRONG)?;
-        kit.build(&kit.kind, value.clone(), place)?
+        kit.build(&kit.kind, value.clone(), &kit.details, place)?
     };
     Value::try_result(false, error).map_err(|_| HEAP)
 }
