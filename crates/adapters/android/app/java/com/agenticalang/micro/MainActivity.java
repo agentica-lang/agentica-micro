@@ -5,11 +5,13 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Choreographer;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -62,15 +64,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     protected void onPause() {
         Choreographer.getInstance().removeFrameCallback(this);
         Native.pause(true);
-        screen.keyboard.hidden(screen.covered());
         super.onPause();
     }
 
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) {
-            screen.keyboard.focused();
+        if (!focused) {
+            screen.keyboard.unfocused();
         }
     }
 
@@ -89,6 +90,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         if (asked >= 0) {
             screen.keyboard.ask(asked == 1);
         }
+        screen.keyboard.follow(screen.typing());
         screen.fit();
         Choreographer.getInstance().postFrameCallback(this);
     }
@@ -110,6 +112,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         /** The height the program has: the keyboard covers the rest. */
         private int free;
 
+        /** The height with the keyboard closed. */
+        private int full;
+
         private final Rect window = new Rect();
         private final int[] place = new int[2];
 
@@ -122,21 +127,33 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
         @Override
         protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+            // The system may be resizing the window for the keyboard.
+            full = keyboard.wanted() && width == oldWidth ? Math.max(full, height) : height;
             resize(height);
         }
 
         private void resize(int height) {
             free = height;
-            Native.resize(getWidth() / density, height / density);
+            Native.resize(getWidth() / density, height / density, full / density);
         }
 
-        boolean covered() {
+        private boolean covered() {
             return free < getHeight();
         }
 
+        /** Whether the keyboard is on the screen. */
+        boolean typing() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                return covered();
+            }
+            WindowInsets insets = getRootWindowInsets();
+            return insets != null && insets.isVisible(WindowInsets.Type.ime());
+        }
+
         /**
-         * Follows the keyboard. A full screen window is not resized for it on
-         * every version, but its visible frame always ends above it.
+         * Follows the keyboard. From Android 11 the system may resize the view
+         * for it; before that it does not resize a full screen window. The
+         * visible frame ends above the keyboard in both.
          */
         void fit() {
             if (!keyboard.wanted() && !covered()) {

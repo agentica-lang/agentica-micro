@@ -28,7 +28,8 @@ final class Native {
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);
 
-    static native void resize(float width, float height);
+    /** `full` is the height with the keyboard closed. */
+    static native void resize(float width, float height, float full);
 
     static native void pause(boolean paused);
 

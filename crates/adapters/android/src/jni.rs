@@ -71,7 +71,7 @@ fn play(program: &[u8]) {
         Err(message) => {
             log(&message);
             SURFACE.wait_visible();
-            SURFACE.fail(failure_frame(&message, SURFACE.size()));
+            SURFACE.fail(failure_frame(&message, SURFACE.full_size()));
         }
     }
 }
@@ -131,8 +131,9 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_resize(
     _: Object,
     width: f32,
     height: f32,
+    full: f32,
 ) {
-    SURFACE.resize(width, height);
+    SURFACE.resize(width, height, full);
 }
 
 #[unsafe(no_mangle)]

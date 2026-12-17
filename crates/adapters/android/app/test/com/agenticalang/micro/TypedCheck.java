@@ -81,6 +81,13 @@ final class TypedCheck implements Typed.Program {
             t.commit("two");
             t.commit("\n");
         });
+        check("a word corrected after enter", "one|tri", t -> {
+            t.commit("one");
+            t.enter();
+            t.commit("two");
+            t.region(0, 3);
+            t.commit("tri");
+        });
         check("an empty field", "", t -> {
             t.backspace();
             t.erase(Integer.MAX_VALUE);

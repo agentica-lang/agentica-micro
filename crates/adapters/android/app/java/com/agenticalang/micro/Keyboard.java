@@ -17,14 +17,20 @@ import java.nio.charset.StandardCharsets;
 
 /** The phone's keyboard, and the keys of a hardware one, as events. */
 final class Keyboard implements Typed.Program {
+    /** Frames to ask again when the system refuses to show it. */
+    private static final int TRIES = 60;
+
     private final View view;
     private final InputMethodManager manager;
     private final Typed typed = new Typed(this);
     private Connection connection;
     private boolean wanted;
 
-    /** To show when the window has the focus. */
-    private boolean waiting;
+    /** Above 0 while it waits to be shown. */
+    private int tries;
+
+    /** Whether it was on the screen when the window last had the focus. */
+    private boolean shown;
 
     /** The accent of a dead key, for the next letter. */
     private int accent;
@@ -42,30 +48,31 @@ final class Keyboard implements Typed.Program {
     void ask(boolean open) {
         wanted = open;
         restart();
-        if (open) {
-            show();
-        } else {
-            waiting = false;
+        tries = open ? TRIES : 0;
+        if (!open) {
             manager.hideSoftInputFromWindow(view.getWindowToken(), 0);
         }
     }
 
-    void show() {
-        waiting = !view.hasWindowFocus();
-        if (!waiting) {
+    /**
+     * Once a frame. The system may ignore a request before the window has the
+     * focus, or while the focus arrives.
+     */
+    void follow(boolean visible) {
+        if (!view.hasWindowFocus()) {
+            return;
+        }
+        shown = visible;
+        if (tries > 0) {
             view.requestFocus();
-            manager.showSoftInput(view, 0);
+            tries = manager.showSoftInput(view, 0) ? 0 : tries - 1;
         }
     }
 
-    /** The app goes away: the keyboard comes back with it if it is `open`. */
-    void hidden(boolean open) {
-        waiting = wanted && open;
-    }
-
-    void focused() {
-        if (waiting) {
-            show();
+    /** The system closes it with the focus: it comes back when that does. */
+    void unfocused() {
+        if (wanted && shown) {
+            tries = TRIES;
         }
     }
 

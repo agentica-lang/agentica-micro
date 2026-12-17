@@ -200,8 +200,8 @@ mod tests {
         ui: impl FnOnce(&Surface, Receiver<String>) -> T + Send,
     ) -> (Result<(), String>, T, Vec<String>) {
         let surface = Surface::new();
-        surface.resize(400.0, 800.0);
         assert!(surface.begin());
+        surface.resize(400.0, 800.0, 800.0);
         let mut log = Vec::new();
         std::thread::scope(|scope| {
             let (lines, seen) = channel();
@@ -389,7 +389,7 @@ mod tests {
             step("a tap", shows(surface, "ñ|").is_some());
             step("the keyboard", surface.keyboard_asked() == Some(true));
             step("asked once", surface.keyboard_asked().is_none());
-            surface.resize(400.0, 300.0);
+            surface.resize(400.0, 300.0, 800.0);
             step(
                 "over the keyboard",
                 shows(surface, "1 characters, 300 dp").is_some(),
@@ -472,7 +472,7 @@ mod tests {
                     surface.push(Event::Up(1.0, 300.0));
                 }
                 if title == "About" {
-                    surface.resize(400.0, 300.0);
+                    surface.resize(400.0, 300.0, 800.0);
                     let low = shows(surface, "Screen: 400 x 300 dp");
                     let bottoms = low.map_or(Vec::new(), |frame| text_bottoms(&frame));
                     let inside = bottoms.len() == 8 && bottoms.iter().all(|y| *y <= 300.0);
@@ -488,7 +488,7 @@ mod tests {
             {
                 open(title, 250.0 + 78.0 * row as f32);
             }
-            surface.resize(400.0, 310.0);
+            surface.resize(400.0, 310.0, 800.0);
             open("About", (220.0 + 78.0 * 4.0 + 33.0) / 2.0);
             while surface.take() != Taken::Ended {
                 surface.push(Event::Back);
@@ -603,14 +603,19 @@ mod tests {
     fn a_new_activity_sees_the_last_frame_again() {
         let surface = Surface::new();
         assert!(surface.begin());
+        surface.resize(400.0, 300.0, 800.0);
         surface.present(vec![1, 2]);
         surface.ask_keyboard(true);
         let first = (surface.take(), surface.keyboard_asked());
         assert!(!surface.begin());
         assert_eq!((surface.take(), surface.keyboard_asked()), first);
         assert_eq!(first.1, Some(true));
+        assert_eq!(surface.size(), (400.0, 300.0));
+        assert_eq!(surface.full_size(), (400.0, 800.0));
         surface.end();
         assert!(surface.begin());
         assert_eq!(surface.keyboard_asked(), None);
+        let none = (0.0, 0.0);
+        assert_eq!((surface.size(), surface.full_size()), (none, none));
     }
 }

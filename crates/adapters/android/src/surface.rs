@@ -61,6 +61,8 @@ pub struct Surface {
 
 struct State {
     size: (f32, f32),
+    /// The height with the keyboard closed.
+    full: f32,
     events: VecDeque<Event>,
     /// Presented and not taken yet.
     next: Option<Frame>,
@@ -120,6 +122,7 @@ impl Surface {
         Self {
             state: Mutex::new(State {
                 size: (0.0, 0.0),
+                full: 0.0,
                 events: VecDeque::new(),
                 next: None,
                 last: None,
@@ -148,6 +151,8 @@ impl Surface {
             state.keyboard_asked |= state.keyboard;
             return false;
         }
+        state.size = (0.0, 0.0);
+        state.full = 0.0;
         state.events.clear();
         state.next = None;
         state.last = None;
@@ -169,13 +174,22 @@ impl Surface {
         state.phase = Phase::Failed;
     }
 
-    pub fn resize(&self, width: f32, height: f32) {
-        self.lock().size = (width, height);
+    pub fn resize(&self, width: f32, height: f32, full: f32) {
+        let mut state = self.lock();
+        state.size = (width, height);
+        state.full = full;
+        drop(state);
         self.changed.notify_all();
     }
 
     pub fn size(&self) -> (f32, f32) {
         self.lock().size
+    }
+
+    /// The size with the keyboard closed.
+    pub fn full_size(&self) -> (f32, f32) {
+        let state = self.lock();
+        (state.size.0, state.full)
     }
 
     pub fn push(&self, event: Event) {

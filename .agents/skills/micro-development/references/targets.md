@@ -75,7 +75,8 @@ text and turns each edit into Backspaces and new Text; `Keyboard.java` connects
 it to Android. `just android` runs `TypedCheck` over it: a new kind of edit gets
 a row there. `MainActivity.fit` takes the keyboard off `Canvas.height()` by the
 window's visible frame, as a full screen window is not resized for it on every
-version. Try both on the phone with `fixtures/android/typing.agcb`.
+version. Known limit: a keyboard cannot move the cursor or select, so its arrows
+and its swipe over the space bar do nothing. Try both on the phone with `fixtures/android/typing.agcb`.
 
 ## Local QEMU emulation
 

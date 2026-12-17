@@ -79,7 +79,7 @@ final class Typed {
     }
 
     void enter() {
-        finish();
+        forget();
         program.enter();
     }
 
