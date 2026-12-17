@@ -28,6 +28,6 @@ fn main() -> ExitCode {
         let wait = |host: &mut HostedHost<WasiStdin>, wait| {
             poll::wait_step(host, wait, |_, plan| poll::wait_until(plan))
         };
-        run_with(options, bytes, host, None, wait, || None)
+        run_with(options, &bytes, host, None, wait, || None)
     })
 }

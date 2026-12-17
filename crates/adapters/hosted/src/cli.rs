@@ -57,7 +57,7 @@ impl From<&str> for ParseError {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     pub file: PathBuf,
     pub args: Vec<String>,
@@ -150,7 +150,7 @@ fn decode(arg: &OsStr) -> String {
     )
 }
 
-pub fn run_cli(run: impl FnOnce(Options, &[u8]) -> Result<i32, String>) -> ExitCode {
+pub fn run_cli(run: impl FnOnce(Options, Vec<u8>) -> Result<i32, String>) -> ExitCode {
     let options = {
         let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         if matches!(args.as_slice(), [flag] if flag == "--version") {
@@ -177,7 +177,7 @@ pub fn run_cli(run: impl FnOnce(Options, &[u8]) -> Result<i32, String>) -> ExitC
                     options.file.display()
                 )
             })?;
-            run(options, &bytes).map_err(|e| format!("agentica-micro run: {e}"))
+            run(options, bytes).map_err(|e| format!("agentica-micro run: {e}"))
         });
     match result {
         Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),

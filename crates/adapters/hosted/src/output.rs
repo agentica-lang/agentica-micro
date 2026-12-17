@@ -59,6 +59,7 @@ impl StreamState {
 pub struct StdConsole {
     stdout: BufWriter<io::Stdout>,
     tty: bool,
+    line: Option<Vec<u8>>,
     notices: Notices,
     stdout_state: StreamState,
     stderr_state: StreamState,
@@ -68,6 +69,7 @@ impl StdConsole {
     pub fn new() -> Self {
         Self {
             stdout: BufWriter::with_capacity(RING, io::stdout()),
+            line: None,
             notices: Notices::new(),
             tty: io::stdout().is_terminal(),
             stdout_state: StreamState::default(),
@@ -75,13 +77,37 @@ impl StdConsole {
         }
     }
 
-    pub fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+    pub fn write_stdout(&mut self, mut bytes: &[u8]) -> Result<(), WriteError> {
         if self.notices.merged {
             heap::host_io(|| self.stderr_state.record(|| self.notices.finish()));
             self.stdout_state.failure = self.stdout_state.failure.or(self.stderr_state.failure);
         }
+        if let Some(line) = &mut self.line {
+            self.stdout_state.check()?;
+            if let Some(end) = bytes.iter().rposition(|&b| b == b'\n') {
+                heap::host_io(|| {
+                    self.stdout_state.record(|| {
+                        let mut out = io::stdout().lock();
+                        out.write_all(line)?;
+                        out.write_all(&bytes[..=end])
+                    })
+                });
+                line.clear();
+                self.stdout_state.check()?;
+                bytes = &bytes[end + 1..];
+            }
+            line.try_reserve(bytes.len())
+                .map_err(|_| WriteError::Failed)?;
+            line.extend_from_slice(bytes);
+            return Ok(());
+        }
         self.stdout_state
             .write_stdout(&mut self.stdout, self.tty, bytes)
+    }
+
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
+    pub(super) fn lines(&mut self) {
+        self.line = Some(Vec::new());
     }
 
     pub(super) fn end_turn(&mut self) {
@@ -91,7 +117,17 @@ impl StdConsole {
     }
 
     fn drain_stdout(&mut self) {
-        heap::host_io(|| self.stdout_state.record(|| self.stdout.flush()));
+        heap::host_io(|| {
+            self.stdout_state.record(|| {
+                if let Some(line) = &mut self.line {
+                    let mut out = io::stdout().lock();
+                    let result = out.write_all(line).and_then(|()| out.flush());
+                    line.clear();
+                    return result;
+                }
+                self.stdout.flush()
+            })
+        });
         if self.notices.merged {
             let failure = self.stdout_state.failure.or(self.stderr_state.failure);
             self.stdout_state.failure = failure;
@@ -143,6 +179,14 @@ impl StdConsole {
         OutputFailures {
             stdout: self.stdout_state,
             stderr: self.stderr_state,
+        }
+    }
+}
+
+impl Drop for StdConsole {
+    fn drop(&mut self) {
+        if self.line.is_some() && std::thread::panicking() {
+            self.finish();
         }
     }
 }
