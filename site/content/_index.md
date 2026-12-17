@@ -19,6 +19,6 @@ Read [Getting started](getting-started.md), [Microcontrollers](microcontrollers/
 
 ## What it is not
 
-- It is not a replacement for the C VM on servers; it has no network, files, processes, or FFI yet.
+- It is not a replacement for the C VM on servers; it has no TLS, files, processes, or FFI yet.
 - It uses one scheduler and runs one task at a time.
 - It supports bytecode release 0.46.0.

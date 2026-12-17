@@ -22,4 +22,10 @@ def main() -> Void
   IO.inspect(Task.await(second))
   TCP.send(far, "next\n", 5000).unwrap!
   IO.inspect(TCP.read_line(near, 5000))
+
+  # The times of a reader and of the one behind it end at once.
+  first = Task.spawn(&short, near)
+  second = Task.spawn(&short, near)
+  IO.inspect(Task.await(first))
+  IO.inspect(Task.await(second))
 end

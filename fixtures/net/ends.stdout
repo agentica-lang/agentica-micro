@@ -1,5 +1,3 @@
-error("network: operation timed out", kind: "net.timeout")
-false
 ["one", "two"]
 "127.0.0.1"
 true
@@ -12,8 +10,6 @@ error("could not read from the stream\n  system error: Connection reset by peer;
 ok(<Bytes 4 72657374>)
 error("could not read from the stream\n  system error: Connection reset by peer; errno=104", kind: "net.closed", code: 104)
 error("could not read from the stream\n  system error: Connection reset by peer; errno=104", kind: "net.closed", code: 104)
-error("network: operation timed out", kind: "net.timeout")
-error("network: operation timed out", kind: "net.timeout")
 error("network: listener is closed", kind: "net.closed")
 error("network: listener is closed", kind: "net.closed")
 true

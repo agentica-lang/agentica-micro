@@ -18,6 +18,9 @@ macro_rules! programs {
     };
 }
 
+/// The address for `silent`, which never answers.
+const SILENT: [&str; 2] = ["10.255.255.1", "80"];
+
 /// With `late`, news and the next deadline come at the same moment.
 fn finish(vm: &mut Vm<'_>, host: &mut FakeHost, net: &FakeNet, steps: u32, late: bool) -> Status {
     loop {
@@ -38,14 +41,21 @@ fn finish(vm: &mut Vm<'_>, host: &mut FakeHost, net: &FakeNet, steps: u32, late:
 
 #[test]
 fn programs_print_what_the_c_vm_prints_and_close_every_socket() {
-    for (name, bytes, stdout) in
-        programs!("owners", "waits", "sends", "ends", "turn_send", "turn_read")
-    {
+    for (name, bytes, stdout) in programs!(
+        "owners",
+        "waits",
+        "sends",
+        "ends",
+        "silent",
+        "turn_send",
+        "turn_read"
+    ) {
         for steps in [1, 7, 10_000] {
             let net = FakeNet::default();
             let mut host = FakeHost::default();
             let mut vm = Vm::load(bytes).unwrap();
             vm.set_net(&net);
+            vm.set_args(&SILENT).unwrap();
             let end = finish(&mut vm, &mut host, &net, steps, name == "turn_read");
             assert_eq!(end, Status::Finished(Exit::Code(0)), "{name} {steps}");
             assert_eq!(String::from_utf8_lossy(host.stdout()), stdout, "{name}");
@@ -67,14 +77,22 @@ fn tcp_is_unsupported_without_a_network() {
 
 #[test]
 fn a_heap_limit_at_any_point_ends_the_run_and_closes_every_socket() {
-    for (name, bytes, _) in programs!("owners", "waits", "sends", "ends", "turn_send", "turn_read")
-    {
+    for (name, bytes, _) in programs!(
+        "owners",
+        "waits",
+        "sends",
+        "ends",
+        "silent",
+        "turn_send",
+        "turn_read"
+    ) {
         let mut ended = [0, 0];
         for room in (12..26).map(|shift| 1 << shift) {
             let net = FakeNet::default();
             let mut host = FakeHost::new();
             let mut vm = Vm::load(bytes).unwrap();
             vm.set_net(&net);
+            vm.set_args(&SILENT).unwrap();
             let end = Counting::with_limit(room, || {
                 finish(&mut vm, &mut host, &net, 10_000, name == "turn_read")
             });
