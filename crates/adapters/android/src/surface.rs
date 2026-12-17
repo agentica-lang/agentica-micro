@@ -75,6 +75,8 @@ struct State {
     size: (f32, f32),
     /// The height with the keyboard closed.
     full: f32,
+    /// The run had a size.
+    sized: bool,
     /// The program has not heard of the size.
     resized: bool,
     events: VecDeque<Event>,
@@ -141,6 +143,7 @@ impl Surface {
             state: Mutex::new(State {
                 size: (0.0, 0.0),
                 full: 0.0,
+                sized: false,
                 resized: false,
                 events: VecDeque::new(),
                 next: None,
@@ -172,6 +175,7 @@ impl Surface {
         }
         state.size = (0.0, 0.0);
         state.full = 0.0;
+        state.sized = false;
         state.resized = false;
         state.events.clear();
         state.next = None;
@@ -197,7 +201,8 @@ impl Surface {
     pub fn resize(&self, width: f32, height: f32, full: f32) {
         let mut state = self.lock();
         // A run starts once there is a size, so the first one is no news.
-        state.resized |= state.size.0 > 0.0 && state.size != (width, height);
+        state.resized |= state.sized && state.size != (width, height);
+        state.sized |= width > 0.0;
         state.size = (width, height);
         state.full = full;
         drop(state);

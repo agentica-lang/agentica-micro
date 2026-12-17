@@ -563,6 +563,11 @@ mod tests {
         let surface = Surface::new();
         surface.resize(400.0, 800.0, 800.0);
         assert_eq!(surface.pop(), None);
+        // A width of 0 is a size like any other once the run has one.
+        for size in [(0.0, 0.0), (400.0, 500.0)] {
+            surface.resize(size.0, size.1, 800.0);
+            assert_eq!(surface.pop(), Some(Event::Resize), "{size:?}");
+        }
         surface.resize(400.0, 300.0, 800.0);
         surface.push(Event::Down(0.0, 0.0));
         (0..300).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));

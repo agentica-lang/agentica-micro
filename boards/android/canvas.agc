@@ -64,8 +64,9 @@ host module Canvas
   def text_width(size: Float, text: String) -> Float
 
   # From here on the frame draws only inside this rectangle. It takes the
-  # place of the last one: give the whole screen to end it. With no width or
-  # no height, or a negative one, nothing shows.
+  # place of the last one: give the whole screen to end it. `clear` ends it
+  # too, and each frame starts with none. With no width or no height, or a
+  # negative one, nothing shows.
   def clip(x: Float, y: Float, w: Float, h: Float) -> Void
 
   # Shows the frame and waits until the screen has taken it, so a loop
