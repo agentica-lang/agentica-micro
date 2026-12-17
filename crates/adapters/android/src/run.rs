@@ -198,24 +198,22 @@ fn finish_run(
     }
 }
 
-fn run_vm<L: FnMut(&str)>(
+fn run_vm<'a>(
     links: &Links<Threads<AndroidProgram>>,
-    bytes: &[u8],
-    surface: &Surface,
+    program: &'a AndroidProgram,
     args: &[String],
     net: Option<&dyn Net>,
     registry: HostRegistry<'_>,
-    log: L,
-    turn: impl FnMut(&mut Vm<'_>, &mut AppHost<L>) -> Status,
-    wait: impl FnMut(&mut AppHost<L>, micro_vm::Wait),
+    turn: impl FnMut(&mut Vm<'_>, &mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>) -> Status,
+    wait: impl FnMut(&mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>, micro_vm::Wait),
 ) -> Result<(), String> {
     let mut host = AppHost {
         clock: StdClock::new(),
-        log,
+        log: &*program.log,
         line: Vec::new(),
     };
-    let mut vm =
-        Vm::load_with_registry(bytes, registry).map_err(|e| format!("invalid bytecode: {e}"))?;
+    let mut vm = Vm::load_with_registry(&program.bytes, registry)
+        .map_err(|e| format!("invalid bytecode: {e}"))?;
     if let Some(net) = net {
         vm.set_net(net);
     }
@@ -223,7 +221,9 @@ fn run_vm<L: FnMut(&str)>(
     if let Err(d) = vm.set_args(args) {
         return Err(vm.diagnostic_text(&d).into_owned());
     }
-    surface.wait_visible_until(|| links.machine().stopped());
+    program
+        .surface
+        .wait_visible_until(|| links.machine().stopped());
     let limit = heap::RunLimit::thread(MAX_HEAP);
     let result = micro_link::drive(
         links,
@@ -250,12 +250,10 @@ fn run_first(
         with_combined_registry(links, canvas_registry, |registry| {
             run_vm(
                 links,
-                &program.bytes,
-                surface,
+                program,
                 &[],
                 net,
                 registry,
-                |line| (program.log)(line),
                 |vm, host| {
                     surface.wait_visible();
                     let status = vm.run(host, TURN_STEPS);
@@ -305,12 +303,10 @@ fn run_child(
         with_combined_registry(links, canvas_registry, |registry| {
             run_vm(
                 links,
-                &program.bytes,
-                surface,
+                program,
                 &args,
                 None,
                 registry,
-                |line| (program.log)(line),
                 |vm, host| {
                     surface.wait_visible_until(|| links.machine().stopped());
                     if links.machine().stopped() {
