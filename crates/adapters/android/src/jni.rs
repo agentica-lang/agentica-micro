@@ -8,7 +8,7 @@ use std::{panic, ptr, slice};
 
 use crate::canvas::MAX_WORDS;
 use crate::run::{failure_frame, run};
-use crate::surface::{Event, Surface, Taken};
+use crate::surface::{Event, Surface, Taken, Widget};
 
 static SURFACE: Surface = Surface::new();
 
@@ -256,14 +256,28 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
     });
 }
 
+/// # Safety
+/// Called by the JVM; `text` is a direct buffer of at least `length` bytes.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_agenticalang_micro_Native_press(
-    _: Env,
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_widget(
+    env: Env,
     _: Object,
     tree: i32,
     number: i32,
+    serial: i32,
+    value: i32,
+    text: Object,
+    length: i32,
 ) {
-    SURFACE.push(Event::Widget(tree, number));
+    // SAFETY: as the function's contract says.
+    let text = unsafe { copied(env, text, length) };
+    SURFACE.push(Event::Widget(Widget {
+        tree,
+        number,
+        serial,
+        value,
+        text: String::from_utf8_lossy(&text).into_owned(),
+    }));
 }
 
 /// # Safety

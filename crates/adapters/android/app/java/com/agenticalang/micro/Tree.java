@@ -13,6 +13,12 @@ final class Tree {
     static final int SCROLL = 4;
     static final int TEXT = 5;
     static final int BUTTON = 6;
+    static final int TOGGLE = 7;
+    static final int CHECKBOX = 8;
+    static final int CHOICE = 9;
+    static final int SLIDER = 10;
+    static final int PROGRESS = 11;
+    static final int FIELD = 12;
 
     static final int ENABLED = 1;
     static final int STRONG = 2;
@@ -21,6 +27,8 @@ final class Tree {
 
     /** Takes the room that is left in its row or column. */
     static final int FILL = 16;
+
+    static final int PASSWORD = 32;
 
     private static final int START = 8;
 
@@ -32,8 +40,8 @@ final class Tree {
         int flags;
         int value;
 
-        /** The words of a text or a button, or the key of a scroll. */
-        String text;
+        /** The words, or first the key of a scroll or a field; the options of a choice. */
+        String[] texts;
 
         Node[] children;
 
@@ -45,11 +53,16 @@ final class Tree {
         boolean follows(Node before) {
             return kind == before.kind
                     && has(FILL) == before.has(FILL)
-                    && (kind != SCROLL || text.equals(before.text));
+                    && has(PASSWORD) == before.has(PASSWORD)
+                    && (kind != SCROLL && kind != FIELD || texts[0].equals(before.texts[0]));
         }
     }
 
     final int version;
+
+    /** The number of the last value that the program has answered. */
+    final int heard;
+
     final Node root;
     private int count;
 
@@ -61,6 +74,7 @@ final class Tree {
     Tree(ByteBuffer frame) {
         frame.position(4);
         version = frame.getInt();
+        heard = frame.getInt();
         root = node(frame);
     }
 
@@ -71,8 +85,9 @@ final class Tree {
         node.flags = in.getInt();
         node.value = in.getInt();
         node.children = new Node[in.getInt()];
-        if (node.kind == SCROLL || node.kind == TEXT || node.kind == BUTTON) {
-            node.text = text(in);
+        node.texts = new String[in.getInt()];
+        for (int i = 0; i < node.texts.length; i++) {
+            node.texts[i] = text(in);
         }
         for (int i = 0; i < node.children.length; i++) {
             node.children[i] = node(in);

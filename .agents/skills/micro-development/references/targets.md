@@ -85,16 +85,26 @@ comes before `agentica compile`). `ui/wire.agc` gives each part a line,
 comes back with the version of the tree that the finger came down on
 (`Press.java`): the kit keeps the last 64, so a late press says what the user
 saw and nothing else. Each draw after a message gives a new version, also when
-the tree shows the same. A new kind of widget changes those four files, and gets
-a part in `fixtures/android/widgets.agc`, whose first tree is `widgets.frame`
-(checked by `cargo test`) and `widgets.tree` (the same words read by
-`TreeCheck`, in `just android`). `just android-check` checks the types of it
-all.
+the tree shows the same.
+
+The user is ahead of the program, so a tree may come that has not seen the last
+letter. Each value that a widget sends has a number, and a tree has the last one
+the program answered: a widget takes the value of the tree only when all of its
+own are answered and no finger is on it (`Echo.java`).
+
+A new kind of widget changes `ui/wire.agc`, `src/tree.rs`, `Tree.java` and
+`Widgets.java`, and gets a part in `fixtures/android/widgets.agc` or
+`values.agc` (those with a value). The first tree of each is its `.frame`
+(checked by `cargo test`) and its `.tree` (the same words read by `TreeCheck`,
+in `just android`). `just android-check` checks the types of it all.
 
 No test runs the views. On a phone, after a change of `Widgets.java` or
-`MainActivity.java`, try with `widgets.agcb`:
+`MainActivity.java`, try with `widgets.agcb` and `values.agcb`:
 
 - each widget, also disabled and with a long text, and a press on each;
+- a field: fast typing, an emoji, an accent, a suggestion picked in the middle
+  of a word, a text that the program refuses, and the keyboard over it;
+- a slider dragged past what the program takes: it goes back when it is let go;
 - a button held while its item, one that is not the last, goes away: the press
   is for that item;
 - a row in a row, updated twice, and a cut text made shorter: each has its

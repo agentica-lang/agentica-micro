@@ -31,14 +31,14 @@ end
 
 ## Puts the tree on the screen and gives its version, a new one also when it shows the same as the last: its widgets
 ## may say something else.
-def send(lines: List[Line], same: Bool) -> Int
+def send(lines: List[Line], same: Bool, heard: Int) -> Int
   if same
-    version = Canvas.same_tree()
+    version = Canvas.same_tree(heard)
     Canvas.present()
     return version
   end
 
-  version = Canvas.tree()
+  version = Canvas.tree(heard)
   for line in lines
     Canvas.widget(line.kind, line.flags + flag(line.fills, FILL), line.value, line.children, line.texts)
   end
@@ -47,10 +47,21 @@ def send(lines: List[Line], same: Bool) -> Int
   version
 end
 
-## What a press on `node` says.
-def message[Msg](node: Node[Msg]) -> Optional[Msg]
+## What `node` says when it is used: the value is 0 or 1, the index of an option or the steps of a slider.
+def message[Msg](node: Node[Msg], value: Int, text: String) -> Optional[Msg]
   case node
     Node.Button(_, msg, _, _) -> some(msg)
+    Node.Toggle(_, _, change, _) -> some(change.call(value != 0))
+    Node.Checkbox(_, _, change, _) -> some(change.call(value != 0))
+    Node.Choice(options, _, change, _) ->
+      return none if index_in(options, value) < 0
+
+      some(change.call(value))
+    Node.Slider(_, low, high, change, _) ->
+      return none if not (high > low)
+
+      some(change.call(low + ((high - low) * value.to_f) / STEPS))
+    Node.Field(_, _, _, change, _, _) -> some(change.call(text))
     _ -> none
   end
 end
@@ -65,6 +76,12 @@ SPACER = 3
 SCROLL = 4
 TEXT = 5
 BUTTON = 6
+TOGGLE = 7
+CHECKBOX = 8
+CHOICE = 9
+SLIDER = 10
+PROGRESS = 11
+FIELD = 12
 
 # Flags.
 ENABLED = 1
@@ -72,6 +89,10 @@ STRONG = 2
 MIDDLE = 4
 END = 8
 FILL = 16
+PASSWORD = 32
+
+# From the low end of a slider to its high one.
+STEPS = 1000.0
 
 # A `Fill` is a flag of its child and no widget.
 def inside[Msg](node: Node[Msg]) -> Node[Msg]
@@ -102,7 +123,33 @@ def line_of[Msg](node: Node[Msg]) -> Line
     Node.Text(text, look, align) -> Line(kind: TEXT, flags: gravity(align), value: number_of(look), texts: [text])
     Node.Button(label, _, tone, enabled) ->
       Line(kind: BUTTON, flags: flag(enabled, ENABLED) + flag(tone == Tone.Strong, STRONG), texts: [label])
+    Node.Toggle(label, on, _, enabled) -> control(TOGGLE, enabled, flag(on, 1), [label])
+    Node.Checkbox(label, on, _, enabled) -> control(CHECKBOX, enabled, flag(on, 1), [label])
+    Node.Choice(options, selected, _, enabled) -> control(CHOICE, enabled, index_in(options, selected), options)
+    Node.Slider(value, low, high, _, enabled) ->
+      control(SLIDER, enabled and high > low, share(value - low, high - low), [])
+    Node.Progress(done) -> Line(kind: PROGRESS, value: share(done, 1.0))
+    Node.Field(key, text, hint, _, password, enabled) ->
+      Line(kind: FIELD, flags: flag(enabled, ENABLED) + flag(password, PASSWORD), texts: [key, text, hint])
   end
+end
+
+def control(kind: Int, enabled: Bool, value: Int, texts: List[String]) -> Line
+  Line(kind: kind, flags: flag(enabled, ENABLED), value: value, texts: texts)
+end
+
+# -1 for an index outside the options.
+def index_in(options: List[String], index: Int) -> Int
+  return index if index >= 0 and index < options.size
+
+  -1
+end
+
+# In steps; an empty range has nothing done.
+def share(part: Float, whole: Float) -> Int
+  return 0 if not (whole > 0.0 and part > 0.0)
+
+  ((part / whole).clamp(0.0, 1.0) * STEPS + 0.5).to_i!
 end
 
 def flag(on: Bool, bit: Int) -> Int

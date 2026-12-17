@@ -748,6 +748,7 @@ fixtures/board/<name>.agc + .agcb                programs of the board modules
 fixtures/android/<name>.agc + .agcb              programs of the Canvas module
 fixtures/android/canvas.frame                    the words of a frame of canvas.agc
 fixtures/android/widgets.frame + .tree           the words of a tree of widgets.agc, and what Java reads
+fixtures/android/values.frame + .tree            the same, for the widgets with a value
 fixtures/conformance/MANIFEST, PROFILE, SKIP; <name>.agcb + .agc + .expected
                                                  upstream goldens, per phase
 ```
