@@ -2,7 +2,7 @@
 //! Java side: it takes the trees and says what was pressed.
 
 use crate::run::tests::play_with;
-use crate::surface::{Event, Surface, Taken};
+use crate::surface::{Event, Surface, Taken, Widget};
 
 const WIDGETS: &[u8] = include_bytes!("../../../../fixtures/android/widgets.agcb");
 
@@ -10,6 +10,28 @@ const WIDGETS: &[u8] = include_bytes!("../../../../fixtures/android/widgets.agcb
 const ADD: i32 = 5;
 const DROP_1: i32 = 11;
 const TITLE: i32 = 3;
+
+const VALUES: &[u8] = include_bytes!("../../../../fixtures/android/values.agcb");
+
+// Their numbers in the tree of values.agc.
+const NAME: i32 = 3;
+const SIZE: i32 = 7;
+const NO_SIZE: i32 = 9;
+const LEVEL: i32 = 12;
+
+fn press(tree: i32, number: i32) -> Event {
+    value(tree, number, 0, 0, "")
+}
+
+fn value(tree: i32, number: i32, serial: i32, value: i32, text: &str) -> Event {
+    Event::Widget(Widget {
+        tree,
+        number,
+        serial,
+        value,
+        text: text.into(),
+    })
+}
 
 /// Takes frames until the tree of this version.
 fn tree(surface: &Surface, version: u32) -> Vec<u32> {
@@ -34,8 +56,8 @@ impl Drop for Leave<'_> {
     }
 }
 
-fn play<T: Send>(hand: impl FnOnce(&Surface) -> T + Send) -> (T, Vec<String>) {
-    let (result, seen, log) = play_with(WIDGETS, |surface, _| {
+fn play<T: Send>(program: &[u8], hand: impl FnOnce(&Surface) -> T + Send) -> (T, Vec<String>) {
+    let (result, seen, log) = play_with(program, |surface, _| {
         let _leave = Leave(surface);
         hand(surface)
     });
@@ -46,31 +68,41 @@ fn play<T: Send>(hand: impl FnOnce(&Surface) -> T + Send) -> (T, Vec<String>) {
 /// `just android` checks that Java reads the same words.
 #[test]
 fn a_tree_is_the_words_that_java_reads() {
-    let (words, _) = play(|surface| tree(surface, 1));
-    let hex: Vec<String> = words.iter().map(|word| format!("{word:x}")).collect();
-    let expected = include_str!("../../../../fixtures/android/widgets.frame");
-    assert_eq!(hex, expected.split_whitespace().collect::<Vec<_>>());
+    for (program, expected) in [
+        (
+            WIDGETS,
+            include_str!("../../../../fixtures/android/widgets.frame"),
+        ),
+        (
+            VALUES,
+            include_str!("../../../../fixtures/android/values.frame"),
+        ),
+    ] {
+        let (words, _) = play(program, |surface| tree(surface, 1));
+        let hex: Vec<String> = words.iter().map(|word| format!("{word:x}")).collect();
+        assert_eq!(hex, expected.split_whitespace().collect::<Vec<_>>());
+    }
 }
 
 #[test]
 fn a_press_is_for_the_tree_that_was_on_the_screen() {
-    let ((), log) = play(|surface| {
+    let ((), log) = play(WIDGETS, |surface| {
         tree(surface, 1);
-        surface.push(Event::Widget(1, DROP_1));
+        surface.push(press(1, DROP_1));
         tree(surface, 2);
         // The second item is in the place of the first now, and these two
         // presses came before the user saw it.
-        surface.push(Event::Widget(1, DROP_1));
+        surface.push(press(1, DROP_1));
         tree(surface, 3);
-        surface.push(Event::Widget(1, ADD));
+        surface.push(press(1, ADD));
         tree(surface, 4);
-        surface.push(Event::Widget(4, DROP_1));
+        surface.push(press(4, DROP_1));
         tree(surface, 5);
         // No such tree, no such widget, and one that says nothing.
-        surface.push(Event::Widget(9, ADD));
-        surface.push(Event::Widget(5, 99));
-        surface.push(Event::Widget(5, TITLE));
-        surface.push(Event::Widget(5, ADD));
+        surface.push(press(9, ADD));
+        surface.push(press(5, 99));
+        surface.push(press(5, TITLE));
+        surface.push(press(5, ADD));
         tree(surface, 6);
     });
     assert_eq!(
@@ -87,12 +119,12 @@ fn a_press_is_for_the_tree_that_was_on_the_screen() {
 
 #[test]
 fn a_tree_that_shows_the_same_has_a_version_of_its_own() {
-    let (again, log) = play(|surface| {
+    let (again, log) = play(WIDGETS, |surface| {
         tree(surface, 1);
-        surface.push(Event::Widget(1, DROP_1));
+        surface.push(press(1, DROP_1));
         let before = tree(surface, 2);
         // It is gone, so nothing changes.
-        surface.push(Event::Widget(1, DROP_1));
+        surface.push(press(1, DROP_1));
         let again = tree(surface, 3);
         // No message, no frame.
         surface.push(Event::Down(1.0, 1.0));
@@ -107,6 +139,52 @@ fn a_tree_that_shows_the_same_has_a_version_of_its_own() {
         (before[2..] == again[2..], more.count())
     });
     assert_eq!((again, log.len()), ((true, 0), 2));
+}
+
+/// `EchoCheck`, in `just android`, has what a widget does with the number.
+#[test]
+fn a_tree_says_the_last_value_it_answers() {
+    let ((), log) = play(VALUES, |surface| {
+        let first = tree(surface, 1);
+        surface.push(value(1, NAME, 1, 0, "ñandú 😀"));
+        assert_eq!(tree(surface, 2)[2], 1);
+        // Too long: the tree is the same, and says that it heard it.
+        surface.push(value(2, NAME, 2, 0, "ñandú 😀 y"));
+        assert_eq!(tree(surface, 3)[2], 2);
+        // Options that are not there.
+        surface.push(value(3, SIZE, 3, 3, ""));
+        assert_eq!(tree(surface, 4)[2], 3);
+        surface.push(value(4, NO_SIZE, 4, 0, ""));
+        assert_eq!(tree(surface, 5)[2], 4);
+        assert_eq!(first[2], 0);
+    });
+    assert_eq!(log, ["Msg.Name(\"ñandú 😀\")", "Msg.Name(\"ñandú 😀 y\")"]);
+}
+
+#[test]
+fn unread_values_of_a_widget_come_as_the_last_one() {
+    let surface = Surface::new();
+    let (old, new) = (value(1, NAME, 1, 0, "a"), value(1, NAME, 2, 0, "ab"));
+    let others = [value(1, LEVEL, 3, 7, ""), press(1, NAME), press(1, NAME)];
+    for event in [&old, &new].into_iter().chain(&others) {
+        surface.push(event.clone());
+    }
+    let read: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
+    assert_eq!(read[0], new);
+    assert_eq!(read[1..], others);
+}
+
+#[test]
+fn a_long_drag_is_for_the_tree_it_started_in() {
+    let ((), log) = play(VALUES, |surface| {
+        tree(surface, 1);
+        for step in 1..=100 {
+            surface.push(value(1, LEVEL, step, step, ""));
+            tree(surface, 1 + step as u32);
+        }
+    });
+    assert_eq!(log.len(), 100);
+    assert_eq!(log[99], "Msg.Level(1.0)");
 }
 
 #[test]

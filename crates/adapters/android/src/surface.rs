@@ -29,8 +29,19 @@ pub enum Event {
     /// The size is another one. Kept apart from the queue, so it is never
     /// dropped and comes once however often the size changed.
     Resize,
-    /// A press on a widget: the version of its tree, and its number there.
-    Widget(i32, i32),
+    Widget(Widget),
+}
+
+/// The use of a widget: the version of its tree, its number there, the
+/// number of the value it sends (0 for a press), the value, and the text of
+/// a field.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Widget {
+    pub tree: i32,
+    pub number: i32,
+    pub serial: i32,
+    pub value: i32,
+    pub text: String,
 }
 
 impl Event {
@@ -112,6 +123,15 @@ impl State {
             }
             (Some(Event::Backspace(last)), Event::Backspace(more)) => {
                 *last = last.saturating_add(*more);
+                return true;
+            }
+            // Only the last value of a widget counts.
+            (Some(Event::Widget(last)), Event::Widget(more))
+                if last.serial > 0
+                    && more.serial > 0
+                    && (last.tree, last.number) == (more.tree, more.number) =>
+            {
+                last.clone_from(more);
                 return true;
             }
             _ => self.events.push_back(event),

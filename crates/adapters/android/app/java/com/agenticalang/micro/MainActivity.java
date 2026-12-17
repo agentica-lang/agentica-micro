@@ -110,6 +110,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         screen.keyboard.follow(typing);
         screen.fit();
         screen.settle(typing);
+        widgets.fit();
         Choreographer.getInstance().postFrameCallback(this);
     }
 
