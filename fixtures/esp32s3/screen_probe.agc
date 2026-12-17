@@ -9,12 +9,16 @@ def main() -> Void
     ok(_) -> puts("mode-bogus-ok")
     error(_) -> puts("mode-bogus-error")
   end
-  case Screen.open()
+  case Screen.load_gif("nope")
+    ok(_) -> puts("load-nope-ok")
+    error(_) -> puts("load-nope-error")
+  end
+  case Screen.load_gif("demo")
     ok(clip) ->
-      puts("open-ok")
-      case Screen.open()
-        ok(_) -> puts("open-again-ok")
-        error(_) -> puts("open-again-error")
+      puts("load-ok")
+      case Screen.load_gif("demo")
+        ok(_) -> puts("load-again-ok")
+        error(_) -> puts("load-again-error")
       end
       case Screen.line(-9999, 2000, 3, 4, 999999, 999)
         ok(_) -> puts("line-ok")
@@ -44,12 +48,12 @@ def main() -> Void
       Screen.close(clip)
       Screen.close(clip)
       puts("close-twice-ok")
-      case Screen.open()
+      case Screen.load_gif("demo")
         ok(clip2) ->
           Screen.close(clip2)
-          puts("open-close-ok")
-        error(_) -> puts("reopen-error")
+          puts("load-close-ok")
+        error(_) -> puts("reload-error")
       end
-    error(_) -> puts("open-error")
+    error(_) -> puts("load-error")
   end
 end

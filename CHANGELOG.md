@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `Screen.load_gif(name)` replaces `Screen.open()` on the
+  ESP32-S3 badge. The firmware embeds each GIF of `fixtures/esp32s3/gifs/`
+  under its file stem (`demo.gif` is `"demo"`); an unknown name is an
+  error.
+
 ## [0.3.0-beta.1] - 2026-12-16
 
 ### Added

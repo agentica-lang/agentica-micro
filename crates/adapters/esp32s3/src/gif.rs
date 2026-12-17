@@ -452,7 +452,7 @@ mod tests {
 
     use super::{Gif, pack565};
 
-    const DEMO: &[u8] = include_bytes!("../../../../fixtures/esp32s3/demo-160x190.gif");
+    const DEMO: &[u8] = include_bytes!("../../../../fixtures/esp32s3/gifs/demo.gif");
 
     #[test]
     fn decodes_every_frame_and_loops() {

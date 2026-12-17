@@ -70,11 +70,11 @@ def spin_loop() -> Void
   Screen.mode("text").unwrap!()
 end
 
-# The Screen module plays the firmware's embedded GIF: this
+# The Screen module plays the firmware's "demo" GIF: this
 # loop owns the pacing (each frame's delay) and the exit (a
 # negative delay means a key stopped the playback).
 def gif_demo() -> Void
-  case Screen.open()
+  case Screen.load_gif("demo")
     ok(clip) ->
       delay = Screen.next(clip).unwrap!()
       while delay >= 0

@@ -39,10 +39,16 @@ RGB565 (`0` black, `65535` white). Coordinates clamp to -512..1024,
 sizes to 0..1024, line width to 1..16, colors to 0..65535; off-panel
 drawing is clipped.
 
-Play the embedded GIF:
+The firmware embeds every GIF of `fixtures/esp32s3/gifs/` at build
+time, so each one adds its bytes to the image (the build prints the
+count and the total). A GIF is named by its file stem: `demo.gif` is
+`"demo"`. Every file there must be `NAME.gif`, a plain file with a
+GIF87a or GIF89a header, and NAME has only `a-z`, `0-9`, `_` and `-`;
+anything else fails the build. Add a GIF to that folder and rebuild
+to play it. Play one by name:
 
 ```agentica
-case Screen.open()
+case Screen.load_gif("demo")
   ok(clip) ->
     delay = Screen.next(clip).unwrap!
     while delay >= 0
@@ -78,7 +84,7 @@ key = Screen.key()   # a key byte, or -1 when none is down
 
 | Call | What it does |
 | --- | --- |
-| `open() -> Result[Clip]` | GIF first frame. One clip at a time. |
+| `load_gif(name) -> Result[Clip]` | First frame of the named GIF. One clip at a time. |
 | `next(clip) -> Result[Int]` | Next frame; delay in ms, or -1. |
 | `close(clip) -> Void` | Stops playback, clears panel. Always succeeds. |
 | `mode("draw" \| "text") -> Result[Void]` | Cleared canvas, or text again. |
@@ -89,11 +95,14 @@ key = Screen.key()   # a key byte, or -1 when none is down
 | `key() -> Int` | A key byte, or -1. |
 
 Failures are host errors handled with `case`: drawing outside draw
-mode, `next` on a closed clip, a second `open`, an unknown mode, a
-call with no panel. The hosted runner's stub fails `open`, `next`
-and the draws with "no screen here"; under QEMU `open` fails with
-"no gif on this board" and the draws with "draw mode is off". In
-both, `close` and `mode("text")` succeed and `key()` returns -1.
+mode, `next` on a closed clip, a second `load_gif`, an unknown mode, a
+call with no panel. `load_gif` with a name the firmware does not embed
+fails with "no gif named that", and with a GIF that does not decode
+with "cannot play that gif". The hosted runner's stub fails
+`load_gif` (any name), `next` and the draws with "no screen here";
+under QEMU `load_gif` fails with "no screen to play on" for a known
+name and the draws with "draw mode is off". In both, `close` and
+`mode("text")` succeed and `key()` returns -1.
 
 The GIF decoder (`crates/adapters/esp32s3/src/gif.rs`) handles
 palettes, transparency, interlacing and the four disposal modes,

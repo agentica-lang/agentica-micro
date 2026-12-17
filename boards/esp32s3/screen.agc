@@ -1,13 +1,15 @@
 # The badge screen (ST7789) of the ESP32-S3 board (micro's ESP32-S3
-# adapter). The firmware decodes its embedded GIF; the program
-# opens it, steps the frames and closes it.
+# adapter). The firmware embeds the GIFs of fixtures/esp32s3/gifs/,
+# each named by its file stem; the program loads one by name, steps
+# the frames and closes it.
 
 host module Screen
   resource Clip
 
-  # Opens the embedded GIF and shows its first frame. Fails where
-  # the board has no screen player.
-  def open() -> Result[Clip]
+  # Opens the embedded GIF of that name ("demo" for demo.gif) and
+  # shows its first frame. Fails for an unknown name, while another
+  # clip is open, and where the board has no screen player.
+  def load_gif(name: String) -> Result[Clip]
 
   # Shows the next frame and returns its delay in milliseconds,
   # or -1 when any key is down or the GIF ended. A key stops the

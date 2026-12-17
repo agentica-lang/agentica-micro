@@ -20,10 +20,12 @@ use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to
 
 /// The badge panel behind the `Screen` module: the board-generic
 /// trait lives with the shared `Screen` table in `micro-board`.
-pub use micro_board::screen::Panel;
+pub use micro_board::screen::{GifError, Panel};
 
 /// The GIF decoder the firmware plays on the panel.
 pub mod gif;
+
+pub mod gifs;
 
 /// A serial line: takes all the bytes or drops them (no host listening).
 pub trait Serial {
@@ -403,19 +405,21 @@ fn clip_arg(inner: &Inner<'_>, args: &[HostValue]) -> Result<u64, &'static str> 
     Ok(*id)
 }
 
-fn screen_open(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
-    if !args.is_empty() {
+fn screen_load_gif(inner: &mut Inner<'_>, args: &[HostValue]) -> Result<HostCall, &'static str> {
+    let [HostValue::String(name)] = args else {
         return Err(ARGUMENTS);
-    }
+    };
+    let gif = gifs::find(name).ok_or("no gif named that")?;
     if inner.clip.is_some() {
         return Err("the clip is already open");
     }
     let Some(panel) = inner.panel.as_deref_mut() else {
         return Err("no screen here");
     };
-    if !panel.gif_open() {
-        return Err("no gif on this board");
-    }
+    panel.gif_open(gif).map_err(|error| match error {
+        GifError::NoScreen => "no screen to play on",
+        GifError::Undecodable => "cannot play that gif",
+    })?;
     let id = inner.next_id;
     inner.next_id = id.saturating_add(1);
     inner.clip = Some(id);
@@ -644,9 +648,9 @@ pub fn run_with_screen(
     board: &mut Board<'_>,
     mut wait: impl FnMut(&mut Board<'_>, u64),
 ) -> Outcome {
-    let open = {
+    let load_gif = {
         let inner = board.inner.clone();
-        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_open(i, &args))
+        move |args: Vec<HostValue>| Board::call(&inner, |i| screen_load_gif(i, &args))
     };
     let next = {
         let inner = board.inner.clone();
@@ -681,7 +685,7 @@ pub fn run_with_screen(
         move |args: Vec<HostValue>| Board::call(&inner, |i| screen_key(i, &args))
     };
     let functions = screen::functions(
-        &open, &next, &close, &mode, &line, &rect, &text, &present, &key,
+        &load_gif, &next, &close, &mode, &line, &rect, &text, &present, &key,
     );
     let mut vm = match Vm::load_with_registry(bytes, HostRegistry::new(&functions)) {
         Ok(vm) => vm,

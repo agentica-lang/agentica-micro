@@ -11,6 +11,15 @@ use micro_ports::{HostCall, HostFunction, HostReturn, HostType, HostValue};
 /// The resource type name of a `Screen` clip.
 pub const CLIP: &str = "Screen.Clip";
 
+/// Why a panel did not open a GIF.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GifError {
+    /// No screen to play on (no panel, or no room for its canvas).
+    NoScreen,
+    /// The bytes do not decode to a first frame.
+    Undecodable,
+}
+
 /// A board panel: a GIF player and a drawing canvas. Every method
 /// defaults to "no panel here", so a console line with no screen
 /// behind it simply declines.
@@ -22,9 +31,9 @@ pub trait Panel {
     }
     /// Stops the GIF player and clears the screen.
     fn stop_playing(&mut self) {}
-    /// Opens the embedded GIF: shows the first frame.
-    fn gif_open(&mut self) -> bool {
-        false
+    /// Opens a GIF the firmware embeds: shows its first frame.
+    fn gif_open(&mut self, _gif: &'static [u8]) -> Result<(), GifError> {
+        Err(GifError::NoScreen)
     }
     /// Shows the next GIF frame and returns its delay in
     /// milliseconds; `None` when no clip is playing.
@@ -72,7 +81,7 @@ type Call<'a> = &'a dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>;
 /// the one place the signatures live.
 #[allow(clippy::too_many_arguments)]
 pub fn functions<'a>(
-    open: Call<'a>,
+    load_gif: Call<'a>,
     next: Call<'a>,
     close: Call<'a>,
     mode: Call<'a>,
@@ -94,10 +103,10 @@ pub fn functions<'a>(
     ];
     [
         HostFunction {
-            key: "Screen.open",
-            params: &[],
+            key: "Screen.load_gif",
+            params: &ONE_STRING,
             returns: HostReturn::Result(HostType::Resource(CLIP)),
-            call: open,
+            call: load_gif,
         },
         HostFunction {
             key: "Screen.next",

@@ -11,9 +11,6 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/program.agcb"));
 
-/// The animation the hub's `4` option plays, decoded on the fly.
-const GIF: &[u8] = include_bytes!("../../../../fixtures/esp32s3/demo-160x190.gif");
-
 #[cfg(not(feature = "qemu"))]
 mod console {
     use alloc::boxed::Box;
@@ -21,7 +18,8 @@ mod console {
     use alloc::vec::Vec;
     use core::cell::RefCell;
 
-    use super::{Canvas, GIF};
+    use super::Canvas;
+    use micro_esp32s3::GifError;
     use micro_esp32s3::gif::Gif;
 
     use embedded_graphics::Drawable as _;
@@ -67,8 +65,8 @@ mod console {
             self.0.borrow_mut().stop();
         }
 
-        fn gif_open(&mut self) -> bool {
-            self.0.borrow_mut().open_gif()
+        fn gif_open(&mut self, gif: &'static [u8]) -> Result<(), GifError> {
+            self.0.borrow_mut().open_gif(gif)
         }
 
         fn gif_next(&mut self) -> Option<u32> {
@@ -586,24 +584,20 @@ mod console {
             }
         }
 
-        /// Opens the embedded GIF for the `Screen` module and
+        /// Opens an embedded GIF for the `Screen` module and
         /// shows its first frame.
-        fn open_gif(&mut self) -> bool {
+        fn open_gif(&mut self, bytes: &'static [u8]) -> Result<(), GifError> {
             if !self.ensure_canvas() {
-                return false;
+                return Err(GifError::NoScreen);
             }
-            let Some(mut gif) = Gif::new(GIF) else {
-                return false;
-            };
-            let Some(first) = gif.next_frame() else {
-                return false;
-            };
+            let mut gif = Gif::new(bytes).ok_or(GifError::Undecodable)?;
+            let first = gif.next_frame().ok_or(GifError::Undecodable)?;
             self.gif_delay = Some((u32::from(first) * 10).max(20));
             let was = self.gif.replace(gif);
             drop(was);
             self.draw_gif();
             self.present();
-            true
+            Ok(())
         }
 
         /// Shows the next GIF frame and returns its delay in

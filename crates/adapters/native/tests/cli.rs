@@ -1552,3 +1552,17 @@ fn version_reports_the_workspace_release() {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn the_screen_stub_fails_load_gif_for_any_name() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/esp32s3/gifs.agcb");
+    let out = run(
+        &["run", "--", path.to_str().unwrap()],
+        std::process::Stdio::piped(),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "demo: no screen here\nnope: no screen here\n"
+    );
+}
