@@ -10,8 +10,9 @@ Architecture: `docs/design.md`.
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  hosted (shared std), board (no_std: the Serial, Gpio and Screen
                   host modules of the boards), plus one crate per target:
-                  native wasi browser esp32s3 pico qemu
-boards/           the host module declarations (.agc) a board ships: qemu/
+                  native wasi browser esp32s3 pico qemu android
+boards/           the host module declarations (.agc) a target ships: qemu/
+                  esp32s3/ android/
 checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)

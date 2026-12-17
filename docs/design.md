@@ -26,7 +26,7 @@ The core is `no_std`. It uses Rust without the standard library, and only
 `alloc`, the part that allows heap memory.
 
 ```text
-  adapters    native   wasi   browser   esp32s3   pico   board
+  adapters    native   wasi   browser   esp32s3   pico   android   board
   (outside)   one crate per target: a host, an entry point, the wait;
               board: the host modules that the boards share
                           | depend inward
@@ -40,7 +40,7 @@ The core is `no_std`. It uses Rust without the standard library, and only
 
 The design uses hexagonal architecture, also called ports and adapters. The core
 talks to the machine only through ports (traits). Each target supplies an
-adapter. This fits, because there are four real adapters and a fifth one: the
+adapter. This fits, because there are several real adapters and one more: the
 fake host of the tests.
 
 The core is also split into bounded contexts. A bounded context is a part of the
@@ -59,8 +59,9 @@ them.
 | `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks, JSON values and their parser. | diag |
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
-| `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native` and `wasi`). | vm, ports |
+| `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
+| `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame. | hosted, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -739,7 +740,7 @@ when both versions match.
 
 ```text
 crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
-crates/adapters/{hosted,board,native,wasi,browser,esp32s3,pico}/
+crates/adapters/{hosted,board,native,wasi,browser,esp32s3,pico,android}/
 crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built

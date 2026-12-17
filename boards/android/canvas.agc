@@ -1,0 +1,43 @@
+# The screen and the touch input of the Android app (micro's android
+# adapter). Positions and sizes are in dp from the top left corner, so a
+# finger covers about 48 on any phone. Colors are 0xAARRGGBB.
+
+# A finger on the screen, the back button, or nothing new.
+enum Event
+  Down(Float, Float)
+  Move(Float, Float)
+  Up(Float, Float)
+  Back
+  Idle
+end
+
+host module Canvas
+  def width() -> Float
+  def height() -> Float
+
+  # Fills the screen and drops what this frame drew before. A frame
+  # starts empty and black: draw all of it each time.
+  def clear(color: Int) -> Void
+
+  # A filled rectangle with corners of the given radius.
+  def rect(x: Float, y: Float, w: Float, h: Float, radius: Float, color: Int) -> Void
+
+  def circle(x: Float, y: Float, radius: Float, color: Int) -> Void
+
+  # A line with round ends.
+  def line(x1: Float, y1: Float, x2: Float, y2: Float, width: Float, color: Int) -> Void
+
+  # A filled polygon through the points, given as x1, y1, x2, y2...
+  def polygon(points: List[Float], color: Int) -> Void
+
+  # One line of text on the baseline `y`. `anchor` is where `x` falls in
+  # it: 0.0 its start, 0.5 its middle, 1.0 its end.
+  def text(x: Float, y: Float, size: Float, anchor: Float, color: Int, text: String) -> Void
+
+  # Shows the frame and waits until the screen has taken it, so a loop
+  # that presents runs at the screen's rate.
+  def present() -> Void
+
+  # The oldest input not read yet. Never waits.
+  def event() -> Event
+end
