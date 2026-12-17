@@ -1340,7 +1340,6 @@ mod tests {
     use micro_testkit::FakeNet;
 
     #[test]
-    #[allow(clippy::disallowed_methods)]
     fn idle_expiry_releases_the_read_queue_without_closing() -> Result<(), Code> {
         for slow_probe in [false, true] {
             let port = FakeNet::with_pending_probe();
@@ -1361,9 +1360,9 @@ mod tests {
             ));
             let task = vm.scheduler.active_key()?;
             vm.net.insert(2, task);
-            vm.state.registers.try_reserve_exact(2).map_err(|_| HEAP)?;
-            vm.state.registers.push(handle(SOCKET, 2, 0)?);
-            vm.state.registers.push(Value::int(1));
+            vm.grow(2).map_err(|fault| fault.code)?;
+            *vm.register_mut(0, 0).map_err(|fault| fault.code)? = handle(SOCKET, 2, 0)?;
+            *vm.register_mut(0, 1).map_err(|fault| fault.code)? = Value::int(1);
             let mut turn = Turn {
                 budget: 100,
                 used: 0,
