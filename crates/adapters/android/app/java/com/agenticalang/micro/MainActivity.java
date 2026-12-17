@@ -4,11 +4,15 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.Choreographer;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,7 +23,7 @@ import java.nio.ByteOrder;
 public final class MainActivity extends Activity implements Choreographer.FrameCallback {
     private final ByteBuffer frame =
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
-    private View screen;
+    private Screen screen;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -58,7 +62,16 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     protected void onPause() {
         Choreographer.getInstance().removeFrameCallback(this);
         Native.pause(true);
+        screen.keyboard.hidden(screen.covered());
         super.onPause();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) {
+            screen.keyboard.focused();
+        }
     }
 
     @Override
@@ -72,6 +85,11 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             frame.limit(words * 4);
             screen.invalidate();
         }
+        int asked = Native.keyboard();
+        if (asked >= 0) {
+            screen.keyboard.ask(asked == 1);
+        }
+        screen.fit();
         Choreographer.getInstance().postFrameCallback(this);
     }
 
@@ -87,13 +105,65 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         /** The pointer that the program follows: the first one down. */
         private int finger = MotionEvent.INVALID_POINTER_ID;
 
+        final Keyboard keyboard = new Keyboard(this);
+
+        /** The height the program has: the keyboard covers the rest. */
+        private int free;
+
+        private final Rect window = new Rect();
+        private final int[] place = new int[2];
+
         Screen(Context context) {
             super(context);
+            setFocusable(true);
+            setFocusableInTouchMode(true);
+            setDefaultFocusHighlightEnabled(false);
         }
 
         @Override
         protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-            Native.resize(width / density, height / density);
+            resize(height);
+        }
+
+        private void resize(int height) {
+            free = height;
+            Native.resize(getWidth() / density, height / density);
+        }
+
+        boolean covered() {
+            return free < getHeight();
+        }
+
+        /**
+         * Follows the keyboard. A full screen window is not resized for it on
+         * every version, but its visible frame always ends above it.
+         */
+        void fit() {
+            if (!keyboard.wanted() && !covered()) {
+                return;
+            }
+            getWindowVisibleDisplayFrame(window);
+            getLocationOnScreen(place);
+            int above = window.bottom - place[1];
+            int height = above > 0 ? Math.min(above, getHeight()) : getHeight();
+            if (height != free) {
+                resize(height);
+            }
+        }
+
+        @Override
+        public boolean onCheckIsTextEditor() {
+            return keyboard.wanted();
+        }
+
+        @Override
+        public InputConnection onCreateInputConnection(EditorInfo info) {
+            return keyboard.connect(info);
+        }
+
+        @Override
+        public boolean onKeyDown(int code, KeyEvent event) {
+            return keyboard.key(code, event) || super.onKeyDown(code, event);
         }
 
         @Override
@@ -110,6 +180,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     finger = event.getPointerId(index);
+                    keyboard.touched();
                     send(Native.DOWN, event, index);
                     break;
                 case MotionEvent.ACTION_MOVE:

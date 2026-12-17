@@ -6,15 +6,32 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// Input the program has not read. Past this the oldest move is dropped, or
-/// the oldest event when there is no move.
+/// the oldest touch or back. Typed input goes last, the newest first, so
+/// what stays is what was typed up to there.
 const MAX_EVENTS: usize = 256;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The most bytes of one text event: a longer text is several events.
+pub const MAX_TEXT: usize = 4096;
+
+/// The most bytes taken from one text, such as a paste.
+pub const MAX_PASTE: usize = 64 * 1024;
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Down(f32, f32),
     Move(f32, f32),
     Up(f32, f32),
     Back,
+    Text(String),
+    /// So many presses in a row; the program reads them one by one.
+    Backspace(u32),
+    Enter,
+}
+
+impl Event {
+    fn is_typed(&self) -> bool {
+        matches!(self, Self::Text(_) | Self::Backspace(_) | Self::Enter)
+    }
 }
 
 /// A presented frame in the words `canvas` writes and `Frame.java` reads.
@@ -50,9 +67,41 @@ struct State {
     last: Option<Frame>,
     paused: bool,
     phase: Phase,
+    /// What the program asked for last.
+    keyboard: bool,
+    /// The UI thread has not heard of it.
+    keyboard_asked: bool,
 }
 
 impl State {
+    fn ask_keyboard(&mut self, open: bool) {
+        self.keyboard = open;
+        self.keyboard_asked = true;
+    }
+
+    /// `false` when it was the typed input that did not fit.
+    fn queue(&mut self, event: Event) -> bool {
+        match (self.events.back_mut(), &event) {
+            (Some(Event::Text(last)), Event::Text(more)) if last.len() + more.len() <= MAX_TEXT => {
+                last.push_str(more);
+                return true;
+            }
+            (Some(Event::Backspace(last)), Event::Backspace(more)) => {
+                *last = last.saturating_add(*more);
+                return true;
+            }
+            _ => self.events.push_back(event),
+        }
+        if self.events.len() <= MAX_EVENTS {
+            return true;
+        }
+        let find = |drops: fn(&Event) -> bool| self.events.iter().position(drops);
+        let oldest =
+            find(|event| matches!(event, Event::Move(..))).or(find(|event| !event.is_typed()));
+        self.events.remove(oldest.unwrap_or(MAX_EVENTS));
+        oldest.is_some()
+    }
+
     fn show(&mut self, frame: Vec<u32>) {
         let frame = Arc::new(frame);
         self.last = Some(Arc::clone(&frame));
@@ -76,6 +125,8 @@ impl Surface {
                 last: None,
                 paused: false,
                 phase: Phase::Idle,
+                keyboard: false,
+                keyboard_asked: false,
             }),
             changed: Condvar::new(),
         }
@@ -86,18 +137,22 @@ impl Surface {
     }
 
     /// Claims the surface for a new run. `false` when a program still runs
-    /// (the activity was made again): its last frame is shown once more.
+    /// (the activity was made again): its last frame is shown once more,
+    /// and the keyboard if it was open.
     pub fn begin(&self) -> bool {
         let mut state = self.lock();
         if state.phase == Phase::Running {
             if state.next.is_none() {
                 state.next = state.last.clone();
             }
+            state.keyboard_asked |= state.keyboard;
             return false;
         }
         state.events.clear();
         state.next = None;
         state.last = None;
+        state.keyboard = false;
+        state.keyboard_asked = false;
         state.phase = Phase::Running;
         true
     }
@@ -110,6 +165,7 @@ impl Surface {
     pub fn fail(&self, frame: Vec<u32>) {
         let mut state = self.lock();
         state.show(frame);
+        state.ask_keyboard(false);
         state.phase = Phase::Failed;
     }
 
@@ -127,16 +183,44 @@ impl Surface {
         if state.phase == Phase::Failed && event == Event::Back {
             state.phase = Phase::Ended;
         }
-        state.events.push_back(event);
-        if state.events.len() > MAX_EVENTS {
-            let is_move = |event: &Event| matches!(event, Event::Move(..));
-            let oldest = state.events.iter().position(is_move).unwrap_or(0);
-            state.events.remove(oldest);
+        state.queue(event);
+    }
+
+    /// Queues what was typed or pasted; a line break and any other control
+    /// character is a space. `false` when its end did not fit.
+    pub fn push_text(&self, text: &str) -> bool {
+        let clean = |c: char| if c.is_control() { ' ' } else { c };
+        let taken = text.floor_char_boundary(MAX_PASTE);
+        let mut rest = &text[..taken];
+        let mut state = self.lock();
+        while !rest.is_empty() {
+            let (part, after) = rest.split_at(rest.floor_char_boundary(MAX_TEXT));
+            if !state.queue(Event::Text(part.chars().map(clean).collect())) {
+                return false;
+            }
+            rest = after;
         }
+        taken == text.len()
+    }
+
+    /// Shows or hides the phone's keyboard.
+    pub fn ask_keyboard(&self, open: bool) {
+        self.lock().ask_keyboard(open);
+    }
+
+    /// What the program asked of the keyboard since the last call.
+    pub fn keyboard_asked(&self) -> Option<bool> {
+        let mut state = self.lock();
+        std::mem::take(&mut state.keyboard_asked).then_some(state.keyboard)
     }
 
     pub fn pop(&self) -> Option<Event> {
-        self.lock().events.pop_front()
+        let mut state = self.lock();
+        if let Some(Event::Backspace(count @ 2..)) = state.events.front_mut() {
+            *count -= 1;
+            return Some(Event::Backspace(1));
+        }
+        state.events.pop_front()
     }
 
     pub fn pause(&self, paused: bool) {

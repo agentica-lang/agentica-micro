@@ -33,6 +33,14 @@ unsafe fn address(env: Env, buffer: Object) -> *mut u8 {
     }
 }
 
+/// # Safety
+/// As `address`, and the buffer has at least `length` bytes.
+unsafe fn copied(env: Env, buffer: Object, length: i32) -> Vec<u8> {
+    let length = usize::try_from(length).unwrap_or(0);
+    // SAFETY: as the function's contract says; the borrow ends here.
+    unsafe { slice::from_raw_parts(address(env, buffer), length) }.to_vec()
+}
+
 #[cfg(target_os = "android")]
 fn log(line: &str) {
     use std::ffi::{CString, c_char, c_int};
@@ -81,9 +89,8 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_start(
         return;
     }
     panic::set_hook(Box::new(|info| log(&info.to_string())));
-    let length = usize::try_from(length).unwrap_or(0);
-    // SAFETY: as the function's contract says; the bytes are copied here.
-    let program = unsafe { slice::from_raw_parts(address(env, program), length) }.to_vec();
+    // SAFETY: as the function's contract says.
+    let program = unsafe { copied(env, program, length) };
     let thread = thread::Builder::new()
         .name("agentica".into())
         .stack_size(STACK)
@@ -146,6 +153,31 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
         0 => Event::Down(x, y),
         1 => Event::Move(x, y),
         2 => Event::Up(x, y),
-        _ => Event::Back,
+        3 => Event::Back,
+        4 => Event::Backspace(x as u32),
+        _ => Event::Enter,
     });
+}
+
+/// # Safety
+/// Called by the JVM; `text` is a direct buffer of at least `length` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_text(
+    env: Env,
+    _: Object,
+    text: Object,
+    length: i32,
+) {
+    // SAFETY: as the function's contract says.
+    let text = unsafe { copied(env, text, length) };
+    if !SURFACE.push_text(&String::from_utf8_lossy(&text)) {
+        log("the end of a long text was dropped");
+    }
+}
+
+/// 1 when the program asks for the keyboard, 0 when it asks to hide it and
+/// -1 when it has not asked since the last call.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_keyboard(_: Env, _: Object) -> i32 {
+    SURFACE.keyboard_asked().map_or(-1, i32::from)
 }

@@ -244,6 +244,7 @@ android PROGRAM="fixtures/android/hub.agcb":
         $(find "$app/test" -name '*.java')
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
         < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
+    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
         $(find "$out/build/classes" -name '*.class')
     (cd "$out/build" && jar --update --file app.apk -C dex classes.dex lib)

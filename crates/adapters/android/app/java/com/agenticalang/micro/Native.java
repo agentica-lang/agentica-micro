@@ -9,6 +9,11 @@ final class Native {
     static final int UP = 2;
     static final int BACK = 3;
 
+    /** `x` is how many. */
+    static final int BACKSPACE = 4;
+
+    static final int ENTER = 5;
+
     /** As MAX_WORDS in src/canvas.rs. */
     static final int FRAME_BYTES = (1 << 18) * 4;
 
@@ -28,4 +33,10 @@ final class Native {
     static native void pause(boolean paused);
 
     static native void event(int kind, float x, float y);
+
+    /** Text that was typed, in UTF-8. */
+    static native void text(ByteBuffer text, int length);
+
+    /** 1 when the program asks for the keyboard, 0 to hide it, -1 for nothing new. */
+    static native int keyboard();
 }

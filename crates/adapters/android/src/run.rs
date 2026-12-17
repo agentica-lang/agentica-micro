@@ -181,7 +181,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
     use super::*;
-    use crate::surface::{Event, Frame, Taken};
+    use crate::surface::{Event, Frame, MAX_PASTE, MAX_TEXT, Taken};
 
     const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
 
@@ -223,7 +223,7 @@ mod tests {
             match surface.take() {
                 Taken::Frame(frame) => {
                     if frames.is_empty() {
-                        events.iter().for_each(|event| surface.push(*event));
+                        events.iter().for_each(|event| surface.push(event.clone()));
                     }
                     frames.push(frame.to_vec());
                 }
@@ -367,6 +367,62 @@ mod tests {
         None
     }
 
+    #[test]
+    fn typed_text_reaches_the_program_in_order() {
+        let bytes = include_bytes!("../../../../fixtures/android/typing.agcb");
+        let paste = "ñ".repeat(10_000);
+        let (result, steps, log) = play_with(bytes, |surface, log| {
+            let mut steps = Vec::new();
+            let mut step = |name, ok| steps.push((name, ok));
+            surface.push(Event::Backspace(3));
+            step(
+                "an empty field",
+                shows(surface, "0 characters, 800 dp").is_some(),
+            );
+            step("no keyboard yet", surface.keyboard_asked().is_none());
+            surface.push(Event::Down(9.0, 9.0));
+            surface.push(Event::Up(-1.0, -1.0));
+            surface.push(Event::Text("ñ".into()));
+            step("no tap", shows(surface, "1 characters, 800 dp").is_some());
+            step("still no keyboard", surface.keyboard_asked().is_none());
+            surface.push(Event::Up(9.0, 9.0));
+            step("a tap", shows(surface, "ñ|").is_some());
+            step("the keyboard", surface.keyboard_asked() == Some(true));
+            step("asked once", surface.keyboard_asked().is_none());
+            surface.resize(400.0, 300.0);
+            step(
+                "over the keyboard",
+                shows(surface, "1 characters, 300 dp").is_some(),
+            );
+            surface.push_text("e\u{301}\u{1F600}\u{1F600}a\tb\n");
+            surface.push(Event::Backspace(1));
+            step(
+                "typed",
+                shows(surface, "ñe\u{301}\u{1F600}\u{1F600}a b|").is_some(),
+            );
+            surface.push(Event::Backspace(5));
+            surface.push(Event::Backspace(1));
+            step("erased", shows(surface, "ñe|").is_some());
+            surface.push(Event::Enter);
+            // The frame on its way may be from before the key.
+            shows(surface, "2 characters, 300 dp");
+            shows(surface, "2 characters, 300 dp");
+            step("printed", log.try_recv().as_deref() == Ok("ñe"));
+            step("closed", surface.keyboard_asked() == Some(false));
+            step("a whole paste", surface.push_text(&paste));
+            step(
+                "pasted",
+                shows(surface, "10002 characters, 300 dp").is_some(),
+            );
+            surface.push(Event::Back);
+            drain(surface, &[]);
+            steps
+        });
+        assert_eq!((result, log), (Ok(()), vec!["ñe".to_string()]));
+        let failed: Vec<_> = steps.iter().filter(|(_, ok)| !ok).collect();
+        assert!(failed.is_empty(), "{failed:?}");
+    }
+
     /// Where each text of a frame ends, with a third of its size below it.
     fn text_bottoms(mut frame: &[u32]) -> Vec<f32> {
         let mut bottoms = Vec::new();
@@ -479,12 +535,66 @@ mod tests {
     }
 
     #[test]
+    fn a_full_queue_keeps_typed_input() {
+        let surface = Surface::new();
+        for i in 0..300 {
+            surface.push(Event::Up(i as f32, 0.0));
+            if i % 3 == 0 {
+                surface.push_text("é");
+                surface.push(Event::Enter);
+            }
+        }
+        (0..999).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
+        let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
+        let count = |event: Event| events.iter().filter(|e| **e == event).count();
+        assert_eq!(events.len(), 256);
+        assert_eq!(count(Event::Text("é".into())), 100);
+        assert_eq!(count(Event::Enter), 100);
+
+        // With typed input alone, what comes last is refused.
+        let paste = "a".repeat(MAX_TEXT);
+        for _ in 0..128 {
+            assert!(surface.push_text(&paste));
+            surface.push(Event::Enter);
+        }
+        assert!(!surface.push_text("b"));
+        surface.push(Event::Down(1.0, 1.0));
+        let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
+        assert_eq!(events.len(), 256);
+        assert_eq!(events.last(), Some(&Event::Enter));
+    }
+
+    #[test]
+    fn a_long_text_comes_in_pieces_up_to_its_limit() {
+        let texts = |text: &str| {
+            let surface = Surface::new();
+            let whole = surface.push_text(text);
+            let pieces: Vec<String> = std::iter::from_fn(|| surface.pop())
+                .map(|event| match event {
+                    Event::Text(piece) => piece,
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            assert!(pieces.iter().all(|piece| piece.len() <= MAX_TEXT));
+            (whole, pieces.concat())
+        };
+        let fits = "x".repeat(MAX_PASTE);
+        assert_eq!(texts(&fits), (true, fits.clone()));
+        // Three bytes each: neither limit falls between two characters.
+        let long = "€".repeat(MAX_PASTE);
+        assert_eq!(texts(&long), (false, "€".repeat(MAX_PASTE / 3)));
+        assert_eq!(texts(""), (true, String::new()));
+    }
+
+    #[test]
     fn a_failed_program_stays_until_back() {
         let surface = Surface::new();
         assert!(surface.begin());
+        surface.ask_keyboard(true);
         surface.fail(failure_frame("agentica: RUNTIME-HOST", (400.0, 800.0)));
         assert!(matches!(surface.take(), Taken::Frame(_)));
         assert_eq!(surface.take(), Taken::Nothing);
+        assert_eq!(surface.keyboard_asked(), Some(false));
         surface.push(Event::Back);
         assert_eq!(surface.take(), Taken::Ended);
     }
@@ -494,8 +604,13 @@ mod tests {
         let surface = Surface::new();
         assert!(surface.begin());
         surface.present(vec![1, 2]);
-        let first = surface.take();
+        surface.ask_keyboard(true);
+        let first = (surface.take(), surface.keyboard_asked());
         assert!(!surface.begin());
-        assert_eq!(surface.take(), first);
+        assert_eq!((surface.take(), surface.keyboard_asked()), first);
+        assert_eq!(first.1, Some(true));
+        surface.end();
+        assert!(surface.begin());
+        assert_eq!(surface.keyboard_asked(), None);
     }
 }
