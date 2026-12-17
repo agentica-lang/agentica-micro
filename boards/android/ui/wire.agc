@@ -145,11 +145,14 @@ def index_in(options: List[String], index: Int) -> Int
   -1
 end
 
-# In steps; an empty range has nothing done.
+# In steps; nothing is done in an empty range, or in one that is too wide for a Float.
 def share(part: Float, whole: Float) -> Int
   return 0 if not (whole > 0.0 and part > 0.0)
 
-  ((part / whole).clamp(0.0, 1.0) * STEPS + 0.5).to_i!
+  done = part / whole
+  return 0 if not (done >= 0.0)
+
+  (done.clamp(0.0, 1.0) * STEPS + 0.5).to_i!
 end
 
 def flag(on: Bool, bit: Int) -> Int

@@ -42,14 +42,15 @@ def view(model: Model) -> Node[Msg]
     Node.Box(
       Node.Col([
         Ui.field("name", model.name, ->(name) { Msg.Name(name) }, "Name"),
-        Ui.field("secret", model.secret, ->(secret) { Msg.Secret(secret) }, "Password", true, model.on),
-        Ui.toggle("With a password", model.on, ->(on) { Msg.On(on) }),
-        Ui.checkbox("With a password", model.on, ->(on) { Msg.On(on) }),
+        Ui.field("secret", model.secret, ->(secret) { Msg.Secret(secret) }, "Password", not model.on),
+        Ui.toggle("Show the password", model.on, ->(on) { Msg.On(on) }),
+        Ui.checkbox("Show the password", model.on, ->(on) { Msg.On(on) }),
         Ui.choice(["S", "M", "日本"], model.size, ->(size) { Msg.Size(size) }),
         Ui.choice(["1", "2", "3", "4", "5"], model.size, ->(size) { Msg.Size(size) }, model.on),
         Ui.choice([], 3, ->(size) { Msg.Size(size) }),
         Node.Row([Ui.text("Level"), Ui.slider(model.level, 0.0, 10.0, ->(level) { Msg.Level(level) })]),
         Ui.progress(model.level / 10.0),
+        Ui.slider(1.0e308, -1.0e308, 1.0e308, ->(level) { Msg.Level(level) }),
       ]),
     ),
   )

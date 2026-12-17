@@ -103,7 +103,10 @@ No test runs the views. On a phone, after a change of `Widgets.java` or
 
 - each widget, also disabled and with a long text, and a press on each;
 - a field: fast typing, an emoji, an accent, a suggestion picked in the middle
-  of a word, a text that the program refuses, and the keyboard over it;
+  of a word, a text that the program refuses, and the keyboard over it; a
+  password shown while it is typed; a tap on free room that is in no scroll
+  closes the keyboard;
+- a switch dragged slowly while a timer makes trees;
 - a slider dragged past what the program takes: it goes back when it is let go;
 - a button held while its item, one that is not the last, goes away: the press
   is for that item;
