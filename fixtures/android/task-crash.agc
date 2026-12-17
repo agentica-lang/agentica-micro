@@ -5,7 +5,7 @@ def crash() -> Void
 end
 
 def main() -> Void
-  puts("x" * 9000)
+  puts("x" + "é" * 3000)
   _ = Task.spawn(&crash)
   Canvas.present()
   Canvas.present()

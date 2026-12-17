@@ -58,7 +58,13 @@ impl<L: FnMut(&str)> Console for AppHost<L> {
                     continue;
                 }
                 if self.line.len() == MAX_LINE {
+                    // A character that the cut would split, 3 bytes at most,
+                    // starts the next entry.
+                    let last = self.line.utf8_chunks().last();
+                    let cut = MAX_LINE - last.map_or(0, |chunk| chunk.invalid().len());
+                    let rest = self.line.split_off(cut);
                     self.log_line();
+                    self.line = rest;
                 }
                 self.line.push(*byte);
             }
@@ -312,12 +318,29 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_falls_due_with_and_without_a_waiting_frame() {
+        let bytes = include_bytes!("../../../../fixtures/android/timers.agcb");
+        let (result, (slept, frames), log) = play_with(bytes, |surface, log| {
+            let slept = (0..10_000_000).any(|_| {
+                std::thread::yield_now();
+                log.try_recv().is_ok_and(|line| line.ends_with("frame"))
+            });
+            (slept, drain(surface, &[]))
+        });
+        assert_eq!((result, slept), (Ok(()), true));
+        assert_eq!(log, ["Slept", "Slept beside a frame"]);
+        assert_eq!(frames, [Vec::new()]);
+    }
+
+    #[test]
     fn a_crash_nobody_observed_is_a_failure_but_an_exit_is_not() {
         let bytes = include_bytes!("../../../../fixtures/android/task-crash.agcb");
         let (result, _, log) = play(bytes, &[]);
         assert!(result.unwrap_err().contains("not observed; first: "));
-        let pieces: Vec<usize> = log.iter().take(3).map(String::len).collect();
-        assert_eq!(pieces, [4000, 4000, 1000]);
+        // The cut falls before the character that does not fit whole.
+        let pieces: Vec<usize> = log.iter().take(2).map(String::len).collect();
+        assert_eq!(pieces, [3999, 2002]);
+        assert_eq!(log[..2].concat(), format!("x{}", "é".repeat(3000)));
         assert_eq!(play(bytes, &[Event::Back]).0, Ok(()));
     }
 
