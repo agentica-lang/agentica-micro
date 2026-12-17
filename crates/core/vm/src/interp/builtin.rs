@@ -1,6 +1,8 @@
 use alloc::string::String;
 use core::fmt::Write;
 
+#[cfg(feature = "http")]
+use micro_builtins::http::Http;
 use micro_builtins::{Builtin, Env, Outcome, Res};
 use micro_diag::Code;
 use micro_ports::Host;
@@ -35,6 +37,16 @@ impl Vm<'_> {
         let present = |entry: &Builtin| match entry {
             Builtin::Tcp(_) => self.net.present(),
             Builtin::Tls(_) => self.net.tls_present(),
+            #[cfg(feature = "http")]
+            Builtin::Http(op) => {
+                if *op == Http::ConnectContext {
+                    self.net.tls_present()
+                } else if op.needs_net() {
+                    self.net.present()
+                } else {
+                    true
+                }
+            }
             _ => true,
         };
         let Some(entry) = link.filter(present) else {
@@ -73,6 +85,8 @@ impl Vm<'_> {
             Builtin::Channel(channel) => return self.channel_builtin(host, channel, start, turn),
             Builtin::Tcp(op) => return self.tcp_builtin(host, op, start, arity, turn),
             Builtin::Tls(op) => return self.tls_builtin(host, op, start, arity, turn),
+            #[cfg(feature = "http")]
+            Builtin::Http(op) => return self.http_builtin(host, op, start, arity, turn),
             Builtin::EnumName | Builtin::EnumParse | Builtin::FailArg => {
                 self.vm_builtin(entry, start, arity, turn)?
             }

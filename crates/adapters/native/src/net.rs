@@ -565,6 +565,14 @@ impl Net for Sockets {
         };
         host_io(|| self.held.take().or_else(next))
     }
+
+    fn close_write(&self, id: u64) {
+        host_io(|| {
+            if let Some(State::Stream(stream)) = self.open.borrow().get(&id) {
+                let _ = stream.socket.shutdown(Shutdown::Write);
+            }
+        });
+    }
 }
 
 #[cfg(test)]

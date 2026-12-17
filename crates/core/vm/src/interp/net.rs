@@ -13,11 +13,11 @@ use super::{Fault, Flow, INTERNAL, Turn, Vm, WRONG_TAG};
 
 const HEAP: Code = Code::RuntimeHeapLimit;
 const NO_HOST: &str = "network: host not found";
-const READ_FAILED: &str = "could not read from the stream";
+pub(super) const READ_FAILED: &str = "could not read from the stream";
 const WRITE_FAILED: &str = "could not write to the stream";
-const SOCKET: &str = "TCP.Socket";
+pub(super) const SOCKET: &str = "TCP.Socket";
 const LISTENER: &str = "TCP.Listener";
-const TLS_CONTEXT: &str = "TLS.Context";
+pub(super) const TLS_CONTEXT: &str = "TLS.Context";
 /// The longest line, and the most bytes of one call.
 const LIMIT: usize = 1_048_576;
 /// What the write buffer holds before a write waits, unless the program says.
@@ -25,14 +25,14 @@ const OUT_LIMIT: usize = 65_536;
 const READ_AHEAD: usize = 4096;
 const READ_MOST: usize = 65_536;
 
-const SOCKET_CLOSED: Step = Step::Fail("net.closed", "network: socket is closed");
+pub(super) const SOCKET_CLOSED: Step = Step::Fail("net.closed", "network: socket is closed");
 const LISTENER_CLOSED: Step = Step::Fail("net.closed", "network: listener is closed");
 const TIMED_OUT: Step = Step::Fail("net.timeout", "network: operation timed out");
 
 /// What a task waits for on a socket. The first task of `Read` and of `Write`
 /// does its operation and the others wait for their turn.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(super) enum Side {
     Read,
     Write,
 }
@@ -58,27 +58,32 @@ pub(super) struct NetWait {
     flush: Option<Flush>,
 }
 
-enum End {
+pub(super) enum End {
     Eof,
     Failed(NetError),
 }
 
 #[derive(Default)]
-struct Input {
+pub(super) struct Input {
     data: Vec<u8>,
     start: usize,
     /// The bytes after `start` that hold no line feed.
     scanned: usize,
-    end: Option<End>,
+    pub(super) end: Option<End>,
 }
 
 impl Input {
-    fn pending(&self) -> &[u8] {
+    pub(super) fn pending(&self) -> &[u8] {
         self.data.get(self.start..).unwrap_or_default()
     }
 
     /// Reads once. `false` when nothing has come.
-    fn fill(&mut self, port: &dyn Net, id: u64, want: Option<usize>) -> Result<bool, Code> {
+    pub(super) fn fill(
+        &mut self,
+        port: &dyn Net,
+        id: u64,
+        want: Option<usize>,
+    ) -> Result<bool, Code> {
         self.data.drain(..self.start);
         self.start = 0;
         let have = self.data.len();
@@ -122,7 +127,7 @@ impl Input {
             }
     }
 
-    fn consume(&mut self, count: usize) {
+    pub(super) fn consume(&mut self, count: usize) {
         self.start = self.start.saturating_add(count);
         self.scanned = 0;
         if self.pending().is_empty() {
@@ -170,12 +175,12 @@ impl Input {
     }
 }
 
-struct Socket {
+pub(super) struct Socket {
     id: u64,
     /// The task whose end closes the socket.
     owner: TaskKey,
     peer: Option<(Value, u16)>,
-    input: Input,
+    pub(super) input: Input,
     /// The rest of a cancelled send, which keeps the turn to write.
     rest: Option<(Value, usize)>,
     /// What `TCP.write` left, sent up to `out_sent`. Nothing while there is a
@@ -202,7 +207,7 @@ impl Socket {
 
     /// Whether it is the turn of `task`, which joins the queue if needed.
     #[allow(clippy::disallowed_methods, reason = "one reserved slot")]
-    fn enter(&mut self, side: Side, task: TaskKey) -> Result<bool, Code> {
+    pub(super) fn enter(&mut self, side: Side, task: TaskKey) -> Result<bool, Code> {
         let queue = self.queue(side);
         if !queue.contains(&task) {
             queue.try_reserve(1).map_err(|_| HEAP)?;
@@ -322,12 +327,12 @@ impl Socket {
     }
 }
 
-struct TlsContext {
+pub(super) struct TlsContext {
     id: u64,
     ca_file: String,
     cert_file: String,
     key_file: String,
-    alpn: Vec<String>,
+    pub(super) alpn: Vec<String>,
 }
 
 impl TlsContext {
@@ -375,13 +380,13 @@ impl<'a> Network<'a> {
         }
     }
 
-    fn find_context(&self, id: u64) -> Option<&TlsContext> {
+    pub(super) fn find_context(&self, id: u64) -> Option<&TlsContext> {
         let at = self.contexts.binary_search_by_key(&id, |c| c.id).ok()?;
         self.contexts.get(at)
     }
 
     /// The socket of a handle.
-    fn find(&mut self, id: u64) -> Option<&mut Socket> {
+    pub(super) fn find(&mut self, id: u64) -> Option<&mut Socket> {
         self.find_any(id).filter(|socket| !socket.closing)
     }
 
@@ -547,7 +552,7 @@ impl<'a> Network<'a> {
 }
 
 impl NetWait {
-    fn new(socket: u64, side: Side, deadline_ms: Option<u64>, has_turn: bool) -> Self {
+    pub(super) fn new(socket: u64, side: Side, deadline_ms: Option<u64>, has_turn: bool) -> Self {
         Self {
             socket,
             side,
@@ -565,7 +570,7 @@ impl NetWait {
 }
 
 /// How one run of a call ends.
-enum Step {
+pub(super) enum Step {
     Done(Value),
     Ok(Value),
     Text(Outcome),
@@ -574,6 +579,13 @@ enum Step {
     /// A system error under this first line, and the host and port of an open.
     System(&'static str, NetError, Option<(Value, i64)>),
     Park(NetWait),
+}
+
+/// The error stays with the socket for the next call, so this is a copy.
+#[allow(clippy::disallowed_methods, reason = "room reserved before the copy")]
+#[cfg(feature = "http")]
+pub(super) fn copy_net_error(error: &NetError) -> Result<NetError, Code> {
+    copy(error)
 }
 
 /// The error stays with the socket for the next call, so this is a copy.
@@ -672,7 +684,7 @@ impl<'a> Vm<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn net_builtin<H: Host>(
+    pub(super) fn net_builtin<H: Host>(
         &mut self,
         host: &H,
         start: usize,
@@ -1056,7 +1068,7 @@ impl<'a> Vm<'a> {
         Ok(Step::Ok(handle))
     }
 
-    fn tls_connect(
+    pub(super) fn tls_connect(
         &mut self,
         tls: &dyn Tls,
         call: &Call<'_>,
@@ -1227,23 +1239,23 @@ fn try_copy_str(s: &str) -> Result<String, Code> {
     Ok(out)
 }
 
-struct Call<'c> {
-    task: TaskKey,
-    port: &'c dyn Net,
+pub(super) struct Call<'c> {
+    pub(super) task: TaskKey,
+    pub(super) port: &'c dyn Net,
     now_ms: u64,
-    args: &'c [Value; 4],
+    pub(super) args: &'c [Value; 4],
     arity: usize,
 }
 
 impl Call<'_> {
-    fn int(&self, index: usize) -> Result<i64, Fault> {
+    pub(super) fn int(&self, index: usize) -> Result<i64, Fault> {
         self.args
             .get(index)
             .and_then(Value::as_int)
             .ok_or(WRONG_TAG)
     }
 
-    fn id(&self, name: &str) -> Result<u64, Fault> {
+    pub(super) fn id(&self, name: &str) -> Result<u64, Fault> {
         let handle = &self.args[0];
         let key = handle.resource_key().ok_or(WRONG_TAG)?;
         if handle.resource_name() != Some(name) {
@@ -1254,7 +1266,7 @@ impl Call<'_> {
 
     /// When the timeout of argument `index` ends, set by the first run of the
     /// call; no limit when the call has no such argument.
-    fn deadline(
+    pub(super) fn deadline(
         &self,
         index: usize,
         wait: &Option<NetWait>,

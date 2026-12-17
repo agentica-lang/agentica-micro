@@ -17,6 +17,8 @@ mod channel;
 mod enums;
 mod function;
 mod host;
+#[cfg(feature = "http")]
+mod http;
 mod list;
 mod map;
 mod native;

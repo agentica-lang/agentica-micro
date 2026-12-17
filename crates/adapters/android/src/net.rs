@@ -23,6 +23,8 @@ pub enum Op {
     Close,
     ConnectTls,
     Alpn,
+    CloseWrite,
+    CleanEof,
 }
 
 pub trait Bridge {
@@ -150,6 +152,12 @@ impl<B: Bridge> Net for Sockets<'_, B> {
         host_io(|| self.surface.net_ready())
     }
 
+    fn close_write(&self, id: u64) {
+        host_io(|| {
+            self.bridge.call(Op::CloseWrite, id, 0, &[], &mut []);
+        });
+    }
+
     fn tls(&self) -> Option<&dyn Tls> {
         Some(self)
     }
@@ -204,6 +212,10 @@ impl<B: Bridge> Tls for Sockets<'_, B> {
                 String::new()
             }
         })
+    }
+
+    fn clean_eof(&self, id: u64) -> bool {
+        host_io(|| self.bridge.call(Op::CleanEof, id, 0, &[], &mut []) > 0)
     }
 }
 

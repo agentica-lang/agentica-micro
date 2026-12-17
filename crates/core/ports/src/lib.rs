@@ -355,6 +355,12 @@ pub trait Tls {
     /// The ALPN protocol selected in the handshake of `id`, or empty for none,
     /// a plain socket, or a closed socket.
     fn alpn(&self, id: u64) -> String;
+
+    /// Whether the end of input on `id` was clean (`close_notify` for TLS,
+    /// or plain TCP).
+    fn clean_eof(&self, _id: u64) -> bool {
+        true
+    }
 }
 
 /// The peer of a connection, or the local end of a listener.
@@ -441,6 +447,9 @@ pub trait Net {
     /// The next socket with news since it was last named here. One that is
     /// closed, or has nothing new, does no harm.
     fn ready(&self) -> Option<u64>;
+
+    /// Closes the write half of socket `id` once buffered writes are sent.
+    fn close_write(&self, _id: u64) {}
 
     /// Client TLS support, or `None` when the target has no TLS.
     fn tls(&self) -> Option<&dyn Tls> {

@@ -33,7 +33,7 @@ import javax.net.ssl.SSLSocketFactory;
 /** Blocking Java sockets. Only the VM thread calls exchange. */
 final class Sockets {
     static final int CONNECT = 0, LISTEN = 1, ACCEPT = 2, CLOSE = 6, CONNECT_TLS = 7;
-    private static final int READ = 3, WRITE = 4, SENT = 5, ALPN = 8;
+    private static final int READ = 3, WRITE = 4, SENT = 5, ALPN = 8, CLOSE_WRITE = 9, CLEAN_EOF = 10;
     private static final int PENDING = -1;
     private static final int CHUNK = 16 * 1024;
     private static final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1);
@@ -163,6 +163,7 @@ final class Sockets {
         byte[] input;
         int count;
         String alpn = "";
+        boolean cleanEof = true;
 
         boolean opening(Closeable candidate) {
             synchronized (Sockets.this) {
@@ -358,16 +359,22 @@ final class Sockets {
         void read(int size) throws IOException {
             byte[] chunk = new byte[size];
             int got;
+            boolean clean = true;
             try {
                 got = Math.max(0, socket.getInputStream().read(chunk));
             } catch (EOFException e) {
-                if (socket instanceof SSLSocket) got = 0;
-                else throw e;
+                if (socket instanceof SSLSocket) {
+                    got = 0;
+                    clean = false;
+                } else {
+                    throw e;
+                }
             }
             synchronized (Sockets.this) {
                 if (!closed) {
                     input = chunk;
                     count = got;
+                    if (got == 0) cleanEof = clean;
                 }
             }
         }
@@ -582,6 +589,13 @@ final class Sockets {
                 int n = Math.min(bytes.length, out.remaining());
                 out.put(bytes, 0, n);
                 return n;
+            case CLOSE_WRITE:
+                if (link.socket != null && !(link.socket instanceof SSLSocket)) {
+                    try { link.socket.shutdownOutput(); } catch (Throwable ignored) {}
+                }
+                return 0;
+            case CLEAN_EOF:
+                return link.cleanEof ? 1 : 0;
             default:
                 return -6;
         }
