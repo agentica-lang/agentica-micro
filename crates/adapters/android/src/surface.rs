@@ -17,7 +17,7 @@ pub enum Event {
     Back,
 }
 
-/// A presented frame in the words `canvas` writes.
+/// A presented frame in the words `canvas` writes and `Frame.java` reads.
 pub type Frame = Arc<Vec<u32>>;
 
 #[derive(Debug, PartialEq)]
