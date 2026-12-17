@@ -65,16 +65,6 @@ host module Canvas
   # it: 0.0 its start, 0.5 its middle, 1.0 its end.
   def text(x: Float, y: Float, size: Float, anchor: Float, color: Int, text: String) -> Void
 
-  # How wide `text` draws one line of that size. Kept between frames, so
-  # ask each time. A text of more than 64 KiB is RUNTIME-HOST.
-  def text_width(size: Float, text: String) -> Float
-
-  # From here on the frame draws only inside this rectangle. It takes the
-  # place of the last one: give the whole screen to end it. `clear` ends it
-  # too, and each frame starts with none. With no width or no height, or a
-  # negative one, nothing shows.
-  def clip(x: Float, y: Float, w: Float, h: Float) -> Void
-
   # Starts a frame that is a tree of Android's own widgets in place of
   # shapes, and gives its version. `heard` is the number of the last value
   # that the program has answered. `ui.agc` is the module for it.

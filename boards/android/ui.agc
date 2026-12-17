@@ -22,7 +22,8 @@
 ##
 ## `view` gives the whole tree each time. The views of Android that show the same part of it stay, with what Android
 ## keeps in them: how far a list is scrolled, or an animation. A part is the same when it is in the same place of the
-## tree and of the same kind. A component of your own is a function that gives a `Node`.
+## tree and of the same kind. A component of your own is a function that gives a `Node`. A part in a variable needs its
+## type: `title: Node[Msg] = Ui.text("Hello")`.
 ##
 ## A press is for the widget that the finger came down on, also when the tree changes before it lifts. It says
 ## nothing when no button is in that place any more, or past 64 new trees in that time. A slider held still for so long
@@ -53,13 +54,23 @@ export Tree.slider
 export Tree.text
 export Tree.toggle
 
-## `back` is the message of the phone's back button, which ends an app that has none.
+## What `run` runs: the first model, how a message changes it and what it shows. `cmds` are the commands to run at the
+## start, and `back` is the message of the phone's back button, which ends an app that has none. `subscriptions` gives
+## what the app listens to while it has that model.
 struct App[M, Msg]
   model: M
   update: Fn[M, Msg, Loop.Step[M, Msg]]
   view: Fn[M, Tree.Node[Msg]]
   cmds: List[Loop.Cmd[Msg]] = []
   back: Optional[Msg] = none
+  subscriptions: Optional[Fn[M, List[Sub[Msg]]]] = none
+end
+
+enum Sub[Msg]
+  ## The message every so many milliseconds (10 or more). None come while the app is hidden, so a clock reads the time
+  ## and does not count them. Each one makes a new tree: with a short period a long press says nothing, as it is past
+  ## 64 trees.
+  Tick(Int, Msg)
 end
 
 ## Runs `app` until a command is `Cmd.Quit`, and gives the last model, or an error when one of its functions stops
@@ -74,7 +85,7 @@ def run[M, Msg](app: App[M, Msg]) -> Result[M]
     view: ->(kit: Kit[M]) {
       Picture(flat: Wire.flat(app.view.call(kit.model), Wire.Flat()), count: kit.count, heard: kit.heard)
     },
-    subscriptions: ->(_kit: Kit[M]) { [Loop.Sub.Events(->(event: Event) { Signal.Phone(event) })] },
+    subscriptions: ->(kit: Kit[M]) { subscriptions(app, kit.model) },
     cmds: app.cmds.map { |cmd| lifted(cmd) },
   )
 
@@ -128,6 +139,20 @@ def lifted[Msg](cmd: Loop.Cmd[Msg]) -> Loop.Cmd[Signal[Msg]]
     Loop.Cmd.Run(work) -> Loop.Cmd.Run(-> { Signal.App(work.call()) })
     Loop.Cmd.Suspend(work) -> Loop.Cmd.Suspend(-> { Signal.App(work.call()) })
     Loop.Cmd.Quit -> Loop.Cmd.Quit
+  end
+end
+
+def subscriptions[M, Msg](app: App[M, Msg], model: M) -> List[Loop.Sub[Signal[Msg], Event]]
+  events: List[Loop.Sub[Signal[Msg], Event]] = [Loop.Sub.Events(->(event: Event) { Signal.Phone(event) })]
+  case app.subscriptions
+    some(wanted) -> events + wanted.call(model).map { |sub| tick(sub) }
+    none -> events
+  end
+end
+
+def tick[Msg](sub: Sub[Msg]) -> Loop.Sub[Signal[Msg], Event]
+  case sub
+    Sub.Tick(ms, msg) -> Loop.Sub.Tick(ms, Signal.App(msg))
   end
 end
 

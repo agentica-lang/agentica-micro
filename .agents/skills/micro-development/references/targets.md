@@ -60,11 +60,7 @@ the restore.
 
 `crates/adapters/android/` is a library that the app in `app/` loads. The VM
 runs on its own thread; `src/surface.rs` is what it shares with the UI thread.
-That thread is a Java one, so that `Canvas.text_width` can call
-`Native.width`, which measures with a `Paint` of its own, made as the one that
-draws (`Painter.paint`). The answer comes at once, with no wait for the UI
-thread, and `src/canvas.rs` keeps the last ones. The tests give `run` their
-own measure. `Canvas.wait` parks like `present`: `run.rs` completes it when
+`Canvas.wait` parks like `present`: `run.rs` completes it when
 `surface.rs` has an event or the time is up. It gives no event, so a cancel
 loses none. A new size is an event too (`Resize`), kept until the program reads
 it: one that comes between a read of the size and the wait is not missed.
@@ -94,14 +90,15 @@ own are answered and no finger is on it (`Echo.java`).
 
 A new kind of widget changes `ui/wire.agc`, `src/tree.rs`, `Tree.java` and
 `Widgets.java`, and gets a part in `fixtures/android/widgets.agc` or
-`values.agc` (those with a value). The first tree of each is its `.frame`
+`values.agc` (those with a value) and a page in `storybook.agc`. The first tree of each is its `.frame`
 (checked by `cargo test`) and its `.tree` (the same words read by `TreeCheck`,
 in `just android`). `just android-check` checks the types of it all.
 
 No test runs the views. On a phone, after a change of `Widgets.java` or
 `MainActivity.java`, try with `widgets.agcb` and `values.agcb`:
 
-- each widget, also disabled and with a long text, and a press on each;
+- the storybook (`hub.agcb`, "Widgets"): each page, with the long text, the empty
+  one, the disabled widget and the narrow one;
 - a field: fast typing, an emoji, an accent, a suggestion picked in the middle
   of a word, a text that the program refuses, and the keyboard over it; a
   password shown while it is typed; a tap on free room that is in no scroll

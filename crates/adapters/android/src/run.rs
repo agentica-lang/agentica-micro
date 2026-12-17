@@ -7,7 +7,7 @@ use micro_hosted::{StdClock, heap};
 use micro_ports::{Clock, CoarseClock, Console, HostValue, Memory, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
-use crate::canvas::{self, Canvas, Measure};
+use crate::canvas::{self, Canvas};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
@@ -83,18 +83,13 @@ impl<L: FnMut(&str)> Console for AppHost<L> {
 
 /// Runs the program to its end; `Err` has the text of its failure, or of a
 /// task crash that nobody observed. `System.exit` is an end like any other.
-pub fn run(
-    bytes: &[u8],
-    surface: &Surface,
-    measure: Measure<'_>,
-    log: impl FnMut(&str),
-) -> Result<(), String> {
+pub fn run(bytes: &[u8], surface: &Surface, log: impl FnMut(&str)) -> Result<(), String> {
     let mut host = AppHost {
         clock: StdClock::new(),
         log,
         line: Vec::new(),
     };
-    let canvas = Canvas::new(surface, measure);
+    let canvas = Canvas::new(surface);
     canvas.with_functions(|registry| {
         let mut vm = Vm::load_with_registry(bytes, registry)
             .map_err(|e| format!("invalid bytecode: {e}"))?;
@@ -199,12 +194,6 @@ pub mod tests {
         }
     }
 
-    /// Half of the size for each character.
-    #[allow(clippy::unnecessary_wraps)]
-    fn measure(size: f32, text: &str) -> Result<f32, &'static str> {
-        Ok(text.chars().count() as f32 * size / 2.0)
-    }
-
     /// Runs `bytes` with `ui` on another thread, which also gets the log.
     /// The surface ends with the run, also when it panics.
     pub fn play_with<T: Send>(
@@ -219,7 +208,7 @@ pub mod tests {
             let (lines, seen) = channel();
             let ui = scope.spawn(|| ui(&surface, seen));
             let end = End(&surface);
-            let result = run(bytes, &surface, &measure, |line| {
+            let result = run(bytes, &surface, |line| {
                 log.push(line.to_string());
                 let _ = lines.send(line.to_string());
             });
@@ -364,7 +353,7 @@ pub mod tests {
                 "Event.Enter",
                 "800.0 high",
                 "Event.Resize",
-                "300.0 high, 10.0 wide",
+                "300.0 high",
                 "Event.Idle",
                 "again"
             ]
