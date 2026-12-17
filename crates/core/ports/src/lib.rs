@@ -191,6 +191,7 @@ pub enum HostReturn {
     Result(HostType),
 }
 
+#[derive(Clone, Copy)]
 pub struct HostFunction<'a> {
     pub key: &'a str,
     pub params: &'a [HostType],
@@ -244,6 +245,11 @@ impl<'a> HostRegistry<'a> {
             max_message: Some(hook),
             ..self
         }
+    }
+
+    /// Uses a combined function table with this registry's hooks.
+    pub fn with_functions(self, functions: &'a [HostFunction<'a>]) -> Self {
+        Self { functions, ..self }
     }
 
     pub fn message_hook(&self) -> Option<MessageLimit<'a>> {

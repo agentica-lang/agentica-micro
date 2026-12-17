@@ -5,6 +5,8 @@ pub mod heap;
 #[cfg(target_os = "linux")]
 mod linux_clock;
 mod output;
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+pub mod threads;
 
 use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -150,16 +152,83 @@ impl<R: StdinReader> Run<HostedHost<R>> for HostedRun<'_, '_> {
     }
 }
 
-/// `settle` runs when the program has ended, before its output is flushed and
-/// its failure is told; it may give a notice for standard error.
 pub fn run_with<R: StdinReader>(
     options: Options,
     bytes: &[u8],
-    mut host: HostedHost<R>,
+    host: HostedHost<R>,
     net: Option<&dyn Net>,
     wait: impl FnMut(&mut HostedHost<R>, Wait),
     settle: impl FnOnce() -> Option<String>,
 ) -> Result<i32, String> {
+    with_screen(|screen| {
+        run_registered(
+            options,
+            bytes,
+            host,
+            net,
+            HostRegistry::new(screen),
+            settle,
+            |vm, host, max_heap| {
+                let _limit = heap::RunLimit::new(max_heap);
+                run_to_end(&mut HostedRun(vm), host, TURN_STEPS, wait).unwrap_or_else(|_| stuck())
+            },
+        )
+    })
+}
+
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+pub fn run_threaded<R: StdinReader>(
+    links: &micro_link::Links<threads::Threads>,
+    options: Options,
+    bytes: &[u8],
+    host: HostedHost<R>,
+    net: &dyn Net,
+    wait: impl FnMut(&mut HostedHost<R>, Wait),
+    settle: impl FnOnce() -> Option<String>,
+) -> Result<i32, String> {
+    with_screen(|screen| {
+        links.with_registry(|link| {
+            let functions: Vec<_> = screen.iter().chain(link.functions()).copied().collect();
+            run_registered(
+                options,
+                bytes,
+                host,
+                Some(net),
+                link.with_functions(&functions),
+                settle,
+                |vm, host, max_heap| {
+                    let limit = heap::RunLimit::thread(max_heap);
+                    if !vm.uses_host("Link.") {
+                        return run_to_end(&mut HostedRun(vm), host, TURN_STEPS, wait)
+                            .unwrap_or_else(|_| stuck());
+                    }
+                    host.console.lines();
+                    let result = micro_link::drive(
+                        links,
+                        vm,
+                        host,
+                        || links.machine().stopped(),
+                        |vm, host| HostedRun(vm).run(host, TURN_STEPS),
+                        wait,
+                    );
+                    drop(limit);
+                    links.finish(vm, &result);
+                    links.machine().join_children();
+                    result.unwrap_or_else(|halt| match halt {
+                        micro_link::Halt::Stopped => Exit::Code(0),
+                        micro_link::Halt::Stuck => stuck(),
+                    })
+                },
+            )
+        })
+    })
+}
+
+fn stuck() -> Exit {
+    Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)))
+}
+
+fn with_screen<T>(run: impl FnOnce(&[micro_ports::HostFunction<'_>]) -> T) -> T {
     // The badge `Screen` module has no screen to play on here:
     // its calls fail, and a program that handles the error (the
     // hub does) runs on without the GIF.
@@ -178,8 +247,27 @@ pub fn run_with<R: StdinReader>(
         &no_screen, &no_screen, &no_op, &mode, &no_screen, &no_screen, &no_screen, &no_screen,
         &no_key,
     );
-    let mut vm = Vm::load_with_registry(bytes, HostRegistry::new(&screen_functions))
-        .map_err(|e| format!("invalid bytecode: {e}"))?;
+    run(&screen_functions)
+}
+
+fn run_registered<R: StdinReader>(
+    options: Options,
+    bytes: &[u8],
+    mut host: HostedHost<R>,
+    net: Option<&dyn Net>,
+    registry: HostRegistry<'_>,
+    settle: impl FnOnce() -> Option<String>,
+    drive: impl FnOnce(&mut Vm<'_>, &mut HostedHost<R>, Option<std::num::NonZeroUsize>) -> Exit,
+) -> Result<i32, String> {
+    let mut vm = Vm::load_with_registry(bytes, registry).map_err(|e| {
+        if cfg!(target_os = "wasi")
+            && matches!(&e, micro_vm::LoadError::UnknownBuiltin { key, .. } if key.starts_with("Link."))
+        {
+            format!("Link requires VM threads, which WASI does not support ({e})")
+        } else {
+            format!("invalid bytecode: {e}")
+        }
+    })?;
     if let Some(net) = net {
         vm.set_net(net);
     }
@@ -201,13 +289,10 @@ pub fn run_with<R: StdinReader>(
     drop(program_name);
     drop(options.file);
     drop(options.args);
-    let heap_limit = heap::RunLimit::new(options.max_heap);
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
-    let exit = run_to_end(&mut HostedRun(&mut vm), &mut host, TURN_STEPS, wait)
-        .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
-    drop(heap_limit);
+    let exit = drive(&mut vm, &mut host, options.max_heap);
     if let Some(notice) = settle() {
         host.console.write_notice(notice.as_bytes());
     }

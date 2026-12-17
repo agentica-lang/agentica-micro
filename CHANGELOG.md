@@ -4,6 +4,9 @@
 
 ### Added
 
+- The Linux CLI supports `Link` for starting VM threads and sending typed
+  messages. Each VM has its own `--max-heap` budget.
+
 - `Canvas.image(columns, pixels, palette)` makes an image of the Android app
   from pixels, and `Canvas.sprite(image, x, y, w, h)` draws it as one shape
   with sharp pixels: a sprite, or the pixels of a fire or a small screen made

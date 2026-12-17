@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const NO_LIMIT: usize = usize::MAX;
 
-/// The live bytes of every thread.
+/// The live bytes of targets with a process budget.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
     /// One value, as each use of a thread local is a call on Android.
@@ -28,8 +28,8 @@ struct Budget {
     room: Cell<usize>,
 }
 
-/// Runs `f` with no limit. What it keeps or frees counts from the next
-/// `available` on.
+/// Runs `f` with no limit. A process budget sees its changes at the next
+/// `available`; a native VM leaves these allocations outside its budget.
 pub fn host_io<T>(f: impl FnOnce() -> T) -> T {
     let _limit = BUDGET.with(|budget| RunLimit {
         limit: budget.limit.get(),
@@ -45,6 +45,15 @@ pub struct RunLimit {
 }
 
 impl RunLimit {
+    pub fn thread(limit: Option<NonZeroUsize>) -> Self {
+        BUDGET.with(|budget| Self {
+            limit: budget.limit.replace(0),
+            room: budget
+                .room
+                .replace(limit.map_or(NO_LIMIT, NonZeroUsize::get)),
+        })
+    }
+
     pub fn new(limit: Option<NonZeroUsize>) -> Self {
         let room = limit.map_or(NO_LIMIT, NonZeroUsize::get);
         BUDGET.with(|budget| Self {
@@ -68,8 +77,8 @@ impl Drop for RunLimit {
 #[inline]
 pub fn available() -> usize {
     BUDGET.with(|budget| {
-        if budget.room.get() == NO_LIMIT {
-            return NO_LIMIT;
+        if budget.room.get() == NO_LIMIT || budget.limit.get() == 0 {
+            return budget.room.get();
         }
         let room = budget.limit.get().saturating_sub(LIVE.load(Relaxed));
         budget.room.set(room);
@@ -78,18 +87,23 @@ pub fn available() -> usize {
 }
 
 #[inline]
+fn reserve_room(bytes: usize) -> Option<usize> {
+    BUDGET
+        .try_with(|budget| {
+            let room = budget.room.get();
+            if room == NO_LIMIT {
+                return Some(0);
+            }
+            let left = room.checked_sub(bytes)?;
+            budget.room.set(left);
+            Some(bytes)
+        })
+        .unwrap_or(Some(0))
+}
+
+#[inline]
 fn reserve(bytes: usize) -> bool {
-    let fits = BUDGET.try_with(|budget| {
-        let room = budget.room.get();
-        if room == NO_LIMIT {
-            return true;
-        }
-        let left = room.checked_sub(bytes);
-        budget.room.set(left.unwrap_or(room));
-        left.is_some()
-    });
-    // A thread that ends has no limit.
-    if !fits.unwrap_or(true) {
+    if reserve_room(bytes).is_none() {
         return false;
     }
     LIVE.fetch_add(bytes, Relaxed);
@@ -99,6 +113,11 @@ fn reserve(bytes: usize) -> bool {
 #[inline]
 fn release(bytes: usize) {
     LIVE.fetch_sub(bytes, Relaxed);
+    release_room(bytes);
+}
+
+#[inline]
+fn release_room(bytes: usize) {
     let _ = BUDGET.try_with(|budget| {
         let room = budget.room.get();
         if room != NO_LIMIT {
@@ -158,6 +177,74 @@ unsafe impl GlobalAlloc for Counting {
             release(released);
         }
         resized
+    }
+}
+
+/// Native allocator. A prefix stores the charge, so freeing data from a
+/// pipe, the event queue or a socket cannot give a VM more room.
+pub struct ThreadCounting;
+
+// SAFETY: the prefix is aligned and is part of every layout passed to System.
+unsafe impl GlobalAlloc for ThreadCounting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let Ok((block, offset)) = Layout::new::<usize>().extend(layout) else {
+            return ptr::null_mut();
+        };
+        let Some(charged) = reserve_room(layout.size()) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: the layout has space for both the prefix and payload.
+        unsafe {
+            let base = System.alloc(block);
+            if base.is_null() {
+                release_room(charged);
+                return base;
+            }
+            base.cast::<usize>().write(charged);
+            base.add(offset)
+        }
+    }
+
+    unsafe fn dealloc(&self, allocated: *mut u8, layout: Layout) {
+        let (block, offset) = Layout::new::<usize>().extend(layout).expect("live layout");
+        // SAFETY: the live allocation uses this block layout.
+        unsafe {
+            let base = allocated.sub(offset);
+            let charged = base.cast::<usize>().read();
+            System.dealloc(base, block);
+            if charged != 0 {
+                release_room(charged);
+            }
+        }
+    }
+
+    unsafe fn realloc(&self, allocated: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        let (block, offset) = Layout::new::<usize>().extend(layout).expect("live layout");
+        let Ok(new) = Layout::from_size_align(size, layout.align()) else {
+            return ptr::null_mut();
+        };
+        let Ok((next, _)) = Layout::new::<usize>().extend(new) else {
+            return ptr::null_mut();
+        };
+        let Some(added) = reserve_room(size.saturating_sub(layout.size())) else {
+            return ptr::null_mut();
+        };
+        // SAFETY: the prefix offset and alignment are the same in both layouts.
+        unsafe {
+            let base = allocated.sub(offset);
+            let resized = System.realloc(base, block, next.size());
+            if resized.is_null() {
+                release_room(added);
+                return resized;
+            }
+            let charged = resized.cast::<usize>().read();
+            let freed = layout.size().saturating_sub(size).min(charged);
+            resized.cast::<usize>().write(charged - freed + added);
+            if freed != 0 {
+                release_room(freed);
+            }
+            resized.add(offset)
+        }
     }
 }
 

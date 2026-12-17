@@ -16,12 +16,18 @@ The core profile is the one of the pinned release's bytecode spec (§18.5.1) plu
 The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address`, `remote_port`, `write`, `write_bytes`, `flush` and `write_limit`. `TCP` works on the native command line. WASI, the browser, the boards and Android have no network yet, so there a `TCP` call fails with `RUNTIME-UNSUPPORTED-BUILTIN`. The results and error texts are those of the C VM, with these differences:
 
 - The text of a system error is always in English. The C VM follows the locale of the system.
-- The input that the adapter reads ahead and the output on its way, up to 448 KiB for a connection, count for `--max-heap`. An idle connection holds none. Each connection that reads also has a thread, whose stack (at least 64 KiB in use) does not count.
-- The write buffer counts for `--max-heap` too, also after a close, until its bytes are out.
+- The input that the adapter reads ahead and the output on its way, up to
+  448 KiB per connection, are outside `--max-heap`. An idle connection holds
+  none. A read thread's stack, at least 64 KiB in use, is outside the budget.
+- The VM write buffer counts for `--max-heap` until the VM passes its unsent
+  bytes to the socket at close.
 - A `TCP.write` to a peer that is gone gives its error at the next write, send or flush, as the C VM does with `--schedulers 1`. With more schedulers the C VM may give it at once.
 - A closed socket sends its write buffer for at most 30 seconds. There is no `--flush-timeout` to change that.
 - When a task is in `TCP.flush`, or waits for the write buffer in a write or a send, as the socket closes, the 30 seconds start only when that call ends. Until then its own time limit applies, and an error or a timeout goes to the call and not to the warning of dropped bytes. In the C VM the 30 seconds start at the close.
 - Input that the adapter has read ahead counts as read by the program. A close with such input left ends the connection normally, where the C VM may reset it.
+
+The Linux CLI supports [Link]({{< relref "getting-started.md#using-several-cores" >}}).
+WASI refuses programs that call Link because it has no VM threads.
 
 The conformance manifest records 510 golden programs and their expected results.
 

@@ -169,6 +169,14 @@ impl<'a> Vm<'a> {
         Self::load_with_registry(bytes, micro_ports::HostRegistry::new(&[]))
     }
 
+    /// Whether a linked host function has a key with this prefix.
+    pub fn uses_host(&self, prefix: &str) -> bool {
+        self.host_links
+            .iter()
+            .flatten()
+            .any(|f| f.key.starts_with(prefix))
+    }
+
     #[allow(
         clippy::disallowed_methods,
         reason = "load tables and the entry frame reserve their slots before filling"

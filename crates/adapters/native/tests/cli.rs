@@ -1711,3 +1711,53 @@ fn closed_connections_leave_no_thread_and_no_descriptor() {
     stdin.write_all(b"go\n").unwrap();
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn link_runs_and_joins_native_vms() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/link");
+    for (fixture, mode, code, stdout, diagnostic) in [
+        ("demo", "test", 0, "1007\n", ""),
+        (
+            "lifecycle",
+            "crash",
+            0,
+            "link.crashed\n",
+            "RUNTIME-INDEX-OUT-OF-RANGE",
+        ),
+        (
+            "lifecycle",
+            "heap",
+            0,
+            "link.crashed\n",
+            "RUNTIME-HEAP-LIMIT",
+        ),
+        (
+            "lifecycle",
+            "shutdown",
+            23,
+            "child asleep\nchild busy\nfirst done",
+            "",
+        ),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+            .args(["run", "--max-heap", "64K", "--"])
+            .arg(dir.join(format!("{fixture}.agcb")))
+            .arg(mode)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{mode}: {stderr}");
+        assert!(
+            stderr == diagnostic || (!diagnostic.is_empty() && stderr.contains(diagnostic)),
+            "{mode}: {stderr}"
+        );
+        let text = String::from_utf8(out.stdout).unwrap();
+        let mut lines: Vec<_> = text.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(
+            lines,
+            stdout.lines().collect::<Vec<_>>(),
+            "{mode}: {text:?}"
+        );
+    }
+}
