@@ -29,6 +29,8 @@ pub enum Event {
     /// The size is another one. Kept apart from the queue, so it is never
     /// dropped and comes once however often the size changed.
     Resize,
+    /// A press on a widget: the version of its tree, and its number there.
+    Widget(i32, i32),
 }
 
 impl Event {
@@ -277,6 +279,11 @@ impl Surface {
 
     pub fn present(&self, frame: Vec<u32>) {
         self.lock().show(frame);
+    }
+
+    /// The frame that was presented last in this run.
+    pub fn last(&self) -> Option<Frame> {
+        self.lock().last.clone()
     }
 
     pub fn take(&self) -> Taken {

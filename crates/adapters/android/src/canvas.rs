@@ -12,6 +12,7 @@ use micro_ports::{
 };
 
 use crate::surface::{Event, Surface, Wish};
+use crate::tree::Tree;
 
 /// The most words a frame may take; `Native.java` has the same limit.
 pub const MAX_WORDS: usize = 1 << 18;
@@ -23,10 +24,16 @@ const LINE: u32 = 4;
 const POLYGON: u32 = 5;
 const TEXT: u32 = 6;
 const CLIP: u32 = 7;
+const TREE: u32 = 8;
 
 const ARGUMENTS: &str = "unexpected arguments";
 const TOO_BIG: &str = "the frame has too many shapes";
 const PRESENTING: &str = "a frame waits for the screen already: only one task may present";
+
+const ONLY_WIDGETS: &str = "a tree takes widgets and no shapes";
+const NO_TREE: &str = "a widget needs a tree: call `tree` first";
+const NO_LAST: &str = "the last frame was no tree";
+const NOT_WHOLE: &str = "the tree lacks some of its widgets";
 
 type Call = Result<HostCall, &'static str>;
 
@@ -85,6 +92,10 @@ struct Waiting {
 #[derive(Default)]
 struct State {
     words: Vec<u32>,
+    /// The frame is a tree in place of shapes.
+    tree: Option<Tree>,
+    /// The version of the last tree; a run has each one once.
+    version: i32,
     next_ticket: u64,
     /// The call waiting for its frame to be taken.
     parked: Option<u64>,
@@ -111,6 +122,10 @@ pub fn text(out: &mut Vec<u32>, place: [f64; 4], color: u32, text: &str) {
     out.push(TEXT);
     out.extend(place.map(number));
     out.push(color);
+    string(out, text);
+}
+
+fn string(out: &mut Vec<u32>, text: &str) {
     out.push(text.len() as u32);
     out.extend(text.as_bytes().chunks(4).map(|chunk| {
         let mut word = [0; 4];
@@ -182,9 +197,43 @@ impl State {
         Ok(HostCall::Done(HostValue::Void))
     }
 
+    /// `words` are those of the widgets that `tree` has already.
+    fn start_tree(&mut self, tree: Tree, words: &[u32]) -> Call {
+        self.version = self.version.wrapping_add(1);
+        self.words.clear();
+        self.words.extend([TREE, self.version as u32]);
+        self.words.extend(words);
+        self.tree = Some(tree);
+        Ok(HostCall::Done(HostValue::Int(self.version.into())))
+    }
+
+    /// Four numbers, then the texts: the limits of `Tree` keep a tree under
+    /// `MAX_WORDS`.
+    fn widget(&mut self, args: &[HostValue]) -> Call {
+        use HostValue::{Compound, Int, String};
+        let [numbers @ .., Compound(texts)] = args else {
+            return Err(ARGUMENTS);
+        };
+        let [Int(kind), Int(_), Int(_), Int(children)] = numbers else {
+            return Err(ARGUMENTS);
+        };
+        let texts = texts.nodes().iter().filter_map(|node| match node {
+            HostNode::Scalar(String(text)) => Some(text.as_str()),
+            _ => None,
+        });
+        let tree = self.tree.as_mut().ok_or(NO_TREE)?;
+        tree.add(*kind, *children, texts.clone())?;
+        self.words.extend(words(numbers)?);
+        texts.for_each(|text| string(&mut self.words, text));
+        Ok(HostCall::Done(HostValue::Void))
+    }
+
     /// Refuses a shape of `count` words that does not fit, before any of it
     /// is written, so the list always holds whole shapes.
     fn reserve(&mut self, count: usize) -> Result<(), &'static str> {
+        if self.tree.is_some() {
+            return Err(ONLY_WIDGETS);
+        }
         if count > MAX_WORDS - self.words.len() {
             return Err(TOO_BIG);
         }
@@ -194,7 +243,7 @@ impl State {
 }
 
 fn event_value(event: Option<Event>) -> Call {
-    use HostValue::{Float, String};
+    use HostValue::{Float, Int, String};
     let (tag, fields) = match event {
         Some(Event::Down(x, y)) => ("Down", vec![Float(x.into()), Float(y.into())]),
         Some(Event::Move(x, y)) => ("Move", vec![Float(x.into()), Float(y.into())]),
@@ -204,6 +253,7 @@ fn event_value(event: Option<Event>) -> Call {
         Some(Event::Backspace(_)) => ("Backspace", vec![]),
         Some(Event::Enter) => ("Enter", vec![]),
         Some(Event::Resize) => ("Resize", vec![]),
+        Some(Event::Widget(tree, number)) => ("Widget", vec![Int(tree.into()), Int(number.into())]),
         None => ("Idle", vec![]),
     };
     let mut tree = HostTree::default();
@@ -228,6 +278,10 @@ impl<'a> Canvas<'a> {
         let mut state = self.state.borrow_mut();
         if state.parked.is_some() {
             return Err(PRESENTING);
+        }
+        if state.tree.take().is_some_and(|tree| !tree.is_whole()) {
+            state.words.clear();
+            return Err(NOT_WHOLE);
         }
         let frame = std::mem::take(&mut state.words);
         state.words.reserve(frame.len());
@@ -310,6 +364,7 @@ impl<'a> Canvas<'a> {
                 ("Backspace", &[]),
                 ("Enter", &[]),
                 ("Resize", &[]),
+                ("Widget", &[Int, Int]),
                 ("Idle", &[]),
             ],
         );
@@ -321,9 +376,21 @@ impl<'a> Canvas<'a> {
         let clear = |args: Vec<HostValue>| {
             draw(&|state| {
                 state.words.clear();
+                state.tree = None;
                 state.shape(CLEAR, &args)
             })
         };
+        let tree = |_: Vec<HostValue>| draw(&|state| state.start_tree(Tree::default(), &[]));
+        let same_tree = |_: Vec<HostValue>| {
+            let last = self.surface.last();
+            match last.as_ref().map(|frame| frame.as_slice()) {
+                Some([TREE, _, words @ ..]) => {
+                    draw(&|state| state.start_tree(Tree::whole(), words))
+                }
+                _ => Err(NO_LAST),
+            }
+        };
+        let widget = |args: Vec<HostValue>| draw(&|state| state.widget(&args));
         let rect = |args: Vec<HostValue>| draw(&|state| state.shape(RECT, &args));
         let circle = |args: Vec<HostValue>| draw(&|state| state.shape(CIRCLE, &args));
         let line = |args: Vec<HostValue>| draw(&|state| state.shape(LINE, &args));
@@ -378,6 +445,14 @@ impl<'a> Canvas<'a> {
             ),
             function("Canvas.text_width", &[Float, String], Float, &text_width),
             function("Canvas.clip", &[Float, Float, Float, Float], Void, &clip),
+            function("Canvas.tree", &[], Int, &tree),
+            function("Canvas.same_tree", &[], Int, &same_tree),
+            function(
+                "Canvas.widget",
+                &[Int, Int, Int, Int, HostType::List(&String)],
+                Void,
+                &widget,
+            ),
             function("Canvas.present", &[], Void, &present),
             function("Canvas.wait", &[Int], Void, &wait),
             function("Canvas.event", &[], EVENT, &event),

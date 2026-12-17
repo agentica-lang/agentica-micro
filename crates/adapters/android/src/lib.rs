@@ -9,6 +9,9 @@ mod canvas;
 mod jni;
 mod run;
 mod surface;
+mod tree;
+#[cfg(test)]
+mod ui_tests;
 
 #[cfg(not(test))]
 #[global_allocator]

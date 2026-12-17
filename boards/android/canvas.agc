@@ -21,6 +21,9 @@
 # Resize says that `width()` or `height()` changed since the last one, such
 # as when the keyboard opens: read them again and draw. It is never dropped,
 # and comes before the input that waits.
+#
+# Widget is a press on a widget of a tree (`Canvas.tree`): the version of the
+# tree that was on the screen, and the number of the widget in it.
 enum Event
   Down(Float, Float)
   Move(Float, Float)
@@ -30,6 +33,7 @@ enum Event
   Backspace
   Enter
   Resize
+  Widget(Int, Int)
   Idle
 end
 
@@ -69,13 +73,25 @@ host module Canvas
   # negative one, nothing shows.
   def clip(x: Float, y: Float, w: Float, h: Float) -> Void
 
+  # Starts a frame that is a tree of Android's own widgets in place of
+  # shapes, and gives its version. `ui.agc` is the module for it.
+  def tree() -> Int
+
+  # A frame with the last tree again, under a new version that it gives.
+  def same_tree() -> Int
+
+  # The next widget of the tree, each one before its children; `ui/wire.agc`
+  # has the numbers. RUNTIME-HOST for one that does not fit where it is, or
+  # past 2,000 widgets, 256 KiB of text or 14 levels.
+  def widget(kind: Int, flags: Int, value: Int, children: Int, texts: List[String]) -> Void
+
   # Shows the frame and waits until the screen has taken it, so a loop
   # that presents runs at the screen's rate.
   def present() -> Void
 
   # The oldest input not read yet. Never waits. Past 256 unread events the
-  # oldest Move is dropped, then the oldest touch or Back, and typed input
-  # only when nothing else is left. A long text comes as several Text
+  # oldest Move is dropped, then the oldest touch, Back or Widget, and typed
+  # input only when nothing else is left. A long text comes as several Text
   # events of at most 4 KiB; past 64 KiB its end is dropped.
   def event() -> Event
 

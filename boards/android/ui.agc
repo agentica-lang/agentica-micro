@@ -1,0 +1,180 @@
+## A small UI kit for the Android app: Android's own widgets and an Elm loop.
+##
+## An app is a model, an `update` that changes it on a message, and a `view` that shows it as a tree of widgets:
+##
+##     import Ui from "../boards/android/ui"
+##     import {Node} from "../boards/android/ui"
+##
+##     enum Msg
+##       Add
+##     end
+##
+##     def update(n: Int, _msg: Msg) -> Ui.Step[Int, Msg] = Ui.Step(model: n + 1)
+##
+##     def view(n: Int) -> Node[Msg]
+##       Node.Box(Node.Col([Ui.text("#{n} taps", Ui.Look.Title), Ui.button("Add one", Msg.Add)]))
+##     end
+##
+##     def main() -> Void
+##       app = Ui.App(model: 0, update: &update, view: &view)
+##       _ = Ui.run(app).unwrap!
+##     end
+##
+## `view` gives the whole tree each time. The views of Android that show the same part of it stay, with what Android
+## keeps in them: how far a list is scrolled, or an animation. A part is the same when it is in the same place of the
+## tree and of the same kind. A component of your own is a function that gives a `Node`.
+##
+## A press is for the widget that the finger came down on, also when the tree changes before it lifts. It says
+## nothing when no button is in that place any more, or past 64 new trees in that time.
+##
+## A tree has 2,000 widgets, 256 KiB of text and 14 levels at most: past that the program ends with RUNTIME-HOST.
+
+import {Canvas, Event} from "canvas"
+import Loop from "pkg/tui/loop"
+import Tree from "ui/node"
+import Wire from "ui/wire"
+
+export Loop.Cmd
+export Loop.Step
+export Tree.Align
+export Tree.Look
+export Tree.Node
+export Tree.Tone
+export Tree.button
+export Tree.text
+
+## `back` is the message of the phone's back button, which ends an app that has none.
+struct App[M, Msg]
+  model: M
+  update: Fn[M, Msg, Loop.Step[M, Msg]]
+  view: Fn[M, Tree.Node[Msg]]
+  cmds: List[Loop.Cmd[Msg]] = []
+  back: Optional[Msg] = none
+end
+
+## Runs `app` until a command is `Cmd.Quit`, and gives the last model, or an error when one of its functions stops
+## with a runtime error.
+def run[M, Msg](app: App[M, Msg]) -> Result[M]
+  # A cell of one value that only the loop's task uses: `draw` puts there the trees it sent, for `update`.
+  trees: Channel[List[Sent[Msg]]] = Channel.new(1)
+  _ = trees.send([], 0)
+  inner: Loop.App[Kit[M], Signal[Msg], Picture[Msg], Event] = Loop.App(
+    model: Kit(model: app.model),
+    update: ->(kit: Kit[M], signal: Signal[Msg]) { update(app, trees, kit, signal) },
+    view: ->(kit: Kit[M]) { Picture(flat: Wire.flat(app.view.call(kit.model), Wire.Flat()), count: kit.count) },
+    subscriptions: ->(_kit: Kit[M]) { [Loop.Sub.Events(->(event: Event) { Signal.Phone(event) })] },
+    cmds: app.cmds.map { |cmd| lifted(cmd) },
+  )
+
+  backend: Loop.Backend[Picture[Msg], Event, Seen] = Loop.Backend(
+    draw: ->(picture: Picture[Msg], before: Optional[Seen]) { draw(trees, picture, before) },
+    next_event: ->(ms: Int) { next_event(ms) },
+  )
+
+  case Loop.program(backend, inner)
+    ok(kit) -> ok(kit.model)
+    error(e) -> error(e.message)
+  end
+end
+
+private
+
+# The trees a press may belong to: it is for the one that was on the screen when the finger came down.
+MAX_SENT = 64
+
+# `count` is how many messages `update` got.
+struct Kit[M]
+  model: M
+  count: Int = 0
+end
+
+struct Picture[Msg]
+  flat: Wire.Flat[Msg]
+  count: Int
+end
+
+enum Signal[Msg]
+  Phone(Event)
+  App(Msg)
+end
+
+# The last tree that the screen got.
+struct Seen
+  count: Int
+  lines: List[Wire.Line]
+end
+
+struct Sent[Msg]
+  version: Int
+  nodes: List[Tree.Node[Msg]]
+end
+
+def lifted[Msg](cmd: Loop.Cmd[Msg]) -> Loop.Cmd[Signal[Msg]]
+  case cmd
+    Loop.Cmd.Run(work) -> Loop.Cmd.Run(-> { Signal.App(work.call()) })
+    Loop.Cmd.Suspend(work) -> Loop.Cmd.Suspend(-> { Signal.App(work.call()) })
+    Loop.Cmd.Quit -> Loop.Cmd.Quit
+  end
+end
+
+def update[M, Msg](
+  app: App[M, Msg],
+  trees: Channel[List[Sent[Msg]]],
+  kit: Kit[M],
+  signal: Signal[Msg],
+) -> Loop.Step[Kit[M], Signal[Msg]]
+  said: Optional[Msg] = none
+  case signal
+    Signal.App(msg) -> said = some(msg)
+    Signal.Phone(Event.Widget(version, number)) -> said = message(trees, version, number)
+    Signal.Phone(Event.Back) ->
+      return Loop.Step(model: kit, cmds: [Loop.Cmd.Quit]) if app.back.none?
+
+      said = app.back
+    Signal.Phone(_) -> nil
+  end
+
+  case said
+    some(msg) ->
+      after = app.update.call(kit.model, msg)
+      Loop.Step(model: Kit(model: after.model, count: kit.count + 1), cmds: after.cmds.map { |cmd| lifted(cmd) })
+    none -> Loop.Step(model: kit)
+  end
+end
+
+# What the widget says in the tree that the user saw; nothing when that tree is too old.
+def message[Msg](trees: Channel[List[Sent[Msg]]], version: Int, number: Int) -> Optional[Msg]
+  all = trees.recv(0).unwrap!
+  _ = trees.send(all, 0)
+  for sent in all
+    return Wire.message(sent.nodes[number]) if sent.version == version and number < sent.nodes.size
+  end
+
+  none
+end
+
+# With no message since the last tree there is nothing to show.
+def draw[Msg](trees: Channel[List[Sent[Msg]]], picture: Picture[Msg], before: Optional[Seen]) -> Result[Seen]
+  lines = picture.flat.lines
+  same = false
+  case before
+    some(seen) ->
+      return ok(seen) if seen.count == picture.count
+
+      same = seen.lines == lines
+    none -> nil
+  end
+
+  version = Wire.send(lines, same)
+  others = trees.recv(0).unwrap!
+  _ = trees.send(([Sent(version: version, nodes: picture.flat.nodes)] + others).take(MAX_SENT), 0)
+  ok(Seen(count: picture.count, lines: lines))
+end
+
+def next_event(ms: Int) -> Result[Optional[Event]]
+  Canvas.wait(ms)
+  event = Canvas.event()
+  return ok(none) if event == Event.Idle
+
+  ok(some(event))
+end

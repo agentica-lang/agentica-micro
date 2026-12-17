@@ -15,13 +15,14 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.widget.FrameLayout;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/** Runs assets/main.agcb and shows its frames. */
+/** Runs assets/main.agcb and shows its frames: shapes on a screen, or a tree of widgets over it. */
 public final class MainActivity extends Activity implements Choreographer.FrameCallback {
     /** Frames that outlast the keyboard's opening and closing. */
     private static final int SETTLED = 60;
@@ -29,6 +30,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     private final ByteBuffer frame =
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
     private Screen screen;
+    private Widgets widgets;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -36,7 +38,11 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         frame.limit(0);
         screen = new Screen(this);
-        setContentView(screen);
+        widgets = new Widgets(this);
+        FrameLayout both = new FrameLayout(this);
+        both.addView(screen);
+        both.addView(widgets);
+        setContentView(both);
         byte[] program = program();
         ByteBuffer buffer = ByteBuffer.allocateDirect(program.length);
         buffer.put(program);
@@ -87,7 +93,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         }
         if (words > 0) {
             frame.limit(words * 4);
-            screen.invalidate();
+            if (Tree.in(frame)) {
+                widgets.show(new Tree(frame));
+                // The screen under them has nothing to draw.
+                frame.limit(0);
+            } else {
+                widgets.clear();
+                screen.invalidate();
+            }
         }
         int asked = Native.keyboard();
         if (asked >= 0) {

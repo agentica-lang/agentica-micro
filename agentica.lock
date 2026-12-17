@@ -1,0 +1,8 @@
+version = 1
+
+[[package]]
+name = "tui"
+git = "https://github.com/agentica-lang/agentica-tui"
+tag = "0.3.0"
+commit = "389bdecc6c97c26992ec1ca79876f9a45d7fa42f"
+hash = "sha256:29d229d6db6b7ef06a4a9daadb00a51710baadbb85ad3d440e0b204f21557808"

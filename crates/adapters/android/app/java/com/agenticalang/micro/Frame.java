@@ -1,7 +1,6 @@
 package com.agenticalang.micro;
 
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 
 /** Reads a frame: the words that src/canvas.rs writes. */
 final class Frame {
@@ -77,7 +76,7 @@ final class Frame {
                             in.getFloat(),
                             in.getFloat(),
                             in.getInt(),
-                            text(in));
+                            Tree.text(in));
                     break;
                 case CLIP:
                     out.clip(in.getFloat(), in.getFloat(), in.getFloat(), in.getFloat());
@@ -86,12 +85,5 @@ final class Frame {
                     throw new IllegalStateException("unknown shape " + op);
             }
         }
-    }
-
-    private static String text(ByteBuffer in) {
-        byte[] bytes = new byte[in.getInt()];
-        in.get(bytes);
-        in.position((in.position() + 3) & ~3);
-        return new String(bytes, StandardCharsets.UTF_8);
     }
 }

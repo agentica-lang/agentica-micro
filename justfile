@@ -211,6 +211,16 @@ android_build_tools := "35.0.0"
 android_platform := "android-35"
 android_ndk := "27.2.12479018"
 
+# Type-checks the modules and programs of the Android app. Installs the package
+# of agentica.toml that the UI kit uses. CI runs it.
+android-check: _agentica-pin
+    #!/usr/bin/env bash
+    set -euo pipefail
+    {{agentica}} install
+    for file in boards/android/*.agc fixtures/android/*.agc; do
+        {{agentica}} check "$file"
+    done
+
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
 # signed with the debug key of the Android tools, made if there is none. Needs
 # a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
@@ -239,11 +249,14 @@ android PROGRAM="fixtures/android/hub.agcb":
     javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/build/classes" \
         $(find "$app/java" -name '*.java')
     # The round trip of a frame: cargo test checks that Rust writes the words
-    # of canvas.frame, and this that Java reads them.
+    # of canvas.frame and widgets.frame, and this that Java reads them.
     javac --release 17 -classpath "$out/build/classes" -d "$out/build/test" \
         $(find "$app/test" -name '*.java')
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
         < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
+    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TreeCheck \
+        < fixtures/android/widgets.frame | diff fixtures/android/widgets.tree -
+    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PressCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
         $(find "$out/build/classes" -name '*.class')
