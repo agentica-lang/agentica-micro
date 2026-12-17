@@ -9,21 +9,32 @@ const NO_LIMIT: usize = usize::MAX;
 /// The live bytes of every thread.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 thread_local! {
-    /// The most that `LIVE` may be, on the thread of a run with a limit.
-    static LIMIT: Cell<usize> = const { Cell::new(NO_LIMIT) };
+    /// One value, as each use of a thread local is a call on Android.
+    static BUDGET: Budget = const {
+        Budget {
+            limit: Cell::new(NO_LIMIT),
+            room: Cell::new(NO_LIMIT),
+        }
+    };
+}
+
+/// What a run with a limit may allocate, on its thread.
+struct Budget {
+    /// The most that `LIVE` may be.
+    limit: Cell<usize>,
     /// What this thread may still allocate. Only `available` looks at the other
     /// threads, at a point where the VM can end the run: some allocations abort
     /// when refused, and come right after a probe that found room.
-    static ROOM: Cell<usize> = const { Cell::new(NO_LIMIT) };
+    room: Cell<usize>,
 }
 
 /// Runs `f` with no limit. What it keeps or frees counts from the next
 /// `available` on.
 pub fn host_io<T>(f: impl FnOnce() -> T) -> T {
-    let _limit = RunLimit {
-        limit: LIMIT.get(),
-        room: ROOM.replace(NO_LIMIT),
-    };
+    let _limit = BUDGET.with(|budget| RunLimit {
+        limit: budget.limit.get(),
+        room: budget.room.replace(NO_LIMIT),
+    });
     f()
 }
 
@@ -36,45 +47,64 @@ pub struct RunLimit {
 impl RunLimit {
     pub fn new(limit: Option<NonZeroUsize>) -> Self {
         let room = limit.map_or(NO_LIMIT, NonZeroUsize::get);
-        Self {
-            limit: LIMIT.replace(LIVE.load(Relaxed).saturating_add(room)),
-            room: ROOM.replace(room),
-        }
+        BUDGET.with(|budget| Self {
+            limit: budget
+                .limit
+                .replace(LIVE.load(Relaxed).saturating_add(room)),
+            room: budget.room.replace(room),
+        })
     }
 }
 
 impl Drop for RunLimit {
     fn drop(&mut self) {
-        LIMIT.set(self.limit);
-        ROOM.set(self.room);
+        BUDGET.with(|budget| {
+            budget.limit.set(self.limit);
+            budget.room.set(self.room);
+        });
     }
 }
 
+#[inline]
 pub fn available() -> usize {
-    if ROOM.get() != NO_LIMIT {
-        ROOM.set(LIMIT.get().saturating_sub(LIVE.load(Relaxed)));
-    }
-    ROOM.get()
+    BUDGET.with(|budget| {
+        if budget.room.get() == NO_LIMIT {
+            return NO_LIMIT;
+        }
+        let room = budget.limit.get().saturating_sub(LIVE.load(Relaxed));
+        budget.room.set(room);
+        room
+    })
 }
 
+#[inline]
 fn reserve(bytes: usize) -> bool {
-    let room = ROOM.try_with(Cell::get).unwrap_or(NO_LIMIT);
-    if room != NO_LIMIT {
-        let Some(left) = room.checked_sub(bytes) else {
-            return false;
-        };
-        ROOM.set(left);
+    let fits = BUDGET.try_with(|budget| {
+        let room = budget.room.get();
+        if room == NO_LIMIT {
+            return true;
+        }
+        let left = room.checked_sub(bytes);
+        budget.room.set(left.unwrap_or(room));
+        left.is_some()
+    });
+    // A thread that ends has no limit.
+    if !fits.unwrap_or(true) {
+        return false;
     }
     LIVE.fetch_add(bytes, Relaxed);
     true
 }
 
+#[inline]
 fn release(bytes: usize) {
     LIVE.fetch_sub(bytes, Relaxed);
-    let room = ROOM.try_with(Cell::get).unwrap_or(NO_LIMIT);
-    if room != NO_LIMIT {
-        ROOM.set(room.saturating_add(bytes));
-    }
+    let _ = BUDGET.try_with(|budget| {
+        let room = budget.room.get();
+        if room != NO_LIMIT {
+            budget.room.set(room.saturating_add(bytes));
+        }
+    });
 }
 
 /// Counting wrapper over the system allocator.
