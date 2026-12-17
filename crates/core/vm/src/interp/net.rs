@@ -1361,7 +1361,9 @@ mod tests {
             ));
             let task = vm.scheduler.active_key()?;
             vm.net.insert(2, task);
-            vm.state.registers = alloc::vec![handle(SOCKET, 2, 0)?, Value::int(1)];
+            vm.state.registers.try_reserve_exact(2).map_err(|_| HEAP)?;
+            vm.state.registers.push(handle(SOCKET, 2, 0)?);
+            vm.state.registers.push(Value::int(1));
             let mut turn = Turn {
                 budget: 100,
                 used: 0,
