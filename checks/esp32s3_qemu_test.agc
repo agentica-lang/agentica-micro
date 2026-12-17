@@ -1,7 +1,7 @@
 # Runs programs under Espressif's QEMU (`just esp32s3-qemu-run`) and compares
 # the exit code and the stdout and stderr it saved with the goldens of
-# fixtures/conformance (the C VM of the pin) or, for heap-growth, the files
-# next to it. Run from the root, with ESP_QEMU set:
+# fixtures/conformance (the C VM of the pin) or, for heap-growth and the
+# named GIFs, the files next to it. Run from the root, with ESP_QEMU set:
 # `agentica test checks/esp32s3_qemu_test.agc --test-timeout-ms 600000`.
 
 import Check from "outcome"
@@ -18,6 +18,7 @@ GOLDENS = [
   "json-round-trip",
 ]
 HEAP_GROWTH = "fixtures/qemu/heap-growth.agcb"
+GIFS = "fixtures/esp32s3/gifs.agcb"
 SAVED = "crates/adapters/esp32s3/target/qemu"
 RUN_MS = 300000
 
@@ -51,15 +52,16 @@ def golden_row(name: String) -> Result[Void]
   Test.eq(got, want)
 end
 
-def heap_row() -> Result[Void]
-  want = try Check.expected(HEAP_GROWTH)
-  got = try run(HEAP_GROWTH, 65536)
+def expected_row(program: String, heap: Int) -> Result[Void]
+  want = try Check.expected(program)
+  got = try run(program, heap)
   Test.eq(got, want)
 end
 
 def main() -> Void
   cases = GOLDENS.map { |name| Test.test(name) do golden_row(name) end }
-  heap = Test.test("heap-growth with 65536 bytes") do heap_row() end
-  count = Test.test("the run has ten rows") do Test.eq(GOLDENS.size + 1, 10) end
-  Test.run(cases.push(heap).push(count))
+  heap = Test.test("heap-growth with 65536 bytes") do expected_row(HEAP_GROWTH, 65536) end
+  gifs = Test.test("Screen.load_gif by name") do expected_row(GIFS, 262144) end
+  count = Test.test("the run has eleven rows") do Test.eq(GOLDENS.size + 2, 11) end
+  Test.run(cases.push(heap).push(gifs).push(count))
 end

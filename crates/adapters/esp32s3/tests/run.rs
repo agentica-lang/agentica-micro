@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use micro_esp32s3::{Board, Keys, Panel, PanelBox, Serial, run};
+use micro_esp32s3::{Board, GifError, Keys, Panel, PanelBox, Serial, gifs, run};
 use micro_ports::{Clock, Console, StdinRead};
 use micro_testkit::{Counting, FakeHost};
 
@@ -214,7 +214,9 @@ fn any_key_exits_the_spin_demo_into_the_hub_menu() {
 struct ScreenLine {
     written: RefCell<Vec<u8>>,
     draw: bool,
-    gif: bool,
+    /// What `gif_open` answers: `None` plays.
+    refuse: Option<GifError>,
+    opened: RefCell<Vec<&'static [u8]>>,
     closes: RefCell<usize>,
     line: RefCell<Vec<(PanelBox, u32, u32)>>,
     rect: RefCell<Vec<(PanelBox, u32)>>,
@@ -229,8 +231,9 @@ impl Serial for &ScreenLine {
 }
 
 impl Panel for &ScreenLine {
-    fn gif_open(&mut self) -> bool {
-        self.gif
+    fn gif_open(&mut self, gif: &'static [u8]) -> Result<(), GifError> {
+        self.opened.borrow_mut().push(gif);
+        self.refuse.map_or(Ok(()), Err)
     }
 
     fn gif_next(&mut self) -> Option<u32> {
@@ -272,12 +275,12 @@ fn the_screen_module_lifecycle() {
         (
             "draw mode on a line with a panel",
             true,
-            "mode-draw-ok\nmode-bogus-error\nopen-ok\nopen-again-error\nline-ok\nrect-ok\ntext-ok\npresent-ok\nnext-key\nnext-after-key-error\nclose-twice-ok\nopen-close-ok\n",
+            "mode-draw-ok\nmode-bogus-error\nload-nope-error\nload-ok\nload-again-error\nline-ok\nrect-ok\ntext-ok\npresent-ok\nnext-key\nnext-after-key-error\nclose-twice-ok\nload-close-ok\n",
         ),
         (
             "draw mode on a line without a panel",
             false,
-            "mode-draw-error\nmode-bogus-error\nopen-ok\nopen-again-error\nline-error\nrect-error\ntext-error\npresent-error\nnext-key\nnext-after-key-error\nclose-twice-ok\nopen-close-ok\n",
+            "mode-draw-error\nmode-bogus-error\nload-nope-error\nload-ok\nload-again-error\nline-error\nrect-error\ntext-error\npresent-error\nnext-key\nnext-after-key-error\nclose-twice-ok\nload-close-ok\n",
         ),
     ];
     let only = std::env::var("MICRO_CASE").ok();
@@ -289,7 +292,6 @@ fn the_screen_module_lifecycle() {
         ran += 1;
         let line = ScreenLine {
             draw,
-            gif: true,
             ..ScreenLine::default()
         };
         let mut out_ref = &line;
@@ -325,6 +327,11 @@ fn the_screen_module_lifecycle() {
         // reopened clip closes the player again: twice total.
         // The double close in between is a no-op.
         assert_eq!(*line.closes.borrow(), 2, "{name}");
+        // Only the known name reaches the panel, with its own bytes.
+        let demo = gifs::find("demo").expect("the demo gif");
+        let opened = line.opened.borrow();
+        assert_eq!(opened.len(), 2, "{name}");
+        assert!(opened.iter().all(|gif| std::ptr::eq(*gif, demo)), "{name}");
         // Out-of-range draws are clamped, not rejected; outside
         // draw mode they fail before reaching the line at all.
         if draw {
@@ -346,6 +353,55 @@ fn the_screen_module_lifecycle() {
     assert!(ran > 0, "no row named {only:?}");
 }
 
+#[test]
+fn load_gif_names_why_a_gif_does_not_play() {
+    let rows: [(&str, Option<GifError>, &str); 3] = [
+        ("plays", None, "demo: loaded\nnope: no gif named that\n"),
+        (
+            "no screen",
+            Some(GifError::NoScreen),
+            "demo: no screen to play on\nnope: no gif named that\n",
+        ),
+        (
+            "undecodable",
+            Some(GifError::Undecodable),
+            "demo: cannot play that gif\nnope: no gif named that\n",
+        ),
+    ];
+    let only = std::env::var("MICRO_CASE").ok();
+    let mut ran = 0;
+    for (name, refuse, stdout) in rows {
+        if only.as_deref().is_some_and(|case| case != name) {
+            continue;
+        }
+        ran += 1;
+        let line = ScreenLine {
+            refuse,
+            ..ScreenLine::default()
+        };
+        let mut out_ref = &line;
+        let mut panel_ref = &line;
+        let mut board = Board::new(
+            &mut out_ref,
+            None,
+            Some(&mut panel_ref),
+            None,
+            || 0,
+            || 1_000_000_000,
+        );
+        let outcome = Counting::with_limit(usize::MAX, || {
+            micro_esp32s3::run_with_screen(fixture!("esp32s3/gifs.agcb"), &mut board, |_, _| {})
+        });
+        assert_eq!(outcome.code, 0, "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&line.written.borrow()),
+            stdout,
+            "{name}"
+        );
+    }
+    assert!(ran > 0, "no row named {only:?}");
+}
+
 struct SliceKeys<'a>(&'a [u8], usize);
 
 impl Keys for SliceKeys<'_> {
@@ -359,7 +415,7 @@ impl Keys for SliceKeys<'_> {
 #[test]
 fn the_hub_falls_back_to_the_text_menu_without_a_screen() {
     // The hosted stub shapes: `Screen.mode("draw")` and
-    // `Screen.open` fail, so the hub's `main` takes the text
+    // `Screen.load_gif` fail, so the hub's `main` takes the text
     // menu; `5` quits it.
     let line = ScreenLine::default();
     let mut out_ref = &line;

@@ -48,8 +48,10 @@ panic came from. That is sound because the handler never returns, so the drivers
 made at boot never touch those peripherals again. `src/lib.rs` is the host over
 a `Serial` trait and `run`, tested on the host with `cargo test`;
 `src/firmware.rs` is the chip side. `just esp32s3` checks, tests and builds the
-badge image; `just esp32s3-qemu-check` runs goldens under Espressif's QEMU
-(`--features qemu`: console on UART0, stderr on UART1). The site page
+badge image; `just esp32s3-qemu-check` runs goldens and
+`fixtures/esp32s3/gifs.agc` (`Screen.load_gif`) under Espressif's QEMU
+(`--features qemu`: console on UART0, stderr on UART1). `build.rs` embeds
+each `fixtures/esp32s3/gifs/NAME.gif` as `NAME` (`src/gifs.rs`). The site page
 `microcontrollers/esp32s3.md` has the tools, the backup, the flash and
 the restore.
 
