@@ -276,18 +276,14 @@ fn from_bytes(data: &[u8]) -> Outcome {
 /// `details["byte"]` holds it, so the valid prefix decodes with
 /// `data.slice(0, n)`.
 fn utf8_error(at: usize) -> Outcome {
-    let mut byte = String::new();
-    if core::fmt::write(&mut byte, format_args!("{at}")).is_err() {
-        return HEAP;
-    }
+    const PREFIX: &str = "invalid UTF-8 at byte ";
     let mut text = String::new();
-    if text
-        .try_reserve(24usize.saturating_add(byte.len()))
-        .is_err()
-        || core::fmt::write(&mut text, format_args!("invalid UTF-8 at byte {byte}")).is_err()
+    if text.try_reserve(PREFIX.len().saturating_add(20)).is_err()
+        || core::fmt::write(&mut text, format_args!("{PREFIX}{at}")).is_err()
     {
         return HEAP;
     }
+    let digits = text.get(PREFIX.len()..).unwrap_or_default();
     let message = match Value::try_string(&text) {
         Ok(value) => value,
         Err(_) => return HEAP,
@@ -296,7 +292,7 @@ fn utf8_error(at: usize) -> Outcome {
         Ok(value) => value,
         Err(_) => return HEAP,
     };
-    let value = match Value::try_string(&byte) {
+    let value = match Value::try_string(digits) {
         Ok(value) => value,
         Err(_) => return HEAP,
     };

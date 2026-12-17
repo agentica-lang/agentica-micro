@@ -42,17 +42,23 @@ impl ErrorKit {
     }
 
     pub fn builtin_failure(&self, kind: &str, message: Value, place: &str) -> Result<Value, Code> {
-        self.failure(kind, message, &self.details, place)
+        self.builtin_failure_with_details(kind, message, None, place)
     }
 
+    /// `details` is the Map of the Error, or `None` for the empty one.
     pub fn builtin_failure_with_details(
         &self,
         kind: &str,
         message: Value,
-        details: Value,
+        details: Option<Value>,
         place: &str,
     ) -> Result<Value, Code> {
-        self.failure(kind, message, &details, place)
+        self.failure(
+            kind,
+            message,
+            details.as_ref().unwrap_or(&self.details),
+            place,
+        )
     }
 
     fn failure(

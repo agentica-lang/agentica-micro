@@ -118,6 +118,23 @@ impl Vm<'_> {
         }
     }
 
+    fn builtin_error(
+        &mut self,
+        kind: &'static str,
+        message: micro_value::Value,
+        details: Option<micro_value::Value>,
+        base: usize,
+        a: usize,
+    ) -> Result<(), Fault> {
+        let value = if let Some(kit) = &self.error_kit {
+            kit.builtin_failure_with_details(kind, message, details, &self.call_place()?)?
+        } else {
+            micro_value::Value::try_result(false, message).map_err(|_| Code::RuntimeHeapLimit)?
+        };
+        *self.register_mut(base, a)? = value;
+        Ok(())
+    }
+
     fn other_builtin<H: Host>(
         &mut self,
         host: &mut H,
@@ -157,23 +174,11 @@ impl Vm<'_> {
                 Ok(Flow::Next)
             }
             Outcome::ErrorResult(kind, message) => {
-                let value = if let Some(kit) = &self.error_kit {
-                    kit.builtin_failure(kind, message, &self.call_place()?)?
-                } else {
-                    micro_value::Value::try_result(false, message)
-                        .map_err(|_| Code::RuntimeHeapLimit)?
-                };
-                *self.register_mut(base, a)? = value;
+                self.builtin_error(kind, message, None, base, a)?;
                 Ok(Flow::Next)
             }
             Outcome::ErrorResultWithDetails(kind, message, details) => {
-                let value = if let Some(kit) = &self.error_kit {
-                    kit.builtin_failure_with_details(kind, message, details, &self.call_place()?)?
-                } else {
-                    micro_value::Value::try_result(false, message)
-                        .map_err(|_| Code::RuntimeHeapLimit)?
-                };
-                *self.register_mut(base, a)? = value;
+                self.builtin_error(kind, message, Some(details), base, a)?;
                 Ok(Flow::Next)
             }
             Outcome::Optional(item) => {

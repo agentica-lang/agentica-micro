@@ -46,8 +46,10 @@ fn the_release_is_a_floor_not_an_exact_pin() {
         ("0.46.0", true),
         ("0.46.1", true),
         ("0.47.0-beta.1", true),
+        ("0.46.0-beta.1", true),
         ("1.0.0", true),
         ("0.45.9", false),
+        ("0.45.9-beta.1", false),
         ("0.46", false),
         ("garbage", false),
     ];
