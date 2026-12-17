@@ -40,6 +40,8 @@ enum Event
 end
 
 host module Canvas
+  resource Image
+
   def width() -> Float
 
   # The height above the phone's keyboard while it is open.
@@ -64,6 +66,23 @@ host module Canvas
   # One line of text on the baseline `y`. `anchor` is where `x` falls in
   # it: 0.0 its start, 0.5 its middle, 1.0 its end.
   def text(x: Float, y: Float, size: Float, anchor: Float, color: Int, text: String) -> Void
+
+  # An image for `sprite`, in rows of `columns` pixels from the top left
+  # one. A pixel is the place of its color in the palette, from 0;
+  # 0x00000000 is a clear one.
+  #
+  # Make a sprite once and keep it. Make the image of a fire or of a small
+  # screen again for each frame: an image goes away when the program drops it
+  # and no frame shows it.
+  #
+  # RUNTIME-HOST for rows that are not whole, a side that is not 1 to 2,048
+  # pixels, a pixel that is not in the palette, or past 16 MiB of images at a
+  # time, with 4 bytes for a pixel and 256 for an image.
+  def image(columns: Int, pixels: Bytes, palette: List[Int]) -> Image
+
+  # Draws the image over the rectangle, as one shape with sharp pixels. With
+  # a negative `w` it is mirrored, over the one from `x` to `x - w`.
+  def sprite(image: Image, x: Float, y: Float, w: Float, h: Float) -> Void
 
   # Starts a frame that is a tree of Android's own widgets in place of
   # shapes, and gives its version. `heard` is the number of the last value

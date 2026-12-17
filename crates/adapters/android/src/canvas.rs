@@ -3,6 +3,9 @@
 //! task until the UI thread takes it. `wait` parks until there is an event.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
 use micro_hosted::heap;
@@ -10,7 +13,8 @@ use micro_ports::{
     HostCall, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType, HostValue,
 };
 
-use crate::surface::{Event, Surface, Wish};
+use crate::image::Image;
+use crate::surface::{Event, Frame, Surface, Wish};
 use crate::tree::Tree;
 
 /// The most words a frame may take; `Native.java` has the same limit.
@@ -22,6 +26,7 @@ const CIRCLE: u32 = 3;
 const LINE: u32 = 4;
 const POLYGON: u32 = 5;
 const TEXT: u32 = 6;
+const SPRITE: u32 = 7;
 const TREE: u32 = 8;
 
 const ARGUMENTS: &str = "unexpected arguments";
@@ -54,7 +59,11 @@ struct Waiting {
 
 #[derive(Default)]
 struct State {
-    words: Vec<u32>,
+    frame: Frame,
+    /// The images that the program holds.
+    images: BTreeMap<u32, Arc<Image>>,
+    next_image: u32,
+    image_bytes: Arc<AtomicUsize>,
     /// The frame is a tree in place of shapes.
     tree: Option<Tree>,
     /// The version of the last tree; a run has each one once.
@@ -113,8 +122,44 @@ impl State {
     fn shape(&mut self, op: u32, args: &[HostValue]) -> Call {
         self.reserve(1 + args.len())?;
         let words = words(args)?;
-        self.words.push(op);
-        self.words.extend(words);
+        self.frame.words.push(op);
+        self.frame.words.extend(words);
+        Ok(HostCall::Done(HostValue::Void))
+    }
+
+    fn image(&mut self, args: &[HostValue]) -> Call {
+        let [
+            HostValue::Int(columns),
+            HostValue::Bytes(pixels),
+            HostValue::Compound(palette),
+        ] = args
+        else {
+            return Err(ARGUMENTS);
+        };
+        let colors = palette.nodes().iter().filter_map(|node| match node {
+            HostNode::Scalar(HostValue::Int(color)) => Some(*color as u32),
+            _ => None,
+        });
+        let palette: Vec<u32> = colors.collect();
+        let image = Image::new(*columns, pixels, &palette, &self.image_bytes)?;
+        let id = self.next_image;
+        self.next_image = id.wrapping_add(1);
+        self.images.insert(id, Arc::new(image));
+        Ok(HostCall::Done(HostValue::Resource(id.into())))
+    }
+
+    fn sprite(&mut self, args: &[HostValue]) -> Call {
+        let [HostValue::Resource(id), place @ ..] = args else {
+            return Err(ARGUMENTS);
+        };
+        let id = *id as u32;
+        self.reserve(4 + place.len())?;
+        let image = self.images.get(&id).ok_or(ARGUMENTS)?;
+        let sides = [image.columns as u32, image.rows() as u32];
+        self.frame.images.entry(id).or_insert(Arc::clone(image));
+        self.frame.words.extend([SPRITE, id]);
+        self.frame.words.extend(sides);
+        self.frame.words.extend(words(place)?);
         Ok(HostCall::Done(HostValue::Void))
     }
 
@@ -129,8 +174,11 @@ impl State {
             return Err("a polygon needs 3 points or more, as x and y pairs");
         }
         self.reserve(3 + count)?;
-        self.words.extend([POLYGON, *color as u32, *count as u32]);
-        self.words
+        self.frame
+            .words
+            .extend([POLYGON, *color as u32, *count as u32]);
+        self.frame
+            .words
             .extend(points.iter().filter_map(|point| match point {
                 HostNode::Scalar(HostValue::Float(x)) => Some(number(*x)),
                 _ => None,
@@ -153,7 +201,7 @@ impl State {
         };
         self.reserve(7 + line.len().div_ceil(4))?;
         text(
-            &mut self.words,
+            &mut self.frame.words,
             [*x, *y, *size, *anchor],
             *color as u32,
             line,
@@ -168,10 +216,11 @@ impl State {
         };
         self.heard = self.heard.max(*heard as i32);
         self.version = self.version.wrapping_add(1);
-        self.words.clear();
-        self.words
+        self.frame.clear();
+        self.frame
+            .words
             .extend([TREE, self.version as u32, self.heard as u32]);
-        self.words.extend(words);
+        self.frame.words.extend(words);
         self.tree = Some(tree);
         Ok(HostCall::Done(HostValue::Int(self.version.into())))
     }
@@ -192,9 +241,9 @@ impl State {
         });
         let tree = self.tree.as_mut().ok_or(NO_TREE)?;
         tree.add(*kind, *children, texts.clone())?;
-        self.words.extend(words(numbers)?);
-        self.words.push(texts.clone().count() as u32);
-        texts.for_each(|text| string(&mut self.words, text));
+        self.frame.words.extend(words(numbers)?);
+        self.frame.words.push(texts.clone().count() as u32);
+        texts.for_each(|text| string(&mut self.frame.words, text));
         Ok(HostCall::Done(HostValue::Void))
     }
 
@@ -204,10 +253,10 @@ impl State {
         if self.tree.is_some() {
             return Err(ONLY_WIDGETS);
         }
-        if count > MAX_WORDS - self.words.len() {
+        if count > MAX_WORDS - self.frame.words.len() {
             return Err(TOO_BIG);
         }
-        self.words.reserve(count);
+        self.frame.words.reserve(count);
         Ok(())
     }
 }
@@ -254,11 +303,11 @@ impl<'a> Canvas<'a> {
             return Err(PRESENTING);
         }
         if state.tree.take().is_some_and(|tree| !tree.is_whole()) {
-            state.words.clear();
+            state.frame.clear();
             return Err(NOT_WHOLE);
         }
-        let frame = std::mem::take(&mut state.words);
-        state.words.reserve(frame.len());
+        let frame = std::mem::take(&mut state.frame);
+        state.frame.words.reserve(frame.words.len());
         self.surface.present(frame);
         let ticket = state.ticket();
         state.parked = Some(ticket);
@@ -304,10 +353,16 @@ impl<'a> Canvas<'a> {
         over.map(|wait| wait.ticket)
     }
 
+    /// Forgets an image that the program has dropped; a frame that shows it
+    /// keeps it.
+    pub fn release(&self, id: u64) {
+        self.state.borrow_mut().images.remove(&(id as u32));
+    }
+
     /// Runs `body` with the registry of the module; the VM that uses it
     /// lives inside `body`.
     pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-        use HostType::{Bool, Float, Int, String, Void};
+        use HostType::{Bool, Bytes, Float, Int, String, Void};
         const POINT: &[HostType] = &[Float, Float];
         const EVENT: HostType = HostType::Enum(
             "Event",
@@ -324,6 +379,7 @@ impl<'a> Canvas<'a> {
                 ("Idle", &[]),
             ],
         );
+        const IMAGE: HostType = HostType::Resource("Image");
         let float = |x: f32| Ok(HostCall::Done(HostValue::Float(x.into())));
         let draw =
             |op: &dyn Fn(&mut State) -> Call| heap::host_io(|| op(&mut self.state.borrow_mut()));
@@ -331,7 +387,7 @@ impl<'a> Canvas<'a> {
         let height = |_: Vec<HostValue>| float(self.surface.size().1);
         let clear = |args: Vec<HostValue>| {
             draw(&|state| {
-                state.words.clear();
+                state.frame.clear();
                 state.tree = None;
                 state.shape(CLEAR, &args)
             })
@@ -340,7 +396,7 @@ impl<'a> Canvas<'a> {
             |args: Vec<HostValue>| draw(&|state| state.start_tree(&args, Tree::default(), &[]));
         let same_tree = |args: Vec<HostValue>| {
             let last = self.surface.last();
-            match last.as_ref().map(|frame| frame.as_slice()) {
+            match last.as_ref().map(|frame| frame.words.as_slice()) {
                 Some([TREE, _, _, words @ ..]) => {
                     draw(&|state| state.start_tree(&args, Tree::whole(), words))
                 }
@@ -353,6 +409,8 @@ impl<'a> Canvas<'a> {
         let line = |args: Vec<HostValue>| draw(&|state| state.shape(LINE, &args));
         let polygon = |args: Vec<HostValue>| draw(&|state| state.polygon(&args));
         let text = |args: Vec<HostValue>| draw(&|state| state.text(&args));
+        let image = |args: Vec<HostValue>| draw(&|state| state.image(&args));
+        let sprite = |args: Vec<HostValue>| draw(&|state| state.sprite(&args));
         let present = |_: Vec<HostValue>| heap::host_io(|| self.present());
         let wait = |args: Vec<HostValue>| self.wait(&args);
         let event = |_: Vec<HostValue>| heap::host_io(|| event_value(self.surface.pop()));
@@ -397,6 +455,18 @@ impl<'a> Canvas<'a> {
                 &[Float, Float, Float, Float, Int, String],
                 Void,
                 &text,
+            ),
+            function(
+                "Canvas.image",
+                &[Int, Bytes, HostType::List(&Int)],
+                IMAGE,
+                &image,
+            ),
+            function(
+                "Canvas.sprite",
+                &[IMAGE, Float, Float, Float, Float],
+                Void,
+                &sprite,
             ),
             function("Canvas.tree", &[Int], Int, &tree),
             function("Canvas.same_tree", &[Int], Int, &same_tree),

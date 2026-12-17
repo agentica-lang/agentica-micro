@@ -121,6 +121,9 @@ fn drive<L: FnMut(&str)>(
             Status::Yielded => None,
             Status::Waiting(wait) => Some(wait),
         };
+        for release in vm.take_releases() {
+            canvas.release(release.id);
+        }
         loop {
             let mut woke = false;
             while let Some(ticket) = heap::host_io(|| canvas.over()) {
@@ -226,7 +229,7 @@ pub mod tests {
                     if frames.is_empty() {
                         events.iter().for_each(|event| surface.push(event.clone()));
                     }
-                    frames.push(frame.to_vec());
+                    frames.push(frame.words.clone());
                 }
                 Taken::Nothing => std::thread::yield_now(),
                 Taken::Ended => return frames,
@@ -641,7 +644,7 @@ pub mod tests {
         let surface = Surface::new();
         assert!(surface.begin());
         surface.resize(400.0, 300.0, 800.0);
-        surface.present(vec![1, 2]);
+        surface.present(vec![1, 2].into());
         surface.ask_keyboard(true);
         let first = (surface.take(), surface.keyboard_asked());
         assert!(!surface.begin());

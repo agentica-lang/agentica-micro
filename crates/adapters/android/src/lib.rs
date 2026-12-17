@@ -5,6 +5,7 @@
 #![deny(unsafe_code)]
 
 mod canvas;
+mod image;
 #[allow(unsafe_code)]
 mod jni;
 mod run;
