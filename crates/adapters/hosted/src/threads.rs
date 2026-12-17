@@ -216,8 +216,8 @@ impl<P: Send + Sync + 'static> Machine for Threads<P> {
 
     fn start(&self, args: Vec<String>, room: usize) -> Result<ThreadLine<P>, &'static str> {
         heap::host_io(|| {
-            // Re-allocate outside the parent's heap budget so the child's
-            // drop does not leak bytes from the parent's room.
+            // A copy outside the parent's budget; `start` drops the original
+            // after `host_io`, which gives its bytes back.
             let args: Vec<String> = args.to_vec();
             let mut children = self.children.borrow_mut();
             let mut i = 0;

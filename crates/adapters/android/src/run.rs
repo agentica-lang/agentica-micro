@@ -264,19 +264,12 @@ fn run_first(
                 registry,
                 |vm, host| {
                     surface.wait_visible();
-                    let status = vm.run(host, TURN_STEPS);
-                    let mut woke = false;
                     while let Some(ticket) = heap::host_io(|| canvas.over()) {
-                        woke = true;
                         if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
                             return Status::Finished(Exit::Failed(d));
                         }
                     }
-                    if woke && matches!(status, Status::Waiting(_)) {
-                        Status::Yielded
-                    } else {
-                        status
-                    }
+                    vm.run(host, TURN_STEPS)
                 },
                 |release| {
                     if release.name == canvas::IMAGE_RESOURCE {
