@@ -63,7 +63,7 @@ them.
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
 | `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
-| `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame, and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. | hosted, vm, ports |
+| `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame, and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. | hosted, link, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -589,8 +589,8 @@ instead of the VM thread.
 ### The pipe between two VMs
 
 `Link.start(args, room)` (`boards/link/link.agc`) runs the same program in
-another VM, with its own heap and tasks. Linux runs each VM on a thread. WASI
-refuses bytecode that calls Link.
+another VM, with its own heap and tasks. Linux and Android run each VM on a
+thread. WASI refuses bytecode that calls Link.
 Each pair shares a `Pipe` with a ring of bytes each way. The room is 1 byte
 to 16 MiB per ring. `Link` uses that room to cap the flat form of a message
 and returns `link.too_big` if it exceeds the cap.
@@ -607,11 +607,17 @@ before `drive` serves calls, so news during service ends the next wait.
 use it. Linux coalesces Link news in the VM's event queue. A poisoned mutex
 still gives access to the pipe: only a complete message is published.
 
-The first VM supplies the process exit code. When a VM ends it wakes, stops
-and joins its children, which do the same for theirs. Each flushes its
-output and prints its own crash diagnostic. A program has 256 slots for VMs
-including the first. A child uses its slot until its thread and both pipe
-ends are gone, so retaining an ended peer also retains its slot.
+The first VM supplies the process exit code. On Android, the first VM alone has
+the screen (`Canvas`, `Ui`) and the network (`TCP`, `TLS`), and wakes
+`Surface::wait` on Link news; a child VM has `Link`, the clock, the log and its
+own heap, fails with a runtime error on `Canvas` and with
+`RUNTIME-UNSUPPORTED-BUILTIN` on `TCP`/`TLS`, pauses when hidden and stops on
+exit. A child failure goes to the log and sends `link.crashed` without showing
+on the screen. When a VM ends it wakes, stops and joins its children, which do
+the same for theirs. Each flushes its output and prints its own crash
+diagnostic. A program has 256 slots for VMs on Linux and 16 on Android,
+including the first. A child uses its slot until its thread and both pipe ends
+are gone, so retaining an ended peer also retains its slot.
 
 The peer guard in `Links` leaves the pipe on every exit. Keep `Links`
 outside loading and running the VM so a load failure or panic tells the
@@ -794,10 +800,11 @@ values). This section covers the run. The loader has its own budget (section 4).
   split into unusable pieces) shows up. On a hosted target, it is the system
   allocator in a counting wrapper with a limit. Both live in the adapter, where
   `unsafe` is allowed. Drops free memory by `dealloc`. Nothing is credited by
-  hand. On native, `--max-heap` gives each VM its own budget after load. The
+  hand. On native and Android, each VM has its own budget after load (on native
+  `--max-heap`; on Android 256 MiB per VM, up to 16 VMs = 4 GiB total). The
   allocator records the charge on each block. A probe and the allocation
   after it see the same room because another thread cannot spend it. WASI
-  and Android keep a count of the whole process.
+  keeps a count of the whole process.
   Tiny budgets can fail where the C VM's GC heap floor lets the run finish.
   Native host I/O and cross-thread data are outside VM budgets. Pipes use
   twice the requested room per slot plus fixed metadata. Arguments are

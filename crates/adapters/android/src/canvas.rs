@@ -289,6 +289,107 @@ fn event_value(event: Option<Event>) -> Call {
     Ok(HostCall::Done(HostValue::Compound(tree)))
 }
 
+pub const IMAGE_RESOURCE: &str = "Image";
+const NO_SCREEN: &str = "only the first VM has the screen";
+
+type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
+
+fn with_registry<R>(
+    calls: [Handler<'_>; 17],
+    cancel: Option<&dyn Fn(micro_ports::HostCancel)>,
+    body: impl FnOnce(HostRegistry<'_>) -> R,
+) -> R {
+    use HostType::{Bool, Bytes, Float, Int, String, Void};
+    const POINT: &[HostType] = &[Float, Float];
+    const EVENT: HostType = HostType::Enum(
+        "Event",
+        &[
+            ("Down", POINT),
+            ("Move", POINT),
+            ("Up", POINT),
+            ("Back", &[]),
+            ("Text", &[String]),
+            ("Backspace", &[]),
+            ("Enter", &[]),
+            ("Resize", &[]),
+            ("Widget", &[Int, Int, Int, Int, String]),
+            ("Idle", &[]),
+        ],
+    );
+    const IMAGE: HostType = HostType::Resource(IMAGE_RESOURCE);
+    let function = |key, params, returns, call| HostFunction {
+        key,
+        params,
+        returns: HostReturn::Value(returns),
+        call,
+    };
+    let functions = [
+        function("Canvas.width", &[], Float, calls[0]),
+        function("Canvas.height", &[], Float, calls[1]),
+        function("Canvas.clear", &[Int], Void, calls[2]),
+        function(
+            "Canvas.rect",
+            &[Float, Float, Float, Float, Float, Int],
+            Void,
+            calls[3],
+        ),
+        function("Canvas.circle", &[Float, Float, Float, Int], Void, calls[4]),
+        function(
+            "Canvas.line",
+            &[Float, Float, Float, Float, Float, Int],
+            Void,
+            calls[5],
+        ),
+        function(
+            "Canvas.polygon",
+            &[HostType::List(&Float), Int],
+            Void,
+            calls[6],
+        ),
+        function(
+            "Canvas.text",
+            &[Float, Float, Float, Float, Int, String],
+            Void,
+            calls[7],
+        ),
+        function(
+            "Canvas.image",
+            &[Int, Bytes, HostType::List(&Int)],
+            IMAGE,
+            calls[8],
+        ),
+        function(
+            "Canvas.sprite",
+            &[IMAGE, Float, Float, Float, Float],
+            Void,
+            calls[9],
+        ),
+        function("Canvas.tree", &[Int], Int, calls[10]),
+        function("Canvas.same_tree", &[Int], Int, calls[11]),
+        function(
+            "Canvas.widget",
+            &[Int, Int, Int, Int, HostType::List(&String)],
+            Void,
+            calls[12],
+        ),
+        function("Canvas.present", &[], Void, calls[13]),
+        function("Canvas.wait", &[Int], Void, calls[14]),
+        function("Canvas.event", &[], EVENT, calls[15]),
+        function("Canvas.keyboard", &[Bool], Void, calls[16]),
+    ];
+    let registry = HostRegistry::new(&functions);
+    body(match cancel {
+        Some(hook) => registry.on_cancel(hook),
+        None => registry,
+    })
+}
+
+/// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
+pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+    let no_screen = |_: Vec<HostValue>| Err(NO_SCREEN);
+    with_registry([&no_screen; 17], None, body)
+}
+
 impl<'a> Canvas<'a> {
     pub fn new(surface: &'a Surface) -> Self {
         Self {
@@ -362,24 +463,6 @@ impl<'a> Canvas<'a> {
     /// Runs `body` with the registry of the module; the VM that uses it
     /// lives inside `body`.
     pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-        use HostType::{Bool, Bytes, Float, Int, String, Void};
-        const POINT: &[HostType] = &[Float, Float];
-        const EVENT: HostType = HostType::Enum(
-            "Event",
-            &[
-                ("Down", POINT),
-                ("Move", POINT),
-                ("Up", POINT),
-                ("Back", &[]),
-                ("Text", &[String]),
-                ("Backspace", &[]),
-                ("Enter", &[]),
-                ("Resize", &[]),
-                ("Widget", &[Int, Int, Int, Int, String]),
-                ("Idle", &[]),
-            ],
-        );
-        const IMAGE: HostType = HostType::Resource("Image");
         let float = |x: f32| Ok(HostCall::Done(HostValue::Float(x.into())));
         let draw =
             |op: &dyn Fn(&mut State) -> Call| heap::host_io(|| op(&mut self.state.borrow_mut()));
@@ -421,71 +504,18 @@ impl<'a> Canvas<'a> {
             self.surface.ask_keyboard(open);
             Ok(HostCall::Done(HostValue::Void))
         };
-        let function = |key, params, returns, call| HostFunction {
-            key,
-            params,
-            returns: HostReturn::Value(returns),
-            call,
-        };
-        let functions = [
-            function("Canvas.width", &[], Float, &width),
-            function("Canvas.height", &[], Float, &height),
-            function("Canvas.clear", &[Int], Void, &clear),
-            function(
-                "Canvas.rect",
-                &[Float, Float, Float, Float, Float, Int],
-                Void,
-                &rect,
-            ),
-            function("Canvas.circle", &[Float, Float, Float, Int], Void, &circle),
-            function(
-                "Canvas.line",
-                &[Float, Float, Float, Float, Float, Int],
-                Void,
-                &line,
-            ),
-            function(
-                "Canvas.polygon",
-                &[HostType::List(&Float), Int],
-                Void,
-                &polygon,
-            ),
-            function(
-                "Canvas.text",
-                &[Float, Float, Float, Float, Int, String],
-                Void,
-                &text,
-            ),
-            function(
-                "Canvas.image",
-                &[Int, Bytes, HostType::List(&Int)],
-                IMAGE,
-                &image,
-            ),
-            function(
-                "Canvas.sprite",
-                &[IMAGE, Float, Float, Float, Float],
-                Void,
-                &sprite,
-            ),
-            function("Canvas.tree", &[Int], Int, &tree),
-            function("Canvas.same_tree", &[Int], Int, &same_tree),
-            function(
-                "Canvas.widget",
-                &[Int, Int, Int, Int, HostType::List(&String)],
-                Void,
-                &widget,
-            ),
-            function("Canvas.present", &[], Void, &present),
-            function("Canvas.wait", &[Int], Void, &wait),
-            function("Canvas.event", &[], EVENT, &event),
-            function("Canvas.keyboard", &[Bool], Void, &keyboard),
-        ];
         let cancel = |cancel: micro_ports::HostCancel| {
             let mut state = self.state.borrow_mut();
             state.parked.take_if(|ticket| *ticket == cancel.ticket);
             state.waiting.take_if(|wait| wait.ticket == cancel.ticket);
         };
-        body(HostRegistry::new(&functions).on_cancel(&cancel))
+        with_registry(
+            [
+                &width, &height, &clear, &rect, &circle, &line, &polygon, &text, &image, &sprite,
+                &tree, &same_tree, &widget, &present, &wait, &event, &keyboard,
+            ],
+            Some(&cancel),
+            body,
+        )
     }
 }

@@ -153,7 +153,7 @@ fn log(line: &str) {
 fn play(program: &[u8], net: JavaSockets) {
     let running = || {
         let sockets = Sockets::new(&SURFACE, net);
-        run(program, &SURFACE, Some(&sockets), log)
+        run(program, &SURFACE, Some(&sockets), std::sync::Arc::new(log))
     };
     let result = panic::catch_unwind(panic::AssertUnwindSafe(running))
         .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
