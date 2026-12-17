@@ -255,3 +255,31 @@ fn an_unobserved_crash_is_distinct_from_an_explicit_exit_one() {
         }
     }
 }
+
+#[test]
+fn drive_checks_stopped_before_waiting() {
+    let bytes = include_bytes!("../../../../fixtures/link/exit.agcb");
+    let links = Links::new(FakeMachine::default(), None);
+    let mut host = micro_testkit::FakeHost::default();
+    let stopped = Cell::new(false);
+    let result = links.with_registry(|registry| {
+        let mut vm = Vm::load_with_registry(bytes, registry).unwrap();
+        drive(
+            &links,
+            &mut vm,
+            &mut host,
+            || stopped.get(),
+            |_vm, _host| {
+                stopped.set(true);
+                micro_vm::Status::Waiting(micro_vm::Wait {
+                    until_ns: None,
+                    stdin: false,
+                    net: true,
+                    host: false,
+                })
+            },
+            |_host, _wait| panic!("wait must not be called after stop"),
+        )
+    });
+    assert_eq!(result, Err(Halt::Stopped));
+}

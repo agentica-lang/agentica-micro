@@ -318,4 +318,61 @@ mod tests {
         host_io(|| free(kept));
         assert_eq!(available(), 128);
     }
+
+    #[test]
+    fn thread_counting_tracks_alignment_resize_host_io_and_cross_thread_free() {
+        static THREAD_ALLOCATOR: ThreadCounting = ThreadCounting;
+        let _test = ALLOCATOR_TEST.lock().unwrap();
+        let _limit = RunLimit::new(NonZeroUsize::new(64));
+        let room = || BUDGET.with(|b| b.room.get());
+        assert_eq!(room(), 64);
+
+        let aligned = Layout::from_size_align(24, 32).unwrap();
+        // SAFETY: aligned has nonzero size and power-of-two alignment.
+        let ptr = unsafe { THREAD_ALLOCATOR.alloc_zeroed(aligned) };
+        assert!(!ptr.is_null());
+        assert_eq!(ptr as usize % 32, 0);
+        // SAFETY: ptr is live for 24 zeroed bytes.
+        assert!(
+            unsafe { std::slice::from_raw_parts(ptr, 24) }
+                .iter()
+                .all(|&b| b == 0)
+        );
+        assert_eq!(room(), 40);
+
+        // SAFETY: ptr is live with layout aligned, and 48 is valid.
+        let grown = unsafe { THREAD_ALLOCATOR.realloc(ptr, aligned, 48) };
+        assert!(!grown.is_null());
+        assert_eq!(room(), 16);
+
+        let big = Layout::from_size_align(48, 32).unwrap();
+        // SAFETY: grown is live with layout big, and 80 exceeds the 64-byte limit.
+        assert!(unsafe { THREAD_ALLOCATOR.realloc(grown, big, 80) }.is_null());
+        assert_eq!(room(), 16);
+
+        // SAFETY: refusal kept grown live with layout big, and 16 is valid.
+        let shrunk = unsafe { THREAD_ALLOCATOR.realloc(grown, big, 16) };
+        assert!(!shrunk.is_null());
+        assert_eq!(room(), 48);
+
+        let small = Layout::from_size_align(16, 32).unwrap();
+        let host_block = host_io(|| {
+            // SAFETY: small has nonzero size and valid alignment.
+            unsafe { THREAD_ALLOCATOR.alloc(small) }
+        });
+        assert!(!host_block.is_null());
+        assert_eq!(room(), 48);
+        // SAFETY: host_block is live with layout small.
+        unsafe { THREAD_ALLOCATOR.dealloc(host_block, small) };
+        assert_eq!(room(), 48);
+
+        let addr = shrunk as usize;
+        std::thread::spawn(move || {
+            // SAFETY: addr came from THREAD_ALLOCATOR with layout small.
+            unsafe { THREAD_ALLOCATOR.dealloc(addr as *mut u8, small) };
+        })
+        .join()
+        .unwrap();
+        assert_eq!(room(), 48);
+    }
 }

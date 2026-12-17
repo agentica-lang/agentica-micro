@@ -6,7 +6,7 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{
             AtomicBool, AtomicUsize,
-            Ordering::{AcqRel, Relaxed, Release},
+            Ordering::{AcqRel, Acquire, Relaxed, Release},
         },
         mpsc::{self, Receiver, Sender},
     },
@@ -142,13 +142,13 @@ impl Threads {
     }
 
     pub(crate) fn stopped(&self) -> bool {
-        self.wake.stopped.load(Relaxed)
+        self.wake.stopped.load(Acquire)
     }
 
     pub(crate) fn join_children(&self) {
         let children = self.children.take();
         for child in &children {
-            child.wake.stopped.store(true, Relaxed);
+            child.wake.stopped.store(true, Release);
             child.wake.ring();
         }
         for child in children {
