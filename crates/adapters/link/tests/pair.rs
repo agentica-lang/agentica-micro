@@ -154,7 +154,8 @@ fn a_resource_stays_in_its_vm() {
 #[test]
 fn every_way_out_tells_the_other_vm() {
     type Links = micro_link::Links<FakeMachine>;
-    let rows: [(&str, fn(&Links), End); 3] = [
+    type Row = (&'static str, fn(&Links), End);
+    let rows: [Row; 3] = [
         ("panic", |_| panic!("inside"), End::Crashed),
         ("early return", |_| {}, End::Crashed),
         (

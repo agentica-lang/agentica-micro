@@ -198,12 +198,14 @@ pub struct HostFunction<'a> {
     pub call: &'a dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>,
 }
 
+type MessageLimit<'a> = &'a dyn Fn(&[HostValue]) -> usize;
+
 /// What a board gives `Vm::load_with_registry`: its functions, and the
 /// hook that hears about every abandoned parked call.
 pub struct HostRegistry<'a> {
     functions: &'a [HostFunction<'a>],
     on_cancel: Option<&'a dyn Fn(HostCancel)>,
-    max_message: Option<&'a dyn Fn(&[HostValue]) -> usize>,
+    max_message: Option<MessageLimit<'a>>,
 }
 
 impl<'a> HostRegistry<'a> {
@@ -237,14 +239,14 @@ impl<'a> HostRegistry<'a> {
     /// the arguments before it. The VM stops there: a small value that shares
     /// its parts can be huge once it is flat. Without it the heap limit is the
     /// only bound. The hook must not allocate and cannot touch the VM.
-    pub fn max_message(self, hook: &'a dyn Fn(&[HostValue]) -> usize) -> Self {
+    pub fn max_message(self, hook: MessageLimit<'a>) -> Self {
         Self {
             max_message: Some(hook),
             ..self
         }
     }
 
-    pub fn message_hook(&self) -> Option<&'a dyn Fn(&[HostValue]) -> usize> {
+    pub fn message_hook(&self) -> Option<MessageLimit<'a>> {
         self.max_message
     }
 

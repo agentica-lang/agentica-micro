@@ -410,3 +410,68 @@ impl<L: Line> State<L> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/fake/mod.rs"]
+mod fake;
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+    use micro_testkit::FakeHost;
+    use micro_vm::{Run, Status, TURN_STEPS};
+
+    use super::{FIRST_TICKET, Links, Machine, PARENT, RefCell, String, Vec, Vm, fake::FakeLine};
+
+    struct OneCore(RefCell<Option<FakeLine>>);
+
+    impl Machine for OneCore {
+        type Line = FakeLine;
+
+        fn cores(&self) -> usize {
+            1
+        }
+
+        fn start(&self, _: Vec<String>, _: usize) -> Result<FakeLine, &'static str> {
+            self.0.take().ok_or("no more cores")
+        }
+    }
+
+    #[test]
+    fn a_read_message_stops_holding_its_ticket() {
+        let ([first, second], _) = FakeLine::pair(1024);
+        let parent = Links::new(OneCore(RefCell::new(Some(first))), None);
+        let child = Links::new(OneCore(RefCell::new(None)), Some(second));
+        let bytes = include_bytes!("../../../../fixtures/link/limits.agcb");
+        child.with_registry(|registry| {
+            let mut vm = Vm::load_with_registry(bytes, registry).unwrap();
+            let mut host = FakeHost::new();
+            assert!(matches!(vm.run(&mut host, TURN_STEPS), Status::Waiting(_)));
+
+            parent.with_registry(|registry| {
+                let mut vm = Vm::load_with_registry(bytes, registry).unwrap();
+                assert!(matches!(
+                    vm.run(&mut FakeHost::new(), TURN_STEPS),
+                    Status::Waiting(_)
+                ));
+            });
+            assert!(child.serve(&mut vm, 0).unwrap());
+            let knows = || {
+                child
+                    .state
+                    .borrow_mut()
+                    .peer(PARENT)
+                    .unwrap()
+                    .calls
+                    .knows(FIRST_TICKET)
+            };
+            assert!(knows());
+
+            vm.run(&mut host, TURN_STEPS);
+            assert!(!vm.host_open(FIRST_TICKET));
+            child.settle(&mut vm);
+            assert!(!knows());
+        });
+    }
+}

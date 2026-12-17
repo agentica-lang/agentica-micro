@@ -21,6 +21,7 @@ end
 host module Link
   resource Peer
 
+
   def start(args: List[String], room: Int) -> Result[Peer]
 
   def parent() -> Optional[Peer]
@@ -42,13 +43,11 @@ def every() -> Message
     some(-9223372036854775807 - 1),
     {-1: "x\n".bytes, 64: "".bytes},
     -128,
-    true
+    true,
   )
 end
 
-def results() -> Message
-  Message.Results(ok(9223372036854775807), ok(), error("lost"))
-end
+def results() -> Message = Message.Results(ok(9223372036854775807), ok(), error("lost"))
 
 def show(r: Result[Message]) -> Void
   case r
@@ -117,6 +116,7 @@ def first(peer: Link.Peer) -> Result[Void]
     end
     show(Link.recv(peer, 0))
   end
+
   _ = late.send(Task.spawn(&second, peer), 0)
   Task.sleep(400)
   show_sent(Link.send(peer, Message.Text("x" * 3000), 0))

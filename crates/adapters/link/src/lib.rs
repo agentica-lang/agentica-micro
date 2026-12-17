@@ -7,6 +7,10 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate self as micro_link;
+#[cfg(test)]
+extern crate std;
 
 mod calls;
 mod drive;

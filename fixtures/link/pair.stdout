@@ -5,12 +5,12 @@ true
 Message.Results(ok(9223372036854775807), ok(), error("lost"))
 Message.Num(1)
 Message.Num(2)
-link.too_big: link: the message is over the room
+link.too_big: link: the message is larger than the room
 18 came before
 link.closed: link: closed
 Message.Text("still heard")
-link.crashed: pair.agc:96:12 error[RUNTIME-INDEX-OUT-OF-RANGE]
-link.crashed: pair.agc:96:12 error[RUNTIME-INDEX-OUT-OF-RANGE]
+link.crashed: pair.agc:95:12 error[RUNTIME-INDEX-OUT-OF-RANGE]
+link.crashed: pair.agc:95:12 error[RUNTIME-INDEX-OUT-OF-RANGE]
 done
 ---
 sent

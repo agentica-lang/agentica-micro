@@ -25,12 +25,13 @@ host module Link
   # closes both ways.
   resource Peer
 
+
   # How many VMs can run at the same time.
   def cores() -> Int
 
   # Starts this program in another VM, with `args` for its `System.args`.
-  # `room` is the bytes that can wait each way, 16 MiB at most. It ends at the
-  # latest when this VM ends. A target with one VM gives an error.
+  # `room` is the bytes that can wait each way, 16 MiB at most.
+  # A target with one VM gives an error.
   def start(args: List[String], room: Int) -> Result[Peer]
 
   # The VM that started this one, `none` in the first one.
