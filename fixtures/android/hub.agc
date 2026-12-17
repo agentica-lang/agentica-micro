@@ -143,29 +143,29 @@ def menu_scale() -> Float = (Canvas.height() / 620.0).clamp(0.0, 1.0)
 
 def row_top(index: Int) -> Float = (220.0 + index.to_f * 78.0) * menu_scale()
 
-def icon(index: Int, x: Float, y: Float, color: Int) -> Void
+def icon(index: Int, x: Float, y: Float, s: Float, color: Int) -> Void
   case index
     0 ->
-      Canvas.polygon([x, y - 13.0, x + 12.0, y - 6.0, x, y + 1.0, x - 12.0, y - 6.0], color)
-      Canvas.polygon([x - 12.0, y - 4.0, x - 1.0, y + 3.0, x - 1.0, y + 15.0, x - 12.0, y + 8.0], shade(color, 0.7))
-      Canvas.polygon([x + 12.0, y - 4.0, x + 1.0, y + 3.0, x + 1.0, y + 15.0, x + 12.0, y + 8.0], shade(color, 0.5))
+      Canvas.polygon([x, y - 13.0 * s, x + 12.0 * s, y - 6.0 * s, x, y + 1.0 * s, x - 12.0 * s, y - 6.0 * s], color)
+      Canvas.polygon([x - 12.0 * s, y - 4.0 * s, x - 1.0 * s, y + 3.0 * s, x - 1.0 * s, y + 15.0 * s, x - 12.0 * s, y + 8.0 * s], shade(color, 0.7))
+      Canvas.polygon([x + 12.0 * s, y - 4.0 * s, x + 1.0 * s, y + 3.0 * s, x + 1.0 * s, y + 15.0 * s, x + 12.0 * s, y + 8.0 * s], shade(color, 0.5))
     1 ->
       for ray in 0...8
         angle = ray.to_f * 0.7853982
         dx = Math.cos(angle)
         dy = Math.sin(angle)
-        Canvas.line(x + dx * 5.0, y + dy * 5.0, x + dx * 13.0, y + dy * 13.0, 3.0, color)
+        Canvas.line(x + dx * 5.0 * s, y + dy * 5.0 * s, x + dx * 13.0 * s, y + dy * 13.0 * s, 3.0 * s, color)
       end
     2 ->
-      Canvas.circle(x - 6.0, y + 4.0, 8.0, color)
-      Canvas.circle(x + 8.0, y - 6.0, 6.0, shade(color, 0.7))
+      Canvas.circle(x - 6.0 * s, y + 4.0 * s, 8.0 * s, color)
+      Canvas.circle(x + 8.0 * s, y - 6.0 * s, 6.0 * s, shade(color, 0.7))
     3 ->
-      Canvas.line(x - 11.0, y + 8.0, x - 3.0, y - 8.0, 4.0, color)
-      Canvas.line(x - 3.0, y - 8.0, x + 3.0, y + 8.0, 4.0, color)
-      Canvas.line(x + 3.0, y + 8.0, x + 11.0, y - 8.0, 4.0, color)
+      Canvas.line(x - 11.0 * s, y + 8.0 * s, x - 3.0 * s, y - 8.0 * s, 4.0 * s, color)
+      Canvas.line(x - 3.0 * s, y - 8.0 * s, x + 3.0 * s, y + 8.0 * s, 4.0 * s, color)
+      Canvas.line(x + 3.0 * s, y + 8.0 * s, x + 11.0 * s, y - 8.0 * s, 4.0 * s, color)
     _ ->
-      Canvas.circle(x, y - 10.0, 3.0, color)
-      Canvas.line(x, y - 1.0, x, y + 11.0, 5.0, color)
+      Canvas.circle(x, y - 10.0 * s, 3.0 * s, color)
+      Canvas.line(x, y - 1.0 * s, x, y + 11.0 * s, 5.0 * s, color)
   end
 end
 
@@ -183,7 +183,7 @@ def draw_menu(pressed: Int, time: Float) -> Void
     y = row_top(index)
     Canvas.rect(x, y, w - 32.0, 66.0 * s, 14.0 * s, row_color(index == pressed))
     Canvas.rect(x, y + 14.0 * s, 4.0, 38.0 * s, 2.0, color)
-    icon(index, x + 36.0, y + 32.0 * s, color)
+    icon(index, x + 36.0, y + 32.0 * s, s, color)
     Canvas.text(x + 68.0, y + 29.0 * s, 18.0 * s, 0.0, WHITE, ITEMS[index])
     Canvas.text(x + 68.0, y + 49.0 * s, 13.0 * s, 0.0, GREY, HINTS[index])
   end
@@ -247,7 +247,7 @@ end
 def draw_face(face: Face, corners: List[Point]) -> Void
   cx = Canvas.width() / 2.0
   cy = (Canvas.height() + HEADER) / 2.0
-  size = Canvas.width() * 0.95
+  size = (Canvas.height() - HEADER).clamp(0.0, Canvas.width()) * 0.95
   flat: List[Float] = []
   for index in face.corners
     p = corners[index]
@@ -407,7 +407,8 @@ def bounce(ball: Ball, step: Float, w: Float, h: Float) -> Ball
   r = ball.radius
   if x < r or x > w - r
     vx = vx * -0.95
-    x = x.clamp(r, w - r)
+    # A ball wider than the screen stays at its left edge.
+    x = x.clamp(r, r + (w - 2.0 * r).clamp(0.0, w))
   end
   if y > h - r
     y = h - r
@@ -527,6 +528,19 @@ end
 # ---- about
 
 def about_page() -> Void
+  while true
+    event = Canvas.event()
+    return if leaves?(event)
+    if event == Event.Idle
+      draw_about()
+    end
+  end
+end
+
+# The page is 400 high under the header, and shrinks on a lower screen.
+def draw_about() -> Void
+  middle = Canvas.width() / 2.0
+  s = ((Canvas.height() - HEADER) / 400.0).clamp(0.0, 1.0)
   lines = [
     "A bytecode VM written in Rust runs this app.",
     "Menu, physics and 3D are Agentica code:",
@@ -535,19 +549,13 @@ def about_page() -> Void
     "",
     "Screen: #{Canvas.width().round} x #{Canvas.height().round} dp",
   ]
-  while true
-    event = Canvas.event()
-    return if leaves?(event)
-    if event == Event.Idle
-      Canvas.clear(BACKGROUND)
-      shield(Canvas.width() / 2.0, 110.0, 150.0)
-      lines.each_with_index do |line, index|
-        Canvas.text(Canvas.width() / 2.0, 320.0 + index.to_f * 26.0, 16.0, 0.5, WHITE, line)
-      end
-      header("About", "agentica-micro")
-      Canvas.present()
-    end
+  Canvas.clear(BACKGROUND)
+  shield(middle, HEADER + 46.0 * s, 150.0 * s)
+  lines.each_with_index do |line, index|
+    Canvas.text(middle, HEADER + (256.0 + index.to_f * 26.0) * s, 16.0 * s, 0.5, WHITE, line)
   end
+  header("About", "agentica-micro")
+  Canvas.present()
 end
 
 def main() -> Void

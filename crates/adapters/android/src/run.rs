@@ -181,7 +181,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
     use super::*;
-    use crate::surface::{Event, Taken};
+    use crate::surface::{Event, Frame, Taken};
 
     const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
 
@@ -344,8 +344,8 @@ mod tests {
         assert_eq!(play(bytes, &[Event::Back]).0, Ok(()));
     }
 
-    /// Takes frames until one is of the screen named `title`: its words.
-    fn shows(surface: &Surface, title: &str) -> Option<usize> {
+    /// Takes frames until one is of the screen with the text `title`.
+    fn shows(surface: &Surface, title: &str) -> Option<Frame> {
         const MENU: &str = "Agentica Micro";
         for _ in 0..10_000_000 {
             match surface.take() {
@@ -357,7 +357,7 @@ mod tests {
                         frame.windows(words.len()).any(|at| at == words)
                     };
                     if has(title) && has(MENU) == (title == MENU) {
-                        return Some(frame.len());
+                        return Some(frame);
                     }
                 }
                 Taken::Nothing => std::thread::yield_now(),
@@ -365,6 +365,25 @@ mod tests {
             }
         }
         None
+    }
+
+    /// Where each text of a frame ends, with a third of its size below it.
+    fn text_bottoms(mut frame: &[u32]) -> Vec<f32> {
+        let mut bottoms = Vec::new();
+        while let [op, rest @ ..] = frame {
+            let words = match op {
+                1 => 1,
+                3 => 4,
+                5 => 2 + rest[1] as usize,
+                6 => {
+                    bottoms.push(f32::from_bits(rest[1]) + f32::from_bits(rest[2]) / 3.0);
+                    6 + rest[5].div_ceil(4) as usize
+                }
+                _ => 6,
+            };
+            frame = &rest[words..];
+        }
+        bottoms
     }
 
     #[test]
@@ -384,17 +403,24 @@ mod tests {
                 steps.push((title, shows(surface, title).is_some()));
                 if title == "Finger paint" {
                     down(surface, 300.0);
-                    let mut words = None;
+                    let mut last = None;
                     for _ in 0..40 {
                         // Half of the queue: the last batch may be unread.
                         (0..120).for_each(|x| surface.push(Event::Move(x as f32, 300.0)));
-                        words = shows(surface, title);
+                        last = shows(surface, title);
                     }
                     steps.push((
                         "at most 4000 strokes",
-                        words.is_some_and(|words| words < 4100 * 7),
+                        last.is_some_and(|frame| frame.len() < 4100 * 7),
                     ));
                     surface.push(Event::Up(1.0, 300.0));
+                }
+                if title == "About" {
+                    surface.resize(400.0, 300.0);
+                    let low = shows(surface, "Screen: 400 x 300 dp");
+                    let bottoms = low.map_or(Vec::new(), |frame| text_bottoms(&frame));
+                    let inside = bottoms.len() == 8 && bottoms.iter().all(|y| *y <= 300.0);
+                    steps.push(("all of the about text", inside));
                 }
                 down(surface, 20.0);
                 surface.push(Event::Up(200.0, 20.0));
