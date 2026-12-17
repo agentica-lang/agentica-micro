@@ -8,7 +8,11 @@ def main() -> Void
   Canvas.line(1.0, 2.0, 3.0, 4.0, 5.0, 7)
   Canvas.polygon([0.0, 0.0, 1.0, 0.0, 0.0, 1.0], 8)
   Canvas.text(Canvas.width() / 2.0, Canvas.height(), 14.0, 0.5, 9, "hello")
+  image = Canvas.image(2, Bytes.from_list([0, 1, 2, 1, 0, 2]).unwrap!, [0, 0xFFFF0000, 0x8000FF00])
+  Canvas.sprite(image, 1.0, 2.0, 30.0, 40.0)
+  Canvas.sprite(image, 1.0, 2.0, -30.0, 40.0)
   Canvas.present()
+  Canvas.clear(0xFF000000)
   Canvas.present()
   event = Canvas.event()
   while event != Event.Idle

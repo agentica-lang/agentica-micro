@@ -121,6 +121,9 @@ fn drive<L: FnMut(&str)>(
             Status::Yielded => None,
             Status::Waiting(wait) => Some(wait),
         };
+        for release in vm.take_releases() {
+            canvas.release(release.id);
+        }
         loop {
             let mut woke = false;
             while let Some(ticket) = heap::host_io(|| canvas.over()) {
@@ -179,6 +182,7 @@ pub fn failure_frame(message: &str, (width, height): (f32, f32)) -> Vec<u32> {
 
 #[cfg(test)]
 pub mod tests {
+    use std::sync::Arc;
     use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
     use super::*;
@@ -226,7 +230,7 @@ pub mod tests {
                     if frames.is_empty() {
                         events.iter().for_each(|event| surface.push(event.clone()));
                     }
-                    frames.push(frame.to_vec());
+                    frames.push(frame.words.clone());
                 }
                 Taken::Nothing => std::thread::yield_now(),
                 Taken::Ended => return frames,
@@ -249,7 +253,7 @@ pub mod tests {
             .split_whitespace()
             .map(|word| u32::from_str_radix(word, 16).unwrap())
             .collect();
-        assert_eq!(frames, [words, Vec::new()]);
+        assert_eq!(frames, [words, vec![1, 0xff00_0000]]);
         assert_eq!(
             log,
             [
@@ -272,6 +276,46 @@ pub mod tests {
         );
         let bytes = include_bytes!("../../../../fixtures/android/two-points.agcb");
         assert!(play(bytes, &[]).0.unwrap_err().contains("RUNTIME-HOST"));
+    }
+
+    #[test]
+    fn an_image_lives_while_the_program_or_the_screen_has_it() {
+        let next = |surface: &Surface, log: &Receiver<String>| {
+            while surface.frame_taken() && log.try_recv() != Err(TryRecvError::Disconnected) {
+                std::thread::yield_now();
+            }
+            surface.take();
+            surface.image(0).map(|image| image.pixels.clone())
+        };
+        let (result, (shown, cleared), _) = play_with(PROGRAM, |surface, log| {
+            let images = (next(surface, &log), next(surface, &log));
+            drain(surface, &[]);
+            images
+        });
+        let (red, green) = (0xffff_0000, 0x8000_ff00);
+        assert_eq!(result, Ok(()));
+        assert_eq!(shown, Some(vec![0, red, green, red, 0, green]));
+        assert_eq!(cleared, None);
+    }
+
+    /// Forty dropped images would be nine times the limit. Four fit at a
+    /// time, and the frame on the screen holds one of them.
+    #[test]
+    fn images_have_a_limit_and_whole_rows() {
+        let bytes = include_bytes!("../../../../fixtures/android/images.agcb");
+        let (result, frames, log) = play(bytes, &[]);
+        assert_eq!(frames.len(), 40);
+        let refused = |text: &str| {
+            let errors = log.iter().filter(|line| line.starts_with("error("));
+            errors.filter(|line| line.contains(text)).count()
+        };
+        assert_eq!(refused("an image needs whole rows"), 5, "{log:?}");
+        assert_eq!(refused("past the end of the palette"), 1, "{log:?}");
+        assert_eq!(log[0], "dropped");
+        assert_eq!(log.last().map(String::as_str), Some("held 3"));
+        let failure = result.unwrap_err();
+        assert!(failure.contains("RUNTIME-HOST"), "{failure}");
+        assert!(failure.contains("more than 17 MiB"), "{failure}");
     }
 
     #[test]
@@ -373,7 +417,7 @@ pub mod tests {
     }
 
     /// Takes frames until one is of the screen with the text `title`.
-    fn shows(surface: &Surface, title: &str) -> Option<Frame> {
+    fn shows(surface: &Surface, title: &str) -> Option<Arc<Frame>> {
         const MENU: &str = "Agentica Micro";
         for _ in 0..10_000_000 {
             match surface.take() {
@@ -382,7 +426,7 @@ pub mod tests {
                         let mut words = Vec::new();
                         canvas::text(&mut words, [0.0; 4], 0, text);
                         let words = &words[7..];
-                        frame.windows(words.len()).any(|at| at == words)
+                        frame.words.windows(words.len()).any(|at| at == words)
                     };
                     if has(title) && has(MENU) == (title == MENU) {
                         return Some(frame);
@@ -457,7 +501,8 @@ pub mod tests {
         while let [op, rest @ ..] = frame {
             let words = match op {
                 1 => 1,
-                3 | 7 => 4,
+                3 => 4,
+                7 => 7,
                 5 => 2 + rest[1] as usize,
                 6 => {
                     bottoms.push(f32::from_bits(rest[1]) + f32::from_bits(rest[2]) / 3.0);
@@ -495,14 +540,14 @@ pub mod tests {
                     }
                     steps.push((
                         "at most 4000 strokes",
-                        last.is_some_and(|frame| frame.len() < 4100 * 7),
+                        last.is_some_and(|frame| frame.words.len() < 4100 * 7),
                     ));
                     surface.push(Event::Up(1.0, 300.0));
                 }
                 if title == "About" {
                     surface.resize(400.0, 300.0, 800.0);
                     let low = shows(surface, "Screen: 400 x 300 dp");
-                    let bottoms = low.map_or(Vec::new(), |frame| text_bottoms(&frame));
+                    let bottoms = low.map_or(Vec::new(), |frame| text_bottoms(&frame.words));
                     let inside = bottoms.len() == 8 && bottoms.iter().all(|y| *y <= 300.0);
                     steps.push(("all of the about text", inside));
                 }
@@ -678,7 +723,7 @@ pub mod tests {
         let surface = Surface::new();
         assert!(surface.begin());
         surface.resize(400.0, 300.0, 800.0);
-        surface.present(vec![1, 2]);
+        surface.present(vec![1, 2].into());
         surface.ask_keyboard(true);
         let first = (surface.take(), surface.keyboard_asked());
         assert!(!surface.begin());

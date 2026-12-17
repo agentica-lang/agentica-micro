@@ -1,8 +1,10 @@
 package com.agenticalang.micro;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 
 /** Draws the shapes of a frame on the canvas of a view. */
 final class Painter implements Frame.Shapes {
@@ -11,14 +13,23 @@ final class Painter implements Frame.Shapes {
             new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
 
     private final Path path = new Path();
+    final Images images = new Images();
+
+    /** No filter, so the pixels stay sharp. */
+    private final Paint sharp = new Paint();
+
+    private final RectF place = new RectF();
     private Canvas canvas;
 
     Painter() {
         paint.setStrokeCap(Paint.Cap.ROUND);
+        sharp.setFilterBitmap(false);
     }
 
+    /** Starts a frame. */
     void on(Canvas target) {
         canvas = target;
+        images.next();
     }
 
     @Override
@@ -62,5 +73,24 @@ final class Painter implements Frame.Shapes {
         paint.setTextSize(size);
         paint.setColor(color);
         canvas.drawText(text, x - paint.measureText(text) * anchor, y, paint);
+    }
+
+    @Override
+    public void sprite(int image, int columns, int rows, float x, float y, float w, float h) {
+        Bitmap bitmap = images.get(image, columns, rows);
+        if (bitmap == null) {
+            return;
+        }
+        if (w < 0) {
+            place.set(0, y, -w, y + h);
+            canvas.save();
+            canvas.translate(x - w, 0);
+            canvas.scale(-1, 1);
+            canvas.drawBitmap(bitmap, null, place, sharp);
+            canvas.restore();
+            return;
+        }
+        place.set(x, y, x + w, y + h);
+        canvas.drawBitmap(bitmap, null, place, sharp);
     }
 }

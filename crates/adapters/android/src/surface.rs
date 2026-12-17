@@ -1,9 +1,11 @@
 //! What the VM thread and the UI thread share: frames one way, input the
 //! other.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+use crate::image::Image;
 
 /// Input the program has not read. Past this the oldest move is dropped, or
 /// the oldest touch or back. Typed input goes last, the newest first, so
@@ -50,12 +52,33 @@ impl Event {
     }
 }
 
-/// A presented frame in the words `canvas` writes and `Frame.java` reads.
-pub type Frame = Arc<Vec<u32>>;
+/// The words `canvas` writes and `Frame.java` reads, and the images they
+/// name.
+#[derive(Debug, Default, PartialEq)]
+pub struct Frame {
+    pub words: Vec<u32>,
+    pub images: BTreeMap<u32, Arc<Image>>,
+}
+
+impl Frame {
+    pub fn clear(&mut self) {
+        self.words.clear();
+        self.images.clear();
+    }
+}
+
+impl From<Vec<u32>> for Frame {
+    fn from(words: Vec<u32>) -> Self {
+        Self {
+            words,
+            images: BTreeMap::new(),
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Taken {
-    Frame(Frame),
+    Frame(Arc<Frame>),
     Nothing,
     /// The program is over: the activity closes.
     Ended,
@@ -94,8 +117,10 @@ struct State {
     resized: bool,
     events: VecDeque<Event>,
     /// Presented and not taken yet.
-    next: Option<Frame>,
-    last: Option<Frame>,
+    next: Option<Arc<Frame>>,
+    last: Option<Arc<Frame>>,
+    /// The one on the screen: its images are asked for when it is drawn.
+    shown: Option<Arc<Frame>>,
     paused: bool,
     phase: Phase,
     /// What the program asked for last.
@@ -146,7 +171,7 @@ impl State {
         oldest.is_some()
     }
 
-    fn show(&mut self, frame: Vec<u32>) {
+    fn show(&mut self, frame: Frame) {
         let frame = Arc::new(frame);
         self.last = Some(Arc::clone(&frame));
         self.next = Some(frame);
@@ -170,6 +195,7 @@ impl Surface {
                 events: VecDeque::new(),
                 next: None,
                 last: None,
+                shown: None,
                 paused: false,
                 phase: Phase::Idle,
                 keyboard: false,
@@ -202,6 +228,7 @@ impl Surface {
         state.events.clear();
         state.next = None;
         state.last = None;
+        state.shown = None;
         state.keyboard = false;
         state.keyboard_asked = false;
         state.phase = Phase::Running;
@@ -215,7 +242,7 @@ impl Surface {
     /// Leaves `frame` on the screen until the user goes back.
     pub fn fail(&self, frame: Vec<u32>) {
         let mut state = self.lock();
-        state.show(frame);
+        state.show(frame.into());
         state.ask_keyboard(false);
         state.phase = Phase::Failed;
     }
@@ -297,25 +324,37 @@ impl Surface {
         self.changed.notify_all();
     }
 
-    pub fn present(&self, frame: Vec<u32>) {
+    pub fn present(&self, frame: Frame) {
         self.lock().show(frame);
     }
 
     /// The frame that was presented last in this run.
-    pub fn last(&self) -> Option<Frame> {
+    pub fn last(&self) -> Option<Arc<Frame>> {
         self.lock().last.clone()
     }
 
     pub fn take(&self) -> Taken {
         let mut state = self.lock();
         let Some(frame) = state.next.take() else {
-            return match state.phase {
-                Phase::Ended => Taken::Ended,
-                _ => Taken::Nothing,
-            };
+            if state.phase != Phase::Ended {
+                return Taken::Nothing;
+            }
+            // The process may outlive the activity.
+            state.last = None;
+            state.shown = None;
+            return Taken::Ended;
         };
+        // Java draws the last one again when there are no words.
+        if !frame.words.is_empty() {
+            state.shown = Some(Arc::clone(&frame));
+        }
         self.changed.notify_all();
         Taken::Frame(frame)
+    }
+
+    /// An image of the frame on the screen.
+    pub fn image(&self, id: u32) -> Option<Arc<Image>> {
+        self.lock().shown.as_ref()?.images.get(&id).cloned()
     }
 
     pub fn frame_taken(&self) -> bool {

@@ -10,6 +10,7 @@ final class Frame {
     private static final int LINE = 4;
     private static final int POLYGON = 5;
     private static final int TEXT = 6;
+    private static final int SPRITE = 7;
 
     interface Shapes {
         void clear(int color);
@@ -23,6 +24,8 @@ final class Frame {
         void polygon(float[] points, int color);
 
         void text(float x, float y, float size, float anchor, int color, String text);
+
+        void sprite(int image, int columns, int rows, float x, float y, float w, float h);
     }
 
     private Frame() {}
@@ -74,6 +77,16 @@ final class Frame {
                             in.getFloat(),
                             in.getInt(),
                             Tree.text(in));
+                    break;
+                case SPRITE:
+                    out.sprite(
+                            in.getInt(),
+                            in.getInt(),
+                            in.getInt(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat());
                     break;
                 default:
                     throw new IllegalStateException("unknown shape " + op);
