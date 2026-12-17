@@ -1,4 +1,4 @@
-demo-160x190.gif: an original animation generated for this
+gifs/demo.gif: an original animation generated for this
 repository (a gradient, a sweeping bar, a bouncing ball and
 a rotating square, drawn with PIL at build time of the
 asset). No third-party material; generated for the badge

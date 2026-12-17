@@ -22,8 +22,8 @@ pub trait Panel {
     }
     /// Stops the GIF player and clears the screen.
     fn stop_playing(&mut self) {}
-    /// Opens the embedded GIF: shows the first frame.
-    fn gif_open(&mut self) -> bool {
+    /// Opens a GIF the firmware embeds: shows its first frame.
+    fn gif_open(&mut self, _gif: &'static [u8]) -> bool {
         false
     }
     /// Shows the next GIF frame and returns its delay in
@@ -72,7 +72,7 @@ type Call<'a> = &'a dyn Fn(Vec<HostValue>) -> Result<HostCall, &'static str>;
 /// the one place the signatures live.
 #[allow(clippy::too_many_arguments)]
 pub fn functions<'a>(
-    open: Call<'a>,
+    load_gif: Call<'a>,
     next: Call<'a>,
     close: Call<'a>,
     mode: Call<'a>,
@@ -94,10 +94,10 @@ pub fn functions<'a>(
     ];
     [
         HostFunction {
-            key: "Screen.open",
-            params: &[],
+            key: "Screen.load_gif",
+            params: &ONE_STRING,
             returns: HostReturn::Result(HostType::Resource(CLIP)),
-            call: open,
+            call: load_gif,
         },
         HostFunction {
             key: "Screen.next",

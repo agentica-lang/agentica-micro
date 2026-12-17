@@ -215,6 +215,7 @@ struct ScreenLine {
     written: RefCell<Vec<u8>>,
     draw: bool,
     gif: bool,
+    opened: RefCell<Vec<usize>>,
     closes: RefCell<usize>,
     line: RefCell<Vec<(PanelBox, u32, u32)>>,
     rect: RefCell<Vec<(PanelBox, u32)>>,
@@ -229,7 +230,8 @@ impl Serial for &ScreenLine {
 }
 
 impl Panel for &ScreenLine {
-    fn gif_open(&mut self) -> bool {
+    fn gif_open(&mut self, gif: &'static [u8]) -> bool {
+        self.opened.borrow_mut().push(gif.len());
         self.gif
     }
 
@@ -272,12 +274,12 @@ fn the_screen_module_lifecycle() {
         (
             "draw mode on a line with a panel",
             true,
-            "mode-draw-ok\nmode-bogus-error\nopen-ok\nopen-again-error\nline-ok\nrect-ok\ntext-ok\npresent-ok\nnext-key\nnext-after-key-error\nclose-twice-ok\nopen-close-ok\n",
+            "mode-draw-ok\nmode-bogus-error\nload-nope-error\nload-ok\nload-again-error\nline-ok\nrect-ok\ntext-ok\npresent-ok\nnext-key\nnext-after-key-error\nclose-twice-ok\nload-close-ok\n",
         ),
         (
             "draw mode on a line without a panel",
             false,
-            "mode-draw-error\nmode-bogus-error\nopen-ok\nopen-again-error\nline-error\nrect-error\ntext-error\npresent-error\nnext-key\nnext-after-key-error\nclose-twice-ok\nopen-close-ok\n",
+            "mode-draw-error\nmode-bogus-error\nload-nope-error\nload-ok\nload-again-error\nline-error\nrect-error\ntext-error\npresent-error\nnext-key\nnext-after-key-error\nclose-twice-ok\nload-close-ok\n",
         ),
     ];
     let only = std::env::var("MICRO_CASE").ok();
@@ -325,6 +327,10 @@ fn the_screen_module_lifecycle() {
         // reopened clip closes the player again: twice total.
         // The double close in between is a no-op.
         assert_eq!(*line.closes.borrow(), 2, "{name}");
+        // Only the known name reaches the panel, with the bytes of
+        // fixtures/esp32s3/gifs/demo.gif.
+        let demo = include_bytes!("../../../../fixtures/esp32s3/gifs/demo.gif").len();
+        assert_eq!(*line.opened.borrow(), vec![demo, demo], "{name}");
         // Out-of-range draws are clamped, not rejected; outside
         // draw mode they fail before reaching the line at all.
         if draw {
@@ -359,7 +365,7 @@ impl Keys for SliceKeys<'_> {
 #[test]
 fn the_hub_falls_back_to_the_text_menu_without_a_screen() {
     // The hosted stub shapes: `Screen.mode("draw")` and
-    // `Screen.open` fail, so the hub's `main` takes the text
+    // `Screen.load_gif` fail, so the hub's `main` takes the text
     // menu; `5` quits it.
     let line = ScreenLine::default();
     let mut out_ref = &line;
