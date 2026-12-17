@@ -1,6 +1,6 @@
 ---
 title: Compatibility
-weight: 3
+weight: 4
 description: How agentica-micro compares with the pinned Agentica C VM release.
 ---
 
