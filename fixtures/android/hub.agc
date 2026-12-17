@@ -1,4 +1,5 @@
 import {Canvas, Event} from "../../boards/android/canvas"
+import Storybook from "storybook"
 
 BACKGROUND = 0xFF0E0E14
 PANEL = 0xFF1C1C26
@@ -7,12 +8,13 @@ GREY = 0xFF8E8E9E
 DARK_RED = 0xFF900020
 RED = 0xFFF01538
 PALETTE = [0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFFFACC15, 0xFFFB7185, 0xFF818CF8]
-ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "About"]
+ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "Widgets", "About"]
 HINTS = [
   "drag to turn it",
   "tap the sky",
   "tap to add more",
   "draw with a finger",
+  "look at each one",
   "what is running here",
 ]
 HEADER = 64.0
@@ -74,19 +76,17 @@ def tick(pace: Pace) -> Pace
   step = (now - pace.last).clamp(1, 50).to_f / 1000.0
   span = now - pace.since
   if span >= 500
-    Pace(last: now, step: step, since: now, frames: 1, fps: pace.frames * 1000 / span)
+    Pace(last: now, step: step, since: now, frames: 1, fps: (pace.frames * 1000) / span)
   else
     pace.with(last: now, step: step, frames: pace.frames + 1)
   end
 end
 
-def fade(color: Int, alpha: Float) -> Int
-  color % 0x1000000 + (alpha.clamp(0.0, 1.0) * 255.0).to_i!() * 0x1000000
-end
+def fade(color: Int, alpha: Float) -> Int = color % 0x1000000 + (alpha.clamp(0.0, 1.0) * 255.0).to_i!() * 0x1000000
 
 def shade(color: Int, light: Float) -> Int
-  red = scaled(color / 0x10000 % 256, light)
-  green = scaled(color / 0x100 % 256, light)
+  red = scaled((color / 0x10000) % 256, light)
+  green = scaled((color / 0x100) % 256, light)
   blue = scaled(color % 256, light)
   0xFF000000 + red * 0x10000 + green * 0x100 + blue
 end
@@ -95,7 +95,7 @@ def scaled(part: Int, light: Float) -> Int = (part.to_f * light).to_i!().clamp(0
 
 # From 0.0 up to 1.0, mixed from the clock: micro has no `Random`.
 def chance() -> Float
-  mixed = Time.monotonic_ns() % 1000003 * 48271 % 2147483647
+  mixed = ((Time.monotonic_ns() % 1000003) * 48271) % 2147483647
   mixed.to_f / 2147483647.0
 end
 
@@ -138,8 +138,8 @@ def shield(cx: Float, top: Float, size: Float) -> Void
   Canvas.line(cx - size * 0.12, bar, cx + size * 0.12, bar, thick, WHITE)
 end
 
-# The menu is 620 high; a lower screen shrinks it, so the last row is there.
-def menu_scale() -> Float = (Canvas.height() / 620.0).clamp(0.0, 1.0)
+# The menu is 698 high; a lower screen shrinks it, so the last row is there.
+def menu_scale() -> Float = (Canvas.height() / 698.0).clamp(0.0, 1.0)
 
 def row_top(index: Int) -> Float = (220.0 + index.to_f * 78.0) * menu_scale()
 
@@ -147,8 +147,15 @@ def icon(index: Int, x: Float, y: Float, s: Float, color: Int) -> Void
   case index
     0 ->
       Canvas.polygon([x, y - 13.0 * s, x + 12.0 * s, y - 6.0 * s, x, y + 1.0 * s, x - 12.0 * s, y - 6.0 * s], color)
-      Canvas.polygon([x - 12.0 * s, y - 4.0 * s, x - 1.0 * s, y + 3.0 * s, x - 1.0 * s, y + 15.0 * s, x - 12.0 * s, y + 8.0 * s], shade(color, 0.7))
-      Canvas.polygon([x + 12.0 * s, y - 4.0 * s, x + 1.0 * s, y + 3.0 * s, x + 1.0 * s, y + 15.0 * s, x + 12.0 * s, y + 8.0 * s], shade(color, 0.5))
+      Canvas.polygon(
+        [x - 12.0 * s, y - 4.0 * s, x - 1.0 * s, y + 3.0 * s, x - 1.0 * s, y + 15.0 * s, x - 12.0 * s, y + 8.0 * s],
+        shade(color, 0.7),
+      )
+
+      Canvas.polygon(
+        [x + 12.0 * s, y - 4.0 * s, x + 1.0 * s, y + 3.0 * s, x + 1.0 * s, y + 15.0 * s, x + 12.0 * s, y + 8.0 * s],
+        shade(color, 0.5),
+      )
     1 ->
       for ray in 0...8
         angle = ray.to_f * 0.7853982
@@ -163,6 +170,9 @@ def icon(index: Int, x: Float, y: Float, s: Float, color: Int) -> Void
       Canvas.line(x - 11.0 * s, y + 8.0 * s, x - 3.0 * s, y - 8.0 * s, 4.0 * s, color)
       Canvas.line(x - 3.0 * s, y - 8.0 * s, x + 3.0 * s, y + 8.0 * s, 4.0 * s, color)
       Canvas.line(x + 3.0 * s, y + 8.0 * s, x + 11.0 * s, y - 8.0 * s, 4.0 * s, color)
+    4 ->
+      Canvas.rect(x - 13.0 * s, y - 7.0 * s, 26.0 * s, 15.0 * s, 7.5 * s, color)
+      Canvas.circle(x + 5.5 * s, y + 0.5 * s, 5.0 * s, PANEL)
     _ ->
       Canvas.circle(x, y - 10.0 * s, 3.0 * s, color)
       Canvas.line(x, y - 1.0 * s, x, y + 11.0 * s, 5.0 * s, color)
@@ -236,13 +246,7 @@ def turn(p: Point, yaw: Float, pitch: Float) -> Point
 end
 
 def cube_corners() -> List[Point]
-  [-1.0, 1.0].flat_map do |x|
-    [-1.0, 1.0].flat_map do |y|
-      [-1.0, 1.0].map do |z|
-        Point(x: x, y: y, z: z)
-      end
-    end
-  end
+  [-1.0, 1.0].flat_map do |x| [-1.0, 1.0].flat_map do |y| [-1.0, 1.0].map do |z| Point(x: x, y: y, z: z) end end end
 end
 
 def draw_face(face: Face, corners: List[Point]) -> Void
@@ -253,7 +257,7 @@ def draw_face(face: Face, corners: List[Point]) -> Void
   for index in face.corners
     p = corners[index]
     depth = p.z + 4.0
-    flat = flat.push(cx + p.x * size / depth).push(cy + p.y * size / depth)
+    flat = flat.push(cx + (p.x * size) / depth).push(cy + (p.y * size) / depth)
   end
   # Seen from the front the corners turn one way, from behind the other.
   ax = flat[2] - flat[0]
@@ -275,6 +279,7 @@ def cube_demo() -> Void
     Face(corners: [0, 2, 6, 4], color: PALETTE[4]),
     Face(corners: [1, 5, 7, 3], color: PALETTE[5]),
   ]
+
   corners = cube_corners()
   yaw = 0.6
   pitch = 0.5
@@ -334,14 +339,7 @@ def burst(x: Float, y: Float) -> List[Spark]
   (0...36).map do |index|
     angle = index.to_f * 0.1745329
     speed = between(60.0, 260.0)
-    Spark(
-      x: x,
-      y: y,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      life: between(0.8, 1.5),
-      color: color,
-    )
+    Spark(x: x, y: y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, life: between(0.8, 1.5), color: color)
   end
 end
 
@@ -420,16 +418,13 @@ def bounce(ball: Ball, step: Float, w: Float, h: Float) -> Ball
 end
 
 def balls_demo() -> Void
-  balls = (0...8).map do |_|
-    new_ball(between(40.0, Canvas.width() - 40.0), between(100.0, Canvas.height() / 2.0))
-  end
+  balls = (0...8).map do |_| new_ball(between(40.0, Canvas.width() - 40.0), between(100.0, Canvas.height() / 2.0)) end
   pace = new_pace()
   while true
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(x, y) ->
-        balls = (balls + [new_ball(x, y), new_ball(x, y), new_ball(x, y)]).reverse.take(80).reverse
+      Event.Down(x, y) -> balls = (balls + [new_ball(x, y), new_ball(x, y), new_ball(x, y)]).reverse.take(80).reverse
       Event.Idle ->
         pace = tick(pace)
         step = pace.step
@@ -450,7 +445,7 @@ end
 
 # ---- finger paint
 
-def swatch_x(index: Int) -> Float = Canvas.width() * (index.to_f + 0.5) / 7.0
+def swatch_x(index: Int) -> Float = (Canvas.width() * (index.to_f + 0.5)) / 7.0
 
 def draw_paint(strokes: List[Stroke], color: Int) -> Void
   y = Canvas.height() - 40.0
@@ -492,7 +487,7 @@ def paint_demo() -> Void
       Event.Down(x, y) ->
         changed = true
         if y > Canvas.height() - 76.0
-          slot = (x * 7.0 / Canvas.width()).to_i!().clamp(0, 6)
+          slot = ((x * 7.0) / Canvas.width()).to_i!().clamp(0, 6)
           if slot == 6
             strokes = []
           else
@@ -551,11 +546,13 @@ def draw_about() -> Void
     "",
     "Screen: #{Canvas.width().round} x #{Canvas.height().round} dp",
   ]
+
   Canvas.clear(BACKGROUND)
   shield(middle, HEADER + 46.0 * s, 150.0 * s)
   lines.each_with_index do |line, index|
     Canvas.text(middle, HEADER + (256.0 + index.to_f * 26.0) * s, 16.0 * s, 0.5, WHITE, line)
   end
+
   header("About", "agentica-micro")
   Canvas.present()
 end
@@ -567,7 +564,8 @@ def main() -> Void
       1 -> fireworks_demo()
       2 -> balls_demo()
       3 -> paint_demo()
-      4 -> about_page()
+      4 -> Storybook.open()
+      5 -> about_page()
       _ -> return
     end
   end
