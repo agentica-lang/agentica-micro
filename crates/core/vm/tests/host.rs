@@ -70,7 +70,7 @@ fn scalar_calls() {
         }),
     ] {
         let params = [ty];
-        let functions = [
+        let mut functions = [
             HostFunction {
                 key: "Board.sample",
                 params: &[],
@@ -92,6 +92,12 @@ fn scalar_calls() {
             },
         ];
         assert_eq!(run(bytes, &functions), Ok(b"true\n".to_vec()));
+        functions[1] = FakeHost::echo(&[T::Message], T::Message);
+        let crosses = match ty {
+            T::Bytes => Ok(b"true\n".to_vec()),
+            _ => Err(Code::RuntimeHost),
+        };
+        assert_eq!(run(bytes, &functions), crosses, "{ty:?} in a message");
     }
     let called = std::cell::Cell::new(false);
     let reset = HostFunction {
@@ -315,11 +321,16 @@ fn deep_values_round_trip_on_a_small_stack() {
             let trees = [TREE];
             let deep = [echo("Board.links", &links), echo("Board.trees", &trees)];
             assert_eq!(run(program!("deep"), &deep), Ok(b"true\ntrue\n".to_vec()));
+            let message = [T::Message];
+            let deep = ["Board.links", "Board.trees"].map(|key| echo(key, &message));
+            assert_eq!(run(program!("deep"), &deep), Ok(b"true\ntrue\n".to_vec()));
             let functions = [echo("Board.echo", &[T::Result(&T::Int)])];
-            assert_eq!(
-                run(program!("chain"), &functions),
-                Ok(b"true\n{\"a\": \"b\"}\ntrue\nouter\n".to_vec())
-            );
+            for functions in [functions, [echo("Board.echo", &message)]] {
+                assert_eq!(
+                    run(program!("chain"), &functions),
+                    Ok(b"true\n{\"a\": \"b\"}\ntrue\nouter\n".to_vec())
+                );
+            }
         })
         .expect("spawn")
         .join()
@@ -1508,4 +1519,159 @@ fn a_ticket_is_open_while_parked_or_unread() {
     assert_eq!(turn(&mut vm), Status::Finished(Exit::Code(0)));
     assert_eq!(open(&vm), Vec::<u64>::new(), "run ended");
     assert_eq!(host.stdout(), b"true\nend\n");
+}
+
+/// Runs the `Message` program with `flat` in place of each message it sends.
+fn with_flat(change: &dyn Fn(&mut Vec<u8>)) -> Result<Vec<u8>, Code> {
+    let call = |mut args: Vec<V>| {
+        if let Some(V::Message(flat)) = args.first_mut() {
+            change(flat);
+        }
+        args.pop().map(HostCall::Done).ok_or("missing argument")
+    };
+    let echo = HostFunction {
+        call: &call,
+        ..FakeHost::echo(&[T::Message], T::Message)
+    };
+    run(program!("Message"), &[echo])
+}
+
+#[test]
+fn a_message_comes_back_whole_or_not_at_all() {
+    let size = std::cell::Cell::new(0);
+    let whole = with_flat(&|flat| size.set(flat.len()));
+    assert_eq!(whole, Ok(b"true\ntrue\n".to_vec()));
+    let longer = with_flat(&|flat| flat.push(0));
+    assert_eq!(longer, Err(Code::RuntimeHost));
+    for at in 0..size.get() {
+        let cut = with_flat(&|flat| flat.truncate(at));
+        assert_eq!(cut, Err(Code::RuntimeHost), "cut at {at}");
+        // Another byte may be another message, but never a panic.
+        for byte in [0, 1, 0x7f, 0x80, 0xff] {
+            let _ = with_flat(&|flat| flat.iter_mut().skip(at).take(1).for_each(|b| *b = byte));
+        }
+    }
+}
+
+#[test]
+fn a_message_keeps_odd_floats_and_shares_what_holds_nothing() {
+    let functions = [FakeHost::echo(&[T::Message], T::Message)];
+    let registry = HostRegistry::new(&functions);
+    let mut vm = Vm::load_with_registry(program!("message-values"), registry).expect("load");
+    let mut host = FakeHost::new();
+    let run = || run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run");
+    let (room, exit) = Counting::required_room_of(HEAP_MARGIN, run);
+    assert_eq!(exit, Exit::Code(0));
+    assert_eq!(
+        String::from_utf8_lossy(host.stdout()),
+        "Grid(cells: [Cell.Full(+nan.0), Cell.Full(-0.0), Cell.Full(+inf.0)], best: [some(1), none])\ntrue\n"
+    );
+    // An object for each of the 10,000 empty values would take 640 KB more.
+    assert!(room < 1_000_000, "{room}");
+}
+
+#[test]
+fn a_message_that_hides_what_cannot_cross_never_reaches_the_host() {
+    for (bytes, ty, made) in [
+        (
+            program!("hidden-resource").as_slice(),
+            T::Resource("Counter"),
+            V::Resource(1),
+        ),
+        (program!("hidden-float32"), T::Float32, V::Float32(0.5)),
+    ] {
+        let made = std::cell::Cell::new(Some(made));
+        let functions = [
+            HostFunction {
+                key: "Board.make",
+                params: &[],
+                returns: HostReturn::Value(ty),
+                call: &|_| made.take().map(HostCall::Done).ok_or("made one already"),
+            },
+            HostFunction {
+                key: "Board.send",
+                params: &[T::Message],
+                returns: HostReturn::Value(T::Void),
+                call: &|_| panic!("{ty:?} crossed"),
+            },
+        ];
+        assert_eq!(run(bytes, &functions), Err(Code::RuntimeHost), "{ty:?}");
+    }
+}
+
+#[test]
+fn a_message_inside_another_type_fails_at_load() {
+    const LIST: T = T::List(&T::Message);
+    let echo = |params, returns| HostFunction {
+        returns,
+        ..FakeHost::echo(params, T::Message)
+    };
+    for function in [
+        echo(&[LIST], HostReturn::Value(T::Message)),
+        echo(&[T::Message], HostReturn::Value(T::Result(&T::Message))),
+    ] {
+        let functions = [function];
+        let error = Vm::load_with_registry(program!("Message"), HostRegistry::new(&functions))
+            .err()
+            .expect("nested message");
+        assert_eq!(error.code(), Code::LoadHostNestedMessage);
+    }
+    let functions = [echo(&[T::Message], HostReturn::Result(T::Message))];
+    assert!(Vm::load_with_registry(program!("Message"), HostRegistry::new(&functions)).is_ok());
+}
+
+#[test]
+fn hostile_messages_are_refused_before_they_take_memory() {
+    // The tags of `host/message.rs`, and 2^64 - 1 as a size.
+    let [void, string, bytes, list, map, record, variant, ok]: [u8; 8] = [4, 5, 6, 7, 8, 9, 10, 12];
+    const HUGE: [u8; 10] = [255, 255, 255, 255, 255, 255, 255, 255, 255, 1];
+    let mut rows = vec![vec![], vec![200], vec![list, 3, void, void]];
+    for tag in [string, bytes, list, map, record, variant] {
+        rows.push([&[tag][..], &HUGE, &[void; 8]].concat());
+        // More than 64 bits, and a size with no end.
+        rows.push([&[tag][..], &[255; 9], &[2], &[void; 8]].concat());
+        rows.push([&[tag][..], &[255; 40]].concat());
+    }
+    rows.push([list, 1].repeat(100_000));
+    rows.push([ok].repeat(100_000));
+    std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            for row in &rows {
+                let refused =
+                    Counting::with_limit(32 << 20, || with_flat(&|flat| flat.clone_from(row)));
+                let head = &row[..row.len().min(12)];
+                assert_eq!(refused, Err(Code::RuntimeHost), "{head:?}");
+            }
+            // Deep and well formed, but not what the program declares.
+            let deep = [[list, 1].repeat(100_000), vec![list, 0]].concat();
+            let _ = with_flat(&|flat| flat.clone_from(&deep));
+        })
+        .expect("spawn")
+        .join()
+        .expect("no crash");
+}
+
+#[test]
+fn a_message_past_the_heap_limit_ends_the_run() {
+    let functions = [FakeHost::echo(&[T::Message], T::Message)];
+    let execute = |bytes, limit| {
+        let registry = HostRegistry::new(&functions);
+        let mut vm = Vm::load_with_registry(bytes, registry).expect("load");
+        let mut host = FakeHost::new();
+        Counting::with_limit(limit, || {
+            run_to_end(&mut vm, &mut host, 1000, |_, _| panic!("parked")).expect("run")
+        })
+    };
+    let refused = |exit| matches!(exit, Exit::Failed(d) if d.code == Code::RuntimeHeapLimit);
+    assert!(refused(execute(program!("shared"), 1 << 20)));
+    let baseline = Counting::live();
+    let mut done = 0;
+    for limit in (0..64 * 1024).step_by(64) {
+        let exit = execute(program!("Message"), limit);
+        assert!(exit == Exit::Code(0) || refused(exit), "{limit}: {exit:?}");
+        done += usize::from(exit == Exit::Code(0));
+    }
+    assert!((1..1024).contains(&done), "{done}");
+    assert_eq!(Counting::live(), baseline);
 }

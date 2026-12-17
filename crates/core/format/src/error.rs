@@ -187,6 +187,10 @@ pub enum LoadError {
         key: alloc::string::String,
         arity: usize,
     },
+    /// A host function has a message type inside another type.
+    HostNestedMessage {
+        key: alloc::string::String,
+    },
     /// A host function returns a resource inside a list, map, struct
     /// or enum payload.
     HostNestedResource {
@@ -274,6 +278,7 @@ impl LoadError {
             Self::AgenticaVersion => Code::LoadAgenticaVersion,
             Self::AmbiguousHostType { .. } => Code::LoadAmbiguousHostType,
             Self::HostConflict { .. } => Code::LoadHostConflict,
+            Self::HostNestedMessage { .. } => Code::LoadHostNestedMessage,
             Self::HostNestedResource { .. } => Code::LoadHostNestedResource,
             Self::UnknownBuiltin { .. } => Code::LoadUnknownBuiltin,
             Self::FileTooLarge => Code::LoadFileTooLarge,
@@ -342,6 +347,9 @@ impl fmt::Display for LoadError {
             Self::AmbiguousHostType { name } => write!(f, "ambiguous host type: {name}"),
             Self::HostConflict { key, arity } => {
                 write!(f, "conflicting host registration: {key}/{arity}")
+            }
+            Self::HostNestedMessage { key } => {
+                write!(f, "host function has a nested message: {key}")
             }
             Self::HostNestedResource { key } => {
                 write!(f, "host function returns a nested resource: {key}")
