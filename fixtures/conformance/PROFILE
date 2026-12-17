@@ -210,3 +210,6 @@ TCP.flush/2
 TCP.write_limit/2
 TCP.close/1
 TCP.close_listener/1
+TLS.client_context/1
+TLS.connect/4
+TLS.alpn/1

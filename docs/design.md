@@ -500,8 +500,10 @@ number means. A call never blocks: it gives its result, an error, or `None` when
 it is not done. The VM then parks the task, and runs the call again when
 `Net::ready` names the socket. `Wait::net` is true while a task waits on a
 socket, a cancelled send has bytes left or a write buffer holds some, so the
-adapter's wait ends when there is news. The port carries plain bytes, which
-leaves room for TLS: another way to open a socket, with errors of its own.
+adapter's wait ends when there is news. `Net::tls` provides optional client TLS
+(`Tls::check_client`, `Tls::connect`, `Tls::alpn`); targets without it refuse
+`TLS` calls with `RUNTIME-UNSUPPORTED-BUILTIN`. After a TLS handshake, the
+socket uses the same `read`, `write`, `close` and limits as plain TCP.
 
 An adapter with threads keeps to these rules:
 
@@ -576,6 +578,13 @@ notifying the same Rust wait that serves Canvas input. A closing writer
 has up to 30 seconds to send the remaining buffer. A recreated activity
 shows the same run, and its sockets live until that run ends. A DNS lookup
 may return after cancellation, in which case its result is discarded.
+
+For client TLS, Android connects a plain `Socket` first, wraps it in an
+`SSLSocket` with system trust, `HTTPS` hostname verification, SNI for hostnames
+(none for IP literals), TLSv1.2 and TLSv1.3 only, and ALPN on API 29 or higher.
+Because `SSLSocket.close` sends `close_notify` and can block or write, closing
+an `SSLSocket` (including one still handshaking) runs on a background thread
+instead of the VM thread.
 
 ### The pipe between two VMs
 

@@ -615,3 +615,21 @@ def main() -> Void
   TCP.close(socket)
 end
 ```
+
+## TLS
+
+An Android program can connect over TLS with `TLS.client_context`,
+`TLS.connect` and `TLS.alpn`, using the system trust store (`ca_file`,
+`cert_file` and `key_file` must be empty). This example sends an HTTPS GET
+request to `example.com` and prints the status line and a response header:
+
+```agentica
+def main() -> Void
+  ctx = TLS.client_context(TLS.ClientOptions(alpn: ["http/1.1"])).unwrap!
+  socket = TLS.connect("example.com", 443, ctx, 5000).unwrap!
+  TCP.send(socket, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n", 5000).unwrap!
+  puts(TCP.read_line(socket, 5000).unwrap!)
+  puts(TCP.read_line(socket, 5000).unwrap!)
+  TCP.close(socket)
+end
+```

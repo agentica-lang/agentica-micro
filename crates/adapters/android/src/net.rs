@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use micro_hosted::heap::host_io;
-use micro_ports::{Endpoint, Net, NetError, NetErrorKind, NetResult};
+use micro_ports::{Endpoint, Net, NetError, NetErrorKind, NetResult, Tls, TlsClientOptions};
 
 use crate::surface::Surface;
 
@@ -21,6 +21,8 @@ pub enum Op {
     Write,
     Sent,
     Close,
+    ConnectTls,
+    Alpn,
 }
 
 pub trait Bridge {
@@ -61,6 +63,7 @@ impl<'a, B: Bridge> Sockets<'a, B> {
                         -3 => NetErrorKind::Refused,
                         -4 => NetErrorKind::TimedOut,
                         -5 => NetErrorKind::Closed,
+                        -7 => NetErrorKind::Tls,
                         _ => NetErrorKind::Failed,
                     },
                     code: code.filter(|&code| code != 0),
@@ -145,6 +148,62 @@ impl<B: Bridge> Net for Sockets<'_, B> {
 
     fn ready(&self) -> Option<u64> {
         host_io(|| self.surface.net_ready())
+    }
+
+    fn tls(&self) -> Option<&dyn Tls> {
+        Some(self)
+    }
+}
+
+impl<B: Bridge> Tls for Sockets<'_, B> {
+    fn check_client(&self, options: &TlsClientOptions<'_>) -> Result<(), NetError> {
+        if !options.ca_file.is_empty()
+            || !options.cert_file.is_empty()
+            || !options.key_file.is_empty()
+        {
+            return Err(NetError {
+                kind: NetErrorKind::Tls,
+                code: None,
+                text: "Android has no files for ca_file, cert_file or key_file".into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn connect(
+        &self,
+        id: u64,
+        host: &str,
+        port: u16,
+        options: &TlsClientOptions<'_>,
+    ) -> NetResult<Endpoint> {
+        let mut input = Vec::with_capacity(
+            4 + host.len()
+                + options
+                    .alpn
+                    .iter()
+                    .map(|proto| 1 + proto.len())
+                    .sum::<usize>(),
+        );
+        input.extend_from_slice(&(host.len() as u32).to_be_bytes());
+        input.extend_from_slice(host.as_bytes());
+        for proto in options.alpn {
+            input.push(proto.len() as u8);
+            input.extend_from_slice(proto.as_bytes());
+        }
+        self.endpoint(Op::ConnectTls, id, port.into(), &input)
+    }
+
+    fn alpn(&self, id: u64) -> String {
+        host_io(|| {
+            let mut out = [0; REPLY];
+            let len = self.bridge.call(Op::Alpn, id, 0, &[], &mut out);
+            if len > 0 {
+                String::from_utf8_lossy(&out[..len as usize]).into_owned()
+            } else {
+                String::new()
+            }
+        })
     }
 }
 

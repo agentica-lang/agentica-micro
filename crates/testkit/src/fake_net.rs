@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use micro_ports::{Endpoint, Net, NetError, NetErrorKind, NetResult};
+use micro_ports::{Endpoint, Net, NetError, NetErrorKind, NetResult, Tls, TlsClientOptions};
 
 use crate::{Counting, FakeHost};
 
@@ -26,6 +26,9 @@ struct Loopback {
     used: BTreeSet<u64>,
     news: VecDeque<u64>,
     last_port: u16,
+    tls: bool,
+    alpn: BTreeMap<u64, String>,
+    tls_failing: BTreeSet<u64>,
 }
 
 /// One end of a connection. The other one is its neighbor in `ends`.
@@ -57,6 +60,13 @@ fn local(port: u16) -> Endpoint {
 }
 
 impl FakeNet {
+    /// A network with client TLS enabled.
+    pub fn with_tls() -> Self {
+        let net = Self::default();
+        net.0.borrow_mut().tls = true;
+        net
+    }
+
     /// The sockets and listeners that the VM did not close.
     pub fn open(&self) -> usize {
         let net = self.0.borrow();
@@ -205,11 +215,78 @@ impl Net for FakeNet {
                 backlog.into_iter().for_each(|end| net.end(end));
             } else {
                 assert!(net.dialing.remove(&id), "socket {id} closed twice");
+                net.tls_failing.remove(&id);
             }
+            net.alpn.remove(&id);
         });
     }
 
     fn ready(&self) -> Option<u64> {
         self.with(|net| net.news.pop_front())
+    }
+
+    fn tls(&self) -> Option<&dyn Tls> {
+        self.with(|net| net.tls).then_some(self)
+    }
+}
+
+impl Tls for FakeNet {
+    fn check_client(&self, options: &TlsClientOptions<'_>) -> Result<(), NetError> {
+        if [options.ca_file, options.cert_file, options.key_file].contains(&"bad") {
+            return Err(NetError {
+                kind: NetErrorKind::Tls,
+                code: None,
+                text: "bad TLS file".into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn connect(
+        &self,
+        id: u64,
+        host: &str,
+        port: u16,
+        options: &TlsClientOptions<'_>,
+    ) -> NetResult<Endpoint> {
+        self.with(|net| {
+            if net.dialing.insert(id) {
+                assert!(net.used.insert(id), "id {id} again");
+                if host == "tls-fail" {
+                    net.tls_failing.insert(id);
+                }
+                net.news.extend((host != SILENT).then_some(id));
+                return Ok(None);
+            }
+            if host == SILENT {
+                return Ok(None);
+            }
+            if net.tls_failing.remove(&id) {
+                return Err(NetError {
+                    kind: NetErrorKind::Tls,
+                    code: None,
+                    text: "certificate verify failed".into(),
+                });
+            }
+            let mut listeners = net.listeners.iter_mut();
+            let Some((&listener, (_, backlog))) = listeners.find(|(_, (p, _))| *p == port) else {
+                return Err(failed(NetErrorKind::Refused, 111, "Connection refused"));
+            };
+            let end = net.ends.len();
+            backlog.push_back(end + 1);
+            net.ends.extend([End::default(), End::default()]);
+            net.ends[end].id = Some(id);
+            net.dialing.remove(&id);
+            net.sockets.insert(id, end);
+            if let Some(first) = options.alpn.first() {
+                net.alpn.insert(id, first.clone());
+            }
+            net.news.push_back(listener);
+            Ok(Some(local(port)))
+        })
+    }
+
+    fn alpn(&self, id: u64) -> String {
+        self.with(|net| net.alpn.get(&id).cloned().unwrap_or_default())
     }
 }

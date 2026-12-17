@@ -79,6 +79,38 @@ fn tcp_is_unsupported_without_a_network() {
 }
 
 #[test]
+fn tls_is_unsupported_without_tls() {
+    let (_, bytes, _) = programs!("tls")[0];
+    for with_net in [false, true] {
+        let net = FakeNet::default();
+        let mut host = FakeHost::default();
+        let mut vm = Vm::load(bytes).unwrap();
+        if with_net {
+            vm.set_net(&net);
+        }
+        let Status::Finished(Exit::Failed(error)) = vm.run(&mut host, 10_000) else {
+            panic!("the call must fail");
+        };
+        assert_eq!(error.code, Code::RuntimeUnsupportedBuiltin);
+    }
+}
+
+#[test]
+fn tls_programs_match_expected_and_close_every_socket() {
+    let (name, bytes, stdout) = programs!("tls")[0];
+    for steps in [1, 7, 10_000] {
+        let net = FakeNet::with_tls();
+        let mut host = FakeHost::default();
+        let mut vm = Vm::load(bytes).unwrap();
+        vm.set_net(&net);
+        let end = finish(&mut vm, &mut host, &net, steps, false);
+        assert_eq!(end, Status::Finished(Exit::Code(0)), "{name} {steps}");
+        assert_eq!(String::from_utf8_lossy(host.stdout()), stdout, "{name}");
+        assert_eq!(net.open(), 0, "{name}");
+    }
+}
+
+#[test]
 fn a_heap_limit_at_any_point_ends_the_run_and_closes_every_socket() {
     for (name, bytes, _) in programs!(
         "owners",

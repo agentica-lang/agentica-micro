@@ -4,6 +4,9 @@
 
 ### Added
 
+- Android programs can connect over TLS as a client (`TLS.client_context`,
+  `TLS.connect`, `TLS.alpn`), using the system trust store. The hub's Network
+  page connects to `example.com:443` over TLS.
 - The Linux CLI supports `Link` for starting VM threads and sending typed
   messages. Each VM has its own `--max-heap` budget.
 - Android programs can connect and listen with `TCP`. The hub's Network

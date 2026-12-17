@@ -13,10 +13,9 @@ the core profile fails only when called.
 
 The core profile is the one of the pinned release's bytecode spec (§18.5.1) plus `Bytes`: `String#bytes` (also of an interpolation), `Bytes.from_list`, `+`, `Bytes.concat`, `length`, `empty?`, `[i]`, `slice`, `take`, `drop`, `index`, `to_i`, `to_a`, `==` and `String.from_bytes`. `Bytes.build`, `decode`, `scrub` and `incomplete_utf8_length` are outside it.
 
-The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address`, `remote_port`, `write`, `write_bytes`, `flush` and `write_limit`. `TCP` works on the native command line and Android. A `TCP` call on WASI,
-the browser or the boards fails with `RUNTIME-UNSUPPORTED-BUILTIN`.
+The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address`, `remote_port`, `write`, `write_bytes`, `flush` and `write_limit`, and client `TLS`: `client_context`, `connect` and `alpn`. `TCP` works on the native command line and Android, and client `TLS` works on Android. `TLS.listen`, `TLS.server_context` and `TLS.upgrade`, and all `TCP` and `TLS` calls on targets without them, fail with `RUNTIME-UNSUPPORTED-BUILTIN`.
 
-Android uses Java sockets. Error text comes from Java, and the system
+Android uses Java sockets and system TLS trust. `ca_file`, `cert_file` and `key_file` in `TLS.ClientOptions` must be empty on Android, as its programs have no files (a non-empty path fails `TLS.client_context` with `net.tls`), and ALPN needs Android 10 (API 29) or higher (earlier versions negotiate none and `TLS.alpn` returns `""`). Error text comes from Java, and the system
 error number is present when Java exposes an errno. A listener uses the
 first address it can bind. The VM's write buffer counts against its heap
 limit, and the adapter's I/O copies use the Java heap.
