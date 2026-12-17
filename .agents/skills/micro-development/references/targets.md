@@ -77,6 +77,27 @@ the connected phone; without a program both take the demo hub,
 its output is in `adb logcat -s agentica`. `cargo test -p micro-android` tests
 all but the Java and JNI sides.
 
+A frame is shapes or a tree of Android's own widgets, for the UI kit
+(`boards/android/ui.agc`; its loop is `pkg/tui/loop`, so `agentica install`
+comes before `agentica compile`). `ui/wire.agc` gives each part a line,
+`src/tree.rs` checks the tree and its limits, `Tree.java` reads it and
+`Widgets.java` makes and updates the views, by their place in the tree. A press
+comes back with the version of its tree: the kit keeps the last ones, so a late
+press says what the user saw and nothing else. A new kind of widget changes
+those four files, and gets a part in `fixtures/android/widgets.agc`, whose
+first tree is `widgets.frame` (checked by `cargo test`) and `widgets.tree` (the
+same words read by `TreeCheck`, in `just android`). `just android-check` checks
+the types of it all.
+
+No test runs the views. On a phone, after a change of `Widgets.java` or
+`MainActivity.java`, try with `widgets.agcb`:
+
+- each widget, also disabled and with a long text, and a press on each;
+- a scroll that keeps its place when the tree changes;
+- the app hidden and opened again, and an activity made again in the same
+  process (`am start --activity-clear-task`): they show the last tree;
+- a program that fails with widgets on the screen: it shows the failure.
+
 `Canvas.keyboard` is a request that the UI thread picks up once a frame. A
 keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that
 text and turns each edit into Backspaces and new Text; `Keyboard.java` connects

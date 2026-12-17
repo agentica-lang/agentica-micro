@@ -1,0 +1,140 @@
+//! Checks a tree of widgets while it is written, so `Tree.java` reads only
+//! whole ones that Android can show.
+
+const MAX_WIDGETS: usize = 2000;
+const MAX_TEXT: usize = 256 * 1024;
+
+/// Each level is a few calls on the stack of the UI thread.
+const MAX_LEVELS: usize = 50;
+
+/// How many children and texts a widget has, by its kind: the numbers of
+/// `boards/android/ui/wire.agc` and `Tree.java`.
+const KINDS: [(Children, usize); 7] = [
+    (Children::Any, 0),  // row
+    (Children::Any, 0),  // column
+    (Children::One, 0),  // box
+    (Children::None, 0), // spacer
+    (Children::One, 1),  // scroll
+    (Children::None, 1), // text
+    (Children::None, 1), // button
+];
+
+#[derive(Clone, Copy)]
+enum Children {
+    None,
+    One,
+    Any,
+}
+
+#[derive(Default)]
+pub struct Tree {
+    /// The children still to come of each widget that is open.
+    open: Vec<usize>,
+    widgets: usize,
+    text: usize,
+}
+
+impl Tree {
+    pub fn is_whole(&self) -> bool {
+        self.widgets > 0 && self.open.is_empty()
+    }
+
+    pub fn add<'a>(
+        &mut self,
+        kind: i64,
+        children: i64,
+        texts: impl Iterator<Item = &'a str>,
+    ) -> Result<(), &'static str> {
+        let shape = usize::try_from(kind).ok().and_then(|kind| KINDS.get(kind));
+        let (Some((takes, words)), Ok(children)) = (shape, usize::try_from(children)) else {
+            return Err("there is no such widget");
+        };
+        let (count, bytes) = texts.fold((0, 0), |(count, bytes), text| {
+            (count + 1, bytes + text.len())
+        });
+        let fits = match takes {
+            Children::None => children == 0,
+            Children::One => children == 1,
+            Children::Any => true,
+        };
+        if !fits || count != *words {
+            return Err("there is no such widget");
+        }
+        if self.is_whole() {
+            return Err("the tree has all its widgets");
+        }
+        if self.widgets == MAX_WIDGETS {
+            return Err("the tree has more than 2000 widgets");
+        }
+        if bytes > MAX_TEXT - self.text {
+            return Err("the tree has more than 256 KiB of text");
+        }
+        if self.open.len() == MAX_LEVELS {
+            return Err("the tree has more than 50 levels");
+        }
+        self.widgets += 1;
+        self.text += bytes;
+        if let Some(left) = self.open.last_mut() {
+            *left -= 1;
+        }
+        self.open.push(children);
+        while self.open.last() == Some(&0) {
+            self.open.pop();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COL: i64 = 1;
+    const BOX: i64 = 2;
+    const TEXT: i64 = 5;
+
+    fn add(tree: &mut Tree, kind: i64, children: i64, texts: &[&str]) -> bool {
+        tree.add(kind, children, texts.iter().copied()).is_ok()
+    }
+
+    #[test]
+    fn a_tree_takes_only_what_java_can_show() {
+        let mut tree = Tree::default();
+        for (kind, children, texts) in [
+            (-1, 0, &[][..]),
+            (KINDS.len() as i64, 0, &[]),
+            (COL, -1, &[]),
+            (BOX, 0, &[]),
+            (BOX, 2, &[]),
+            (TEXT, 1, &["a"]),
+            (TEXT, 0, &[]),
+            (TEXT, 0, &["a", "b"]),
+        ] {
+            assert!(!add(&mut tree, kind, children, texts), "{kind} {children}");
+        }
+        assert!(!tree.is_whole());
+        assert!(add(&mut tree, COL, 2, &[]));
+        assert!(add(&mut tree, BOX, 1, &[]));
+        assert!(add(&mut tree, COL, 0, &[]));
+        assert!(!tree.is_whole());
+        assert!(add(&mut tree, TEXT, 0, &["a"]));
+        assert!(tree.is_whole());
+        assert!(!add(&mut tree, TEXT, 0, &["one too many"]));
+    }
+
+    #[test]
+    fn a_tree_has_limits() {
+        let count = |kind, children, text: &str| {
+            let mut tree = Tree::default();
+            assert!(add(&mut tree, COL, i64::MAX, &[]));
+            let texts = [text];
+            let texts = if kind == TEXT { &texts[..] } else { &[] };
+            (0..)
+                .take_while(|_| add(&mut tree, kind, children, texts))
+                .count()
+        };
+        assert_eq!(count(TEXT, 0, ""), MAX_WIDGETS - 1);
+        assert_eq!(count(TEXT, 0, &"x".repeat(MAX_TEXT / 2)), 2);
+        assert_eq!(count(BOX, 1, ""), MAX_LEVELS - 1);
+    }
+}

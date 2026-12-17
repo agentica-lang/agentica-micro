@@ -29,6 +29,8 @@ pub enum Event {
     /// The size is another one. Kept apart from the queue, so it is never
     /// dropped and comes once however often the size changed.
     Resize,
+    /// A press on a widget: the version of its tree, and its number there.
+    Widget(i32, i32),
 }
 
 impl Event {

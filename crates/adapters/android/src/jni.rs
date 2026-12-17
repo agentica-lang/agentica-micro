@@ -256,6 +256,16 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_press(
+    _: Env,
+    _: Object,
+    tree: i32,
+    number: i32,
+) {
+    SURFACE.push(Event::Widget(tree, number));
+}
+
 /// # Safety
 /// Called by the JVM; `text` is a direct buffer of at least `length` bytes.
 #[unsafe(no_mangle)]

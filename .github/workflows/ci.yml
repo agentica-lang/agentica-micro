@@ -265,6 +265,11 @@ jobs:
           test "$(agentica --version)" = "$VERSION"
           just qemu-check
 
+      - name: Check the Android modules and programs
+        run: |
+          export PATH="$HOME/agentica/bin:$PATH"
+          just android-check
+
   slow:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

@@ -183,7 +183,7 @@ pub fn failure_frame(message: &str, (width, height): (f32, f32)) -> Vec<u32> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
     use super::*;
@@ -207,7 +207,7 @@ mod tests {
 
     /// Runs `bytes` with `ui` on another thread, which also gets the log.
     /// The surface ends with the run, also when it panics.
-    fn play_with<T: Send>(
+    pub fn play_with<T: Send>(
         bytes: &[u8],
         ui: impl FnOnce(&Surface, Receiver<String>) -> T + Send,
     ) -> (Result<(), String>, T, Vec<String>) {

@@ -66,6 +66,9 @@ final class Native {
 
     static native void event(int kind, float x, float y);
 
+    /** A press on a widget, by its number in the tree of that version. */
+    static native void press(int tree, int number);
+
     /** Text that was typed, in UTF-8. */
     static native void text(ByteBuffer text, int length);
 

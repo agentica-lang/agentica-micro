@@ -13,6 +13,11 @@
 - `Canvas.wait(ms)` waits for an event with no busy loop, the event `Resize`
   tells of a new screen size, `Canvas.text_width` measures a text, and
   `Canvas.clip` draws only inside a rectangle.
+- A UI kit for the Android app (`boards/android/ui.agc`): a program is a
+  model, an `update` and a `view`, shown with Android's own widgets. This
+  first part has text, buttons, rows, columns, boxes, spacers and scrolls. Its
+  loop is the one of agentica-tui, so a program that uses it needs
+  `agentica install`.
 
 ## [0.3.0-beta.2] - 2026-12-17
 

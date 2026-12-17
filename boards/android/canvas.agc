@@ -21,6 +21,9 @@
 # Resize says that `width()` or `height()` changed since the last one, such
 # as when the keyboard opens: read them again and draw. It is never dropped,
 # and comes before the input that waits.
+#
+# Widget is a press on a widget of a tree (`Canvas.tree`): the version of the
+# tree that was on the screen, and the number of the widget in it.
 enum Event
   Down(Float, Float)
   Move(Float, Float)
@@ -30,6 +33,7 @@ enum Event
   Backspace
   Enter
   Resize
+  Widget(Int, Int)
   Idle
 end
 
@@ -68,6 +72,15 @@ host module Canvas
   # too, and each frame starts with none. With no width or no height, or a
   # negative one, nothing shows.
   def clip(x: Float, y: Float, w: Float, h: Float) -> Void
+
+  # Starts a frame that is a tree of Android's own widgets in place of
+  # shapes, and gives its version. `ui.agc` is the module for it.
+  def tree() -> Int
+
+  # The next widget of the tree, each one before its children; `ui/wire.agc`
+  # has the numbers. RUNTIME-HOST for one that does not fit where it is, or
+  # past 2,000 widgets, 256 KiB of text or 50 levels.
+  def widget(kind: Int, flags: Int, value: Int, children: Int, texts: List[String]) -> Void
 
   # Shows the frame and waits until the screen has taken it, so a loop
   # that presents runs at the screen's rate.
