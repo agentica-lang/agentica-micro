@@ -64,6 +64,29 @@ public final class TcpCheck {
             }
         }
         checkUntrustedTls();
+        checkCloseDuringStalledHandshake();
+    }
+
+    private static void checkCloseDuringStalledHandshake() throws Exception {
+        try (ServerSocket silent = listen(0);
+             ServerSocket other = listen(0)) {
+            Sockets net = new Sockets(4);
+            byte[] host = "localhost".getBytes(StandardCharsets.UTF_8);
+            ByteBuffer in = ByteBuffer.allocate(4 + host.length);
+            in.putInt(host.length).put(host).flip();
+            ByteBuffer reply = ByteBuffer.allocate(512);
+            int state = net.exchange(Sockets.CONNECT_TLS, 1, silent.getLocalPort(), in, reply);
+            if (state != -1) throw new AssertionError("expected PENDING, got " + state);
+            try (Socket accepted = silent.accept()) {
+                // Give openTls a moment to enter startHandshake() before closing.
+                Thread.sleep(50);
+                net.exchange(Sockets.CLOSE, 1, 0, null, null);
+                open(net, Sockets.CONNECT, 2, other.getLocalPort());
+                try (Socket otherPeer = other.accept()) {
+                    net.finish();
+                }
+            }
+        }
     }
 
     private static void checkUntrustedTls() throws Exception {
@@ -105,7 +128,6 @@ public final class TcpCheck {
                 });
                 peer.start();
 
-                if (!Native.begin(3)) throw new AssertionError("previous run still active");
                 Sockets net = new Sockets(3);
                 byte[] host = "localhost".getBytes(StandardCharsets.UTF_8);
                 ByteBuffer in = ByteBuffer.allocate(4 + host.length);

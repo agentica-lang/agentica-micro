@@ -1,4 +1,6 @@
 argument: network: an ALPN protocol name is 1 to 255 bytes
+argument: network: an ALPN protocol name is 1 to 255 bytes
+argument: network: the ALPN protocols take more than 65535 bytes
 argument: network: path cannot contain NUL
 argument: network: cert_file and key_file go together
 net.tls: network: TLS client setup failed

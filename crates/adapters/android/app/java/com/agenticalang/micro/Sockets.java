@@ -96,22 +96,31 @@ final class Sockets {
 
     private static boolean isIpLiteral(String host) {
         if (host.indexOf(':') >= 0) return true;
-        int dots = 0, value = 0, digits = 0;
-        for (int i = 0; i < host.length(); i++) {
-            char c = host.charAt(i);
-            if (c == '.') {
-                if (digits == 0 || dots == 3) return false;
-                dots++;
-                value = 0;
-                digits = 0;
-            } else if (c >= '0' && c <= '9') {
-                value = value * 10 + (c - '0');
-                if (++digits > 3 || value > 255) return false;
-            } else {
-                return false;
-            }
+        String[] parts = host.split("\\.", -1);
+        if (parts.length < 1 || parts.length > 4) return false;
+        for (String part : parts) {
+            if (!isIpv4Part(part)) return false;
         }
-        return dots == 3 && digits > 0;
+        return true;
+    }
+
+    private static boolean isIpv4Part(String part) {
+        if (part.isEmpty()) return false;
+        if (part.startsWith("0x") || part.startsWith("0X")) {
+            if (part.length() == 2) return false;
+            for (int i = 2; i < part.length(); i++) {
+                char c = part.charAt(i);
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        for (int i = 0; i < part.length(); i++) {
+            char c = part.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 
     private static int endpoint(InetAddress address, int port, ByteBuffer out) {
@@ -142,6 +151,7 @@ final class Sockets {
 
     private final class Link {
         Socket socket;
+        Socket plainSocket;
         ServerSocket server;
         Closeable opening;
         Socket accepted;
@@ -193,15 +203,17 @@ final class Sockets {
             if (!listen) {
                 Socket plain = connectPlain(host, port);
                 if (plain == null) return;
+                boolean abort = false;
                 synchronized (Sockets.this) {
                     if (closed) {
                         if (opening == plain) opening = null;
-                        shut(plain);
-                        return;
+                        abort = true;
+                    } else {
+                        socket = plain;
+                        opening = null;
                     }
-                    socket = plain;
-                    opening = null;
                 }
+                if (abort) shut(plain);
                 return;
             }
             IOException failed = new UnknownHostException(host);
@@ -236,24 +248,38 @@ final class Sockets {
         }
 
         void openTls(String host, int port, String[] alpnList) throws Throwable {
+            String tlsHost = host.endsWith(".") && host.length() > 1
+                    ? host.substring(0, host.length() - 1)
+                    : host;
             Socket plain = connectPlain(host, port);
             if (plain == null) return;
             SSLSocket ssl = null;
             try {
                 SSLSocketFactory factory = SSLContext.getDefault().getSocketFactory();
-                ssl = (SSLSocket) factory.createSocket(plain, host, port, true);
+                ssl = (SSLSocket) factory.createSocket(plain, tlsHost, port, true);
+                boolean abort = false;
                 synchronized (Sockets.this) {
                     if (closed) {
                         if (opening == plain) opening = null;
-                        shut(ssl);
-                        return;
+                        abort = true;
+                    } else {
+                        plainSocket = plain;
+                        opening = ssl;
                     }
-                    opening = ssl;
+                }
+                if (abort) {
+                    shut(plain);
+                    shut(ssl);
+                    return;
                 }
                 SSLParameters params = ssl.getSSLParameters();
                 params.setEndpointIdentificationAlgorithm("HTTPS");
-                if (!isIpLiteral(host)) {
-                    params.setServerNames(Collections.singletonList(new SNIHostName(host)));
+                if (!isIpLiteral(tlsHost)) {
+                    try {
+                        params.setServerNames(Collections.singletonList(new SNIHostName(tlsHost)));
+                    } catch (IllegalArgumentException e) {
+                        throw new SSLHandshakeException("invalid TLS host name: " + e.getMessage());
+                    }
                 } else {
                     params.setServerNames(Collections.emptyList());
                 }
@@ -278,15 +304,20 @@ final class Sockets {
                     opening = null;
                 }
             } finally {
+                Socket toShutPlain = null;
+                SSLSocket toShutSsl = null;
                 synchronized (Sockets.this) {
                     if (opening == plain) {
                         opening = null;
-                        shut(plain);
+                        toShutPlain = plain;
                     } else if (ssl != null && opening == ssl) {
                         opening = null;
-                        shut(ssl);
+                        toShutSsl = ssl;
+                        toShutPlain = plain;
                     }
                 }
+                shut(toShutPlain);
+                shut(toShutSsl);
             }
         }
 
@@ -352,6 +383,7 @@ final class Sockets {
 
         void close(ByteBuffer in, int copied, long lingerMs, boolean graceful) {
             closed = true;
+            boolean isTls = socket instanceof SSLSocket || opening instanceof SSLSocket;
             Future<?> timeout = null;
             try {
                 if (reader != null) reader.shutdownNow();
@@ -359,7 +391,7 @@ final class Sockets {
                 if (in == null || !in.hasRemaining() || socket == null) {
                     output = null;
                     if (writer != null) writer.shutdownNow();
-                    if (socket instanceof SSLSocket || opening instanceof SSLSocket) {
+                    if (isTls) {
                         new Thread(() -> dispose(graceful), "agentica TLS close").start();
                     } else {
                         dispose(graceful);
@@ -367,13 +399,20 @@ final class Sockets {
                     return;
                 }
                 byte[] tail = take(in);
-                timeout = deadlines.schedule(() -> dispose(false), lingerMs, TimeUnit.MILLISECONDS);
+                Runnable onTimeout = isTls
+                        ? () -> new Thread(() -> dispose(false), "agentica TLS close").start()
+                        : () -> dispose(false);
+                timeout = deadlines.schedule(onTimeout, lingerMs, TimeUnit.MILLISECONDS);
                 Future<?> deadline = timeout;
                 if (writer == null) writer = worker("write");
                 writer.execute(() -> drain(tail, copied, deadline));
                 writer.shutdown();
             } catch (Throwable failed) {
-                dispose(false);
+                if (isTls) {
+                    new Thread(() -> dispose(false), "agentica TLS close").start();
+                } else {
+                    dispose(false);
+                }
                 output = null;
                 if (timeout != null) timeout.cancel(false);
                 if (writer != null) writer.shutdownNow();
@@ -398,24 +437,45 @@ final class Sockets {
         }
 
         void dispose(boolean graceful) {
+            Socket sock, plain, acc;
+            ServerSocket srv;
+            Closeable openHandle;
+            CountDownLatch acceptLatch;
             synchronized (Sockets.this) {
                 if (disposed) return;
                 disposed = true;
-                if (socket != null && graceful && !(socket instanceof SSLSocket)) {
-                    try { socket.shutdownInput(); } catch (Throwable ignored) {}
-                    try { socket.shutdownOutput(); } catch (Throwable ignored) {}
-                }
-                shut(socket);
-                shut(server);
-                // The JDK releases a listener's descriptor when a blocked accept returns.
-                if (accepting != null) {
-                    try { accepting.await(); }
-                    catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-                }
-                shut(opening);
+                sock = socket;
+                plain = plainSocket;
+                srv = server;
+                acceptLatch = accepting;
+                openHandle = opening;
                 opening = null;
-                shut(accepted);
+                acc = accepted;
+                accepted = null;
             }
+            if (sock != null && graceful && !(sock instanceof SSLSocket)) {
+                try { sock.shutdownInput(); } catch (Throwable ignored) {}
+                try { sock.shutdownOutput(); } catch (Throwable ignored) {}
+            }
+            if (sock instanceof SSLSocket) {
+                if (!graceful && plain != null) shut(plain);
+                shut(sock);
+            } else {
+                shut(sock);
+            }
+            shut(srv);
+            // The JDK releases a listener's descriptor when a blocked accept returns.
+            if (acceptLatch != null) {
+                try { acceptLatch.await(); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            }
+            if (openHandle instanceof SSLSocket) {
+                if (plain != null) shut(plain);
+                shut(openHandle);
+            } else {
+                shut(openHandle);
+            }
+            shut(acc);
         }
     }
 

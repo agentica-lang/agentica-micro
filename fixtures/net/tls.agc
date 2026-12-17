@@ -15,6 +15,10 @@ end
 def main() -> Void
   # Context checks
   puts(check_error(TLS.client_context(TLS.ClientOptions(alpn: [""]))))
+  long256 = List.repeat("x", 256).join("")
+  puts(check_error(TLS.client_context(TLS.ClientOptions(alpn: [long256]))))
+  long255 = List.repeat("x", 255).join("")
+  puts(check_error(TLS.client_context(TLS.ClientOptions(alpn: List.repeat(long255, 257)))))
   puts(check_error(TLS.client_context(TLS.ClientOptions(ca_file: "a#{String.from_code(0)}b"))))
   puts(check_error(TLS.client_context(TLS.ClientOptions(cert_file: "c"))))
   puts(check_error(TLS.client_context(TLS.ClientOptions(ca_file: "bad"))))
