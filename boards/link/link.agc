@@ -40,7 +40,11 @@ host module Link
   # Copies the message out. It waits while the room is full; 0 does not wait.
   def send(peer: Peer, message: Message, timeout_ms: Int) -> Result[Void]
 
-  # Takes the next message. What was sent before an end still comes.
+  # After giving every message sent, recv gives the latest reason on the pipe:
+  # link.closed after close or a dropped peer, and link.ended or link.crashed
+  # when the other VM exits, even if it called close first.
+  # Handle link.closed and link.ended alike: link.closed can come before a
+  # crash is known, or stay the final reason if the other VM dropped the peer.
   def recv(peer: Peer, timeout_ms: Int) -> Result[Message]
 
   # Sends no more. What the other side sends still comes.

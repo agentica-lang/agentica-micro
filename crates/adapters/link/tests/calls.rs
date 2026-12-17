@@ -183,6 +183,10 @@ fn each_end_wakes_every_call_that_waits() {
     assert_eq!(one.send(0, vec![0], 0, 9), Ok(Some(Sent::Done)));
     assert_eq!(one.send(1, vec![1], 0, 9), Ok(None));
     one.close();
+    assert_eq!(
+        one.send(2, vec![2], 0, 0),
+        Ok(Some(Sent::Over(End::Closed)))
+    );
     let closed = Answer::Sent(Sent::Over(End::Closed));
     assert_eq!(all_done(one, 0), [(1, closed)]);
 }

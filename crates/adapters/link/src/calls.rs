@@ -105,8 +105,10 @@ impl<L: Line> Calls<L> {
             }
         } else {
             let refused = self.line.change(|pipe, side| {
-                let sent = (!pipe.fits(message.len()))
-                    .then(|| pipe.send_end(side).map_or(Sent::TooBig, Sent::Over));
+                let sent = pipe
+                    .send_end(side)
+                    .map(Sent::Over)
+                    .or_else(|| (!pipe.fits(message.len())).then_some(Sent::TooBig));
                 (sent, false)
             });
             if refused.is_some() {
