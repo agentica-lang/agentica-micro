@@ -152,7 +152,7 @@ final class Sockets {
     }
 
     private static final class TlsTransport extends Socket {
-        boolean eof;
+        boolean readThroughStream, eof;
 
         TlsTransport() {
             super(Proxy.NO_PROXY);
@@ -162,12 +162,14 @@ final class Sockets {
         @Override public InputStream getInputStream() throws IOException {
             return new FilterInputStream(super.getInputStream()) {
                 @Override public int read() throws IOException {
+                    readThroughStream = true;
                     int got = in.read();
                     if (got < 0) eof = true;
                     return got;
                 }
 
                 @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+                    readThroughStream = true;
                     int got = in.read(bytes, offset, length);
                     if (got < 0) eof = true;
                     return got;
@@ -190,7 +192,7 @@ final class Sockets {
         byte[] input;
         int count;
         String alpn = "";
-        boolean cleanEof = true;
+        boolean cleanEof, readIsProbe;
 
         boolean opening(Closeable candidate) {
             synchronized (Sockets.this) {
@@ -407,8 +409,10 @@ final class Sockets {
                 if (!closed) {
                     input = chunk;
                     count = got;
-                    if (got == 0) cleanEof = clean && !(plainSocket instanceof TlsTransport
-                            && ((TlsTransport) plainSocket).eof);
+                    if (got == 0 && plainSocket instanceof TlsTransport) {
+                        TlsTransport transport = (TlsTransport) plainSocket;
+                        cleanEof = clean && transport.readThroughStream && !transport.eof;
+                    }
                 }
             }
         }
@@ -582,6 +586,7 @@ final class Sockets {
             case PROBE:
                 if (link.read == null) {
                     Job job = link.read = new Job();
+                    link.readIsProbe = op == PROBE;
                     if (link.reader == null) link.reader = worker(op == ACCEPT ? "accept" : "read");
                     link.reader.execute(() -> job.perform(id, () -> {
                         if (op == ACCEPT) link.accept();
@@ -590,6 +595,7 @@ final class Sockets {
                     return PENDING;
                 }
                 int state = link.read.status(out);
+                if (op == PROBE && state == PENDING && !link.readIsProbe) return 1;
                 if (state < 0) return state;
                 if (op == PROBE) {
                     if (link.input != null) return 0;
@@ -639,7 +645,7 @@ final class Sockets {
                 }
                 return 0;
             case CLEAN_EOF:
-                return link.cleanEof ? 1 : 0;
+                return (!(link.socket instanceof SSLSocket) || link.cleanEof) ? 1 : 0;
             default:
                 return -6;
         }

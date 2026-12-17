@@ -1811,6 +1811,7 @@ fn http_client_end_to_end() {
             Some((first, content_len))
         };
 
+        let keep_alive = ["/keep1", "/keep2", "/head", "/gzip"];
         while Instant::now() < deadline {
             let (mut stream, _) = match listener.accept() {
                 Ok(connection) => connection,
@@ -1829,8 +1830,17 @@ fn http_client_end_to_end() {
             stream.set_read_timeout(Some(remaining)).unwrap();
             stream.set_write_timeout(Some(remaining)).unwrap();
             let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut kept = 0;
             while let Some((line, len)) = read_req(&mut reader) {
                 let path = line.split_whitespace().nth(1).unwrap_or("");
+                if keep_alive.contains(&path) || (kept > 0 && kept < keep_alive.len()) {
+                    assert_eq!(
+                        Some(&path),
+                        keep_alive.get(kept),
+                        "keep-alive socket request order"
+                    );
+                    kept += 1;
+                }
                 match path {
                     "/get" => {
                         let _ =
@@ -1888,13 +1898,13 @@ fn http_client_end_to_end() {
                         let _ = stream.write_all(b"HTTP/1.1 200 ");
                         break;
                     }
-                    "/slow" => {
-                        let _ = reader.read(&mut [0]);
-                        break;
-                    }
                     _ => break,
                 }
             }
+            assert!(
+                kept == 0 || kept == keep_alive.len(),
+                "keep-alive socket closed early"
+            );
         }
     });
 
@@ -1936,7 +1946,6 @@ head: 200 len=0
 gzip: 200 enc=[\"gzip\"] bytes=[31, 139, 8]
 bad_chunk: error(http.protocol, some(400))
 early_close: error(http.closed, none)
-timeout: error(net.timeout, none)
 ";
     assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
 }

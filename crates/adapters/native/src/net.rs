@@ -42,7 +42,7 @@ type ReadResult = io::Result<Option<Vec<u8>>>;
 struct Reader {
     requests: Sender<(usize, bool)>,
     replies: Receiver<ReadResult>,
-    pending: bool,
+    pending_probe: Option<bool>,
 }
 
 enum State {
@@ -420,15 +420,15 @@ impl Stream {
                 self.input.insert(Reader {
                     requests,
                     replies,
-                    pending: false,
+                    pending_probe: None,
                 })
             }
         };
-        if reader.pending {
+        if let Some(pending_probe) = reader.pending_probe {
             let Some(result) = answer(&reader.replies)? else {
-                return Ok(None);
+                return Ok((probe && !pending_probe).then_some(true));
             };
-            reader.pending = false;
+            reader.pending_probe = None;
             match result {
                 Ok(Some(chunk)) => {
                     self.eof = chunk.is_empty();
@@ -447,7 +447,7 @@ impl Stream {
             .requests
             .send((size.min(READ_CHUNK), probe))
             .map_err(|_| lost())?;
-        reader.pending = true;
+        reader.pending_probe = Some(probe);
         Ok(None)
     }
 
@@ -644,6 +644,33 @@ impl Net for Sockets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_probe_does_not_wait_on_a_read_left_by_a_cancelled_task() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let State::Stream(mut stream) =
+            stream(TcpStream::connect(listener.local_addr().unwrap()).unwrap())
+        else {
+            unreachable!();
+        };
+        let (mut peer, _) = listener.accept().unwrap();
+        let (wake, news) = Wake::channel();
+        let tell = || Teller(1, wake.sender());
+
+        assert_eq!(stream.read(&mut [0], tell()).unwrap(), None);
+        assert_eq!(stream.poll_input(1, true, tell()).unwrap(), Some(true));
+
+        peer.write_all(b"x").unwrap();
+        news.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(stream.poll_input(1, true, tell()).unwrap(), Some(false));
+        let mut byte = [0];
+        assert_eq!(stream.read(&mut byte, tell()).unwrap(), Some(1));
+        assert_eq!(byte, *b"x");
+
+        assert_eq!(stream.poll_input(1, true, tell()).unwrap(), None);
+        news.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(stream.poll_input(1, true, tell()).unwrap(), Some(true));
+    }
 
     #[test]
     fn a_closed_socket_drops_what_its_peer_does_not_read_in_time() {

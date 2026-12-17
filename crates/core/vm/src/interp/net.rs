@@ -53,6 +53,7 @@ pub(super) struct NetWait {
     /// Whether its operation is under way, or it waits for its turn.
     has_turn: bool,
     expired: bool,
+    pub(super) probing: bool,
     /// The text or the bytes of a send, and how many of them are out.
     sending: Option<(Value, usize)>,
     flush: Option<Flush>,
@@ -424,7 +425,7 @@ impl<'a> Network<'a> {
     /// deadline does not start; the close of a socket in time goes first.
     fn is_late(&mut self, wait: &NetWait, now_ms: u64) -> bool {
         wait.expired
-            || !wait.has_turn
+            || (!wait.has_turn || wait.probing)
                 && wait.deadline_ms.is_some_and(|deadline| deadline <= now_ms)
                 && self.find(wait.socket).is_some()
     }
@@ -589,11 +590,17 @@ impl NetWait {
             deadline_ms,
             has_turn,
             expired: false,
+            probing: false,
             sending: None,
             flush: None,
             #[cfg(feature = "http")]
             head_scan: Default::default(),
         }
+    }
+
+    #[cfg(feature = "http")]
+    pub(super) fn expired(&self) -> bool {
+        self.expired
     }
 
     pub(super) fn expire(&mut self) {
@@ -750,8 +757,14 @@ impl<'a> Vm<'a> {
             args: &args,
             arity,
         };
+        let wait = wait.map(|mut wait| {
+            if self.net.is_late(&wait, call.now_ms) {
+                wait.expire();
+            }
+            wait
+        });
         let step = match wait {
-            Some(wait) if self.net.is_late(&wait, call.now_ms) => {
+            Some(wait) if wait.expired && !wait.probing => {
                 // The peer may have a part of the operation under way.
                 if wait.has_turn && !is_accept {
                     self.net.close(&mut self.scheduler, wait.socket, false)?;
@@ -1325,6 +1338,61 @@ impl Call<'_> {
 mod tests {
     use super::*;
     use micro_testkit::FakeNet;
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn idle_expiry_releases_the_read_queue_without_closing() -> Result<(), Code> {
+        for slow_probe in [false, true] {
+            let port = FakeNet::with_pending_probe();
+            let mut host = micro_testkit::FakeHost::default();
+            let mut vm = Vm::load(include_bytes!(
+                "../../../../../fixtures/net/http_client.agcb"
+            ))
+            .map_err(|_| INTERNAL)?;
+            vm.set_net(&port);
+            assert!(matches!(port.listen(1, "localhost", 8000), Ok(Some(_))));
+            assert!(matches!(
+                Net::connect(&port, 2, "localhost", 8000),
+                Ok(None)
+            ));
+            assert!(matches!(
+                Net::connect(&port, 2, "localhost", 8000),
+                Ok(Some(_))
+            ));
+            let task = vm.scheduler.active_key()?;
+            vm.net.insert(2, task);
+            vm.state.registers = alloc::vec![handle(SOCKET, 2, 0)?, Value::int(1)];
+            let mut turn = Turn {
+                budget: 100,
+                used: 0,
+            };
+            if slow_probe {
+                let step =
+                    vm.http_builtin(&host, micro_builtins::http::Http::Idle, 0, 2, &mut turn);
+                assert!(matches!(step, Ok(Flow::Park)));
+            } else {
+                assert!(vm.net.find(2).ok_or(INTERNAL)?.enter(Side::Read, task)?);
+                vm.scheduler.task(task)?.net = Some(NetWait::new(2, Side::Read, Some(1), false));
+            }
+            host.wait_for(Some(2_000_000));
+            let step = vm.http_builtin(&host, micro_builtins::http::Http::Idle, 0, 2, &mut turn);
+            assert!(matches!(step, Ok(Flow::Next)));
+            let socket = vm.net.find(2);
+            assert!(socket.is_some(), "idle expiry closed the socket");
+            assert!(socket.ok_or(INTERNAL)?.queue(Side::Read).is_empty());
+            let (ok, value) = vm
+                .state
+                .registers
+                .first()
+                .and_then(Value::as_result)
+                .ok_or(INTERNAL)?;
+            assert_eq!(ok, slow_probe);
+            if slow_probe {
+                assert_eq!(value.as_bool(), Some(true));
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn half_close_waits_for_the_write_acknowledgement() -> Result<(), Code> {

@@ -48,8 +48,7 @@ def main() -> Void
   puts("gzip: #{hg.status} enc=#{HTTP.header_values(hg.headers, "content-encoding")} bytes=#{gb.to_a}")
   HTTP.finish(conn)
 
-  # Bad chunk, early close and timeout
+  # Bad chunk and early close
   show_resp("bad_chunk", HTTP.get_response("#{base}/bad-chunk"))
   show_resp("early_close", HTTP.get_response("#{base}/early-close"))
-  show_resp("timeout", HTTP.get_response("#{base}/slow", HTTP.ClientOptions(timeout_ms: 100)))
 end

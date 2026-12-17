@@ -299,7 +299,7 @@ impl ResponseScan {
         let block = if self.block_start == 0 {
             MAX_HEAD
         } else {
-            self.block_start.saturating_add(MAX_BLOCK)
+            self.block_start.saturating_add(MAX_BLOCK).saturating_add(1)
         };
         line.min(block).saturating_sub(self.scanned)
     }
@@ -308,6 +308,9 @@ impl ResponseScan {
         for &byte in buf.get(self.scanned..).unwrap_or_default() {
             self.scanned = self.scanned.saturating_add(1);
             let line_len = self.scanned.saturating_sub(self.line_start);
+            if self.block_start != 0 && self.scanned.saturating_sub(self.block_start) > MAX_BLOCK {
+                return Err(HttpError::BlockTooLarge);
+            }
             if byte == b'\n' {
                 if line_len < 2 || buf.get(self.scanned.saturating_sub(2)) != Some(&b'\r') {
                     return Err(HttpError::BareLf);
@@ -332,13 +335,7 @@ impl ResponseScan {
                 self.line_start = self.scanned;
             }
             if self.allowance() == 0 {
-                return Err(
-                    if self.scanned.saturating_sub(self.block_start) >= MAX_BLOCK {
-                        HttpError::BlockTooLarge
-                    } else {
-                        HttpError::LineTooLong
-                    },
-                );
+                return Err(HttpError::LineTooLong);
             }
         }
         Ok(false)
@@ -494,18 +491,16 @@ pub fn parse_response_head(buf: &[u8]) -> Result<HeadParse<'_>, TryReserveError>
         }
     }
 
-    if !(100..=599).contains(&status) {
-        return Ok(HeadParse::Error(HttpError::Status));
-    }
-    if status == 101 {
-        return Ok(HeadParse::Error(HttpError::Upgrade));
-    }
-
     let mut fields = Vec::new();
     fields.try_reserve_exact(header_lines.len())?;
-    for line in header_lines {
-        if matches!(line.first(), Some(b' ' | b'\t')) {
-            return Ok(HeadParse::Error(HttpError::ObsFold));
+    let mut folded = false;
+    for (index, line) in header_lines.into_iter().enumerate() {
+        if index != 0 && matches!(line.first(), Some(b' ' | b'\t')) {
+            if !line.iter().copied().all(is_value_byte) {
+                return Ok(HeadParse::Error(HttpError::Head));
+            }
+            folded = true;
+            continue;
         }
         let Some(colon) = line.iter().position(|&b| b == b':') else {
             return Ok(HeadParse::Error(HttpError::Head));
@@ -513,9 +508,18 @@ pub fn parse_response_head(buf: &[u8]) -> Result<HeadParse<'_>, TryReserveError>
         let name = line.get(..colon).unwrap_or_default();
         let value = trim_ows(line.get(colon.saturating_add(1)..).unwrap_or_default());
         if !is_token(name) || !value.iter().copied().all(is_value_byte) {
-            return Ok(HeadParse::Error(HttpError::Header));
+            return Ok(HeadParse::Error(HttpError::Head));
         }
         fields.push(HeaderField { name, value });
+    }
+    if !(100..=599).contains(&status) {
+        return Ok(HeadParse::Error(HttpError::Status));
+    }
+    if status == 101 {
+        return Ok(HeadParse::Error(HttpError::Upgrade));
+    }
+    if folded {
+        return Ok(HeadParse::Error(HttpError::ObsFold));
     }
 
     if status < 200 {
@@ -1409,6 +1413,36 @@ mod tests {
             };
             assert_eq!(got_err, exp_err, "{:?}", core::str::from_utf8(raw));
         }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn malformed_header_messages_match_c() {
+        for line in [b"X : y".as_slice(), b" folded", b"X: y\0"] {
+            let mut raw = b"HTTP/1.1 200 OK\r\n".to_vec();
+            raw.extend_from_slice(line);
+            raw.extend_from_slice(b"\r\n\r\n");
+            let HeadParse::Error(error) = parse_response_head(&raw).unwrap() else {
+                panic!("malformed header passed");
+            };
+            assert_eq!(error.text(), "invalid HTTP head");
+        }
+    }
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn response_scan_needs_one_byte_past_an_unterminated_full_block() {
+        let mut bytes = b"HTTP/1.1 200 OK\r\n".to_vec();
+        for _ in 0..8 {
+            bytes.extend_from_slice(b"X: ");
+            bytes.extend(core::iter::repeat_n(b'a', 8187));
+            bytes.extend_from_slice(b"\r\n");
+        }
+        let mut scan = ResponseScan::default();
+        assert_eq!(scan.advance(&bytes), Ok(false));
+        assert_eq!(scan.allowance(), 1);
+        bytes.push(b'\r');
+        assert_eq!(scan.advance(&bytes), Err(HttpError::BlockTooLarge));
     }
 
     #[test]

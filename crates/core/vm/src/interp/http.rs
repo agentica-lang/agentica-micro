@@ -193,7 +193,7 @@ impl Vm<'_> {
             runs,
             Value::int(dec.state as i64),
             Value::int(i64::try_from(dec.remaining).unwrap_or(i64::MAX)),
-            Value::int(i64::try_from(dec.size).unwrap_or(i64::MAX)),
+            Value::int(i64::try_from(dec.size).unwrap_or(-1)),
             Value::int(i64::try_from(dec.line).map_err(|_| INTERNAL)?),
             Value::int(i64::try_from(dec.block).map_err(|_| INTERNAL)?),
             Value::int(i64::try_from(dec.count).map_err(|_| INTERNAL)?),
@@ -225,7 +225,8 @@ impl Vm<'_> {
         let state_raw = int_in(3, BodyState::Size as i64, BodyState::Done as i64)?;
         let state = BodyState::from_i64(state_raw).ok_or(INTERNAL)?;
         let remaining = u64::try_from(int_in(4, 0, i64::MAX)?).map_err(|_| INTERNAL)?;
-        let size = u64::try_from(int_in(5, 0, i64::MAX)?).map_err(|_| INTERNAL)?;
+        // -1 records a size above the largest supported body limit.
+        let size = u64::try_from(int_in(5, -1, i64::MAX)?).unwrap_or(u64::MAX);
         let line = usize::try_from(int_in(6, 0, i64::try_from(MAX_LINE).unwrap_or(i64::MAX))?)
             .map_err(|_| INTERNAL)?;
         let block = usize::try_from(int_in(7, 0, i64::try_from(MAX_BLOCK).unwrap_or(i64::MAX))?)
@@ -416,7 +417,14 @@ impl Vm<'_> {
             return Ok(Step::Ok(Value::bool(false)));
         }
         match call.port.probe(id) {
-            Ok(None) => Ok(Step::Park(NetWait::new(id, Side::Read, deadline, true))),
+            Ok(None) if wait.as_ref().is_some_and(NetWait::expired) => {
+                Ok(Step::Ok(Value::bool(true)))
+            }
+            Ok(None) => {
+                let mut parked = NetWait::new(id, Side::Read, deadline, true);
+                parked.probing = true;
+                Ok(Step::Park(parked))
+            }
             Ok(Some(idle)) => Ok(Step::Ok(Value::bool(idle))),
             Err(_) => Ok(Step::Ok(Value::bool(false))),
         }
@@ -564,5 +572,44 @@ impl Vm<'_> {
                 return Ok(Step::Park(parked));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_chunk_survives_the_state_record_round_trip() -> Result<(), Code> {
+        let vm = Vm::load(include_bytes!(
+            "../../../../../fixtures/net/http_client.agcb"
+        ))
+        .map_err(|_| INTERNAL)?;
+        let ty = vm
+            .find_struct("HttpWire.Chunk", CHUNK_FIELDS)
+            .map_err(|fault| fault.code)?;
+        let limit = u64::try_from(i64::MAX).map_err(|_| INTERNAL)?;
+        for (prefix, suffix, oversized) in [
+            (b"".as_slice(), b"8000000000000000\r\n".as_slice(), true),
+            (b"8000000000000000".as_slice(), b"\r\n".as_slice(), true),
+            (b"7fffffffffffffff".as_slice(), b"\r\n".as_slice(), false),
+        ] {
+            let mut decoder = ChunkDecoder::new(limit);
+            assert!(matches!(decoder.decode(prefix, 0), Ok(Ok(_))));
+            let record = vm
+                .store_chunk_state(ty, false, 0, Value::void(), &decoder)
+                .map_err(|fault| fault.code)?;
+            let mut resumed = vm
+                .load_chunk_state(ty, &record)
+                .map_err(|fault| fault.code)?;
+            let decoded = resumed.decode(suffix, 0);
+            if oversized {
+                assert!(matches!(decoded, Ok(Err(HttpError::TooLarge))));
+            } else {
+                assert!(matches!(decoded, Ok(Ok(_))));
+                assert_eq!(resumed.remaining, limit);
+            }
+        }
+        Ok(())
     }
 }

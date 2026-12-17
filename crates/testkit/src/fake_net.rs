@@ -27,6 +27,7 @@ struct Loopback {
     news: VecDeque<u64>,
     last_port: u16,
     tls: bool,
+    pending_probe: bool,
     alpn: BTreeMap<u64, String>,
     tls_failing: BTreeSet<u64>,
 }
@@ -64,6 +65,13 @@ impl FakeNet {
     pub fn with_tls() -> Self {
         let net = Self::default();
         net.0.borrow_mut().tls = true;
+        net
+    }
+
+    /// A network whose idle probe waits until the VM deadline.
+    pub fn with_pending_probe() -> Self {
+        let net = Self::default();
+        net.0.borrow_mut().pending_probe = true;
         net
     }
 
@@ -179,7 +187,7 @@ impl Net for FakeNet {
     fn probe(&self, id: u64) -> NetResult<bool> {
         self.with(|net| {
             let end = &net.ends[net.sockets[&id]];
-            Ok(Some(end.input.is_empty() && !end.eof && !end.reset))
+            Ok((!net.pending_probe).then_some(end.input.is_empty() && !end.eof && !end.reset))
         })
     }
 

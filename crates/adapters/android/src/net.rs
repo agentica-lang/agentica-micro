@@ -309,12 +309,12 @@ mod tests {
                         out[0] = b'x';
                         1
                     }
-                    (Op::CloseWrite, 3) | (Op::CleanEof, 4) => {
+                    (Op::CloseWrite, 3) | (Op::CleanEof, 4 | 5) => {
                         assert!(
                             !out.is_empty(),
                             "JNI needs an output buffer to dispatch this operation"
                         );
-                        1
+                        i32::from(step == 5)
                     }
                     _ => unreachable!(),
                 }
@@ -328,6 +328,7 @@ mod tests {
         assert_eq!(sockets.read(1, &mut byte), Ok(Some(1)));
         assert_eq!(byte, *b"x");
         sockets.close_write(1);
+        assert!(!sockets.clean_eof(1));
         assert!(sockets.clean_eof(1));
     }
 

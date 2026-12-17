@@ -418,7 +418,8 @@ pub trait Net {
     fn read(&self, id: u64, buf: &mut [u8]) -> NetResult<usize>;
 
     /// Checks for idle input. A completed check reports true only if there are
-    /// no bytes, EOF or error. The next read still gets anything found.
+    /// no bytes, EOF or error. If a normal read is under way, reports what is
+    /// known without waiting on it. The next read still gets anything found.
     fn probe(&self, _id: u64) -> NetResult<bool> {
         Ok(Some(false))
     }

@@ -64,9 +64,44 @@ public final class TcpCheck {
                 if (rebound.getLocalPort() != port) throw new AssertionError("listener still open");
             }
         }
+        checkIdleDuringAbandonedRead();
         checkUntrustedTls();
         checkCloseDuringStalledHandshake();
         checkGracefulTlsCloseWithFullBuffer();
+    }
+
+    private static void checkIdleDuringAbandonedRead() throws Exception {
+        try (ServerSocket server = listen(0)) {
+            Sockets net = new Sockets(3);
+            try {
+                open(net, Sockets.CONNECT, 1, server.getLocalPort());
+                try (Socket peer = server.accept()) {
+                    ByteBuffer reply = ByteBuffer.allocate(512);
+                    if (net.exchange(3, 1, 1, null, reply) != -1) throw new AssertionError("read did not park");
+                    if (net.exchange(11, 1, 0, null, reply) != 1) {
+                        throw new AssertionError("idle probe waited on an abandoned read");
+                    }
+                    peer.getOutputStream().write('x');
+                    int state;
+                    do {
+                        state = net.exchange(3, 1, 1, null, reply);
+                        Thread.yield();
+                    } while (state == -1);
+                    if (state != 1 || reply.get(0) != 'x') throw new AssertionError("read lost its bytes");
+
+                    if (net.exchange(11, 1, 0, null, reply) != -1) {
+                        throw new AssertionError("a new probe must wait for its own check");
+                    }
+                    do {
+                        state = net.exchange(11, 1, 0, null, reply);
+                        Thread.yield();
+                    } while (state == -1);
+                    if (state != 1) throw new AssertionError("probe did not report idle input");
+                }
+            } finally {
+                net.finish();
+            }
+        }
     }
 
     private static void checkCloseDuringStalledHandshake() throws Exception {
@@ -150,6 +185,10 @@ public final class TcpCheck {
                     Thread.yield();
                 } while (result == -1);
                 if (result < 0) throw new AssertionError("trusted TLS connect failed: " + result);
+
+                if (net.exchange(10, 1, 0, null, reply) != 0) {
+                    throw new AssertionError("TLS EOF was clean before a close notification");
+                }
 
                 // Send 1 byte so the peer enters its wait, then fill the buffer and close with a 200 ms linger.
                 ByteBuffer one = ByteBuffer.wrap(new byte[] { 'x' });

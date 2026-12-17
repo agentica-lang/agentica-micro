@@ -506,7 +506,10 @@ without it refuse `TLS` and `HttpWire.connect_context` calls with
 `RUNTIME-UNSUPPORTED-BUILTIN`. After a TLS handshake, the socket uses the same
 `read`, `write`, `close` and limits as plain TCP. `Net::close_write` closes the
 write half of a socket after its buffered writes finish. `Net::probe` checks
-whether input is idle and keeps any bytes it finds. Response-head reads
+whether input is idle and keeps any bytes it finds. An idle check on an
+outstanding read answers from what has arrived. A slow probe releases its
+turn at the deadline with the current snapshot and leaves the socket open.
+Response-head reads
 advance a scan across waits and take at most 4 KiB per read, within the space
 left for a line and the header block.
 
