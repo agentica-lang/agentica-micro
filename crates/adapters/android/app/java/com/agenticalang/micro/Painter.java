@@ -6,16 +6,28 @@ import android.graphics.Path;
 
 /** Draws the shapes of a frame on the canvas of a view. */
 final class Painter implements Frame.Shapes {
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint paint = paint();
     private final Path path = new Path();
     private Canvas canvas;
+
+    /** The canvas state with no clip of the frame. */
+    private int whole;
 
     Painter() {
         paint.setStrokeCap(Paint.Cap.ROUND);
     }
 
+    /**
+     * The paint of every text, here and where it is measured. Subpixel text
+     * keeps its width in proportion to its size, whatever the density.
+     */
+    static Paint paint() {
+        return new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
+    }
+
     void on(Canvas target) {
         canvas = target;
+        whole = canvas.save();
     }
 
     @Override
@@ -52,6 +64,13 @@ final class Painter implements Frame.Shapes {
         }
         path.close();
         canvas.drawPath(path, paint);
+    }
+
+    @Override
+    public void clip(float x, float y, float w, float h) {
+        canvas.restoreToCount(whole);
+        canvas.save();
+        canvas.clipRect(x, y, x + Math.max(w, 0), y + Math.max(h, 0));
     }
 
     @Override

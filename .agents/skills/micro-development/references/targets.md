@@ -60,6 +60,14 @@ the restore.
 
 `crates/adapters/android/` is a library that the app in `app/` loads. The VM
 runs on its own thread; `src/surface.rs` is what it shares with the UI thread.
+That thread is a Java one, so that `Canvas.text_width` can call
+`Native.width`, which measures with a `Paint` of its own, made as the one that
+draws (`Painter.paint`). The answer comes at once, with no wait for the UI
+thread, and `src/canvas.rs` keeps the last ones. The tests give `run` their
+own measure. `Canvas.wait` parks like `present`: `run.rs` completes it when
+`surface.rs` has an event or the time is up. It gives no event, so a cancel
+loses none. A new size is an event too (`Resize`), kept until the program reads
+it: one that comes between a read of the size and the wait is not missed.
 The `Canvas` host module (`boards/android/canvas.agc`) writes each frame as a
 list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 `unsafe` is allowed in `src/jni.rs` only. `just android PROGRAM.agcb` builds

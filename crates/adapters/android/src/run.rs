@@ -7,7 +7,7 @@ use micro_hosted::{StdClock, heap};
 use micro_ports::{Clock, CoarseClock, Console, HostValue, Memory, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
-use crate::canvas::{self, Canvas};
+use crate::canvas::{self, Canvas, Measure};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
@@ -83,13 +83,18 @@ impl<L: FnMut(&str)> Console for AppHost<L> {
 
 /// Runs the program to its end; `Err` has the text of its failure, or of a
 /// task crash that nobody observed. `System.exit` is an end like any other.
-pub fn run(bytes: &[u8], surface: &Surface, log: impl FnMut(&str)) -> Result<(), String> {
+pub fn run(
+    bytes: &[u8],
+    surface: &Surface,
+    measure: Measure<'_>,
+    log: impl FnMut(&str),
+) -> Result<(), String> {
     let mut host = AppHost {
         clock: StdClock::new(),
         log,
         line: Vec::new(),
     };
-    let canvas = Canvas::new(surface);
+    let canvas = Canvas::new(surface, measure);
     canvas.with_functions(|registry| {
         let mut vm = Vm::load_with_registry(bytes, registry)
             .map_err(|e| format!("invalid bytecode: {e}"))?;
@@ -122,12 +127,12 @@ fn drive<L: FnMut(&str)>(
             Status::Waiting(wait) => Some(wait),
         };
         loop {
-            let shown = heap::host_io(|| canvas.shown());
-            let woke = shown.is_some();
-            if let Some(ticket) = shown
-                && let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void))
-            {
-                return Exit::Failed(d);
+            let mut woke = false;
+            while let Some(ticket) = heap::host_io(|| canvas.over()) {
+                woke = true;
+                if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
+                    return Exit::Failed(d);
+                }
             }
             let Some(wait) = wait.filter(|_| !woke) else {
                 break;
@@ -136,13 +141,14 @@ fn drive<L: FnMut(&str)>(
             if wait.until_ns.is_some_and(|due| now >= due) {
                 break;
             }
-            if wait.until_ns.is_none() && !canvas.waits() {
+            let wish = canvas.wish();
+            if wait.until_ns.is_none() && wish.is_none() {
                 return Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)));
             }
             let limit = wait
                 .until_ns
                 .map(|due| Duration::from_nanos(due.saturating_sub(now)));
-            surface.wait(limit, canvas.waits());
+            surface.wait(limit, wish);
         }
     }
 }
@@ -193,6 +199,12 @@ mod tests {
         }
     }
 
+    /// Half of the size for each character.
+    #[allow(clippy::unnecessary_wraps)]
+    fn measure(size: f32, text: &str) -> Result<f32, &'static str> {
+        Ok(text.chars().count() as f32 * size / 2.0)
+    }
+
     /// Runs `bytes` with `ui` on another thread, which also gets the log.
     /// The surface ends with the run, also when it panics.
     fn play_with<T: Send>(
@@ -207,7 +219,7 @@ mod tests {
             let (lines, seen) = channel();
             let ui = scope.spawn(|| ui(&surface, seen));
             let end = End(&surface);
-            let result = run(bytes, &surface, |line| {
+            let result = run(bytes, &surface, &measure, |line| {
                 log.push(line.to_string());
                 let _ = lines.send(line.to_string());
             });
@@ -333,6 +345,33 @@ mod tests {
     }
 
     #[test]
+    fn a_wait_ends_with_an_event_or_its_time() {
+        let bytes = include_bytes!("../../../../fixtures/android/waiting.agcb");
+        let (result, _, log) = play_with(bytes, |surface, log| {
+            let _ = log.recv();
+            surface.push(Event::Enter);
+            let _ = (log.recv(), log.recv());
+            surface.resize(400.0, 300.0, 800.0);
+            surface.resize(400.0, 800.0, 800.0);
+            surface.resize(400.0, 300.0, 800.0);
+            drain(surface, &[])
+        });
+        assert!(result.unwrap_err().contains("RUNTIME-HOST"));
+        assert_eq!(
+            log[..7],
+            [
+                "beside",
+                "Event.Enter",
+                "800.0 high",
+                "Event.Resize",
+                "300.0 high, 10.0 wide",
+                "Event.Idle",
+                "again"
+            ]
+        );
+    }
+
+    #[test]
     fn a_crash_nobody_observed_is_a_failure_but_an_exit_is_not() {
         let bytes = include_bytes!("../../../../fixtures/android/task-crash.agcb");
         let (result, _, log) = play(bytes, &[]);
@@ -429,7 +468,7 @@ mod tests {
         while let [op, rest @ ..] = frame {
             let words = match op {
                 1 => 1,
-                3 => 4,
+                3 | 7 => 4,
                 5 => 2 + rest[1] as usize,
                 6 => {
                     bottoms.push(f32::from_bits(rest[1]) + f32::from_bits(rest[2]) / 3.0);
@@ -522,10 +561,19 @@ mod tests {
     #[test]
     fn a_full_queue_drops_moves_first() {
         let surface = Surface::new();
+        surface.resize(400.0, 800.0, 800.0);
+        assert_eq!(surface.pop(), None);
+        // A width of 0 is a size like any other once the run has one.
+        for size in [(0.0, 0.0), (400.0, 500.0)] {
+            surface.resize(size.0, size.1, 800.0);
+            assert_eq!(surface.pop(), Some(Event::Resize), "{size:?}");
+        }
+        surface.resize(400.0, 300.0, 800.0);
         surface.push(Event::Down(0.0, 0.0));
         (0..300).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
         surface.push(Event::Up(1.0, 1.0));
         surface.push(Event::Back);
+        assert_eq!(surface.pop(), Some(Event::Resize));
         let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
         assert_eq!(events.len(), 256);
         assert_eq!(events[..2], [Event::Down(0.0, 0.0), Event::Move(47.0, 0.0)]);

@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Input the program has not read. Past this the oldest move is dropped, or
 /// the oldest touch or back. Typed input goes last, the newest first, so
@@ -26,6 +26,9 @@ pub enum Event {
     /// So many presses in a row; the program reads them one by one.
     Backspace(u32),
     Enter,
+    /// The size is another one. Kept apart from the queue, so it is never
+    /// dropped and comes once however often the size changed.
+    Resize,
 }
 
 impl Event {
@@ -43,6 +46,15 @@ pub enum Taken {
     Nothing,
     /// The program is over: the activity closes.
     Ended,
+}
+
+/// What ends a wait of the VM thread.
+#[derive(Clone, Copy)]
+pub struct Wish {
+    /// The presented frame was taken.
+    pub frame: bool,
+    /// There is an event to read, or it is this late.
+    pub event: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -63,6 +75,10 @@ struct State {
     size: (f32, f32),
     /// The height with the keyboard closed.
     full: f32,
+    /// The run had a size.
+    sized: bool,
+    /// The program has not heard of the size.
+    resized: bool,
     events: VecDeque<Event>,
     /// Presented and not taken yet.
     next: Option<Frame>,
@@ -76,6 +92,10 @@ struct State {
 }
 
 impl State {
+    fn has_event(&self) -> bool {
+        self.resized || !self.events.is_empty()
+    }
+
     fn ask_keyboard(&mut self, open: bool) {
         self.keyboard = open;
         self.keyboard_asked = true;
@@ -123,6 +143,8 @@ impl Surface {
             state: Mutex::new(State {
                 size: (0.0, 0.0),
                 full: 0.0,
+                sized: false,
+                resized: false,
                 events: VecDeque::new(),
                 next: None,
                 last: None,
@@ -153,6 +175,8 @@ impl Surface {
         }
         state.size = (0.0, 0.0);
         state.full = 0.0;
+        state.sized = false;
+        state.resized = false;
         state.events.clear();
         state.next = None;
         state.last = None;
@@ -176,6 +200,9 @@ impl Surface {
 
     pub fn resize(&self, width: f32, height: f32, full: f32) {
         let mut state = self.lock();
+        // A run starts once there is a size, so the first one is no news.
+        state.resized |= state.sized && state.size != (width, height);
+        state.sized |= width > 0.0;
         state.size = (width, height);
         state.full = full;
         drop(state);
@@ -198,6 +225,8 @@ impl Surface {
             state.phase = Phase::Ended;
         }
         state.queue(event);
+        drop(state);
+        self.changed.notify_all();
     }
 
     /// Queues what was typed or pasted; a line break and any other control
@@ -207,6 +236,7 @@ impl Surface {
         let taken = text.floor_char_boundary(MAX_PASTE);
         let mut rest = &text[..taken];
         let mut state = self.lock();
+        self.changed.notify_all();
         while !rest.is_empty() {
             let (part, after) = rest.split_at(rest.floor_char_boundary(MAX_TEXT));
             if !state.queue(Event::Text(part.chars().map(clean).collect())) {
@@ -230,6 +260,9 @@ impl Surface {
 
     pub fn pop(&self) -> Option<Event> {
         let mut state = self.lock();
+        if std::mem::take(&mut state.resized) {
+            return Some(Event::Resize);
+        }
         if let Some(Event::Backspace(count @ 2..)) = state.events.front_mut() {
             *count -= 1;
             return Some(Event::Backspace(1));
@@ -272,10 +305,19 @@ impl Surface {
         );
     }
 
-    /// Blocks until `limit` is up or, when `for_frame`, the frame is taken.
-    pub fn wait(&self, limit: Option<Duration>, for_frame: bool) {
-        let waiting = |state: &mut State| !for_frame || state.next.is_some();
-        match limit {
+    pub fn has_event(&self) -> bool {
+        self.lock().has_event()
+    }
+
+    /// Blocks until `limit` is up or the wish comes true.
+    pub fn wait(&self, limit: Option<Duration>, wish: Option<Wish>) {
+        let event = wish.and_then(|wish| wish.event);
+        let waiting = |state: &mut State| {
+            let taken = wish.is_some_and(|wish| wish.frame) && state.next.is_none();
+            !taken && !(event.is_some() && state.has_event())
+        };
+        let due = event.map(|until| until.saturating_duration_since(Instant::now()));
+        match limit.into_iter().chain(due).min() {
             Some(limit) => drop(self.changed.wait_timeout_while(self.lock(), limit, waiting)),
             None => drop(self.changed.wait_while(self.lock(), waiting)),
         }

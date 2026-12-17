@@ -1,15 +1,17 @@
 //! The `Canvas` host module (`boards/android/canvas.agc`). Drawing writes
 //! words into a list; `present` hands the list to the surface and parks the
-//! task until the UI thread takes it.
+//! task until the UI thread takes it. `wait` parks until there is an event.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use micro_hosted::heap;
 use micro_ports::{
     HostCall, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType, HostValue,
 };
 
-use crate::surface::{Event, Surface};
+use crate::surface::{Event, Surface, Wish};
 
 /// The most words a frame may take; `Native.java` has the same limit.
 pub const MAX_WORDS: usize = 1 << 18;
@@ -20,6 +22,7 @@ const CIRCLE: u32 = 3;
 const LINE: u32 = 4;
 const POLYGON: u32 = 5;
 const TEXT: u32 = 6;
+const CLIP: u32 = 7;
 
 const ARGUMENTS: &str = "unexpected arguments";
 const TOO_BIG: &str = "the frame has too many shapes";
@@ -27,9 +30,56 @@ const PRESENTING: &str = "a frame waits for the screen already: only one task ma
 
 type Call = Result<HostCall, &'static str>;
 
+const WAITING: &str = "another task waits for an event already";
+const NEGATIVE: &str = "a wait cannot be negative";
+
+/// The longest wait; a program that gets nothing waits again.
+const MAX_WAIT_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// The width of one line of text at a size, or why there is none.
+pub type Measure<'a> = &'a dyn Fn(f32, &str) -> Result<f32, &'static str>;
+
 pub struct Canvas<'a> {
     surface: &'a Surface,
+    measure: Measure<'a>,
     state: RefCell<State>,
+}
+
+/// The widths measured last, by size and text. A view asks for the same
+/// ones in each frame.
+#[derive(Default)]
+struct Widths {
+    known: HashMap<u32, HashMap<String, f32>>,
+    count: usize,
+}
+
+impl Widths {
+    /// What is kept at most: so many texts of so many bytes.
+    const MAX_COUNT: usize = 1024;
+    const MAX_BYTES: usize = 256;
+
+    fn get(&self, size: f32, text: &str) -> Option<f32> {
+        self.known.get(&size.to_bits())?.get(text).copied()
+    }
+
+    fn keep(&mut self, size: f32, text: String, width: f32) {
+        if text.len() > Self::MAX_BYTES {
+            return;
+        }
+        if self.count == Self::MAX_COUNT {
+            *self = Self::default();
+        }
+        let sized = self.known.entry(size.to_bits()).or_default();
+        if sized.insert(text, width).is_none() {
+            self.count += 1;
+        }
+    }
+}
+
+/// A call parked in `wait`.
+struct Waiting {
+    ticket: u64,
+    until: Instant,
 }
 
 #[derive(Default)]
@@ -38,6 +88,8 @@ struct State {
     next_ticket: u64,
     /// The call waiting for its frame to be taken.
     parked: Option<u64>,
+    waiting: Option<Waiting>,
+    widths: Widths,
 }
 
 fn number(x: f64) -> u32 {
@@ -73,6 +125,12 @@ pub fn clear(out: &mut Vec<u32>, color: u32) {
 }
 
 impl State {
+    fn ticket(&mut self) -> u64 {
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        ticket
+    }
+
     fn shape(&mut self, op: u32, args: &[HostValue]) -> Call {
         self.reserve(1 + args.len())?;
         let words = words(args)?;
@@ -145,6 +203,7 @@ fn event_value(event: Option<Event>) -> Call {
         Some(Event::Text(text)) => ("Text", vec![String(text)]),
         Some(Event::Backspace(_)) => ("Backspace", vec![]),
         Some(Event::Enter) => ("Enter", vec![]),
+        Some(Event::Resize) => ("Resize", vec![]),
         None => ("Idle", vec![]),
     };
     let mut tree = HostTree::default();
@@ -157,9 +216,10 @@ fn event_value(event: Option<Event>) -> Call {
 }
 
 impl<'a> Canvas<'a> {
-    pub fn new(surface: &'a Surface) -> Self {
+    pub fn new(surface: &'a Surface, measure: Measure<'a>) -> Self {
         Self {
             surface,
+            measure,
             state: RefCell::default(),
         }
     }
@@ -172,22 +232,66 @@ impl<'a> Canvas<'a> {
         let frame = std::mem::take(&mut state.words);
         state.words.reserve(frame.len());
         self.surface.present(frame);
-        let ticket = state.next_ticket;
-        state.next_ticket += 1;
+        let ticket = state.ticket();
         state.parked = Some(ticket);
         Ok(HostCall::Pending(ticket))
     }
 
-    pub fn waits(&self) -> bool {
-        self.state.borrow().parked.is_some()
+    fn wait(&self, args: &[HostValue]) -> Call {
+        let [HostValue::Int(ms)] = args else {
+            return Err(ARGUMENTS);
+        };
+        let ms = u64::try_from(*ms).map_err(|_| NEGATIVE)?;
+        let mut state = self.state.borrow_mut();
+        if state.waiting.is_some() {
+            return Err(WAITING);
+        }
+        let ticket = state.ticket();
+        state.waiting = Some(Waiting {
+            ticket,
+            until: Instant::now() + Duration::from_millis(ms.min(MAX_WAIT_MS)),
+        });
+        Ok(HostCall::Pending(ticket))
     }
 
-    /// The ticket to complete, once the frame is taken.
-    pub fn shown(&self) -> Option<u64> {
-        if !self.waits() || !self.surface.frame_taken() {
-            return None;
+    fn text_width(&self, args: Vec<HostValue>) -> Call {
+        let Ok([HostValue::Float(size), HostValue::String(text)]) =
+            <[HostValue; 2]>::try_from(args)
+        else {
+            return Err(ARGUMENTS);
+        };
+        let size = size as f32;
+        let widths = &mut self.state.borrow_mut().widths;
+        let width = if let Some(width) = widths.get(size, &text) {
+            width
+        } else {
+            let width = (self.measure)(size, &text)?;
+            widths.keep(size, text, width);
+            width
+        };
+        Ok(HostCall::Done(HostValue::Float(width.into())))
+    }
+
+    /// What the parked calls wait for, if there is any.
+    pub fn wish(&self) -> Option<Wish> {
+        let state = self.state.borrow();
+        let event = state.waiting.as_ref().map(|wait| wait.until);
+        (state.parked.is_some() || event.is_some()).then_some(Wish {
+            frame: state.parked.is_some(),
+            event,
+        })
+    }
+
+    /// The ticket of a parked call that is over.
+    pub fn over(&self) -> Option<u64> {
+        let mut state = self.state.borrow_mut();
+        if state.parked.is_some() && self.surface.frame_taken() {
+            return state.parked.take();
         }
-        self.state.borrow_mut().parked.take()
+        let over = state
+            .waiting
+            .take_if(|wait| Instant::now() >= wait.until || self.surface.has_event());
+        over.map(|wait| wait.ticket)
     }
 
     /// Runs `body` with the registry of the module; the VM that uses it
@@ -205,6 +309,7 @@ impl<'a> Canvas<'a> {
                 ("Text", &[String]),
                 ("Backspace", &[]),
                 ("Enter", &[]),
+                ("Resize", &[]),
                 ("Idle", &[]),
             ],
         );
@@ -225,6 +330,9 @@ impl<'a> Canvas<'a> {
         let polygon = |args: Vec<HostValue>| draw(&|state| state.polygon(&args));
         let text = |args: Vec<HostValue>| draw(&|state| state.text(&args));
         let present = |_: Vec<HostValue>| heap::host_io(|| self.present());
+        let clip = |args: Vec<HostValue>| draw(&|state| state.shape(CLIP, &args));
+        let text_width = |args: Vec<HostValue>| heap::host_io(|| self.text_width(args));
+        let wait = |args: Vec<HostValue>| self.wait(&args);
         let event = |_: Vec<HostValue>| heap::host_io(|| event_value(self.surface.pop()));
         let keyboard = |args: Vec<HostValue>| {
             let [HostValue::Bool(open)] = args[..] else {
@@ -268,16 +376,37 @@ impl<'a> Canvas<'a> {
                 Void,
                 &text,
             ),
+            function("Canvas.text_width", &[Float, String], Float, &text_width),
+            function("Canvas.clip", &[Float, Float, Float, Float], Void, &clip),
             function("Canvas.present", &[], Void, &present),
+            function("Canvas.wait", &[Int], Void, &wait),
             function("Canvas.event", &[], EVENT, &event),
             function("Canvas.keyboard", &[Bool], Void, &keyboard),
         ];
         let cancel = |cancel: micro_ports::HostCancel| {
-            self.state
-                .borrow_mut()
-                .parked
-                .take_if(|ticket| *ticket == cancel.ticket);
+            let mut state = self.state.borrow_mut();
+            state.parked.take_if(|ticket| *ticket == cancel.ticket);
+            state.waiting.take_if(|wait| wait.ticket == cancel.ticket);
         };
         body(HostRegistry::new(&functions).on_cancel(&cancel))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Widths;
+
+    #[test]
+    fn the_kept_widths_have_a_limit() {
+        let mut widths = Widths::default();
+        widths.keep(9.0, "x".repeat(Widths::MAX_BYTES + 1), 1.0);
+        assert_eq!(widths.count, 0);
+        for i in 0..3000u16 {
+            widths.keep(f32::from(i % 2), i.to_string(), f32::from(i));
+            assert!(widths.count <= Widths::MAX_COUNT);
+        }
+        assert_eq!(widths.get(1.0, "2999"), Some(2999.0));
+        assert_eq!(widths.get(0.0, "2999"), None);
+        assert_eq!(widths.get(1.0, "1"), None);
     }
 }
