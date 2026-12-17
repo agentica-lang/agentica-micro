@@ -53,7 +53,6 @@ final class Tree {
         boolean follows(Node before) {
             return kind == before.kind
                     && has(FILL) == before.has(FILL)
-                    && has(PASSWORD) == before.has(PASSWORD)
                     && (kind != SCROLL && kind != FIELD || texts[0].equals(before.texts[0]));
         }
     }

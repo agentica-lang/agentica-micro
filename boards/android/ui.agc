@@ -25,7 +25,8 @@
 ## tree and of the same kind. A component of your own is a function that gives a `Node`.
 ##
 ## A press is for the widget that the finger came down on, also when the tree changes before it lifts. It says
-## nothing when no button is in that place any more, or past 64 new trees in that time.
+## nothing when no button is in that place any more, or past 64 new trees in that time. A slider held still for so long
+## says nothing more either, until the finger is down again.
 ##
 ## A widget with a value shows the one of the model, once the app has answered all that the user did with it. So what is
 ## typed fast is never lost, and an app may refuse a value: the widget goes back to the one of the model.

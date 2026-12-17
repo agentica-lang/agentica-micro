@@ -37,6 +37,7 @@ import android.widget.TextView;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.regex.Pattern;
 
 /** Shows a tree as Android's own widgets. A view stays while a tree has the same kind in its place. */
 final class Widgets extends FrameLayout {
@@ -67,6 +68,7 @@ final class Widgets extends FrameLayout {
 
     private static final int FADE_MS = 150;
     private static final int MAX_TYPED = 8000;
+    private static final Pattern CONTROL = Pattern.compile("\\p{Cc}");
 
     /** The text on its way to the program; UTF-8 has 3 bytes at most for a character of Java. */
     private static final ByteBuffer typed = ByteBuffer.allocateDirect(MAX_TYPED * 3);
@@ -96,12 +98,10 @@ final class Widgets extends FrameLayout {
     void show(Tree tree) {
         version = tree.version;
         heard = tree.heard;
-        View focus = findFocus();
         showing = true;
         put(this, 0, tree.root);
         showing = false;
         setVisibility(VISIBLE);
-        hideKeyboard(focus);
     }
 
     /** Shapes take their place. */
@@ -109,15 +109,13 @@ final class Widgets extends FrameLayout {
         if (getVisibility() == INVISIBLE) {
             return;
         }
-        View focus = findFocus();
         removeAllViews();
         setVisibility(INVISIBLE);
-        hideKeyboard(focus);
     }
 
-    /** When the field that had it is gone. */
-    private void hideKeyboard(View focus) {
-        if (focus instanceof EditText && !focus.isAttachedToWindow()) {
+    /** When there is no field to type in any more. */
+    private void hideKeyboard() {
+        if (!(findFocus() instanceof EditText)) {
             getContext()
                     .getSystemService(InputMethodManager.class)
                     .hideSoftInputFromWindow(getWindowToken(), 0);
@@ -146,6 +144,9 @@ final class Widgets extends FrameLayout {
         Tree.Node node;
         final Press press = new Press();
         final Echo echo = new Echo();
+
+        /** A finger is on it, as far as it heard: one that is disabled hears nothing. */
+        boolean touched;
     }
 
     /** Makes the child of `parent` at `index` show `node`. */
@@ -262,11 +263,16 @@ final class Widgets extends FrameLayout {
             }
             case Tree.FIELD: {
                 EditText field = new EditText(context);
-                field.setInputType(InputType.TYPE_CLASS_TEXT
-                        | (node.has(Tree.PASSWORD) ? InputType.TYPE_TEXT_VARIATION_PASSWORD : 0));
-                // A password would show its hint in another type.
-                field.setTypeface(Typeface.DEFAULT);
-                field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(MAX_TYPED)});
+                InputFilter plain = (text, start, end, into, from, to) ->
+                        plain(text.subSequence(start, end).toString());
+                field.setFilters(
+                        new InputFilter[] {plain, new InputFilter.LengthFilter(MAX_TYPED)});
+                field.setOnFocusChangeListener((v, focused) -> {
+                    if (!focused) {
+                        // Another field may get it now.
+                        post(this::hideKeyboard);
+                    }
+                });
                 field.setMinimumHeight(dp(TOUCH));
                 field.addTextChangedListener(types(shown));
                 return field;
@@ -289,6 +295,7 @@ final class Widgets extends FrameLayout {
                 view.setPressed(false);
                 shown.press.cancel();
                 shown.echo.held = false;
+                shown.touched = false;
             }
         }
         boolean takes = shown.echo.takes(heard);
@@ -322,7 +329,8 @@ final class Widgets extends FrameLayout {
                 if (renamed) {
                     button.setText(node.texts[0]);
                 }
-                if (takes) {
+                // It starts the animation of the thumb again, also with the same state.
+                if (takes && button.isChecked() != (node.value != 0)) {
                     button.setChecked(node.value != 0);
                 }
                 break;
@@ -355,9 +363,20 @@ final class Widgets extends FrameLayout {
                 if (renamed) {
                     field.setHint(node.texts[2]);
                 }
-                if (takes && !field.getText().toString().equals(node.texts[1])) {
+                boolean password = node.has(Tree.PASSWORD);
+                if (before == null || before.has(Tree.PASSWORD) != password) {
+                    int start = field.getSelectionStart();
+                    int end = field.getSelectionEnd();
+                    field.setInputType(InputType.TYPE_CLASS_TEXT
+                            | (password ? InputType.TYPE_TEXT_VARIATION_PASSWORD : 0));
+                    // A password would show its hint in another type.
+                    field.setTypeface(Typeface.DEFAULT);
+                    field.setSelection(Math.max(start, 0), Math.max(end, 0));
+                }
+                String text = takes ? cut(node.texts[1]) : null;
+                if (takes && !field.getText().toString().equals(text)) {
                     int after = field.length() - field.getSelectionEnd();
-                    field.setText(node.texts[1]);
+                    field.setText(text);
                     field.setSelection(Math.max(field.length() - after, 0));
                 }
                 break;
@@ -365,6 +384,22 @@ final class Widgets extends FrameLayout {
             default:
                 break;
         }
+    }
+
+    /** What a field takes of `text`: null for all, as a filter says it. */
+    private static String plain(String text) {
+        String plain = CONTROL.matcher(text).replaceAll(" ");
+        return plain.equals(text) ? null : plain;
+    }
+
+    /** As the filters of a field leave it. */
+    private static String cut(String text) {
+        String plain = CONTROL.matcher(text).replaceAll(" ");
+        if (plain.length() <= MAX_TYPED) {
+            return plain;
+        }
+        boolean half = Character.isHighSurrogate(plain.charAt(MAX_TYPED - 1));
+        return plain.substring(0, half ? MAX_TYPED - 1 : MAX_TYPED);
     }
 
     private static void look(TextView text, Tree.Node node) {
@@ -399,6 +434,7 @@ final class Widgets extends FrameLayout {
             float x = event.getX();
             float y = event.getY();
             int action = event.getActionMasked();
+            shown.touched = action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL;
             if (action == MotionEvent.ACTION_DOWN) {
                 press.down(version, shown.node.number);
             } else if (action == MotionEvent.ACTION_CANCEL
@@ -439,6 +475,10 @@ final class Widgets extends FrameLayout {
                 if (!user) {
                     return;
                 }
+                if (shown.touched && !shown.echo.held) {
+                    // It was disabled under the finger, and enabled again.
+                    onStartTrackingTouch(bar);
+                }
                 if (shown.echo.held) {
                     Native.widget(tree, number, shown.echo.send(), value, typed, 0);
                 } else {
@@ -449,6 +489,10 @@ final class Widgets extends FrameLayout {
 
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
+                if (!shown.echo.held) {
+                    tellValue(shown, bar.getProgress());
+                    return;
+                }
                 shown.echo.held = false;
                 // Its answer puts the thumb where the program has it.
                 Native.widget(tree, number, shown.echo.send(), bar.getProgress(), typed, 0);

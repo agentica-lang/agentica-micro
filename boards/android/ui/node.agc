@@ -80,7 +80,8 @@ end
 def progress[Msg](done: Float) -> Node[Msg] = Node.Progress(done)
 
 ## One line to type in, of 8,000 characters at most; `change` gets the whole text after each change. Another key is
-## another field, so two fields have two keys. In a row it fills.
+## another field, so two fields have two keys. In a row it fills. The field keeps its focus and the keyboard while it is
+## in the same place of the tree: a text above it that comes and goes, such as an error, is there also when it is empty.
 def field[Msg](
   key: String,
   text: String,
