@@ -10,14 +10,16 @@
 - Text input in `Canvas`: `keyboard(open)` shows or hides the phone's
   keyboard, the events `Text`, `Backspace` and `Enter` are what is typed, and
   `height()` ends above the keyboard while it is open.
-- `Canvas.wait(ms)` waits for an event with no busy loop, the event `Resize`
-  tells of a new screen size, `Canvas.text_width` measures a text, and
-  `Canvas.clip` draws only inside a rectangle.
+- `Canvas.wait(ms)` waits for an event with no busy loop, and the event
+  `Resize` tells of a new screen size.
 - A UI kit for the Android app (`boards/android/ui.agc`): a program is a
   model, an `update` and a `view`, shown with Android's own widgets: text,
   buttons, switches, checkboxes, choices, sliders, progress bars, text fields,
   rows, columns, boxes, spacers and scrolls. Its loop is the one of
   agentica-tui, so a program that uses it needs `agentica install`.
+  An app listens to a timer with `subscriptions` (`Ui.Sub.Tick`).
+  `fixtures/android/storybook.agc` has a page for each widget, and the hub
+  opens it.
 
 ## [0.3.0-beta.2] - 2026-12-17
 

@@ -1,8 +1,6 @@
 package com.agenticalang.micro;
 
-import android.graphics.Paint;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 
 /** The VM library (src/jni.rs). Buffers are direct. */
 final class Native {
@@ -21,14 +19,6 @@ final class Native {
     /** As MAX_WORDS in src/canvas.rs. */
     static final int FRAME_BYTES = (1 << 18) * 4;
 
-    /** The longest text that is measured, in bytes of UTF-8. */
-    static final int TEXT_BYTES = 64 * 1024;
-
-    private static final ByteBuffer measured = ByteBuffer.allocateDirect(TEXT_BYTES);
-
-    /** The program's thread is the only one that uses it. */
-    private static final Paint paint = Painter.paint();
-
     static {
         System.loadLibrary("micro_android");
     }
@@ -38,23 +28,14 @@ final class Native {
     /** Runs a program on a thread of its own, unless one runs already. */
     static void start(ByteBuffer program, int length) {
         if (begin()) {
-            new Thread(null, () -> run(program, length, measured, TEXT_BYTES), "agentica", STACK).start();
+            new Thread(null, () -> run(program, length), "agentica", STACK).start();
         }
     }
 
     private static native boolean begin();
 
-    /** Returns when the program is over. `text` is where `width` finds its text. */
-    private static native void run(ByteBuffer program, int length, ByteBuffer text, int room);
-
-    /** Called by the library inside `run`: the width of the first `length` bytes of `measured`. */
-    private static float width(int length, float size) {
-        byte[] text = new byte[length];
-        measured.position(0);
-        measured.get(text);
-        paint.setTextSize(Math.max(size, 0));
-        return paint.measureText(new String(text, StandardCharsets.UTF_8));
-    }
+    /** Returns when the program is over. */
+    private static native void run(ByteBuffer program, int length);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);

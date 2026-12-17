@@ -12,7 +12,7 @@ def main() -> Void
   Canvas.present()
   Canvas.wait(3600000)
   puts(Canvas.event())
-  puts("#{Canvas.height()} high, #{Canvas.text_width(10.0, "ñ😀")} wide")
+  puts("#{Canvas.height()} high")
   Canvas.wait(1)
   puts(Canvas.event())
   cancelled = Task.spawn do Canvas.wait(3600000) end

@@ -8,7 +8,6 @@ def main() -> Void
   Canvas.line(1.0, 2.0, 3.0, 4.0, 5.0, 7)
   Canvas.polygon([0.0, 0.0, 1.0, 0.0, 0.0, 1.0], 8)
   Canvas.text(Canvas.width() / 2.0, Canvas.height(), 14.0, 0.5, 9, "hello")
-  Canvas.clip(1.0, 2.0, 3.0, 4.0)
   Canvas.present()
   Canvas.present()
   event = Canvas.event()
