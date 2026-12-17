@@ -7,6 +7,7 @@ members = [
     "crates/core/ports",
     "crates/core/value",
     "crates/core/vm",
+    "crates/adapters/android",
     "crates/adapters/board",
     "crates/adapters/hosted",
     "crates/adapters/native",

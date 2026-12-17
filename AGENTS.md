@@ -10,17 +10,18 @@ Architecture: `docs/design.md`.
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  hosted (shared std), board (no_std: the Serial, Gpio and Screen
                   host modules of the boards), plus one crate per target:
-                  native wasi browser esp32s3 pico qemu
-boards/           the host module declarations (.agc) a board ships: qemu/
+                  native wasi browser esp32s3 pico qemu android
+boards/           the host module declarations (.agc) a target ships: qemu/
+                  esp32s3/ android/
 checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
 fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
                   builtins/ (grids from Python peers),
                   cli/ (files of the command line tests), board/ (programs
-                  of the board modules), conformance/ (the
-                  manifest and skip list of the goldens, and the ones that
-                  pass)
+                  of the board modules), android/ (programs of the Canvas
+                  module), conformance/ (the manifest and skip list of the
+                  goldens, and the ones that pass)
 .agents/skills/   micro-development: recipes in references/
                   micro-release: version PR, binaries and release checks
 ```

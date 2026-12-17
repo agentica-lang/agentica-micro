@@ -15,6 +15,7 @@ belongs in the core or a port.
 | `esp32s3` (the AVM badge) | `xtensa-esp32s3-none-elf` (the `esp` toolchain) | spin until the deadline | static array under counting `TlsfHeap` |
 | `pico` | `thumbv6m-none-eabi` (RP2040), `thumbv8m.main-none-eabihf` (RP2350) | `wfe` until the deadline | same |
 | `qemu` (local emulation) | `thumbv6m-none-eabi` on `mps2-an385` (Cortex-M3) | semihosting clock / virtual advance | static array under counting `TlsfHeap` |
+| `android` (an app) | `aarch64-linux-android` | condition variable: the deadline or the next frame | system allocator, counting wrapper |
 
 An adapter: reserves the region and installs the counting allocator that answers
 `Memory::available()` (`unsafe` is allowed there and in one more place, below);

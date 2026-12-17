@@ -1,0 +1,400 @@
+//! The run of one program over a `Surface`.
+
+use std::num::NonZeroUsize;
+use std::time::Duration;
+
+use micro_hosted::{StdClock, heap};
+use micro_ports::{Clock, CoarseClock, Console, HostValue, Memory, StdinRead, WriteError};
+use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
+
+use crate::canvas::{self, Canvas};
+use crate::surface::Surface;
+
+const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
+
+/// The log of Android cuts a longer entry.
+const MAX_LINE: usize = 4000;
+
+/// The program's output goes to the app's log, line by line.
+struct AppHost<L> {
+    clock: StdClock,
+    log: L,
+    line: Vec<u8>,
+}
+
+impl<L: FnMut(&str)> AppHost<L> {
+    fn log_line(&mut self) {
+        (self.log)(&String::from_utf8_lossy(&self.line));
+        self.line.clear();
+    }
+}
+
+impl<L> Clock for AppHost<L> {
+    fn now_ns(&self) -> u64 {
+        self.clock.now_ns()
+    }
+
+    fn coarse(&self) -> Option<CoarseClock> {
+        self.clock.coarse()
+    }
+
+    fn wall_ms(&self) -> Option<i64> {
+        self.clock.wall_ms()
+    }
+}
+
+impl<L> Memory for AppHost<L> {
+    fn available(&self) -> usize {
+        heap::available()
+    }
+}
+
+impl<L: FnMut(&str)> Console for AppHost<L> {
+    fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        heap::host_io(|| {
+            for byte in bytes {
+                if *byte == b'\n' {
+                    self.log_line();
+                    continue;
+                }
+                if self.line.len() == MAX_LINE {
+                    // A character that the cut would split, 3 bytes at most,
+                    // starts the next entry.
+                    let last = self.line.utf8_chunks().last();
+                    let cut = MAX_LINE - last.map_or(0, |chunk| chunk.invalid().len());
+                    let rest = self.line.split_off(cut);
+                    self.log_line();
+                    self.line = rest;
+                }
+                self.line.push(*byte);
+            }
+        });
+        Ok(())
+    }
+
+    fn write_stderr(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+        self.write_stdout(bytes)
+    }
+
+    fn read_stdin(&mut self, _: &mut [u8]) -> StdinRead {
+        StdinRead::Eof
+    }
+}
+
+/// Runs the program to its end; `Err` has the text of its failure, or of a
+/// task crash that nobody observed. `System.exit` is an end like any other.
+pub fn run(bytes: &[u8], surface: &Surface, log: impl FnMut(&str)) -> Result<(), String> {
+    let mut host = AppHost {
+        clock: StdClock::new(),
+        log,
+        line: Vec::new(),
+    };
+    let canvas = Canvas::new(surface);
+    canvas.with_functions(|registry| {
+        let mut vm = Vm::load_with_registry(bytes, registry)
+            .map_err(|e| format!("invalid bytecode: {e}"))?;
+        vm.defer_task_summary();
+        surface.wait_visible();
+        let limit = heap::RunLimit::new(MAX_HEAP);
+        let exit = drive(&mut vm, &mut host, &canvas, surface);
+        drop(limit);
+        if !host.line.is_empty() {
+            host.log_line();
+        }
+        match exit {
+            Exit::Code(_) => vm.task_summary().map_or(Ok(()), |text| Err(text.into())),
+            Exit::Failed(d) => Err(vm.diagnostic_text(&d).into_owned()),
+        }
+    })
+}
+
+fn drive<L: FnMut(&str)>(
+    vm: &mut Vm<'_>,
+    host: &mut AppHost<L>,
+    canvas: &Canvas<'_>,
+    surface: &Surface,
+) -> Exit {
+    loop {
+        surface.wait_visible();
+        let wait = match vm.run(host, TURN_STEPS) {
+            Status::Finished(exit) => return exit,
+            Status::Yielded => None,
+            Status::Waiting(wait) => Some(wait),
+        };
+        loop {
+            let shown = heap::host_io(|| canvas.shown());
+            let woke = shown.is_some();
+            if let Some(ticket) = shown
+                && let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void))
+            {
+                return Exit::Failed(d);
+            }
+            let Some(wait) = wait.filter(|_| !woke) else {
+                break;
+            };
+            let now = host.now_ns();
+            if wait.until_ns.is_some_and(|due| now >= due) {
+                break;
+            }
+            if wait.until_ns.is_none() && !canvas.waits() {
+                return Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)));
+            }
+            let limit = wait
+                .until_ns
+                .map(|due| Duration::from_nanos(due.saturating_sub(now)));
+            surface.wait(limit, canvas.waits());
+        }
+    }
+}
+
+/// The frame that shows a failure: its lines, wrapped to the width and cut
+/// to the rows that fit. A size of 0 is a screen with no layout yet.
+pub fn failure_frame(message: &str, (width, height): (f32, f32)) -> Vec<u32> {
+    const SIZE: f64 = 12.0;
+    const ROW: f64 = SIZE * 1.5;
+    const TOP: f64 = 48.0;
+    let height = if height > 0.0 { height.into() } else { 400.0 };
+    let columns = ((f64::from(width) - 32.0) / (SIZE * 0.55)).clamp(20.0, 400.0) as usize;
+    let rows = ((height - TOP) / ROW - 1.0).clamp(0.0, 100.0) as usize;
+    let mut words = Vec::new();
+    canvas::clear(&mut words, 0xff1a_0c0c);
+    let mut y = TOP;
+    let mut put = |color, line: &str| {
+        canvas::text(&mut words, [16.0, y, SIZE, 0.0], color, line);
+        y = (y + ROW).min(height - SIZE / 2.0);
+    };
+    put(0xffff_6b6b, "The program failed");
+    let parts = message.lines().flat_map(|line| {
+        let chars: Vec<char> = line.chars().take(columns * rows).collect();
+        let parts = chars.chunks(columns).map(String::from_iter);
+        parts.collect::<Vec<_>>()
+    });
+    for part in parts.take(rows) {
+        put(0xffff_ffff, &part);
+    }
+    put(0xff9a_9aa5, "Go back to close");
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+    use super::*;
+    use crate::surface::{Event, Taken};
+
+    const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
+
+    struct End<'a>(&'a Surface);
+
+    impl Drop for End<'_> {
+        fn drop(&mut self) {
+            self.0.end();
+        }
+    }
+
+    /// Runs `bytes` with `ui` on another thread, which also gets the log.
+    /// The surface ends with the run, also when it panics.
+    fn play_with<T: Send>(
+        bytes: &[u8],
+        ui: impl FnOnce(&Surface, Receiver<String>) -> T + Send,
+    ) -> (Result<(), String>, T, Vec<String>) {
+        let surface = Surface::new();
+        surface.resize(400.0, 800.0);
+        assert!(surface.begin());
+        let mut log = Vec::new();
+        std::thread::scope(|scope| {
+            let (lines, seen) = channel();
+            let ui = scope.spawn(|| ui(&surface, seen));
+            let end = End(&surface);
+            let result = run(bytes, &surface, |line| {
+                log.push(line.to_string());
+                let _ = lines.send(line.to_string());
+            });
+            drop((end, lines));
+            (result, ui.join().unwrap(), log)
+        })
+    }
+
+    /// Takes each frame until the end and answers the first with `events`.
+    fn drain(surface: &Surface, events: &[Event]) -> Vec<Vec<u32>> {
+        let mut frames = Vec::new();
+        loop {
+            match surface.take() {
+                Taken::Frame(frame) => {
+                    if frames.is_empty() {
+                        events.iter().for_each(|event| surface.push(*event));
+                    }
+                    frames.push(frame.to_vec());
+                }
+                Taken::Nothing => std::thread::yield_now(),
+                Taken::Ended => return frames,
+            }
+        }
+    }
+
+    fn play(bytes: &[u8], events: &[Event]) -> (Result<(), String>, Vec<Vec<u32>>, Vec<String>) {
+        play_with(bytes, |surface, _| drain(surface, events))
+    }
+
+    #[test]
+    fn a_program_draws_frames_and_reads_input() {
+        let (result, frames, log) = play(
+            PROGRAM,
+            &[Event::Down(1.5, 2.0), Event::Up(3.0, 4.0), Event::Back],
+        );
+        assert_eq!(result, Ok(()));
+        let words: Vec<u32> = include_str!("../../../../fixtures/android/canvas.frame")
+            .split_whitespace()
+            .map(|word| u32::from_str_radix(word, 16).unwrap())
+            .collect();
+        assert_eq!(frames, [words, Vec::new()]);
+        assert_eq!(
+            log,
+            [
+                "Event.Down(1.5, 2.0)",
+                "Event.Up(3.0, 4.0)",
+                "Event.Back",
+                "Event.Idle"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failure_names_its_code() {
+        let bytes = include_bytes!("../../../../fixtures/cli/hello-043.agcb");
+        assert!(
+            play(bytes, &[])
+                .0
+                .unwrap_err()
+                .starts_with("invalid bytecode")
+        );
+        let bytes = include_bytes!("../../../../fixtures/android/two-points.agcb");
+        assert!(play(bytes, &[]).0.unwrap_err().contains("RUNTIME-HOST"));
+    }
+
+    #[test]
+    fn a_shape_past_the_limit_leaves_whole_shapes() {
+        let bytes = include_bytes!("../../../../fixtures/android/too-many.agcb");
+        let (result, frames, log) = play(bytes, &[]);
+        assert_eq!(result, Ok(()));
+        assert!(
+            log.iter().any(|line| line.contains("RUNTIME-HOST")),
+            "{log:?}"
+        );
+        let lines = canvas::MAX_WORDS / 7;
+        assert_eq!(frames[0].len(), lines * 7);
+    }
+
+    #[test]
+    fn only_one_task_presents_until_it_is_cancelled() {
+        let bytes = include_bytes!("../../../../fixtures/android/two-tasks.agcb");
+        let (result, frames, _) = play_with(bytes, |surface, log| {
+            log.iter().find(|line| line == "Cancelled");
+            drain(surface, &[])
+        });
+        assert!(result.unwrap_err().contains("RUNTIME-HOST"));
+        assert_eq!(frames.last(), Some(&vec![1, 7]));
+    }
+
+    #[test]
+    fn a_hidden_app_waits() {
+        let (result, (hidden, shown), _) = play_with(PROGRAM, |surface, log| {
+            while surface.frame_taken() && log.try_recv() != Err(TryRecvError::Disconnected) {
+                std::thread::yield_now();
+            }
+            surface.pause(true);
+            surface.take();
+            let hidden = (0..10_000)
+                .filter(|_| {
+                    std::thread::yield_now();
+                    surface.take() != Taken::Nothing
+                })
+                .count();
+            surface.pause(false);
+            (hidden, drain(surface, &[]).len())
+        });
+        assert_eq!((result, hidden, shown), (Ok(()), 0, 1));
+    }
+
+    #[test]
+    fn a_timer_falls_due_with_and_without_a_waiting_frame() {
+        let bytes = include_bytes!("../../../../fixtures/android/timers.agcb");
+        let (result, (slept, frames), log) = play_with(bytes, |surface, log| {
+            let slept = (0..10_000_000).any(|_| {
+                std::thread::yield_now();
+                log.try_recv().is_ok_and(|line| line.ends_with("frame"))
+            });
+            (slept, drain(surface, &[]))
+        });
+        assert_eq!((result, slept), (Ok(()), true));
+        assert_eq!(log, ["Slept", "Slept beside a frame"]);
+        assert_eq!(frames, [Vec::new()]);
+    }
+
+    #[test]
+    fn a_crash_nobody_observed_is_a_failure_but_an_exit_is_not() {
+        let bytes = include_bytes!("../../../../fixtures/android/task-crash.agcb");
+        let (result, _, log) = play(bytes, &[]);
+        assert!(result.unwrap_err().contains("not observed; first: "));
+        // The cut falls before the character that does not fit whole.
+        let pieces: Vec<usize> = log.iter().take(2).map(String::len).collect();
+        assert_eq!(pieces, [3999, 2002]);
+        assert_eq!(log[..2].concat(), format!("x{}", "é".repeat(3000)));
+        assert_eq!(play(bytes, &[Event::Back]).0, Ok(()));
+    }
+
+    #[test]
+    fn a_failure_frame_fits_the_screen() {
+        let lines = "a message\n".repeat(40_000);
+        let line = "\u{1F600}".repeat(1_000_000);
+        for size in [(0.0, 0.0), (400.0, 800.0), (320.0, 50.0), (9e9, 9e9)] {
+            for message in ["", &lines, &line] {
+                let frame = failure_frame(message, size);
+                assert!(frame.len() <= canvas::MAX_WORDS, "{size:?}");
+                // The last text is 7 words and the 16 bytes of its line.
+                let last = &frame[frame.len() - 11..];
+                assert_eq!(last[6], 16);
+                assert_eq!(last[7].to_le_bytes(), *b"Go b");
+                let y = f32::from_bits(last[2]);
+                assert!(y <= if size.1 > 0.0 { size.1 } else { 400.0 }, "{size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_queue_drops_moves_first() {
+        let surface = Surface::new();
+        surface.push(Event::Down(0.0, 0.0));
+        (0..300).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
+        surface.push(Event::Up(1.0, 1.0));
+        surface.push(Event::Back);
+        let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
+        assert_eq!(events.len(), 256);
+        assert_eq!(events[..2], [Event::Down(0.0, 0.0), Event::Move(47.0, 0.0)]);
+        assert_eq!(events[254..], [Event::Up(1.0, 1.0), Event::Back]);
+        (0..300).for_each(|x| surface.push(Event::Up(x as f32, 0.0)));
+        assert_eq!(surface.pop(), Some(Event::Up(44.0, 0.0)));
+    }
+
+    #[test]
+    fn a_failed_program_stays_until_back() {
+        let surface = Surface::new();
+        assert!(surface.begin());
+        surface.fail(failure_frame("agentica: RUNTIME-HOST", (400.0, 800.0)));
+        assert!(matches!(surface.take(), Taken::Frame(_)));
+        assert_eq!(surface.take(), Taken::Nothing);
+        surface.push(Event::Back);
+        assert_eq!(surface.take(), Taken::Ended);
+    }
+
+    #[test]
+    fn a_new_activity_sees_the_last_frame_again() {
+        let surface = Surface::new();
+        assert!(surface.begin());
+        surface.present(vec![1, 2]);
+        let first = surface.take();
+        assert!(!surface.begin());
+        assert_eq!(surface.take(), first);
+    }
+}
