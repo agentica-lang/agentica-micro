@@ -24,7 +24,6 @@ final class Native {
     }
 
     private static long session;
-    private static Sockets sockets;
 
     private Native() {}
 
@@ -32,17 +31,10 @@ final class Native {
     static void start(ByteBuffer program, int length) {
         if (begin(session + 1)) {
             Sockets net = new Sockets(++session);
-            sockets = net;
             new Thread(null, () -> run(program, length, net), "agentica", STACK).start();
         }
     }
 
-    static void stop() {
-        stopRun();
-        if (sockets != null) sockets.stop();
-    }
-
-    private static native void stopRun();
     static native void news(long session, long id);
     private static native boolean begin(long session);
 

@@ -124,7 +124,6 @@ struct State {
     paused: bool,
     phase: Phase,
     session: u64,
-    stopped: bool,
     news: BTreeSet<u64>,
     /// What the program asked for last.
     keyboard: bool,
@@ -202,7 +201,6 @@ impl Surface {
                 paused: false,
                 phase: Phase::Idle,
                 session: 0,
-                stopped: false,
                 news: BTreeSet::new(),
                 keyboard: false,
                 keyboard_asked: false,
@@ -239,18 +237,8 @@ impl Surface {
         state.keyboard_asked = false;
         state.phase = Phase::Running;
         state.session = session;
-        state.stopped = false;
         state.news.clear();
         true
-    }
-
-    pub fn stop(&self) {
-        self.lock().stopped = true;
-        self.changed.notify_all();
-    }
-
-    pub fn stopped(&self) -> bool {
-        self.lock().stopped
     }
 
     pub fn net_news(&self, session: u64, id: u64) {
@@ -397,7 +385,7 @@ impl Surface {
 
     /// Blocks while the app is hidden or has no size yet.
     pub fn wait_visible(&self) {
-        let hidden = |state: &mut State| !state.stopped && (state.paused || state.size.0 <= 0.0);
+        let hidden = |state: &mut State| state.paused || state.size.0 <= 0.0;
         drop(
             self.changed
                 .wait_while(self.lock(), hidden)
@@ -414,9 +402,7 @@ impl Surface {
         let event = wish.and_then(|wish| wish.event);
         let waiting = |state: &mut State| {
             let taken = wish.is_some_and(|wish| wish.frame) && state.next.is_none();
-            !state.stopped
-                && !taken
-                && !(event.is_some() && state.has_event() || net && !state.news.is_empty())
+            !taken && !(event.is_some() && state.has_event() || net && !state.news.is_empty())
         };
         let due = event.map(|until| until.saturating_duration_since(Instant::now()));
         match limit.into_iter().chain(due).min() {

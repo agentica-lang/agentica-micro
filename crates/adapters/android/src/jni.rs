@@ -145,11 +145,7 @@ fn play(program: &[u8], net: JavaSockets) {
         Err(message) => {
             log(&message);
             SURFACE.wait_visible();
-            if SURFACE.stopped() {
-                SURFACE.end();
-            } else {
-                SURFACE.fail(failure_frame(&message, SURFACE.full_size()));
-            }
+            SURFACE.fail(failure_frame(&message, SURFACE.full_size()));
         }
     }
 }
@@ -172,11 +168,6 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_news(
     id: i64,
 ) {
     SURFACE.net_news(session as u64, id as u64);
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_agenticalang_micro_Native_stopRun(_: Env, _: Object) {
-    SURFACE.stop();
 }
 
 /// # Safety

@@ -31,7 +31,6 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
     private Screen screen;
     private Widgets widgets;
-    private boolean programEnded;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -78,12 +77,6 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     }
 
     @Override
-    protected void onDestroy() {
-        if (!isChangingConfigurations() && !programEnded) Native.stop();
-        super.onDestroy();
-    }
-
-    @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (!focused) {
@@ -95,7 +88,6 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     public void doFrame(long time) {
         int words = Native.frame(frame);
         if (words < 0) {
-            programEnded = true;
             finishAndRemoveTask();
             return;
         }

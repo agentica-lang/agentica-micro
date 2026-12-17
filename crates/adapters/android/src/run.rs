@@ -124,9 +124,6 @@ fn drive<L: FnMut(&str)>(
 ) -> Exit {
     loop {
         surface.wait_visible();
-        if surface.stopped() {
-            return Exit::Code(0);
-        }
         let wait = match vm.run(host, TURN_STEPS) {
             Status::Finished(exit) => return exit,
             Status::Yielded => None,
@@ -146,7 +143,7 @@ fn drive<L: FnMut(&str)>(
             let Some(wait) = wait.filter(|_| !woke) else {
                 break;
             };
-            if surface.stopped() || wait.net && surface.has_news() {
+            if wait.net && surface.has_news() {
                 break;
             }
             let now = host.now_ns();

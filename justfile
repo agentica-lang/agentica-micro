@@ -224,7 +224,7 @@ android-check: _agentica-pin
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
 # signed with the debug key of the Android tools, made if there is none. Needs
 # a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
-android PROGRAM="fixtures/android/hub.agcb":
+android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     #!/usr/bin/env bash
     set -euo pipefail
     sdk=${ANDROID_HOME:-$HOME/android/sdk}
@@ -234,14 +234,21 @@ android PROGRAM="fixtures/android/hub.agcb":
     app=crates/adapters/android/app
     out=target/android
     key=$HOME/.android/debug.keystore
-    rustup target add aarch64-linux-android
-    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/aarch64-linux-android26-clang \
-        cargo build --locked --release --target aarch64-linux-android -p micro-android
+    case "{{ARCH}}" in
+        aarch64) abi=arm64-v8a ;;
+        x86_64) abi=x86_64 ;;
+        *) printf 'Unsupported Android architecture: %s\n' "{{ARCH}}" >&2; exit 1 ;;
+    esac
+    target={{ARCH}}-linux-android
+    rustup target add "$target"
+    linker="CARGO_TARGET_${target^^}_LINKER"
+    env "${linker//-/_}=$ndk/${target}26-clang" \
+        cargo build --locked --release --target "$target" -p micro-android
     rm -rf "$out/build"
-    mkdir -p "$out/build/"{classes,dex,assets,lib/arm64-v8a}
+    mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
     cp "{{PROGRAM}}" "$out/build/assets/main.agcb"
-    "$ndk/llvm-strip" -o "$out/build/lib/arm64-v8a/libmicro_android.so" \
-        target/aarch64-linux-android/release/libmicro_android.so
+    "$ndk/llvm-strip" -o "$out/build/lib/$abi/libmicro_android.so" \
+        "target/$target/release/libmicro_android.so"
     "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"
     "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" \
         --version-code 1 --version-name "$(cargo pkgid -p micro-android | sed 's/.*[#@]//')" \
@@ -261,6 +268,10 @@ android PROGRAM="fixtures/android/hub.agcb":
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.EchoCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PressCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
+    cargo build --locked -p micro-android
+    timeout 25 java -Djava.library.path=target/debug \
+        -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.TcpCheck \
+        fixtures/android/tcp.agcb 2>&1 | diff fixtures/android/tcp.stdout -
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
         $(find "$out/build/classes" -name '*.class')
     (cd "$out/build" && jar --update --file app.apk -C dex classes.dex lib)

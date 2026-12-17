@@ -573,9 +573,9 @@ for opening, reading (or accepting) and writing. Each read or write holds
 up to 16 KiB, and each listener holds at most one accepted socket for the
 VM. Only the VM thread calls the port; Java publishes completions before
 notifying the same Rust wait that serves Canvas input. A closing writer
-has up to 30 seconds to send the remaining buffer. Closing the activity
-cancels the run and its sockets. A DNS lookup already in the system may
-return after cancellation, in which case its result is discarded.
+has up to 30 seconds to send the remaining buffer. A recreated activity
+shows the same run, and its sockets live until that run ends. A DNS lookup
+may return after cancellation, in which case its result is discarded.
 
 ### The pipe between two VMs
 

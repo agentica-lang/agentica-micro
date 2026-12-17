@@ -9,9 +9,7 @@ import java.net.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -33,8 +31,6 @@ final class Sockets {
 
     private final long session;
     private final Map<Long, Link> links = new HashMap<>();
-    private final Set<Link> lingering = new HashSet<>();
-    private boolean stopped;
 
     Sockets(long session) {
         this.session = session;
@@ -46,7 +42,7 @@ final class Sockets {
 
     private static void shut(Closeable socket) {
         if (socket != null) {
-            try { socket.close(); } catch (IOException ignored) {}
+            try { socket.close(); } catch (Throwable ignored) {}
         }
     }
 
@@ -64,10 +60,16 @@ final class Sockets {
         out.put(text, 0, Math.min(text.length, out.remaining() - 1));
         out.put((byte) 0);
         if (failure instanceof UnknownHostException) return -2;
-        if (code == OsConstants.ECONNREFUSED || failure instanceof ConnectException && code == 0) return -3;
-        if (code == OsConstants.ETIMEDOUT || failure instanceof SocketTimeoutException) return -4;
-        if (code == OsConstants.EPIPE || code == OsConstants.ECONNRESET || code == OsConstants.ENOTCONN
-                || code == OsConstants.ECONNABORTED || failure instanceof SocketException && code == 0) return -5;
+        if (failure instanceof SocketTimeoutException) return -4;
+        if (code == 0) {
+            if (failure instanceof ConnectException) return -3;
+            if (failure instanceof SocketException && !(failure instanceof BindException)) return -5;
+        } else {
+            if (code == OsConstants.ECONNREFUSED) return -3;
+            if (code == OsConstants.ETIMEDOUT) return -4;
+            if (code == OsConstants.EPIPE || code == OsConstants.ECONNRESET || code == OsConstants.ENOTCONN
+                    || code == OsConstants.ECONNABORTED) return -5;
+        }
         return -6;
     }
 
@@ -125,15 +127,16 @@ final class Sockets {
 
         void open(String host, int port, boolean listen) throws Throwable {
             IOException failed = new UnknownHostException(host);
-            for (InetAddress address : InetAddress.getAllByName(host)) {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            for (int i = 0; i < addresses.length; i++) {
                 Closeable candidate = listen ? new ServerSocket() : new Socket(Proxy.NO_PROXY);
                 boolean keep = false;
                 try {
                     if (!opening(candidate)) return;
-                    InetSocketAddress endpoint = new InetSocketAddress(address, port);
+                    InetSocketAddress endpoint = new InetSocketAddress(addresses[i], port);
                     if (listen) ((ServerSocket) candidate).bind(endpoint);
                     else {
-                        ((Socket) candidate).connect(endpoint);
+                        ((Socket) candidate).connect(endpoint, i + 1 < addresses.length ? 3000 : 0);
                         ((Socket) candidate).setTcpNoDelay(true);
                     }
                     synchronized (Sockets.this) {
@@ -160,7 +163,7 @@ final class Sockets {
                     next = server.accept();
                 } catch (IOException e) {
                     int code = errno(e);
-                    if (code != OsConstants.ECONNABORTED && code != OsConstants.EMFILE
+                    if (code == 0 || code != OsConstants.ECONNABORTED && code != OsConstants.EMFILE
                             && code != OsConstants.ENFILE && code != OsConstants.EINTR) throw e;
                     Thread.sleep(25);
                     continue;
@@ -195,43 +198,53 @@ final class Sockets {
             if (bytes != null) socket.getOutputStream().write(bytes);
         }
 
-        void close(byte[] tail, int copied, long lingerMs, boolean graceful) {
+        void close(ByteBuffer in, int copied, long lingerMs, boolean graceful) {
             closed = true;
-            if (reader != null) reader.shutdownNow();
-            input = null;
-            if (tail == null || socket == null) {
-                output = null;
-                if (writer != null) writer.shutdownNow();
-                new Thread(() -> dispose(graceful), "agentica TCP close").start();
-                return;
-            }
-            lingering.add(this);
-            Future<?> timeout = deadlines.schedule(() -> shut(socket), lingerMs, TimeUnit.MILLISECONDS);
-            if (writer == null) writer = worker("write");
-            writer.execute(() -> {
-                try {
-                    if (write == null || write.failure == null) {
-                        OutputStream out = socket.getOutputStream();
-                        for (int at = copied; at < tail.length;) {
-                            int n = Math.min(CHUNK, tail.length - at);
-                            out.write(tail, at, n);
-                            at += n;
-                        }
-                    }
-                } catch (IOException ignored) {
-                } finally {
-                    dispose(true);
-                    timeout.cancel(false);
-                    synchronized (Sockets.this) { lingering.remove(this); }
+            Future<?> timeout = null;
+            try {
+                if (reader != null) reader.shutdownNow();
+                input = null;
+                if (in == null || !in.hasRemaining() || socket == null) {
+                    output = null;
+                    if (writer != null) writer.shutdownNow();
+                    new Thread(() -> dispose(graceful), "agentica TCP close").start();
+                    return;
                 }
-            });
-            writer.shutdown();
+                byte[] tail = take(in);
+                timeout = deadlines.schedule(() -> shut(socket), lingerMs, TimeUnit.MILLISECONDS);
+                Future<?> deadline = timeout;
+                if (writer == null) writer = worker("write");
+                writer.execute(() -> drain(tail, copied, deadline));
+                writer.shutdown();
+            } catch (Throwable failed) {
+                dispose(false);
+                output = null;
+                if (timeout != null) timeout.cancel(false);
+                if (writer != null) writer.shutdownNow();
+            }
+        }
+
+        void drain(byte[] tail, int copied, Future<?> deadline) {
+            try {
+                if (write == null || write.failure == null) {
+                    OutputStream out = socket.getOutputStream();
+                    for (int at = copied; at < tail.length;) {
+                        int n = Math.min(CHUNK, tail.length - at);
+                        out.write(tail, at, n);
+                        at += n;
+                    }
+                }
+            } catch (IOException ignored) {
+            } finally {
+                dispose(true);
+                deadline.cancel(false);
+            }
         }
 
         void dispose(boolean graceful) {
             if (socket != null && graceful) {
-                try { socket.shutdownInput(); } catch (IOException ignored) {}
-                try { socket.shutdownOutput(); } catch (IOException ignored) {}
+                try { socket.shutdownInput(); } catch (Throwable ignored) {}
+                try { socket.shutdownOutput(); } catch (Throwable ignored) {}
             }
             shut(socket);
             shut(server);
@@ -249,7 +262,6 @@ final class Sockets {
             finish();
             return 0;
         }
-        if (stopped) return op == CLOSE ? 0 : error(new SocketException("socket closed"), out);
         Link link = links.get(id);
         if (op == CONNECT || op == LISTEN) {
             if (link == null) {
@@ -269,9 +281,11 @@ final class Sockets {
         }
         if (op == CLOSE) {
             if (link != null) {
-                links.remove(id);
-                link.close(in.hasRemaining() ? take(in) : null, (int) arg, arg >>> 32,
-                        link.write == null || link.write.done);
+                try {
+                    link.close(in, (int) arg, arg >>> 32, link.write == null || link.write.done);
+                } finally {
+                    links.remove(id);
+                }
             }
             return 0;
         }
@@ -324,13 +338,9 @@ final class Sockets {
     }
 
     synchronized void finish() {
-        for (Link link : links.values()) link.close(null, 0, 0, false);
+        for (Link link : links.values()) {
+            try { link.close(null, 0, 0, false); } catch (Throwable ignored) {}
+        }
         links.clear();
-    }
-
-    synchronized void stop() {
-        stopped = true;
-        finish();
-        for (Link link : lingering) deadlines.execute(() -> shut(link.socket));
     }
 }
