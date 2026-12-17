@@ -1,0 +1,338 @@
+---
+title: Android
+weight: 3
+description: Build and install an Android app written in Agentica, and write its screen.
+---
+
+An Android app written in Agentica is one APK with the VM inside it and one
+compiled program. The program draws with Android's own widgets, or on a canvas
+for drawings and games, and reads touches and the keyboard. The build is for
+arm64 (`aarch64-linux-android`), and the app runs on Android 8.0 (API 26) or
+later, in portrait.
+
+The repository has a demo that uses the canvas: a menu with a 3D cube,
+fireworks, bouncing balls and finger paint
+([`fixtures/android/hub.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/hub.agc)).
+The Rust side and the way Java reads a
+frame are tested in CI. The views of the widgets have no
+automated test: they are tried by hand on a phone, with the list in
+[targets.md](https://github.com/agentica-lang/agentica-micro/blob/main/.agents/skills/micro-development/references/targets.md).
+
+## What you need
+
+The app is built from a checkout of agentica-micro, and your program lives in
+it, because it imports the UI kit from `boards/android/`. The build script
+uses the Linux x86_64 Android NDK.
+
+| Tool | Version |
+| --- | --- |
+| Rust, with [rustup](https://rustup.rs) | the toolchain of `rust-toolchain.toml`; the `aarch64-linux-android` target is added by the build |
+| [just](https://just.systems) | 1.21.0, as CI |
+| [agentica](https://www.agentica-lang.com/agentica/) | 0.46.0 or newer |
+| A JDK | 17 or newer (`javac`, `jar`, `keytool`) |
+| Android build-tools | 35.0.0 |
+| Android platform | `android-35` |
+| Android NDK | 27.2.12479018 |
+| Android platform-tools | `adb` |
+
+Install the Android parts with `sdkmanager` (from the
+[command line tools](https://developer.android.com/studio#command-line-tools-only)).
+The build looks for them under `ANDROID_HOME`, or `~/android/sdk` when it is
+not set:
+
+```sh
+export ANDROID_HOME=$HOME/android/sdk
+sdkmanager --sdk_root=$ANDROID_HOME --install \
+  "build-tools;35.0.0" "platforms;android-35" \
+  "ndk;27.2.12479018" "platform-tools"
+```
+
+On the phone, turn on developer options and USB debugging, connect it, and
+check that `adb devices` lists it.
+
+## A first app
+
+An app is a model, an `update` that changes it on a message, and a `view` that
+shows it. Save this as `counter.agc` in the root of the checkout:
+
+```agentica
+import Ui from "boards/android/ui"
+import {Node} from "boards/android/ui"
+
+enum Msg
+  Add
+  Reset
+end
+
+def update(count: Int, msg: Msg) -> Ui.Step[Int, Msg]
+  case msg
+    Msg.Add -> Ui.Step(model: count + 1)
+    Msg.Reset -> Ui.Step(model: 0)
+  end
+end
+
+def view(count: Int) -> Node[Msg]
+  title: Node[Msg] = Ui.text("Counter", Ui.Look.Title)
+  taps: Node[Msg] = Ui.text("#{count} taps")
+  add = Ui.button("Add one", Msg.Add)
+  reset = Ui.button("Reset", Msg.Reset, Ui.Tone.Quiet, count > 0)
+  Node.Box(Node.Col([title, taps, Node.Row([add, reset])]))
+end
+
+def main() -> Void
+  app = Ui.App(model: 0, update: &update, view: &view)
+  _ = Ui.run(app).unwrap!
+end
+```
+
+Install the package that the UI kit uses, compile, then build and install:
+
+```sh
+agentica install
+agentica compile counter.agc -o counter.agcb
+just android counter.agcb
+just android-run counter.agcb
+```
+
+`just android` builds `target/android/agentica-micro.apk`, signed with the
+debug key of the Android tools (it makes one if there is none).
+`just android-run` builds the same app, installs it on the connected phone and
+starts it. The app is always `com.agenticalang.micro`, so an install replaces
+the program that was there before.
+
+## How the loop works
+
+This is the Elm loop of
+[agentica-tui](https://www.agentica-lang.com/agentica-tui/elm-loop/), with a
+phone as its screen. `Ui.run` shows `view(model)`. A press on a button gives
+the message of that button to `update`, which gives the next model, and the
+screen shows `view` again.
+
+- `view` gives the whole tree each time. Android keeps its views for the parts
+  that stay in the same place and are of the same kind, so a list keeps how
+  far it was scrolled.
+- A press is for the widget that was on the screen when the finger came down,
+  also if the tree changes before it lifts.
+- `Ui.Step(model: m, cmds: [...])` can also give commands: `Ui.Cmd.Run(fn)`
+  calls `fn` in a task and gives its result to `update` as a message, and
+  `Ui.Cmd.Quit` ends the app.
+- The back button ends the app. To get a message of it, give
+  `back: some(msg)` to `Ui.App`.
+- `Ui.run` gives the last model when the app ends.
+
+The details are in
+[`boards/android/ui.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/ui.agc).
+
+## Layout
+
+| Node | What it does |
+| --- | --- |
+| `Node.Row(children)` | Side by side, each as wide as it needs. |
+| `Node.Col(children)` | One under another, each with the whole width. |
+| `Node.Box(child)` | A child on a panel. |
+| `Node.Fill(child)` | A child that takes the room the others leave. |
+| `Node.Spacer` | Free room that fills. |
+| `Node.Scroll(key, child)` | A child that may be taller than the screen. |
+
+When the children of a row do not fit, the last ones get less room or none: put
+`Node.Fill` around the one that should give way, such as a long text. A scroll
+keeps its place while the tree changes; with another key it is another scroll,
+and starts at its top.
+
+A component of your own is a function that gives a `Node`. This list has one
+for the header and one for each row:
+
+```agentica
+import Ui from "boards/android/ui"
+import {Node} from "boards/android/ui"
+
+enum Msg
+  Add
+  Drop(Int)
+  Quit
+end
+
+struct Model
+  next: Int
+  items: List[Int]
+end
+
+def update(model: Model, msg: Msg) -> Ui.Step[Model, Msg]
+  case msg
+    Msg.Add ->
+      items = model.items.push(model.next)
+      Ui.Step(model: Model(next: model.next + 1, items: items))
+    Msg.Drop(item) ->
+      items = model.items.filter { |each| each != item }
+      Ui.Step(model: model.with(items: items))
+    Msg.Quit -> Ui.Step(model: model, cmds: [Ui.Cmd.Quit])
+  end
+end
+
+def header(count: Int) -> Node[Msg]
+  title: Node[Msg] = Ui.text("Items: #{count}", Ui.Look.Title)
+  Node.Box(Node.Row([title, Node.Spacer, Ui.button("Add", Msg.Add)]))
+end
+
+def entry(item: Int) -> Node[Msg]
+  name: Node[Msg] = Node.Fill(Ui.text("Item #{item}, with a long name"))
+  Node.Box(Node.Row([name, Ui.button("Drop", Msg.Drop(item), Ui.Tone.Quiet)]))
+end
+
+def view(model: Model) -> Node[Msg]
+  Node.Col([
+    header(model.items.size),
+    Node.Scroll("items", Node.Col(model.items.map(&entry))),
+    Ui.button("Quit", Msg.Quit),
+  ])
+end
+
+def main() -> Void
+  model = Model(next: 1, items: [])
+  app = Ui.App(model: model, update: &update, view: &view)
+  _ = Ui.run(app).unwrap!
+end
+```
+
+Compile and run it as `counter.agc` above. A tree has at most 2,000 widgets,
+256 KiB of text and 14 levels.
+
+## Widgets
+
+| Widget | Call | Notes |
+| --- | --- | --- |
+| Text | `Ui.text(text, look, align)` | One line, cut with "…" where it does not fit. |
+| Button | `Ui.button(label, msg, tone, enabled)` | Gives `msg` to `update` when pressed. Disabled when `enabled` is false. |
+
+`look` is `Ui.Look.Body`, `Title` or `Note`. `align` is `Ui.Align.Start`,
+`Middle` or `End`. `tone` is `Ui.Tone.Strong` or `Quiet`.
+
+<!-- widgets: toggle, checkbox, choice, slider, progress, text field -->
+
+A bound `Ui.text` or `Ui.button` needs its type when it is not an argument,
+such as `title: Node[Msg] = Ui.text("Hi")`.
+
+## Canvas
+
+For a drawing or a game, skip the kit and use `Canvas`. A frame starts empty:
+draw all of it, then `Canvas.present()`, which waits until the screen has
+taken the frame. Positions and sizes are in dp from the top left corner, and
+colors are `0xAARRGGBB`. `Canvas.width()` and `Canvas.height()` give the
+size. The shapes are `clear`, `rect`, `circle`, `line`, `polygon` and `text`.
+
+A program that draws only when something changes waits for input with
+`Canvas.wait(ms)`, then reads one event with `Canvas.event()`. The events are
+`Down`, `Move` and `Up` with the position of a finger, `Back`, `Resize` (the
+size changed, such as when the keyboard opens), the typed `Text`, `Backspace`
+and `Enter`, and `Idle` when there is none. This program puts a dot where a
+finger touches:
+
+```agentica
+import {Canvas, Event} from "boards/android/canvas"
+
+BACKGROUND = 0xFF0E0E14
+DOT = 0xFF22D3EE
+WHITE = 0xFFFFFFFF
+RADIUS = 24.0
+
+struct Dot
+  x: Float
+  y: Float
+end
+
+def draw(dots: List[Dot]) -> Void
+  Canvas.clear(BACKGROUND)
+  for dot in dots
+    Canvas.circle(dot.x, dot.y, RADIUS, DOT)
+  end
+
+  Canvas.text(16.0, 32.0, 16.0, 0.0, WHITE, "#{dots.size} dots")
+  Canvas.present()
+end
+
+def main() -> Void
+  dots: List[Dot] = []
+  draw(dots)
+  while true
+    Canvas.wait(1000)
+    case Canvas.event()
+      Event.Down(x, y) ->
+        dots = dots.push(Dot(x: x, y: y))
+        draw(dots)
+      Event.Move(x, y) ->
+        dots = dots.push(Dot(x: x, y: y))
+        draw(dots)
+      Event.Resize -> draw(dots)
+      Event.Back -> return
+      _ -> next
+    end
+  end
+end
+```
+
+### The keyboard
+
+`Canvas.keyboard(true)` shows the phone's keyboard, and `false` hides it.
+What the user types comes as events: `Text` is put at the cursor, and
+`Backspace` removes the character before it. While the keyboard is open,
+`Canvas.height()` ends above it. A tap opens the keyboard here, and `Enter`
+prints the line to the log:
+
+```agentica
+import {Canvas, Event} from "boards/android/canvas"
+
+BACKGROUND = 0xFF0E0E14
+WHITE = 0xFFFFFFFF
+
+def draw(text: String) -> Void
+  Canvas.clear(BACKGROUND)
+  Canvas.text(16.0, 48.0, 22.0, 0.0, WHITE, "#{text}|")
+  Canvas.present()
+end
+
+def main() -> Void
+  text = ""
+  draw(text)
+  while true
+    Canvas.wait(1000)
+    case Canvas.event()
+      Event.Up(x, _) ->
+        if x >= 0.0
+          Canvas.keyboard(true)
+        end
+      Event.Text(more) ->
+        text = "#{text}#{more}"
+        draw(text)
+      Event.Backspace ->
+        text = text.slice(0, (text.length - 1).clamp(0, text.length))
+        draw(text)
+      Event.Enter ->
+        puts(text)
+        Canvas.keyboard(false)
+      Event.Back -> return
+      _ -> next
+    end
+  end
+end
+```
+
+A keyboard cannot move the cursor or select: its arrows and its swipe over the
+space bar do nothing. The calls are described in
+[`boards/android/canvas.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/canvas.agc),
+and a longer typing program is
+[`fixtures/android/typing.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/typing.agc).
+
+## Limits
+
+- One program per app, in portrait, for arm64 only.
+- The VM is the same as on the other targets: the `core` profile, with no
+  files, network or processes (see [Compatibility](compatibility.md)), and a
+  heap of 256 MiB at most, then `RUNTIME-HEAP-LIMIT`.
+- One task draws, and one task waits in `Canvas.wait`; another one gets
+  `RUNTIME-HOST`.
+- A frame holds about 37,000 lines or 52,000 circles.
+- At most 256 input events wait to be read; the oldest `Move` goes first.
+
+`puts`, errors and `IO.warn` go to the Android log. Read them with
+`adb logcat -s agentica`. A program that fails shows its diagnostic on the
+screen.

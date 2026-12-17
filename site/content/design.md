@@ -1,6 +1,6 @@
 ---
 title: Design
-weight: 4
+weight: 5
 description: The core, host ports, adapters, scheduler, and memory model.
 ---
 
