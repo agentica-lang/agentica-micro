@@ -136,7 +136,7 @@ Under `fixtures/`, found from the workspace root.
 (`name`, a status, a reason). The status is computed from the compiled file by
 the rule of §18.7: `core` (every `(key, arity)` is in `PROFILE`, no narrow
 integer type), `outside` (the first pair or type that is not) or `refused` (the
-loader refuses UInt64, Float32 or Lazy). A phase adds, in its own PR, the
+loader refuses Float32 or Lazy). A phase adds, in its own PR, the
 `<name>.agcb` (compiled by the pinned `agentica`), `<name>.agc` and
 `<name>.expected` (the C VM's golden: `exit`, `code`, `steps`, `stdout`,
 `stderr`) of the goldens it makes pass, with the sidecars, and no others. The

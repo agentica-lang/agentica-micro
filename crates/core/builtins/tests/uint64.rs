@@ -114,7 +114,12 @@ fn uint64_builtins_and_edges() {
             "error number.range -1 is outside UInt64, 0 to 18446744073709551615",
         ),
         ("Int.wrap_uint64", &[i(-1)], "18446744073709551615"),
-        ("UInt64.from_narrow", &[i(42)], "42"),
+        ("UInt64.from_narrow", &[i(0)], "0"),
+        (
+            "UInt64.from_narrow",
+            &[i(i64::from(u32::MAX))],
+            "4294967295",
+        ),
         ("UInt64.to_float", &[u(MID)], "9223372036854776000.0"),
         ("UInt64.bit_not", &[u(0)], "18446744073709551615"),
         ("UInt64.wrapping_add", &[u(MAX), u(1)], "0"),
@@ -153,4 +158,13 @@ fn uint64_builtins_and_edges() {
         run("Map.keys", &[mv]),
         "[18446744073709551615, 0, 9223372036854775808]"
     );
+
+    let mixed = Map::new()
+        .try_put(i(0), i(1))
+        .unwrap()
+        .try_put(u(0), i(2))
+        .unwrap();
+    let mixed = Value::try_map(mixed).unwrap();
+    assert_eq!(run("Map.get", &[mixed.clone(), i(0), i(9)]), "1");
+    assert_eq!(run("Map.get", &[mixed, u(0), i(9)]), "2");
 }
