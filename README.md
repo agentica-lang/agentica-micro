@@ -9,6 +9,15 @@ bytecode. It is experimental.
 Read the [documentation](https://www.agentica-lang.com/agentica-micro/)
 and the [changelog](CHANGELOG.md).
 
+## Demo
+
+The hub program ([`fixtures/esp32s3/hub.agc`](fixtures/esp32s3/hub.agc)) on
+the ESP32-S3 badge: the menu, the badge info, the echo test, the spin demo and
+the GIF, all driven from Agentica. Click the preview for the full video
+([`demo/esp32s3-hub.mp4`](demo/esp32s3-hub.mp4)).
+
+<a href="demo/esp32s3-hub.mp4"><img src="demo/esp32s3-hub.webp" width="270" alt="The agentica-micro hub program running on an ESP32-S3 badge: a menu, an info page, a spinning shape and a GIF on its screen, driven from its keyboard."></a>
+
 ## Install
 
 Download the Linux x86_64 archive or the WASI module and `SHA256SUMS`
