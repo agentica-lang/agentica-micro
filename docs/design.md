@@ -561,12 +561,12 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
   one thread that ends it at the limit. The run waits for them at its end.
 - A connection holds at most three parts of 64 KiB of input and one of 256 KiB of
   output, and nothing of them when idle. A closed one holds what its write buffer
-  had until that is out. All this counts for `--max-heap`, as all host I/O does
-  (section 5). A listener address holds at most two connections that no `accept`
+  had until that is out. VM write buffers count for `--max-heap` until close.
+  A listener address holds at most two connections that no `accept`
   took. The stack of a reader has another 64 KiB in use, which does not count, as
   no thread stack does.
-- News of sockets and of standard input come through one queue, so one wait ends
-  on either, with no polling.
+- Each VM waits on one queue for socket, standard input and Link news, up to
+  its next timer. Only the first VM reads standard input.
 
 On Android, Java's `Socket` and `ServerSocket` do blocking work on threads
 for opening, reading (or accepting) and writing. Each read or write holds
@@ -580,7 +580,8 @@ may return after cancellation, in which case its result is discarded.
 ### The pipe between two VMs
 
 `Link.start(args, room)` (`boards/link/link.agc`) runs the same program in
-another VM, with its own heap and tasks. No target uses the module yet.
+another VM, with its own heap and tasks. Linux runs each VM on a thread. WASI
+refuses bytecode that calls Link.
 Each pair shares a `Pipe` with a ring of bytes each way. The room is 1 byte
 to 16 MiB per ring. `Link` uses that room to cap the flat form of a message
 and returns `link.too_big` if it exceeds the cap.
@@ -594,7 +595,14 @@ with no time limit can wait for ever once both rings are full.
 the other side after releasing the lock. The wait takes back the news flag
 before `drive` serves calls, so news during service ends the next wait.
 `drive` runs each turn without holding the module state, so VM hooks can
-use it.
+use it. Linux coalesces Link news in the VM's event queue. A poisoned mutex
+still gives access to the pipe: only a complete message is published.
+
+The first VM supplies the process exit code. When a VM ends it wakes, stops
+and joins its children, which do the same for theirs. Each flushes its
+output and prints its own crash diagnostic. A program has 256 slots for VMs
+including the first. A child uses its slot until its thread and both pipe
+ends are gone, so retaining an ended peer also retains its slot.
 
 The peer guard in `Links` leaves the pipe on every exit. Keep `Links`
 outside loading and running the VM so a load failure or panic tells the
@@ -777,18 +785,15 @@ values). This section covers the run. The loader has its own budget (section 4).
   split into unusable pieces) shows up. On a hosted target, it is the system
   allocator in a counting wrapper with a limit. Both live in the adapter, where
   `unsafe` is allowed. Drops free memory by `dealloc`. Nothing is credited by
-  hand. On native, the binary's allocator counts live bytes across threads.
-  `--max-heap` is the exact budget after the load. It is added to the live bytes
-  once the VM and its arguments are ready. Tiny budgets can fail where the C
-  VM's GC heap floor (the minimum heap that its garbage collector allows) lets
-  the run finish. The Memory port reports the bytes left for allocations on the
-  VM thread. Host I/O bypasses the cap, because Rust's I/O and channel
-  allocations can abort when refused. These allocations still count toward the
-  VM's budget, as those of other threads do, from the next read of the Memory
-  port on. In between the VM thread sees only its own, because some of its
-  allocations abort when refused and come right after a probe that found room.
-  So a run can pass the limit by what the other threads and host I/O hold (for
-  sockets, see section 3), and then ends at the next `STEP`.
+  hand. On native, `--max-heap` gives each VM its own budget after load. The
+  allocator records the charge on each block. A probe and the allocation
+  after it see the same room because another thread cannot spend it. WASI
+  and Android keep a count of the whole process.
+  Tiny budgets can fail where the C VM's GC heap floor lets the run finish.
+  Native host I/O and cross-thread data are outside VM budgets. Pipes use
+  twice the requested room per slot plus fixed metadata. Arguments are
+  copied for thread startup and dropped after VM setup. Standard input
+  transfers one 64 KiB chunk at a time. The socket bounds are in section 3.
 - **Ask before a big allocation.** Big buffers grow with `try_reserve`. It asks
   the real allocator, fragmentation included, and it fails softly. The run then
   ends with `RUNTIME-HEAP-LIMIT`. That is the code, and exit 70, of the C VM
@@ -907,7 +912,7 @@ file. The root `exclude` lists it. The core does not change.
 ## 9. Out of scope
 
 - A JIT (a compiler that makes machine code while the program runs).
-- Threads and a multi-core scheduler.
+- Running the tasks of one VM across multiple cores.
 - TLS, UDP, HTTP, processes, `extern` (FFI, the foreign function interface, for
   calls into other languages) and the environment. They fail with
   `RUNTIME-UNSUPPORTED-BUILTIN`.

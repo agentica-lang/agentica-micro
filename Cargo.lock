@@ -54,6 +54,7 @@ name = "micro-hosted"
 version = "0.3.0"
 dependencies = [
  "micro-board",
+ "micro-link",
  "micro-ports",
  "micro-testkit",
  "micro-vm",

@@ -16,7 +16,10 @@ use std::sync::mpsc::{channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use micro_hosted::heap::host_io;
+use micro_hosted::{
+    heap::host_io,
+    threads::{News, Wake},
+};
 use micro_ports::{Endpoint, Net, NetError, NetErrorKind, NetResult};
 
 const READ_CHUNK: usize = 64 * 1024;
@@ -28,9 +31,6 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 /// How long a closed socket may take to send what its write buffer held.
 pub const LINGER: Duration = Duration::from_secs(30);
-
-/// What another thread tells the run: the socket with news, or standard input.
-pub type News = Option<u64>;
 
 type Opened = (State, Endpoint);
 type Accepted = (TcpStream, SocketAddr);
@@ -60,7 +60,7 @@ struct Listener {
 }
 
 pub struct Sockets {
-    tell: Sender<News>,
+    wake: Arc<Wake>,
     news: Receiver<News>,
     held: Cell<Option<u64>>,
     open: RefCell<HashMap<u64, State>>,
@@ -73,11 +73,10 @@ pub struct Sockets {
 }
 
 impl Sockets {
-    pub fn new(linger: Duration) -> Self {
-        let (tell, news) = channel();
+    pub fn new(linger: Duration, wake: Arc<Wake>, news: Receiver<News>) -> Self {
         let (sending, sent) = channel();
         Self {
-            tell,
+            wake,
             news,
             held: Cell::new(None),
             open: RefCell::default(),
@@ -97,11 +96,10 @@ impl Sockets {
     }
 
     pub fn teller(&self) -> Sender<News> {
-        self.tell.clone()
+        self.wake.sender()
     }
 
-    /// Blocks until standard input has something, `limit` is up or, with `net`,
-    /// a socket has news.
+    /// Blocks for Link news, input, a timer or a socket the VM is waiting on.
     pub fn wait(&self, limit: Option<Duration>, net: bool) {
         if net && self.held.get().is_some() {
             return;
@@ -116,10 +114,17 @@ impl Sockets {
                     self.news.recv_timeout(left).ok()
                 }
             };
-            let id = news.flatten();
-            if net || id.is_none() {
-                self.held.set(id);
-                return;
+            match news {
+                Some(News::Socket(id)) if net => {
+                    self.held.set(Some(id));
+                    return;
+                }
+                Some(News::Socket(_)) => {}
+                Some(News::Link) => {
+                    self.wake.received();
+                    return;
+                }
+                Some(News::Stdin) | None => return,
             }
         }
     }
@@ -136,7 +141,7 @@ impl Sockets {
             Some(_) => open.get_mut(&id),
             None => {
                 let (done, opening) = channel();
-                let (host, tell) = (host.to_string(), Teller(id, self.tell.clone()));
+                let (host, tell) = (host.to_string(), Teller(id, self.teller()));
                 start(move || {
                     let addresses = (host.as_str(), port).to_socket_addrs();
                     let result = addresses.map_err(|e| unresolved(&e)).and_then(|all| {
@@ -166,7 +171,7 @@ struct Teller(u64, Sender<News>);
 
 impl Teller {
     fn tell(&self) {
-        let _ = self.1.send(Some(self.0));
+        let _ = self.1.send(News::Socket(self.0));
     }
 }
 
@@ -536,13 +541,28 @@ impl Net for Sockets {
                 && !unsent.is_empty()
             {
                 let hold = self.sending.borrow().clone();
-                stream.linger(unsent, self.linger, &self.dropped, hold);
+                let mut output = Vec::new();
+                if output.try_reserve_exact(unsent.len()).is_ok() {
+                    output.extend_from_slice(&unsent);
+                    stream.linger(output, self.linger, &self.dropped, hold);
+                } else {
+                    self.dropped.fetch_add(unsent.len(), Relaxed);
+                }
             }
         });
     }
 
     fn ready(&self) -> Option<u64> {
-        let next = || self.news.try_iter().flatten().next();
+        let next = || {
+            self.news.try_iter().find_map(|news| match news {
+                News::Socket(id) => Some(id),
+                News::Link => {
+                    self.wake.received();
+                    None
+                }
+                News::Stdin => None,
+            })
+        };
         host_io(|| self.held.take().or_else(next))
     }
 }
@@ -556,7 +576,8 @@ mod tests {
         const UNSENT: usize = 64 * 1024 * 1024;
         let peer = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = peer.local_addr().unwrap().port();
-        let sockets = Sockets::new(Duration::from_millis(200));
+        let (wake, news) = Wake::channel();
+        let sockets = Sockets::new(Duration::from_millis(200), wake, news);
         while sockets.connect(1, "127.0.0.1", port).unwrap().is_none() {
             sockets.wait(None, true);
             assert_eq!(sockets.ready(), Some(1));

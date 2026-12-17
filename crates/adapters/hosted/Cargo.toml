@@ -11,5 +11,8 @@ micro-board.workspace = true
 micro-ports.workspace = true
 micro-vm.workspace = true
 
+[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
+micro-link.workspace = true
+
 [dev-dependencies]
 micro-testkit.workspace = true

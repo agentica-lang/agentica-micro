@@ -4,6 +4,8 @@
 
 ### Added
 
+- The Linux CLI supports `Link` for starting VM threads and sending typed
+  messages. Each VM has its own `--max-heap` budget.
 - Android programs can connect and listen with `TCP`. The hub's Network
   page sends an HTTP request and shows the response line and elapsed time.
 - `Canvas.image(columns, pixels, palette)` makes an image of the Android app

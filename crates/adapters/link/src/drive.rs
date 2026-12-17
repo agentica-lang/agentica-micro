@@ -18,7 +18,7 @@ pub enum Halt {
 /// time, the input or the sockets that it is given, and with `Wait::host` for
 /// the news of a pipe. It takes the flag of that news back before it returns,
 /// so news that comes while the calls are served ends the next wait at once.
-/// `stopped` is asked before each turn.
+/// `stopped` is asked before each turn and right before waiting.
 ///
 /// Call `Links::finish` with the result, once no heap limit is in force.
 pub fn drive<M: Machine, H: Host>(
@@ -48,6 +48,9 @@ pub fn drive<M: Machine, H: Host>(
         next.until_ns = next.until_ns.into_iter().chain(due).min();
         if next.until_ns.is_none() && !next.stdin && !next.net {
             return Err(Halt::Stuck);
+        }
+        if stopped() {
+            return Err(Halt::Stopped);
         }
         wait(host, next);
     }

@@ -16,14 +16,15 @@ use std::thread;
 use std::time::Duration;
 
 use micro_hosted::heap;
-use micro_hosted::{HostedHost, StdinReader, cli, run_with};
+use micro_hosted::threads::{News, Threads};
+use micro_hosted::{HostedHost, StdinReader, cli, run_threaded};
 use micro_ports::{Clock, StdinRead};
 use micro_vm::Wait;
-use net::{LINGER, News, Sockets};
+use net::{LINGER, Sockets};
 
 #[cfg(not(test))]
 #[global_allocator]
-static ALLOCATOR: heap::Counting = heap::Counting;
+static ALLOCATOR: heap::ThreadCounting = heap::ThreadCounting;
 
 /// Standard input, read by a thread that reads one chunk each time the VM
 /// asks, so the VM never blocks on it and nothing is taken from a pipe that
@@ -56,7 +57,7 @@ fn read_chunks(want: &Receiver<()>, send: &Sender<Chunk>, tell: &Sender<News>) {
                 Err(_) => break Chunk::Failed,
             }
         };
-        if send.send(reply).is_err() || tell.send(None).is_err() {
+        if send.send(reply).is_err() || tell.send(News::Stdin).is_err() {
             break;
         }
     }
@@ -136,40 +137,45 @@ impl Input {
 
 struct NativeInput {
     input: Option<Input>,
-    tell: Sender<News>,
+    tell: Option<Sender<News>>,
 }
 
 impl StdinReader for NativeInput {
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
-        let start = || Input::start(self.tell.clone());
+        let Some(tell) = &self.tell else {
+            return StdinRead::Eof;
+        };
+        let start = || Input::start(tell.clone());
         self.input.get_or_insert_with(start).read(buf)
     }
 }
 
 fn main() -> ExitCode {
     cli::run_cli(|options, bytes| {
-        let sockets = Sockets::new(LINGER);
-        let host = HostedHost::new(NativeInput {
-            input: None,
-            tell: sockets.teller(),
-        });
-        let wait = |host: &mut HostedHost<NativeInput>, wait: Wait| {
-            let limit = wait
-                .until_ns
-                .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
-            let input = host.reader.input.as_mut().filter(|_| wait.stdin);
-            heap::host_io(|| match (input.map(Input::must_wait), limit) {
-                (Some(false), _) => {}
-                (None, Some(limit)) if !wait.net => thread::sleep(limit),
-                _ => sockets.wait(limit, wait.net),
+        Threads::run(options, bytes, |links, options, bytes, news, first| {
+            let sockets = Sockets::new(LINGER, links.machine().wake().clone(), news);
+            let host = HostedHost::new(NativeInput {
+                input: None,
+                tell: first.then(|| sockets.teller()),
             });
-        };
-        run_with(options, bytes, host, Some(&sockets), wait, || {
-            let dropped = sockets.finish();
-            (dropped > 0).then(|| {
-                format!(
-                    "agentica: warning: closed sockets dropped {dropped} unsent bytes that the peer did not read in time\n"
-                )
+            let wait = |host: &mut HostedHost<NativeInput>, wait: Wait| {
+                let limit = wait
+                    .until_ns
+                    .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
+                let input = host.reader.input.as_mut().filter(|_| wait.stdin);
+                heap::host_io(|| {
+                    if input.is_none_or(Input::must_wait) {
+                        sockets.wait(limit, wait.net);
+                    }
+                });
+            };
+            run_threaded(links, options, bytes, host, &sockets, wait, || {
+                let dropped = sockets.finish();
+                (dropped > 0).then(|| {
+                    format!(
+                        "agentica: warning: closed sockets dropped {dropped} unsent bytes that the peer did not read in time\n"
+                    )
+                })
             })
         })
     })

@@ -45,3 +45,31 @@ Run `just qemu` to build and run the Cortex-M samples in QEMU.
 ## Run on Android
 
 To run a program in an Android app, with Android's own widgets, see [Android](android/index.md).
+
+
+## Using several cores
+
+Linux programs can use the `Link` host module to run the same bytecode on
+several VM threads. Copy the module declaration from
+[`boards/link/link.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/link/link.agc)
+and define the message type in your program.
+
+[Download the complete prime-counting example](https://raw.githubusercontent.com/agentica-lang/agentica-micro/main/fixtures/link/demo.agc)
+as `demo.agc` and run it with one VM and then with four.
+
+```sh
+agentica compile demo.agc -o demo.agcb
+agentica-micro run -- demo.agcb 1
+agentica-micro run -- demo.agcb 4
+```
+
+The first VM divides the range, sends a part to each child, counts its own
+part, then adds the results. Pass `auto` to choose up to eight VMs using
+`Link.cores()`. Each VM costs a thread and about 80 KB before program data.
+Messages are copied. Small jobs and work that sends large messages often
+take longer to split than to run in one VM.
+
+With `--max-heap`, N VMs have N times that budget after loading. Add the
+pipes, which each take twice their requested room, and host memory. The
+program has 256 slots including the first VM. A child keeps its slot until
+its thread and both pipe ends are gone.
