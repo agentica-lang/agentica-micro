@@ -1,16 +1,13 @@
 import {Canvas} from "../../boards/android/canvas"
 
-def fill() -> Void
+def fill() -> Result[Int]
   while true
     Canvas.line(0.0, 0.0, 1.0, 1.0, 1.0, 1)
   end
+  ok(0)
 end
 
 def main() -> Void
-  task = Task.spawn { fill() }
-  while task.alive?
-    Task.sleep(5)
-  end
-  puts("Crashed")
+  puts(Task.await(Task.spawn(&fill)))
   Canvas.present()
 end

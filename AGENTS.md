@@ -19,9 +19,9 @@ crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
 fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
                   builtins/ (grids from Python peers),
                   cli/ (files of the command line tests), board/ (programs
-                  of the board modules), conformance/ (the
-                  manifest and skip list of the goldens, and the ones that
-                  pass)
+                  of the board modules), android/ (programs of the Canvas
+                  module), conformance/ (the manifest and skip list of the
+                  goldens, and the ones that pass)
 .agents/skills/   micro-development: recipes in references/
                   micro-release: version PR, binaries and release checks
 ```

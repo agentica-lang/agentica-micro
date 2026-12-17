@@ -12,6 +12,9 @@ use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
 
+/// The log of Android cuts a longer entry.
+const MAX_LINE: usize = 4000;
+
 /// The program's output goes to the app's log, line by line.
 struct AppHost<L> {
     clock: StdClock,
@@ -20,11 +23,9 @@ struct AppHost<L> {
 }
 
 impl<L: FnMut(&str)> AppHost<L> {
-    fn flush_line(&mut self) {
-        if !self.line.is_empty() {
-            (self.log)(&String::from_utf8_lossy(&self.line));
-            self.line.clear();
-        }
+    fn log_line(&mut self) {
+        (self.log)(&String::from_utf8_lossy(&self.line));
+        self.line.clear();
     }
 }
 
@@ -51,15 +52,15 @@ impl<L> Memory for AppHost<L> {
 impl<L: FnMut(&str)> Console for AppHost<L> {
     fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
         heap::host_io(|| {
-            for part in bytes.split_inclusive(|b| *b == b'\n') {
-                match part.strip_suffix(b"\n") {
-                    Some(end) => {
-                        self.line.extend_from_slice(end);
-                        (self.log)(&String::from_utf8_lossy(&self.line));
-                        self.line.clear();
-                    }
-                    None => self.line.extend_from_slice(part),
+            for byte in bytes {
+                if *byte == b'\n' {
+                    self.log_line();
+                    continue;
                 }
+                if self.line.len() == MAX_LINE {
+                    self.log_line();
+                }
+                self.line.push(*byte);
             }
         });
         Ok(())
@@ -74,7 +75,8 @@ impl<L: FnMut(&str)> Console for AppHost<L> {
     }
 }
 
-/// Runs the program to its end; `Err` has the text of its failure.
+/// Runs the program to its end; `Err` has the text of its failure, or of a
+/// task crash that nobody observed. `System.exit` is an end like any other.
 pub fn run(bytes: &[u8], surface: &Surface, log: impl FnMut(&str)) -> Result<(), String> {
     let mut host = AppHost {
         clock: StdClock::new(),
@@ -85,13 +87,16 @@ pub fn run(bytes: &[u8], surface: &Surface, log: impl FnMut(&str)) -> Result<(),
     canvas.with_functions(|registry| {
         let mut vm = Vm::load_with_registry(bytes, registry)
             .map_err(|e| format!("invalid bytecode: {e}"))?;
+        vm.defer_task_summary();
         surface.wait_visible();
         let limit = heap::RunLimit::new(MAX_HEAP);
         let exit = drive(&mut vm, &mut host, &canvas, surface);
         drop(limit);
-        host.flush_line();
+        if !host.line.is_empty() {
+            host.log_line();
+        }
         match exit {
-            Exit::Code(_) => Ok(()),
+            Exit::Code(_) => vm.task_summary().map_or(Ok(()), |text| Err(text.into())),
             Exit::Failed(d) => Err(vm.diagnostic_text(&d).into_owned()),
         }
     })
@@ -112,11 +117,11 @@ fn drive<L: FnMut(&str)>(
         };
         loop {
             let shown = heap::host_io(|| canvas.shown());
-            let woke = !shown.is_empty();
-            for ticket in shown {
-                if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
-                    return Exit::Failed(d);
-                }
+            let woke = shown.is_some();
+            if let Some(ticket) = shown
+                && let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void))
+            {
+                return Exit::Failed(d);
             }
             let Some(wait) = wait.filter(|_| !woke) else {
                 break;
@@ -136,23 +141,30 @@ fn drive<L: FnMut(&str)>(
     }
 }
 
-/// The frame that shows a failure: its lines, cut to the screen.
-pub fn failure_frame(message: &str, width: f32) -> Vec<u32> {
+/// The frame that shows a failure: its lines, wrapped to the width and cut
+/// to the rows that fit. A size of 0 is a screen with no layout yet.
+pub fn failure_frame(message: &str, (width, height): (f32, f32)) -> Vec<u32> {
     const SIZE: f64 = 12.0;
-    let columns = ((f64::from(width) - 32.0) / (SIZE * 0.55)).max(20.0) as usize;
+    const ROW: f64 = SIZE * 1.5;
+    const TOP: f64 = 48.0;
+    let height = if height > 0.0 { height.into() } else { 400.0 };
+    let columns = ((f64::from(width) - 32.0) / (SIZE * 0.55)).clamp(20.0, 400.0) as usize;
+    let rows = ((height - TOP) / ROW - 1.0).clamp(0.0, 100.0) as usize;
     let mut words = Vec::new();
     canvas::clear(&mut words, 0xff1a_0c0c);
-    let mut y = 48.0;
+    let mut y = TOP;
     let mut put = |color, line: &str| {
         canvas::text(&mut words, [16.0, y, SIZE, 0.0], color, line);
-        y += SIZE * 1.5;
+        y = (y + ROW).min(height - SIZE / 2.0);
     };
     put(0xffff_6b6b, "The program failed");
-    for line in message.lines() {
-        let chars: Vec<char> = line.chars().collect();
-        for part in chars.chunks(columns) {
-            put(0xffff_ffff, &part.iter().collect::<String>());
-        }
+    let parts = message.lines().flat_map(|line| {
+        let chars: Vec<char> = line.chars().take(columns * rows).collect();
+        let parts = chars.chunks(columns).map(String::from_iter);
+        parts.collect::<Vec<_>>()
+    });
+    for part in parts.take(rows) {
+        put(0xffff_ffff, &part);
     }
     put(0xff9a_9aa5, "Go back to close");
     words
@@ -160,38 +172,63 @@ pub fn failure_frame(message: &str, width: f32) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
     use super::*;
     use crate::surface::{Event, Taken};
 
     const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
 
-    /// Runs `bytes` with the UI side on another thread, which takes each
-    /// frame and answers the first one with `events`.
-    fn play(bytes: &[u8], events: &[Event]) -> (Result<(), String>, Vec<Vec<u32>>, Vec<String>) {
+    struct End<'a>(&'a Surface);
+
+    impl Drop for End<'_> {
+        fn drop(&mut self) {
+            self.0.end();
+        }
+    }
+
+    /// Runs `bytes` with `ui` on another thread, which also gets the log.
+    /// The surface ends with the run, also when it panics.
+    fn play_with<T: Send>(
+        bytes: &[u8],
+        ui: impl FnOnce(&Surface, Receiver<String>) -> T + Send,
+    ) -> (Result<(), String>, T, Vec<String>) {
         let surface = Surface::new();
         surface.resize(400.0, 800.0);
         assert!(surface.begin());
         let mut log = Vec::new();
         std::thread::scope(|scope| {
-            let ui = scope.spawn(|| {
-                let mut frames = Vec::new();
-                loop {
-                    match surface.take() {
-                        Taken::Frame(frame) => {
-                            if frames.is_empty() {
-                                events.iter().for_each(|event| surface.push(*event));
-                            }
-                            frames.push(frame.to_vec());
-                        }
-                        Taken::Nothing => std::thread::yield_now(),
-                        Taken::Ended => return frames,
-                    }
-                }
+            let (lines, seen) = channel();
+            let ui = scope.spawn(|| ui(&surface, seen));
+            let end = End(&surface);
+            let result = run(bytes, &surface, |line| {
+                log.push(line.to_string());
+                let _ = lines.send(line.to_string());
             });
-            let result = run(bytes, &surface, |line| log.push(line.to_string()));
-            surface.end();
+            drop((end, lines));
             (result, ui.join().unwrap(), log)
         })
+    }
+
+    /// Takes each frame until the end and answers the first with `events`.
+    fn drain(surface: &Surface, events: &[Event]) -> Vec<Vec<u32>> {
+        let mut frames = Vec::new();
+        loop {
+            match surface.take() {
+                Taken::Frame(frame) => {
+                    if frames.is_empty() {
+                        events.iter().for_each(|event| surface.push(*event));
+                    }
+                    frames.push(frame.to_vec());
+                }
+                Taken::Nothing => std::thread::yield_now(),
+                Taken::Ended => return frames,
+            }
+        }
+    }
+
+    fn play(bytes: &[u8], events: &[Event]) -> (Result<(), String>, Vec<Vec<u32>>, Vec<String>) {
+        play_with(bytes, |surface, _| drain(surface, events))
     }
 
     #[test]
@@ -244,10 +281,84 @@ mod tests {
     }
 
     #[test]
+    fn only_one_task_presents_until_it_is_cancelled() {
+        let bytes = include_bytes!("../../../../fixtures/android/two-tasks.agcb");
+        let (result, frames, _) = play_with(bytes, |surface, log| {
+            log.iter().find(|line| line == "Cancelled");
+            drain(surface, &[])
+        });
+        assert!(result.unwrap_err().contains("RUNTIME-HOST"));
+        assert_eq!(frames.last(), Some(&vec![1, 7]));
+    }
+
+    #[test]
+    fn a_hidden_app_waits() {
+        let (result, (hidden, shown), _) = play_with(PROGRAM, |surface, log| {
+            while surface.frame_taken() && log.try_recv() != Err(TryRecvError::Disconnected) {
+                std::thread::yield_now();
+            }
+            surface.pause(true);
+            surface.take();
+            let hidden = (0..10_000)
+                .filter(|_| {
+                    std::thread::yield_now();
+                    surface.take() != Taken::Nothing
+                })
+                .count();
+            surface.pause(false);
+            (hidden, drain(surface, &[]).len())
+        });
+        assert_eq!((result, hidden, shown), (Ok(()), 0, 1));
+    }
+
+    #[test]
+    fn a_crash_nobody_observed_is_a_failure_but_an_exit_is_not() {
+        let bytes = include_bytes!("../../../../fixtures/android/task-crash.agcb");
+        let (result, _, log) = play(bytes, &[]);
+        assert!(result.unwrap_err().contains("not observed; first: "));
+        let pieces: Vec<usize> = log.iter().take(3).map(String::len).collect();
+        assert_eq!(pieces, [4000, 4000, 1000]);
+        assert_eq!(play(bytes, &[Event::Back]).0, Ok(()));
+    }
+
+    #[test]
+    fn a_failure_frame_fits_the_screen() {
+        let lines = "a message\n".repeat(40_000);
+        let line = "\u{1F600}".repeat(1_000_000);
+        for size in [(0.0, 0.0), (400.0, 800.0), (320.0, 50.0), (9e9, 9e9)] {
+            for message in ["", &lines, &line] {
+                let frame = failure_frame(message, size);
+                assert!(frame.len() <= canvas::MAX_WORDS, "{size:?}");
+                // The last text is 7 words and the 16 bytes of its line.
+                let last = &frame[frame.len() - 11..];
+                assert_eq!(last[6], 16);
+                assert_eq!(last[7].to_le_bytes(), *b"Go b");
+                let y = f32::from_bits(last[2]);
+                assert!(y <= if size.1 > 0.0 { size.1 } else { 400.0 }, "{size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_queue_drops_moves_first() {
+        let surface = Surface::new();
+        surface.push(Event::Down(0.0, 0.0));
+        (0..300).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
+        surface.push(Event::Up(1.0, 1.0));
+        surface.push(Event::Back);
+        let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
+        assert_eq!(events.len(), 256);
+        assert_eq!(events[..2], [Event::Down(0.0, 0.0), Event::Move(47.0, 0.0)]);
+        assert_eq!(events[254..], [Event::Up(1.0, 1.0), Event::Back]);
+        (0..300).for_each(|x| surface.push(Event::Up(x as f32, 0.0)));
+        assert_eq!(surface.pop(), Some(Event::Up(44.0, 0.0)));
+    }
+
+    #[test]
     fn a_failed_program_stays_until_back() {
         let surface = Surface::new();
         assert!(surface.begin());
-        surface.fail(failure_frame("agentica: RUNTIME-HOST", 400.0));
+        surface.fail(failure_frame("agentica: RUNTIME-HOST", (400.0, 800.0)));
         assert!(matches!(surface.take(), Taken::Frame(_)));
         assert_eq!(surface.take(), Taken::Nothing);
         surface.push(Event::Back);
