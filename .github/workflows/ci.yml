@@ -111,6 +111,39 @@ jobs:
           just size
           just wasi-size
 
+  # The runner image has the JDK and an Android SDK with other versions.
+  android:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the toolchain
+        run: |
+          rustup --version
+          rustup toolchain install --no-self-update
+          rustc --version
+          cargo --version
+
+      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+        with:
+          just-version: "1.21.0"
+
+      - name: Install the pinned Android tools
+        run: |
+          tools=$(just --evaluate android_build_tools)
+          platform=$(just --evaluate android_platform)
+          ndk=$(just --evaluate android_ndk)
+          cd "$ANDROID_HOME"
+          if [ ! -d "build-tools/$tools" ] || [ ! -d "platforms/$platform" ] || [ ! -d "ndk/$ndk" ]; then
+            yes | cmdline-tools/latest/bin/sdkmanager --install \
+              "build-tools;$tools" "platforms;$platform" "ndk;$ndk" > /dev/null
+          fi
+
+      - name: Build the app and check the frame round trip
+        run: just android fixtures/android/canvas.agcb
+
   esp32s3:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
