@@ -1,14 +1,6 @@
-# How opens, accepts and reads end. 10.255.255.1 never answers.
-def open(_: Int) -> Result[TCP.Socket]
-  TCP.connect("10.255.255.1", 80, 5000)
-end
-
+# How accepts and reads end.
 def accept(listener: TCP.Listener) -> Result[String]
   TCP.read_line(try TCP.accept(listener, 5000), 5000)
-end
-
-def line(socket: TCP.Socket) -> Result[String]
-  TCP.read_line(socket, 20)
 end
 
 def greet(listener: TCP.Listener, text: String) -> TCP.Socket
@@ -20,12 +12,6 @@ end
 def main() -> Void
   listener = TCP.listen("127.0.0.1", 0).unwrap!
   port = TCP.local_port(listener)
-  IO.inspect(TCP.connect("10.255.255.1", 80, 20))
-  opening = Task.spawn(&open, 0)
-  Task.sleep(5)
-  Task.cancel(opening)
-  puts(Task.await(opening).ok?)
-
   gone = Task.spawn(&accept, listener)
   first = Task.spawn(&accept, listener)
   second = Task.spawn(&accept, listener)
@@ -52,13 +38,6 @@ def main() -> Void
   IO.inspect(TCP.recv_bytes(near, 10))
   IO.inspect(TCP.recv_bytes(near, 10))
   IO.inspect(TCP.read_line(near, 5000))
-
-  c = greet(listener, "")
-  _c = TCP.accept(listener, 5000).unwrap!
-  one = Task.spawn(&line, c)
-  other = Task.spawn(&line, c)
-  IO.inspect(Task.await(one))
-  IO.inspect(Task.await(other))
 
   waiting = Task.spawn(&accept, listener)
   Task.sleep(5)

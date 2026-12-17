@@ -1,0 +1,21 @@
+{
+  "exit": 0,
+  "code": null,
+  "steps": 187,
+  "stdout": [
+    "<TCP.Listener>",
+    "<TCP.Socket>",
+    "true",
+    "ok(\"hello\")",
+    "ok(\"ñ😀\")",
+    "error(\"invalid UTF-8 at byte 3\", kind: \"text.encoding\", details: {\"byte\": \"3\"})",
+    "echo hello ñ😀",
+    "ok(<Bytes 2 0102>)",
+    "ok(<Bytes 1 03>)",
+    "ok(\"last\\r\")",
+    "ok(<Bytes 0>)",
+    "error(\"network: end of input\", kind: \"net.eof\")",
+    ""
+  ],
+  "stderr": []
+}

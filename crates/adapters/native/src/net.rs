@@ -1,0 +1,469 @@
+//! The `Net` port over blocking `std` sockets. A thread blocks in the system
+//! for each lookup and connect, each direction in use of a connection, and each
+//! address of a listener; it stores what it has and then tells the run. A
+//! shutdown of the socket ends all but a lookup or a connect, which goes on
+//! alone until the system gives it up.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::os::fd::OwnedFd;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError};
+use std::sync::mpsc::{channel, sync_channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use micro_hosted::heap::host_io;
+use micro_ports::{Endpoint, Net, NetError, NetErrorKind, NetResult};
+
+const READ_CHUNK: usize = 64 * 1024;
+const WRITE_CHUNK: usize = 256 * 1024;
+const PORT_TRIES: usize = 8;
+const EAFNOSUPPORT: i32 = 97;
+/// The pause of an accept that failed for want of descriptors or memory.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+/// What another thread tells the run: the socket with news, or standard input.
+pub type News = Option<u64>;
+
+type Opened = (State, Endpoint);
+type Accepted = (TcpStream, SocketAddr);
+/// The chunks for a writing thread, and how each one ended.
+type Output = (Sender<Vec<u8>>, Receiver<io::Result<()>>);
+
+enum State {
+    Opening(Receiver<Result<Opened, NetError>>),
+    Stream(Stream),
+    Listener(Listener),
+}
+
+struct Stream {
+    socket: Arc<TcpStream>,
+    input: Option<Receiver<io::Result<Vec<u8>>>>,
+    chunk: Vec<u8>,
+    used: usize,
+    output: Option<Output>,
+    /// The length of the write under way, or 0.
+    sending: usize,
+}
+
+struct Listener {
+    /// The listening sockets again: a shutdown ends the `accept` of a thread.
+    sockets: Vec<TcpStream>,
+    accepted: Receiver<Accepted>,
+}
+
+pub struct Sockets {
+    tell: Sender<News>,
+    news: Receiver<News>,
+    held: Cell<Option<u64>>,
+    open: RefCell<HashMap<u64, State>>,
+}
+
+impl Sockets {
+    pub fn new() -> Self {
+        let (tell, news) = channel();
+        Self {
+            tell,
+            news,
+            held: Cell::new(None),
+            open: RefCell::default(),
+        }
+    }
+
+    pub fn teller(&self) -> Sender<News> {
+        self.tell.clone()
+    }
+
+    /// Blocks until standard input has something, `limit` is up or, with `net`,
+    /// a socket has news.
+    pub fn wait(&self, limit: Option<Duration>, net: bool) {
+        if net && self.held.get().is_some() {
+            return;
+        }
+        self.held.set(None);
+        let end = limit.map(|limit| Instant::now() + limit);
+        loop {
+            let news = match end {
+                None => self.news.recv().ok(),
+                Some(end) => {
+                    let left = end.saturating_duration_since(Instant::now());
+                    self.news.recv_timeout(left).ok()
+                }
+            };
+            let id = news.flatten();
+            if net || id.is_none() {
+                self.held.set(id);
+                return;
+            }
+        }
+    }
+
+    fn open(
+        &self,
+        id: u64,
+        host: &str,
+        port: u16,
+        work: fn(&[SocketAddr], Teller) -> io::Result<Opened>,
+    ) -> NetResult<Endpoint> {
+        let mut open = self.open.borrow_mut();
+        let state = match open.get(&id) {
+            Some(_) => open.get_mut(&id),
+            None => {
+                let (done, opening) = channel();
+                let (host, tell) = (host.to_string(), Teller(id, self.tell.clone()));
+                start(move || {
+                    let addresses = (host.as_str(), port).to_socket_addrs();
+                    let result = addresses.map_err(|e| unresolved(&e)).and_then(|all| {
+                        let all: Vec<_> = all.collect();
+                        work(&all, tell.clone()).map_err(|e| failure(&e))
+                    });
+                    let _ = done.send(result);
+                    tell.tell();
+                })?;
+                Some(open.entry(id).or_insert(State::Opening(opening)))
+            }
+        };
+        let Some(State::Opening(opening)) = state else {
+            return Err(lost());
+        };
+        let Some((opened, end)) = answer(opening)?.transpose()? else {
+            return Ok(None);
+        };
+        open.insert(id, opened);
+        Ok(Some(end))
+    }
+}
+
+/// Names one socket to the run.
+#[derive(Clone)]
+struct Teller(u64, Sender<News>);
+
+impl Teller {
+    fn tell(&self) {
+        let _ = self.1.send(Some(self.0));
+    }
+}
+
+fn start(work: impl FnOnce() + Send + 'static) -> Result<(), NetError> {
+    let started = thread::Builder::new().spawn(work);
+    started.map(drop).map_err(|e| failure(&e))
+}
+
+/// What a thread has sent, or `None` when it is still at work.
+fn answer<T>(from: &Receiver<T>) -> NetResult<T> {
+    match from.try_recv() {
+        Ok(value) => Ok(Some(value)),
+        Err(TryRecvError::Empty) => Ok(None),
+        Err(TryRecvError::Disconnected) => Err(lost()),
+    }
+}
+
+fn lost() -> NetError {
+    failure(&ErrorKind::NotConnected.into())
+}
+
+fn failure(error: &io::Error) -> NetError {
+    use ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, NotConnected};
+    let mut text = error.to_string();
+    if let Some(at) = text.rfind(" (os error ") {
+        text.truncate(at);
+    }
+    NetError {
+        kind: match error.kind() {
+            ErrorKind::ConnectionRefused => NetErrorKind::Refused,
+            ErrorKind::TimedOut => NetErrorKind::TimedOut,
+            BrokenPipe | ConnectionAborted | ConnectionReset | NotConnected => NetErrorKind::Closed,
+            _ => NetErrorKind::Failed,
+        },
+        code: error.raw_os_error(),
+        text: text.into(),
+    }
+}
+
+/// The words of libuv for the usual failures of `getaddrinfo`.
+fn unresolved(error: &io::Error) -> NetError {
+    if error.raw_os_error().is_some() {
+        return failure(error);
+    }
+    let text = error.to_string();
+    let text = text.rsplit(": ").next().unwrap_or_default();
+    NetError {
+        kind: NetErrorKind::HostNotFound,
+        code: None,
+        text: match text {
+            "Name or service not known" => "unknown node or service",
+            "Temporary failure in name resolution" => "temporary failure",
+            "No address associated with hostname" => "no address",
+            other => other,
+        }
+        .to_string()
+        .into(),
+    }
+}
+
+fn endpoint(address: SocketAddr) -> Endpoint {
+    Endpoint {
+        address: address.ip().to_canonical().to_string(),
+        port: address.port(),
+    }
+}
+
+fn stream(socket: TcpStream) -> State {
+    let _ = socket.set_nodelay(true);
+    State::Stream(Stream {
+        socket: Arc::new(socket),
+        input: None,
+        chunk: Vec::new(),
+        used: 0,
+        output: None,
+        sending: 0,
+    })
+}
+
+fn dial(addresses: &[SocketAddr], _: Teller) -> io::Result<Opened> {
+    let socket = TcpStream::connect(addresses)?;
+    // A peer that has reset the connection already has no address.
+    let peer = socket.peer_addr().map_or_else(
+        |_| Endpoint {
+            address: String::new(),
+            port: 0,
+        },
+        endpoint,
+    );
+    Ok((stream(socket), peer))
+}
+
+/// Every address of the host on one port. With port 0 the first address picks
+/// it, and when another has it in use the search starts again.
+fn bind(addresses: &[SocketAddr]) -> io::Result<Vec<TcpListener>> {
+    let mut failed = io::Error::from(ErrorKind::AddrNotAvailable);
+    'tries: for _ in 0..PORT_TRIES {
+        let mut links: Vec<TcpListener> = Vec::new();
+        for (n, address) in addresses.iter().enumerate() {
+            if addresses[..n].contains(address) {
+                continue;
+            }
+            let mut address = *address;
+            if let Some(first) = links.first() {
+                address.set_port(first.local_addr()?.port());
+            }
+            match TcpListener::bind(address) {
+                Ok(link) => links.push(link),
+                Err(e)
+                    if e.kind() == ErrorKind::AddrNotAvailable
+                        || e.raw_os_error() == Some(EAFNOSUPPORT) =>
+                {
+                    failed = e;
+                }
+                Err(e)
+                    if e.kind() == ErrorKind::AddrInUse
+                        && !links.is_empty()
+                        && addresses[0].port() == 0 =>
+                {
+                    failed = e;
+                    continue 'tries;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if !links.is_empty() {
+            return Ok(links);
+        }
+    }
+    Err(failed)
+}
+
+fn serve(addresses: &[SocketAddr], tell: Teller) -> io::Result<Opened> {
+    let links = bind(addresses)?;
+    let local = endpoint(links[0].local_addr()?);
+    let (send, accepted) = sync_channel(1);
+    let mut listener = Listener {
+        sockets: Vec::new(),
+        accepted,
+    };
+    for link in links {
+        let socket = TcpStream::from(OwnedFd::from(link.try_clone()?));
+        listener.sockets.push(socket);
+        let (send, tell) = (send.clone(), tell.clone());
+        thread::Builder::new().spawn(move || accept_all(&link, &send, &tell))?;
+    }
+    Ok((State::Listener(listener), local))
+}
+
+/// Takes connections ahead of the program, one in `send` and one in hand; the
+/// others wait in the system. Only the shutdown of the listener ends it.
+fn accept_all(link: &TcpListener, send: &SyncSender<Accepted>, tell: &Teller) {
+    loop {
+        match link.accept() {
+            Ok(next) => {
+                if send.send(next).is_err() {
+                    return;
+                }
+                tell.tell();
+            }
+            Err(e) => match e.kind() {
+                ErrorKind::InvalidInput => return,
+                ErrorKind::Interrupted | ErrorKind::ConnectionAborted => {}
+                _ => thread::sleep(ACCEPT_RETRY),
+            },
+        }
+    }
+}
+
+/// The buffer is on the stack, so a connection with no input holds no heap.
+fn read_all(mut socket: &TcpStream, send: &SyncSender<io::Result<Vec<u8>>>, tell: &Teller) {
+    let mut chunk = [0; READ_CHUNK];
+    loop {
+        let got = match socket.read(&mut chunk) {
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            got => got.map(|n| chunk[..n].to_vec()),
+        };
+        let over = got.as_ref().map_or(true, Vec::is_empty);
+        if send.send(got).is_err() {
+            return;
+        }
+        tell.tell();
+        if over {
+            return;
+        }
+    }
+}
+
+fn write_all(
+    mut socket: &TcpStream,
+    chunks: &Receiver<Vec<u8>>,
+    done: &Sender<io::Result<()>>,
+    tell: &Teller,
+) {
+    for chunk in chunks {
+        let sent = socket.write_all(&chunk);
+        // Before the news, which may bring the next chunk.
+        drop(chunk);
+        let _ = done.send(sent);
+        tell.tell();
+    }
+}
+
+impl Stream {
+    fn read(&mut self, buf: &mut [u8], tell: Teller) -> NetResult<usize> {
+        if self.used == self.chunk.len() {
+            let input = match &self.input {
+                Some(input) => input,
+                None => {
+                    let (send, input) = sync_channel(1);
+                    let socket = self.socket.clone();
+                    start(move || read_all(&socket, &send, &tell))?;
+                    self.input.insert(input)
+                }
+            };
+            let Some(chunk) = answer(input)? else {
+                return Ok(None);
+            };
+            self.chunk = chunk.map_err(|e| failure(&e))?;
+        }
+        let rest = &self.chunk[self.used..];
+        let n = rest.len().min(buf.len());
+        buf[..n].copy_from_slice(&rest[..n]);
+        self.used += n;
+        if self.used == self.chunk.len() {
+            self.chunk = Vec::new();
+            self.used = 0;
+        }
+        Ok(Some(n))
+    }
+
+    fn write(&mut self, bytes: &[u8], tell: Teller) -> NetResult<usize> {
+        let (chunks, done) = match &self.output {
+            Some(output) => output,
+            None => {
+                let ((send, chunks), (done, dones)) = (channel(), channel());
+                let socket = self.socket.clone();
+                start(move || write_all(&socket, &chunks, &done, &tell))?;
+                self.output.insert((send, dones))
+            }
+        };
+        if self.sending > 0 {
+            let Some(sent) = answer(done)? else {
+                return Ok(None);
+            };
+            let count = std::mem::take(&mut self.sending);
+            return sent.map(|()| Some(count)).map_err(|e| failure(&e));
+        }
+        let chunk = &bytes[..bytes.len().min(WRITE_CHUNK)];
+        self.sending = chunk.len();
+        chunks.send(chunk.to_vec()).map_err(|_| lost())?;
+        Ok(None)
+    }
+}
+
+/// Ends the threads, the last of which closes the descriptor. Only that close
+/// resets the connection when input is left, so the write side is shut before it
+/// only to end a write under way.
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let side = match self.sending {
+            0 => Shutdown::Read,
+            _ => Shutdown::Both,
+        };
+        let _ = self.socket.shutdown(side);
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        for socket in &self.sockets {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+impl Net for Sockets {
+    fn connect(&self, id: u64, host: &str, port: u16) -> NetResult<Endpoint> {
+        host_io(|| self.open(id, host, port, dial))
+    }
+
+    fn listen(&self, id: u64, host: &str, port: u16) -> NetResult<Endpoint> {
+        host_io(|| self.open(id, host, port, serve))
+    }
+
+    fn accept(&self, listener: u64, id: u64) -> NetResult<Endpoint> {
+        host_io(|| {
+            let mut open = self.open.borrow_mut();
+            let Some(State::Listener(listener)) = open.get(&listener) else {
+                return Err(lost());
+            };
+            let Some(next) = answer(&listener.accepted)? else {
+                return Ok(None);
+            };
+            let (socket, peer) = next;
+            open.insert(id, stream(socket));
+            Ok(Some(endpoint(peer)))
+        })
+    }
+
+    fn read(&self, id: u64, buf: &mut [u8]) -> NetResult<usize> {
+        host_io(|| match self.open.borrow_mut().get_mut(&id) {
+            Some(State::Stream(stream)) => stream.read(buf, Teller(id, self.teller())),
+            _ => Err(lost()),
+        })
+    }
+
+    fn write(&self, id: u64, bytes: &[u8]) -> NetResult<usize> {
+        host_io(|| match self.open.borrow_mut().get_mut(&id) {
+            Some(State::Stream(stream)) => stream.write(bytes, Teller(id, self.teller())),
+            _ => Err(lost()),
+        })
+    }
+
+    fn close(&self, id: u64) {
+        host_io(|| drop(self.open.borrow_mut().remove(&id)));
+    }
+
+    fn ready(&self) -> Option<u64> {
+        let next = || self.news.try_iter().flatten().next();
+        host_io(|| self.held.take().or_else(next))
+    }
+}

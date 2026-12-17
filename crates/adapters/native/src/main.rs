@@ -6,6 +6,8 @@
 //! `agentica run` does for a file that is refused or a bad command line.
 //! `--max-steps` limits the run; the program arguments are for `System.args`.
 
+mod net;
+
 use std::io::{self, ErrorKind, Read};
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
@@ -16,6 +18,7 @@ use std::time::Duration;
 use micro_hosted::heap;
 use micro_hosted::{HostedHost, StdinReader, cli, run_with};
 use micro_ports::{Clock, StdinRead};
+use net::{News, Sockets};
 
 #[cfg(not(test))]
 #[global_allocator]
@@ -40,7 +43,7 @@ enum Chunk {
     Failed,
 }
 
-fn read_chunks(want: &Receiver<()>, send: &Sender<Chunk>) {
+fn read_chunks(want: &Receiver<()>, send: &Sender<Chunk>, tell: &Sender<News>) {
     let mut stdin = io::stdin().lock();
     let mut chunk = [0; 64 * 1024];
     while want.recv().is_ok() {
@@ -52,17 +55,17 @@ fn read_chunks(want: &Receiver<()>, send: &Sender<Chunk>) {
                 Err(_) => break Chunk::Failed,
             }
         };
-        if send.send(reply).is_err() {
+        if send.send(reply).is_err() || tell.send(None).is_err() {
             break;
         }
     }
 }
 
 impl Input {
-    fn start() -> Self {
+    fn start(tell: Sender<News>) -> Self {
         let (want, wanted) = mpsc::channel();
         let (send, chunks) = mpsc::channel();
-        let spawned = thread::Builder::new().spawn(move || read_chunks(&wanted, &send));
+        let spawned = thread::Builder::new().spawn(move || read_chunks(&wanted, &send, &tell));
         Self {
             want: spawned.is_ok().then_some(want),
             chunks,
@@ -115,46 +118,50 @@ impl Input {
         NonZeroUsize::new(n).map_or(StdinRead::Pending, StdinRead::Bytes)
     }
 
-    /// Blocks until the answer to the last ask has come, or `limit` is up.
-    fn wait(&mut self, limit: Option<Duration>) {
-        if self.has_held() || self.ready.is_some() {
-            return;
+    /// Asks for a chunk. `false` when there is one to read already, whose news
+    /// may be gone.
+    fn must_wait(&mut self) -> bool {
+        if !self.has_held() && self.ready.is_none() {
+            self.ask();
+            self.ready = match self.chunks.try_recv() {
+                Ok(chunk) => Some(chunk),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Chunk::Failed),
+            };
         }
-        self.ask();
-        self.ready = match limit {
-            None => self.chunks.recv().ok(),
-            Some(limit) => self.chunks.recv_timeout(limit).ok(),
-        };
+        !self.has_held() && self.ready.is_none()
     }
 }
 
-struct NativeInput(Option<Input>);
+struct NativeInput {
+    input: Option<Input>,
+    tell: Sender<News>,
+}
 
 impl StdinReader for NativeInput {
     fn read_stdin(&mut self, buf: &mut [u8]) -> StdinRead {
-        self.0.get_or_insert_with(Input::start).read(buf)
+        let start = || Input::start(self.tell.clone());
+        self.input.get_or_insert_with(start).read(buf)
     }
 }
 
 fn main() -> ExitCode {
     cli::run_cli(|options, bytes| {
-        run_with(
-            options,
-            bytes,
-            HostedHost::new(NativeInput(None)),
-            |host, wait| {
-                let limit = wait
-                    .until_ns
-                    .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
-                match (&mut host.reader.0, wait.stdin) {
-                    (Some(input), true) => heap::host_io(|| input.wait(limit)),
-                    _ => {
-                        if let Some(limit) = limit {
-                            thread::sleep(limit);
-                        }
-                    }
-                }
-            },
-        )
+        let sockets = Sockets::new();
+        let host = HostedHost::new(NativeInput {
+            input: None,
+            tell: sockets.teller(),
+        });
+        run_with(options, bytes, host, Some(&sockets), |host, wait| {
+            let limit = wait
+                .until_ns
+                .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
+            let input = host.reader.input.as_mut().filter(|_| wait.stdin);
+            heap::host_io(|| match (input.map(Input::must_wait), limit) {
+                (Some(false), _) => {}
+                (None, Some(limit)) if !wait.net => thread::sleep(limit),
+                _ => sockets.wait(limit, wait.net),
+            });
+        })
     })
 }

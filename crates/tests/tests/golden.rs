@@ -15,7 +15,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use micro_testkit::golden::{self, Golden, Observed};
-use micro_testkit::{Counting, FakeHost, StdinEvent};
+use micro_testkit::{Counting, FakeHost, FakeNet, StdinEvent};
 use micro_vm::{Code, Exit, HEAP_MARGIN, TURN_STEPS, Vm, run_to_end};
 
 #[global_allocator]
@@ -31,16 +31,18 @@ fn run(
     stdin: Option<&[u8]>,
     limit: Option<u64>,
 ) -> Result<Observed, String> {
-    let mut vm = load(bytes, args)?;
+    let net = FakeNet::default();
+    let mut vm = load(bytes, args, &net)?;
     if let Some(limit) = limit {
         vm.set_max_steps(limit);
     }
     let mut host = host(stdin);
-    observe(finish(&mut vm, &mut host)?, vm.steps(), &host)
+    observe(finish(&mut vm, &mut host, &net)?, vm.steps(), &host)
 }
 
-fn load<'a>(bytes: &'a [u8], args: &[String]) -> Result<Vm<'a>, String> {
+fn load<'a>(bytes: &'a [u8], args: &[String], net: &'a FakeNet) -> Result<Vm<'a>, String> {
     let mut vm = Vm::load(bytes).map_err(|e| format!("refused: {e}"))?;
+    vm.set_net(net);
     vm.set_json_diagnostics(true);
     vm.set_args(args)
         .map_err(|d| format!("arguments: {}", d.code))?;
@@ -56,9 +58,9 @@ fn host(stdin: Option<&[u8]>) -> FakeHost {
     }
 }
 
-fn finish(vm: &mut Vm<'_>, host: &mut FakeHost) -> Result<Exit, &'static str> {
+fn finish(vm: &mut Vm<'_>, host: &mut FakeHost, net: &FakeNet) -> Result<Exit, &'static str> {
     run_to_end(vm, host, TURN_STEPS, |host, wait| {
-        host.wait_for(wait.until_ns);
+        net.wait(host, wait.net, wait.until_ns);
     })
     .map_err(|_| "the run is stuck")
 }
@@ -323,9 +325,10 @@ fn run_with_heap(
     }
 
     let baseline = Counting::live();
-    let mut vm = load(&entry.bytes, &entry.args)?;
+    let net = FakeNet::default();
+    let mut vm = load(&entry.bytes, &entry.args, &net)?;
     let mut host = host(entry.stdin.as_deref());
-    let run = || finish(&mut vm, &mut host);
+    let run = || finish(&mut vm, &mut host, &net);
     let (peak, (need, exit)) = match limit {
         None => Counting::peak_of(|| Counting::required_room_of(HEAP_MARGIN, run)),
         Some(limit) => (0, (0, Counting::with_limit(limit, run))),
@@ -346,7 +349,12 @@ fn run_with_heap(
     let outcome = check_heap_outcome(golden, exit?, steps, &host, report.as_deref(), limit);
     drop(report);
     drop(host);
+    let left_open = net.open();
+    drop(net);
     outcome?;
+    if left_open != 0 {
+        return Err(format!("{left_open} sockets left open"));
+    }
     if Counting::live() != baseline {
         return Err(format!(
             "live bytes after teardown: {}, expected {baseline}",

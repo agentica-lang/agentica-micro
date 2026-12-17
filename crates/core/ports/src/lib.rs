@@ -328,7 +328,8 @@ pub type NetResult<T> = Result<Option<T>, NetError>;
 ///
 /// The adapter bounds what it holds: it reads a fixed amount ahead and stops
 /// until the VM takes it, accepts a fixed number of connections ahead, and has
-/// one write under way for each socket. When it is dropped it closes what is
+/// one write under way for each socket. An idle socket should hold little, as
+/// these bytes may count for the memory limit. When it is dropped it closes what is
 /// still open, as a run that stops early leaves that to it.
 pub trait Net {
     /// The first call for `id` starts to connect it.

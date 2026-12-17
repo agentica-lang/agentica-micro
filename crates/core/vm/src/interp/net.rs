@@ -76,6 +76,9 @@ impl Input {
         let got = port.read(id, self.data.get_mut(have..).unwrap_or_default());
         let count = got.as_ref().map_or(0, |n| n.unwrap_or(0)).min(room);
         self.data.truncate(have.saturating_add(count));
+        if self.data.is_empty() {
+            self.data = Vec::new();
+        }
         match got {
             Ok(None) => return Ok(false),
             Ok(Some(0)) => self.end = Some(End::Eof),
