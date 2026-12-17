@@ -269,9 +269,9 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PressCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
     cargo build --locked -p micro-android
-    timeout 25 java -Djava.library.path=target/debug \
+    timeout 25 java --enable-native-access=ALL-UNNAMED -Djava.library.path=target/debug \
         -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.TcpCheck \
-        fixtures/android/tcp.agcb 2>&1 | diff fixtures/android/tcp.stdout -
+        fixtures/android/tcp.agcb | diff fixtures/android/tcp.stdout -
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
         $(find "$out/build/classes" -name '*.class')
     (cd "$out/build" && jar --update --file app.apk -C dex classes.dex lib)

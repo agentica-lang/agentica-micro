@@ -10,6 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -18,8 +19,8 @@ import java.util.concurrent.TimeUnit;
 
 /** Blocking Java sockets. Only the VM thread calls exchange. */
 final class Sockets {
-    private static final int CONNECT = 0, LISTEN = 1, ACCEPT = 2, READ = 3,
-            WRITE = 4, SENT = 5, CLOSE = 6, FINISH = 7;
+    static final int CONNECT = 0, LISTEN = 1, ACCEPT = 2, CLOSE = 6;
+    private static final int READ = 3, WRITE = 4, SENT = 5;
     private static final int PENDING = -1;
     private static final int CHUNK = 16 * 1024;
     private static final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1);
@@ -110,9 +111,10 @@ final class Sockets {
         ServerSocket server;
         Closeable opening;
         Socket accepted;
-        boolean closed;
+        boolean closed, disposed;
         byte[] output;
         ExecutorService reader, writer;
+        CountDownLatch accepting;
         Job open, read, write;
         byte[] input;
         int count;
@@ -130,12 +132,17 @@ final class Sockets {
             InetAddress[] addresses = InetAddress.getAllByName(host);
             for (int i = 0; i < addresses.length; i++) {
                 Closeable candidate = listen ? new ServerSocket() : new Socket(Proxy.NO_PROXY);
-                boolean keep = false;
+                if (!opening(candidate)) {
+                    shut(candidate);
+                    return;
+                }
                 try {
-                    if (!opening(candidate)) return;
                     InetSocketAddress endpoint = new InetSocketAddress(addresses[i], port);
-                    if (listen) ((ServerSocket) candidate).bind(endpoint);
-                    else {
+                    if (listen) {
+                        ServerSocket listener = (ServerSocket) candidate;
+                        listener.setReuseAddress(true);
+                        listener.bind(endpoint);
+                    } else {
                         ((Socket) candidate).connect(endpoint, i + 1 < addresses.length ? 3000 : 0);
                         ((Socket) candidate).setTcpNoDelay(true);
                     }
@@ -144,36 +151,52 @@ final class Sockets {
                         if (listen) server = (ServerSocket) candidate;
                         else socket = (Socket) candidate;
                         opening = null;
-                        keep = true;
                     }
                     return;
                 } catch (IOException e) {
                     failed = e;
                 } finally {
-                    if (!keep) shut(candidate);
+                    synchronized (Sockets.this) {
+                        if (opening == candidate) {
+                            opening = null;
+                            shut(candidate);
+                        }
+                    }
                 }
             }
             throw failed;
+        }
+
+        Socket acceptSocket() throws IOException {
+            CountDownLatch returned = new CountDownLatch(1);
+            synchronized (Sockets.this) {
+                if (closed) return null;
+                accepting = returned;
+            }
+            try { return server.accept(); }
+            finally { returned.countDown(); }
         }
 
         void accept() throws Throwable {
             while (!Thread.currentThread().isInterrupted()) {
                 Socket next;
                 try {
-                    next = server.accept();
+                    next = acceptSocket();
                 } catch (IOException e) {
                     int code = errno(e);
-                    if (code == 0 || code != OsConstants.ECONNABORTED && code != OsConstants.EMFILE
-                            && code != OsConstants.ENFILE && code != OsConstants.EINTR) throw e;
+                    if (server.isClosed() || code == 0 || code != OsConstants.ECONNABORTED
+                            && code != OsConstants.EMFILE && code != OsConstants.ENFILE
+                            && code != OsConstants.EINTR) throw e;
                     Thread.sleep(25);
                     continue;
                 }
-                boolean keep;
                 synchronized (Sockets.this) {
-                    keep = !closed;
-                    if (keep) accepted = next;
+                    if (!closed) {
+                        accepted = next;
+                        return;
+                    }
                 }
-                if (!keep) shut(next);
+                shut(next);
                 return;
             }
         }
@@ -207,11 +230,11 @@ final class Sockets {
                 if (in == null || !in.hasRemaining() || socket == null) {
                     output = null;
                     if (writer != null) writer.shutdownNow();
-                    new Thread(() -> dispose(graceful), "agentica TCP close").start();
+                    dispose(graceful);
                     return;
                 }
                 byte[] tail = take(in);
-                timeout = deadlines.schedule(() -> shut(socket), lingerMs, TimeUnit.MILLISECONDS);
+                timeout = deadlines.schedule(() -> dispose(false), lingerMs, TimeUnit.MILLISECONDS);
                 Future<?> deadline = timeout;
                 if (writer == null) writer = worker("write");
                 writer.execute(() -> drain(tail, copied, deadline));
@@ -242,14 +265,24 @@ final class Sockets {
         }
 
         void dispose(boolean graceful) {
-            if (socket != null && graceful) {
-                try { socket.shutdownInput(); } catch (Throwable ignored) {}
-                try { socket.shutdownOutput(); } catch (Throwable ignored) {}
+            synchronized (Sockets.this) {
+                if (disposed) return;
+                disposed = true;
+                if (socket != null && graceful) {
+                    try { socket.shutdownInput(); } catch (Throwable ignored) {}
+                    try { socket.shutdownOutput(); } catch (Throwable ignored) {}
+                }
+                shut(socket);
+                shut(server);
+                // The JDK releases a listener's descriptor when a blocked accept returns.
+                if (accepting != null) {
+                    try { accepting.await(); }
+                    catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+                }
+                shut(opening);
+                opening = null;
+                shut(accepted);
             }
-            shut(socket);
-            shut(server);
-            shut(opening);
-            shut(accepted);
         }
     }
 
@@ -258,10 +291,6 @@ final class Sockets {
     }
 
     synchronized int exchange(int op, long id, long arg, ByteBuffer in, ByteBuffer out) {
-        if (op == FINISH) {
-            finish();
-            return 0;
-        }
         Link link = links.get(id);
         if (op == CONNECT || op == LISTEN) {
             if (link == null) {

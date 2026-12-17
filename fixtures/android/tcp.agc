@@ -26,13 +26,12 @@ def main() -> Void
   result(TCP.read_line(client, 50))
   TCP.close(peer)
   TCP.close_listener(listener)
-  for _ in 0...20
-    case TCP.connect("127.0.0.1", port, 2000)
-      ok(socket) -> TCP.close(socket)
-      error(e) ->
-        puts(e.kind)
-        return
-    end
-    Task.sleep(10)
+  listener = TCP.listen("127.0.0.1", port).unwrap!
+  TCP.close_listener(listener)
+  case TCP.connect("127.0.0.1", port, 2000)
+    ok(socket) -> TCP.close(socket)
+    error(e) -> puts(e.kind)
   end
+  listener = TCP.listen("127.0.0.1", 0).unwrap!
+  _client = TCP.connect("127.0.0.1", TCP.local_port(listener), 2000).unwrap!
 end

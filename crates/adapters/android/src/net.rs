@@ -21,10 +21,10 @@ pub enum Op {
     Write,
     Sent,
     Close,
-    Finish,
 }
 
 pub trait Bridge {
+    fn finish(&self);
     fn call(&self, op: Op, id: u64, arg: u64, input: &[u8], output: &mut [u8]) -> i32;
 }
 
@@ -150,7 +150,7 @@ impl<B: Bridge> Net for Sockets<'_, B> {
 
 impl<B: Bridge> Drop for Sockets<'_, B> {
     fn drop(&mut self) {
-        self.bridge.call(Op::Finish, 0, 0, &[], &mut []);
+        self.bridge.finish();
     }
 }
 
@@ -166,8 +166,9 @@ mod tests {
         struct Peer<'a>(&'a Surface, Cell<usize>);
 
         impl Bridge for Peer<'_> {
+            fn finish(&self) {}
             fn call(&self, op: Op, id: u64, _: u64, _: &[u8], out: &mut [u8]) -> i32 {
-                if matches!(op, Op::Close | Op::Finish) {
+                if matches!(op, Op::Close) {
                     return 0;
                 }
                 let step = self.1.get();
@@ -211,6 +212,9 @@ mod tests {
     fn a_close_skips_the_chunk_already_given_to_the_writer() {
         struct Writer(Cell<bool>);
         impl Bridge for Writer {
+            fn finish(&self) {
+                assert!(self.0.get());
+            }
             fn call(&self, op: Op, _: u64, arg: u64, input: &[u8], _: &mut [u8]) -> i32 {
                 match op {
                     Op::Write => assert_eq!(input.len(), CHUNK),
@@ -221,7 +225,6 @@ mod tests {
                         assert_eq!(&input[CHUNK..], b"tail");
                         self.0.set(true);
                     }
-                    Op::Finish => assert!(self.0.get()),
                     _ => unreachable!(),
                 }
                 -1

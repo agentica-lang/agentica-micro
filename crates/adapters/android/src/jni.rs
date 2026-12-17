@@ -26,6 +26,7 @@ struct JavaSockets {
     env: Env,
     object: Object,
     exchange: Object,
+    finish: Object,
 }
 
 #[repr(C)]
@@ -45,16 +46,25 @@ impl JavaSockets {
             let signature = c"(IJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I";
             let exchange =
                 jni!(env, 33, GetMethod)(env, class, c"exchange".as_ptr(), signature.as_ptr());
+            let finish = jni!(env, 33, GetMethod)(env, class, c"finish".as_ptr(), c"()V".as_ptr());
             Self {
                 env,
                 object,
                 exchange,
+                finish,
             }
         }
     }
 }
 
 impl Bridge for JavaSockets {
+    fn finish(&self) {
+        unsafe {
+            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument);
+            jni!(self.env, 63, Call)(self.env, self.object, self.finish, ptr::null());
+        }
+    }
+
     fn call(&self, op: Op, id: u64, arg: u64, input: &[u8], output: &mut [u8]) -> i32 {
         let env = self.env;
         // Java uses the buffers only during exchange, and only reads input.
@@ -66,14 +76,21 @@ impl Bridge for JavaSockets {
             let check = jni!(env, 228, unsafe extern "system" fn(Env) -> u8);
             let clear = jni!(env, 17, unsafe extern "system" fn(Env));
             let call = jni!(env, 51, Call);
-            let from = direct(env, input.as_ptr().cast_mut().cast(), input.len() as i64);
-            let to = if from.is_null() {
+            let from = if input.is_empty() {
+                ptr::null_mut()
+            } else {
+                direct(env, input.as_ptr().cast_mut().cast(), input.len() as i64)
+            };
+            let to = if output.is_empty() || (!input.is_empty() && from.is_null()) {
                 ptr::null_mut()
             } else {
                 direct(env, output.as_mut_ptr().cast(), output.len() as i64)
             };
             let mut answer = -6;
-            if !from.is_null() && !to.is_null() {
+            if matches!(op, Op::Close) && check(env) != 0 {
+                clear(env);
+            }
+            if matches!(op, Op::Close) || !to.is_null() && (input.is_empty() || !from.is_null()) {
                 let args = [
                     Argument { int: op as i32 },
                     Argument { long: id as i64 },
@@ -130,7 +147,7 @@ fn log(line: &str) {
 
 #[cfg(not(target_os = "android"))]
 fn log(line: &str) {
-    eprintln!("{line}");
+    println!("{line}");
 }
 
 fn play(program: &[u8], net: JavaSockets) {

@@ -1,18 +1,61 @@
 package com.agenticalang.micro;
 
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 
 public final class TcpCheck {
+    private static int open(Sockets net, int op, long id, int port) {
+        ByteBuffer host = ByteBuffer.wrap("127.0.0.1".getBytes(StandardCharsets.US_ASCII));
+        ByteBuffer reply = ByteBuffer.allocate(512);
+        int result;
+        do {
+            result = net.exchange(op, id, port, host, reply);
+            Thread.yield();
+        } while (result == -1);
+        if (result < 0) throw new AssertionError("open failed: " + result);
+        return Short.toUnsignedInt(reply.getShort(0));
+    }
+
+    private static ServerSocket listen(int port) throws Exception {
+        ServerSocket server = new ServerSocket();
+        server.setReuseAddress(true);
+        server.bind(new InetSocketAddress("127.0.0.1", port));
+        server.setSoTimeout(2000);
+        return server;
+    }
+
     public static void main(String[] args) throws Exception {
         byte[] bytes = Files.readAllBytes(Path.of(args[0]));
         ByteBuffer program = ByteBuffer.allocateDirect(bytes.length).put(bytes);
-        ByteBuffer frame = ByteBuffer.allocateDirect(Native.FRAME_BYTES);
-        for (int run = 0; run < 2; run++) {
-            Native.start(program, bytes.length);
-            Native.resize(400, 800, 800);
-            while (Native.frame(frame) >= 0) Thread.yield();
+        for (int run = 1; run <= 2; run++) {
+            if (!Native.begin(run)) throw new AssertionError("previous run still active");
+            Sockets net = new Sockets(run);
+            // These sockets belong to the bridge alone, so only FINISH can close them.
+            int port = open(net, Sockets.LISTEN, Long.MAX_VALUE, 0);
+            net.exchange(Sockets.ACCEPT, Long.MAX_VALUE, Long.MAX_VALUE - 3, null, null);
+            try (ServerSocket server = listen(0)) {
+                open(net, Sockets.CONNECT, Long.MAX_VALUE - 1, server.getLocalPort());
+                open(net, Sockets.CONNECT, Long.MAX_VALUE - 2, server.getLocalPort());
+                try (Socket peer = server.accept(); Socket buffered = server.accept()) {
+                    byte[] tail = {1, 2, 3};
+                    buffered.setSoTimeout(2000);
+                    net.exchange(Sockets.CLOSE, Long.MAX_VALUE - 2, 30_000L << 32, ByteBuffer.wrap(tail), null);
+                    if (!Arrays.equals(tail, buffered.getInputStream().readAllBytes())) throw new AssertionError("tail");
+                    Native.resize(400, 800, 800);
+                    Native.run(program, bytes.length, net);
+                    peer.setSoTimeout(2000);
+                    if (peer.getInputStream().read() != -1) throw new AssertionError("socket still open");
+                }
+            }
+            try (ServerSocket rebound = listen(port)) {
+                if (rebound.getLocalPort() != port) throw new AssertionError("listener still open");
+            }
         }
     }
 }

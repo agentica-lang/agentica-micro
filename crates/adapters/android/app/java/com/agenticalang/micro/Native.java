@@ -36,10 +36,10 @@ final class Native {
     }
 
     static native void news(long session, long id);
-    private static native boolean begin(long session);
+    static native boolean begin(long session);
 
     /** Returns when the program is over. */
-    private static native void run(ByteBuffer program, int length, Sockets net);
+    static native void run(ByteBuffer program, int length, Sockets net);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);
