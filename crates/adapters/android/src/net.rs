@@ -251,17 +251,23 @@ mod tests {
             }
         }
 
-        let surface = Surface::new();
+        let surface = std::sync::Arc::new(Surface::new());
         assert!(surface.begin(1));
         surface.resize(400.0, 800.0, 800.0);
         let sockets = Sockets::new(&surface, Peer(&surface, Cell::new(0)));
-        let mut lines = Vec::new();
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let out = std::sync::Arc::clone(&lines);
         let program = include_bytes!("../../../../fixtures/net/joint.agcb");
         assert_eq!(
-            run(program, &surface, Some(&sockets), |line| lines
-                .push(line.to_owned())),
+            run(
+                program,
+                std::sync::Arc::clone(&surface),
+                Some(&sockets),
+                std::sync::Arc::new(move |line| out.lock().unwrap().push(line.to_owned())),
+            ),
             Ok(())
         );
+        let lines = lines.lock().unwrap();
         assert_eq!(lines[0], "40000");
         assert!(lines.iter().any(|line| line.contains("line")));
         assert_eq!(sockets.bridge.1.get(), 7);

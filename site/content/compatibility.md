@@ -34,7 +34,10 @@ C VM, with these differences:
 - When a task is in `TCP.flush`, or waits for the write buffer in a write or a send, as the socket closes, the 30 seconds start only when that call ends. Until then its own time limit applies, and an error or a timeout goes to the call and not to the warning of dropped bytes. In the C VM the 30 seconds start at the close.
 - Input that the adapter has read ahead counts as read by the program. A close with such input left ends the connection normally, where the C VM may reset it.
 
-The Linux CLI supports [Link](getting-started.md#using-several-cores).
+The Linux CLI and Android support [Link](getting-started.md#using-several-cores).
+On Android, only the first VM has `Canvas`, `Ui`, `TCP` and `TLS`; a `Canvas`
+call in a child VM fails with `RUNTIME-HOST`, and `TCP` and `TLS` calls in a
+child fail with `RUNTIME-UNSUPPORTED-BUILTIN`.
 WASI refuses programs that call Link because it has no VM threads.
 
 The conformance manifest records 510 golden programs and their expected results.

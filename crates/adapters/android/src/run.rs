@@ -1,16 +1,28 @@
 //! The run of one program over a `Surface`.
 
 use std::num::NonZeroUsize;
+use std::ops::Deref;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use micro_hosted::threads::{News, Threads};
 use micro_hosted::{StdClock, heap};
-use micro_ports::{Clock, CoarseClock, Console, HostValue, Memory, Net, StdinRead, WriteError};
+use micro_link::{Halt, Links};
+use micro_ports::{
+    Clock, CoarseClock, Console, HostCancel, HostRegistry, HostRelease, HostValue, Memory, Net,
+    StdinRead, WriteError,
+};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
 use crate::canvas::{self, Canvas};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
+const VM_LIMIT: (usize, &str) = (
+    16,
+    "Link: the limit is 16 VMs including the first VM and retained peers",
+);
 
 /// The log of Android cuts a longer entry.
 const MAX_LINE: usize = 4000;
@@ -81,85 +93,250 @@ impl<L: FnMut(&str)> Console for AppHost<L> {
     }
 }
 
+#[derive(Clone)]
+pub enum SurfaceRef {
+    Static(&'static Surface),
+    Shared(Arc<Surface>),
+}
+
+impl Deref for SurfaceRef {
+    type Target = Surface;
+
+    fn deref(&self) -> &Surface {
+        match self {
+            Self::Static(surface) => surface,
+            Self::Shared(surface) => surface,
+        }
+    }
+}
+
+impl From<&'static Surface> for SurfaceRef {
+    fn from(surface: &'static Surface) -> Self {
+        Self::Static(surface)
+    }
+}
+
+impl From<Arc<Surface>> for SurfaceRef {
+    fn from(surface: Arc<Surface>) -> Self {
+        Self::Shared(surface)
+    }
+}
+
+struct AndroidProgram {
+    bytes: Vec<u8>,
+    surface: SurfaceRef,
+    log: Arc<dyn Fn(&str) + Send + Sync>,
+}
+
 /// Runs the program to its end; `Err` has the text of its failure, or of a
 /// task crash that nobody observed. `System.exit` is an end like any other.
 pub fn run(
     bytes: &[u8],
-    surface: &Surface,
+    surface: impl Into<SurfaceRef>,
     net: Option<&dyn Net>,
-    log: impl FnMut(&str),
+    log: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<(), String> {
-    let mut host = AppHost {
-        clock: StdClock::new(),
+    let surface = surface.into();
+    let notify_surface = surface.clone();
+    let program = AndroidProgram {
+        bytes: bytes.to_vec(),
+        surface,
         log,
-        line: Vec::new(),
     };
-    let canvas = Canvas::new(surface);
-    canvas.with_functions(|registry| {
-        let mut vm = Vm::load_with_registry(bytes, registry)
-            .map_err(|e| format!("invalid bytecode: {e}"))?;
-        if let Some(net) = net {
-            vm.set_net(net);
-        }
-        vm.defer_task_summary();
-        surface.wait_visible();
-        let limit = heap::RunLimit::new(MAX_HEAP);
-        let exit = drive(&mut vm, &mut host, &canvas, surface);
-        drop(limit);
-        if !host.line.is_empty() {
-            host.log_line();
-        }
-        match exit {
-            Exit::Code(_) => vm.task_summary().map_or(Ok(()), |text| Err(text.into())),
-            Exit::Failed(d) => Err(vm.diagnostic_text(&d).into_owned()),
-        }
+    Threads::run(
+        program,
+        VM_LIMIT,
+        Some(Arc::new(move || notify_surface.notify())),
+        run_child,
+        |program, message| (program.log)(message),
+        |links, program, _| run_first(links, program, net),
+    )
+}
+
+fn with_combined_registry<R>(
+    links: &Links<Threads<AndroidProgram>>,
+    first_registry: HostRegistry<'_>,
+    body: impl FnOnce(HostRegistry<'_>) -> R,
+) -> R {
+    links.with_registry(|link_registry| {
+        let functions: Vec<_> = first_registry
+            .functions()
+            .iter()
+            .chain(link_registry.functions())
+            .copied()
+            .collect();
+        let first_cancel = first_registry.cancel_hook();
+        let link_cancel = link_registry.cancel_hook();
+        let cancel = |cancel: HostCancel| {
+            if let Some(hook) = first_cancel {
+                hook(HostCancel {
+                    ticket: cancel.ticket,
+                    outcome: None,
+                });
+            }
+            if let Some(hook) = link_cancel {
+                hook(cancel);
+            }
+        };
+        body(link_registry.with_functions(&functions).on_cancel(&cancel))
     })
 }
 
-fn drive<L: FnMut(&str)>(
-    vm: &mut Vm<'_>,
-    host: &mut AppHost<L>,
-    canvas: &Canvas<'_>,
-    surface: &Surface,
-) -> Exit {
-    loop {
-        surface.wait_visible();
-        let wait = match vm.run(host, TURN_STEPS) {
-            Status::Finished(exit) => return exit,
-            Status::Yielded => None,
-            Status::Waiting(wait) => Some(wait),
-        };
-        for release in vm.take_releases() {
-            canvas.release(release.id);
-        }
-        loop {
-            let mut woke = false;
-            while let Some(ticket) = heap::host_io(|| canvas.over()) {
-                woke = true;
-                if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
-                    return Exit::Failed(d);
-                }
-            }
-            let Some(wait) = wait.filter(|_| !woke) else {
-                break;
-            };
-            if wait.net && surface.has_news() {
-                break;
-            }
-            let now = host.now_ns();
-            if wait.until_ns.is_some_and(|due| now >= due) {
-                break;
-            }
-            let wish = canvas.wish();
-            if wait.until_ns.is_none() && wish.is_none() && !wait.net {
-                return Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)));
-            }
-            let limit = wait
-                .until_ns
-                .map(|due| Duration::from_nanos(due.saturating_sub(now)));
-            surface.wait(limit, wish, wait.net);
+fn finish_run(
+    vm: &Vm<'_>,
+    host: &mut AppHost<impl FnMut(&str)>,
+    result: Result<Exit, Halt>,
+) -> Result<(), String> {
+    if !host.line.is_empty() {
+        host.log_line();
+    }
+    match result {
+        Ok(Exit::Code(_)) => vm.task_summary().map_or(Ok(()), |text| Err(text.into())),
+        Ok(Exit::Failed(d)) => Err(vm.diagnostic_text(&d).into_owned()),
+        Err(Halt::Stopped) => Ok(()),
+        Err(Halt::Stuck) => {
+            let d = Diagnostic::new(Code::RuntimeInternal).at(Span(0));
+            Err(vm.diagnostic_text(&d).into_owned())
         }
     }
+}
+
+struct Launch<'a> {
+    args: &'a [String],
+    net: Option<&'a dyn Net>,
+}
+
+fn run_vm<'a>(
+    links: &Links<Threads<AndroidProgram>>,
+    program: &'a AndroidProgram,
+    launch: Launch<'_>,
+    registry: HostRegistry<'_>,
+    turn: impl FnMut(&mut Vm<'_>, &mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>) -> Status,
+    release: impl FnMut(HostRelease),
+    wait: impl FnMut(&mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>, micro_vm::Wait),
+) -> Result<(), String> {
+    let mut host = AppHost {
+        clock: StdClock::new(),
+        log: &*program.log,
+        line: Vec::new(),
+    };
+    let mut vm = Vm::load_with_registry(&program.bytes, registry)
+        .map_err(|e| format!("invalid bytecode: {e}"))?;
+    if let Some(net) = launch.net {
+        vm.set_net(net);
+    }
+    vm.defer_task_summary();
+    if let Err(d) = vm.set_args(launch.args) {
+        return Err(vm.diagnostic_text(&d).into_owned());
+    }
+    program
+        .surface
+        .wait_visible_until(|| links.machine().stopped());
+    let limit = heap::RunLimit::thread(MAX_HEAP);
+    let result = micro_link::drive(
+        links,
+        &mut vm,
+        &mut host,
+        || links.machine().stopped(),
+        turn,
+        release,
+        wait,
+    );
+    drop(limit);
+    links.finish(&vm, &result);
+    links.machine().join_children();
+    finish_run(&vm, &mut host, result)
+}
+
+fn run_first(
+    links: &Links<Threads<AndroidProgram>>,
+    program: &AndroidProgram,
+    net: Option<&dyn Net>,
+) -> Result<(), String> {
+    let surface = &*program.surface;
+    let canvas = Canvas::new(surface);
+    canvas.with_functions(|canvas_registry| {
+        with_combined_registry(links, canvas_registry, |registry| {
+            run_vm(
+                links,
+                program,
+                Launch { args: &[], net },
+                registry,
+                |vm, host| {
+                    surface.wait_visible();
+                    while let Some(ticket) = heap::host_io(|| canvas.over()) {
+                        if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
+                            return Status::Finished(Exit::Failed(d));
+                        }
+                    }
+                    vm.run(host, TURN_STEPS)
+                },
+                |release| {
+                    if release.name == canvas::IMAGE_RESOURCE {
+                        canvas.release(release.id);
+                    }
+                },
+                |host, wait| {
+                    if wait.net && surface.has_news() {
+                        return;
+                    }
+                    let now = host.now_ns();
+                    if wait.until_ns.is_some_and(|due| now >= due) {
+                        return;
+                    }
+                    let wish = canvas.wish();
+                    let limit = wait
+                        .until_ns
+                        .map(|due| Duration::from_nanos(due.saturating_sub(now)));
+                    surface.wait(limit, wish, wait.net, Some(links.machine().wake()));
+                },
+            )
+        })
+    })
+}
+
+fn run_child(
+    links: &Links<Threads<AndroidProgram>>,
+    program: &AndroidProgram,
+    args: Vec<String>,
+    news: Receiver<News>,
+) -> Result<(), String> {
+    let surface = &*program.surface;
+    canvas::without_screen(|canvas_registry| {
+        with_combined_registry(links, canvas_registry, |registry| {
+            run_vm(
+                links,
+                program,
+                Launch {
+                    args: &args,
+                    net: None,
+                },
+                registry,
+                |vm, host| {
+                    surface.wait_visible_until(|| links.machine().stopped());
+                    if links.machine().stopped() {
+                        return Status::Yielded;
+                    }
+                    vm.run(host, TURN_STEPS)
+                },
+                |_| {},
+                |host, wait| {
+                    let now = host.now_ns();
+                    match wait.until_ns {
+                        Some(due) if now >= due => return,
+                        Some(due) => {
+                            let limit = Duration::from_nanos(due.saturating_sub(now));
+                            let _ = news.recv_timeout(limit);
+                        }
+                        None => {
+                            let _ = news.recv();
+                        }
+                    }
+                    links.machine().wake().received();
+                },
+            )
+        })
+    })
 }
 
 /// The frame that shows a failure: its lines, wrapped to the width and cut
@@ -215,20 +392,30 @@ pub mod tests {
         bytes: &[u8],
         ui: impl FnOnce(&Surface, Receiver<String>) -> T + Send,
     ) -> (Result<(), String>, T, Vec<String>) {
-        let surface = Surface::new();
+        let surface = Arc::new(Surface::new());
         assert!(surface.begin(0));
         surface.resize(400.0, 800.0, 800.0);
-        let mut log = Vec::new();
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
         std::thread::scope(|scope| {
             let (lines, seen) = channel();
-            let ui = scope.spawn(|| ui(&surface, seen));
+            let ui_surface = Arc::clone(&surface);
+            let ui = scope.spawn(move || ui(&ui_surface, seen));
             let end = End(&surface);
-            let result = run(bytes, &surface, None, |line| {
-                log.push(line.to_string());
-                let _ = lines.send(line.to_string());
-            });
+            let log_out = Arc::clone(&log);
+            let send = lines.clone();
+            let result = run(
+                bytes,
+                Arc::clone(&surface),
+                None,
+                Arc::new(move |line| {
+                    log_out.lock().unwrap().push(line.to_string());
+                    let _ = send.send(line.to_string());
+                }),
+            );
             drop((end, lines));
-            (result, ui.join().unwrap(), log)
+            let ui_result = ui.join().unwrap();
+            let log = std::mem::take(&mut *log.lock().unwrap());
+            (result, ui_result, log)
         })
     }
 
@@ -566,15 +753,19 @@ pub mod tests {
                 surface.push(Event::Up(200.0, 20.0));
                 steps.push(("menu", shows(surface, "Agentica Micro").is_some()));
             };
+            let row_y = |row: usize, height: f32| {
+                (220.0 + 78.0 * row as f32 + 33.0) * (height / 854.0).min(1.0)
+            };
             for (row, title) in ["3D cube", "Fireworks", "Bouncing balls", "Finger paint"]
                 .into_iter()
                 .enumerate()
             {
-                open(title, 250.0 + 78.0 * row as f32);
+                open(title, row_y(row, 800.0));
             }
-            open("Network", 250.0 + 78.0 * 5.0);
+            open("Network", row_y(5, 800.0));
+            open("Cores", row_y(7, 800.0));
             surface.resize(400.0, 310.0, 800.0);
-            open("About", (220.0 + 78.0 * 6.0 + 33.0) * 310.0 / 776.0);
+            open("About", row_y(6, 310.0));
             while surface.take() != Taken::Ended {
                 surface.push(Event::Back);
                 std::thread::yield_now();
@@ -748,5 +939,130 @@ pub mod tests {
         assert_eq!(surface.keyboard_asked(), None);
         let none = (0.0, 0.0);
         assert_eq!((surface.size(), surface.full_size()), (none, none));
+    }
+
+    const LINK_TEST: &[u8] = include_bytes!("../../../../fixtures/android/link_test.agcb");
+
+    #[test]
+    fn link_child_sends_and_second_run_starts() {
+        let surface = Arc::new(Surface::new());
+        for session in [1, 2] {
+            assert!(surface.begin(session));
+            surface.resize(400.0, 800.0, 800.0);
+            surface.push(Event::Text("draw".into()));
+            let frames = std::thread::scope(|scope| {
+                let ui_surface = Arc::clone(&surface);
+                let ui = scope.spawn(move || drain(&ui_surface, &[]));
+                let end = End(&surface);
+                let result = run(LINK_TEST, Arc::clone(&surface), None, Arc::new(|_| {}));
+                drop(end);
+                assert_eq!(result, Ok(()));
+                ui.join().unwrap()
+            });
+            assert_eq!(frames, [vec![1, 0xff00_000b]]);
+        }
+    }
+
+    #[test]
+    fn link_message_wakes_frame_wait_and_timer() {
+        for (mode, expected) in [
+            ("wake_frame", "woke 99"),
+            ("wake_wait", "woke 42"),
+            ("wake_timer", "woke 77"),
+        ] {
+            let started = std::time::Instant::now();
+            let (result, _, log) = play_with(LINK_TEST, |surface, log| {
+                surface.push(Event::Text(mode.into()));
+                let _ = log.recv();
+                drain(surface, &[])
+            });
+            assert_eq!(result, Ok(()), "{mode}");
+            assert_eq!(log, [expected], "{mode}");
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "{mode} took {:?}",
+                started.elapsed()
+            );
+        }
+    }
+
+    #[test]
+    fn link_ends_with_child_that_never_ends() {
+        let (result, frames, _) = play_with(LINK_TEST, |surface, _| {
+            surface.push(Event::Text("forever".into()));
+            drain(surface, &[])
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(frames, [vec![1, 2]]);
+    }
+
+    #[test]
+    fn link_hidden_pauses_and_resumes() {
+        let (result, (hidden, resumed), _) = play_with(LINK_TEST, |surface, _| {
+            surface.push(Event::Text("hidden".into()));
+            while !matches!(surface.take(), Taken::Frame(_)) {
+                std::thread::yield_now();
+            }
+            surface.pause(true);
+            let _ = surface.take();
+            let hidden = (0..10_000)
+                .filter(|_| {
+                    std::thread::yield_now();
+                    surface.take() != Taken::Nothing
+                })
+                .count();
+            surface.pause(false);
+            let mut resumed = None;
+            for _ in 0..10_000_000 {
+                if let Taken::Frame(frame) = surface.take() {
+                    resumed = Some(frame.words.clone());
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            surface.push(Event::Back);
+            drain(surface, &[]);
+            (hidden, resumed)
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(hidden, 0);
+        assert!(resumed.is_some());
+    }
+
+    #[test]
+    fn link_child_canvas_fails_with_its_text() {
+        let (result, _, log) = play_with(LINK_TEST, |surface, _| {
+            surface.push(Event::Text("child_canvas".into()));
+            drain(surface, &[])
+        });
+        assert_eq!(result, Ok(()));
+        assert!(
+            log.iter().any(|line| line.starts_with("link.crashed: ")),
+            "{log:?}"
+        );
+        assert_eq!(
+            log.iter()
+                .filter(|line| line.contains("only the first VM has the screen"))
+                .count(),
+            2,
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn link_dropped_peers_free_slots_and_close_children() {
+        let (result, _, log) = play_with(LINK_TEST, |surface, _| {
+            surface.push(Event::Text("drop_many".into()));
+            drain(surface, &[])
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(log, ["dropped 20"]);
+
+        let (result, _, log) = play_with(LINK_TEST, |surface, _| {
+            surface.push(Event::Text("drop_closes_child".into()));
+            drain(surface, &[])
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(log, ["child link.closed"]);
     }
 }

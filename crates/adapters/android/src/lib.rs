@@ -17,4 +17,4 @@ mod ui_tests;
 
 #[cfg(not(test))]
 #[global_allocator]
-static ALLOCATOR: micro_hosted::heap::Counting = micro_hosted::heap::Counting;
+static ALLOCATOR: micro_hosted::heap::ThreadCounting = micro_hosted::heap::ThreadCounting;

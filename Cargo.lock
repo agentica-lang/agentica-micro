@@ -13,6 +13,7 @@ name = "micro-android"
 version = "0.3.0"
 dependencies = [
  "micro-hosted",
+ "micro-link",
  "micro-ports",
  "micro-vm",
 ]

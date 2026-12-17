@@ -633,3 +633,50 @@ def main() -> Void
   TCP.close(socket)
 end
 ```
+
+## Link
+
+Android programs can run several VMs on separate threads with
+[`Link`](../getting-started.md#using-several-cores) (`boards/link/link.agc`),
+so heavy work does not stall drawing:
+
+```agentica
+enum Message
+  Work(Int)
+  Done(Int)
+end
+
+host module Link
+  resource Peer
+  def cores() -> Int
+  def start(args: List[String], room: Int) -> Result[Peer]
+  def parent() -> Optional[Peer]
+  def send(peer: Peer, message: Message, timeout_ms: Int) -> Result[Void]
+  def recv(peer: Peer, timeout_ms: Int) -> Result[Message]
+end
+
+def main() -> Void
+  case Link.parent()
+    some(parent) ->
+      case Link.recv(parent, 5000)
+        ok(Message.Work(n)) -> _ = Link.send(parent, Message.Done(n * n), 5000)
+        _ -> return
+      end
+    none ->
+      peer = Link.start([], 1024).unwrap!
+      Link.send(peer, Message.Work(7), 5000).unwrap!
+      puts(Link.recv(peer, 5000).unwrap!)
+  end
+end
+```
+
+- Up to 16 VMs can run at once (including retained ended peers). Each VM has
+  its own 256 MiB heap budget, so N VMs can use up to N x 256 MiB plus pipe
+  buffers.
+- Only the first VM has `Canvas`, `Ui`, `TCP` and `TLS`. A child VM has `Link`,
+  the clock, the log and its own heap; calling `Canvas` in a child fails with a
+  runtime error, and `TCP` or `TLS` fails with `RUNTIME-UNSUPPORTED-BUILTIN`.
+- When the app is hidden, children pause at their next turn; when the first VM
+  ends or fails, children are stopped and joined before the next run starts.
+- A child failure goes to the Android log and gives `link.crashed` to its
+  parent without showing on the screen.
