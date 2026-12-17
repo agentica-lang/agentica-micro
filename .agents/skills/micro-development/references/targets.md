@@ -64,7 +64,8 @@ The `Canvas` host module (`boards/android/canvas.agc`) writes each frame as a
 list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 `unsafe` is allowed in `src/jni.rs` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
-the connected phone. A failed program shows its diagnostic on the screen;
+the connected phone; without a program both take the demo hub,
+`fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
 its output is in `adb logcat -s agentica`. `cargo test -p micro-android` tests
 all but the Java and JNI sides.
 

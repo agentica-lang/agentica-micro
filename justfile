@@ -214,7 +214,7 @@ android_ndk := "27.2.12479018"
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
 # signed with the debug key of the Android tools, made if there is none. Needs
 # a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
-android PROGRAM:
+android PROGRAM="fixtures/android/hub.agcb":
     #!/usr/bin/env bash
     set -euo pipefail
     sdk=${ANDROID_HOME:-$HOME/android/sdk}
@@ -259,7 +259,7 @@ android PROGRAM:
     ls -l "$out/agentica-micro.apk"
 
 # Builds the app and opens it on the connected phone.
-android-run PROGRAM: (android PROGRAM)
+android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     #!/usr/bin/env bash
     set -euo pipefail
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
