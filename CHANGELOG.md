@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.0-beta.2] - 2026-12-17
+
 ### Changed
 
 - **Breaking:** `Screen.load_gif(name)` replaces `Screen.open()` on the
@@ -111,7 +113,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.3.0-beta.1...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.3.0-beta.2...HEAD
+[0.3.0-beta.2]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.3.0-beta.1...0.3.0-beta.2
 [0.3.0-beta.1]:
   https://github.com/agentica-lang/agentica-micro/compare/0.2.0...0.3.0-beta.1
 [0.2.0]:
