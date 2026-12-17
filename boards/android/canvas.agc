@@ -74,15 +74,17 @@ host module Canvas
   #
   # Make a sprite once and keep it. Make the image of a fire or of a small
   # screen again for each frame: an image goes away when the program drops it
-  # and no frame shows it.
+  # and no frame shows it, so the new one needs room next to the one on the
+  # screen.
   #
   # RUNTIME-HOST for rows that are not whole, a side that is not 1 to 2,048
-  # pixels, a pixel that is not in the palette, or past 16 MiB of images at a
+  # pixels, a pixel that is not in the palette, or past 17 MiB of images at a
   # time, with 4 bytes for a pixel and 256 for an image.
   def image(columns: Int, pixels: Bytes, palette: List[Int]) -> Image
 
   # Draws the image over the rectangle, as one shape with sharp pixels. With
-  # a negative `w` it is mirrored, over the one from `x` to `x - w`.
+  # a negative `w` it is mirrored, over the one from `x` to `x - w`. With a
+  # negative `h` nothing is drawn.
   def sprite(image: Image, x: Float, y: Float, w: Float, h: Float) -> Void
 
   # Starts a frame that is a tree of Android's own widgets in place of

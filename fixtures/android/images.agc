@@ -1,12 +1,11 @@
 import {Canvas} from "../../boards/android/canvas"
 
-# 1,024 pixels a side: four of them do not fit in the limit.
-def big() -> Canvas.Image
+def square(side: Int) -> Canvas.Image
   pixels = "0".bytes
-  for _ in 0...20
+  while pixels.length < side * side
     pixels = pixels + pixels
   end
-  Canvas.image(1024, pixels, (0..48).map { |index| index })
+  Canvas.image(side, pixels, (0..48).map { |index| index })
 end
 
 def refused(columns: Int, pixels: List[Int]) -> Void
@@ -21,8 +20,9 @@ def refused(columns: Int, pixels: List[Int]) -> Void
 end
 
 def main() -> Void
+  square(2048)
   for _ in 0...40
-    Canvas.sprite(big(), 0.0, 0.0, 9.0, 9.0)
+    Canvas.sprite(square(1024), 0.0, 0.0, 9.0, 9.0)
     Canvas.present()
   end
   puts("dropped")
@@ -34,7 +34,7 @@ def main() -> Void
   refused(2, [0, 2])
   held: List[Canvas.Image] = []
   while true
-    held = held.push(big())
+    held = held.push(square(1024))
     puts("held #{held.size}")
   end
 end

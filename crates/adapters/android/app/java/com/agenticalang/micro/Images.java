@@ -12,6 +12,15 @@ final class Images {
     private Map<Integer, Bitmap> shown = new HashMap<>();
     private ByteBuffer pixels = ByteBuffer.allocateDirect(0);
 
+    /** Forgets them all; false when there was none. */
+    boolean clear() {
+        boolean some = !last.isEmpty() || !shown.isEmpty();
+        last.clear();
+        shown.clear();
+        pixels = ByteBuffer.allocateDirect(0);
+        return some;
+    }
+
     /** Starts a frame. */
     void next() {
         Map<Integer, Bitmap> old = last;

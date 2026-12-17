@@ -457,7 +457,7 @@ end
 
 Make a sprite once and keep it. For a picture whose pixels change, such as a
 fire or a small screen, make the image again for each frame: an image goes away
-when the program drops it. A shooter with sprites and a fire is
+when the program drops it and no frame shows it. A shooter with sprites and a fire is
 [`fixtures/android/arcade.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/arcade.agc).
 
 ### Input
@@ -587,9 +587,13 @@ and a longer typing program is
 - One task draws, and one task waits in `Canvas.wait`; another one gets
   `RUNTIME-HOST`.
 - A frame holds about 37,000 lines, 52,000 circles or 32,000 sprites.
+- Draw many sprites from few images: on a phone of 2018, a frame with 2,000
+  different small images takes some 0.12 seconds, and one with 2,000 sprites of
+  3 images 0.05.
 - An image has 1 to 2,048 pixels a side and at most 256 colors, and the images
-  take 16 MiB at most at a time (4 bytes for a pixel and 256 for an image);
-  past that the call gets `RUNTIME-HOST`. Android 8 smooths the pixels of an
+  take 17 MiB at most at a time (4 bytes for a pixel and 256 for an image);
+  past that the call gets `RUNTIME-HOST`. An image made again for each frame
+  needs room next to the one on the screen. Android 8 smooths the pixels of an
   image.
 - At most 256 input events wait to be read; the oldest `Move` goes first.
 

@@ -253,7 +253,7 @@ pub mod tests {
             .split_whitespace()
             .map(|word| u32::from_str_radix(word, 16).unwrap())
             .collect();
-        assert_eq!(frames, [words, Vec::new()]);
+        assert_eq!(frames, [words, vec![1, 0xff00_0000]]);
         assert_eq!(
             log,
             [
@@ -280,22 +280,25 @@ pub mod tests {
 
     #[test]
     fn an_image_lives_while_the_program_or_the_screen_has_it() {
-        let (result, (shown, ended), _) = play_with(PROGRAM, |surface, _| {
-            while surface.frame_taken() {
+        let next = |surface: &Surface, log: &Receiver<String>| {
+            while surface.frame_taken() && log.try_recv() != Err(TryRecvError::Disconnected) {
                 std::thread::yield_now();
             }
             surface.take();
-            let shown = surface.image(0).map(|image| image.pixels.clone());
+            surface.image(0).map(|image| image.pixels.clone())
+        };
+        let (result, (shown, cleared), _) = play_with(PROGRAM, |surface, log| {
+            let images = (next(surface, &log), next(surface, &log));
             drain(surface, &[]);
-            (shown, surface.image(0))
+            images
         });
         let (red, green) = (0xffff_0000, 0x8000_ff00);
         assert_eq!(result, Ok(()));
         assert_eq!(shown, Some(vec![0, red, green, red, 0, green]));
-        assert_eq!(ended, None);
+        assert_eq!(cleared, None);
     }
 
-    /// Forty dropped images would be ten times the limit. Three fit at a
+    /// Forty dropped images would be nine times the limit. Four fit at a
     /// time, and the frame on the screen holds one of them.
     #[test]
     fn images_have_a_limit_and_whole_rows() {
@@ -309,10 +312,10 @@ pub mod tests {
         assert_eq!(refused("an image needs whole rows"), 5, "{log:?}");
         assert_eq!(refused("past the end of the palette"), 1, "{log:?}");
         assert_eq!(log[0], "dropped");
-        assert_eq!(log.last().map(String::as_str), Some("held 2"));
+        assert_eq!(log.last().map(String::as_str), Some("held 3"));
         let failure = result.unwrap_err();
         assert!(failure.contains("RUNTIME-HOST"), "{failure}");
-        assert!(failure.contains("more than 16 MiB"), "{failure}");
+        assert!(failure.contains("more than 17 MiB"), "{failure}");
     }
 
     #[test]

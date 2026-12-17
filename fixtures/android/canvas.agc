@@ -12,6 +12,7 @@ def main() -> Void
   Canvas.sprite(image, 1.0, 2.0, 30.0, 40.0)
   Canvas.sprite(image, 1.0, 2.0, -30.0, 40.0)
   Canvas.present()
+  Canvas.clear(0xFF000000)
   Canvas.present()
   event = Canvas.event()
   while event != Event.Idle

@@ -4,8 +4,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The most bytes of all the images of a run: 4 for a pixel.
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+/// The most bytes of all the images of a run: the biggest one is 16 MiB and
+/// its fixed part.
+const MAX_BYTES: usize = 17 * 1024 * 1024;
 
 /// What a small image takes besides its pixels, so a million of them are
 /// refused too.
@@ -16,7 +17,7 @@ const MAX_SIDE: usize = 2048;
 
 const SIZE: &str = "an image needs whole rows, of 1 to 2048 pixels a side";
 const NO_COLOR: &str = "a pixel is past the end of the palette";
-const TOO_MANY: &str = "the images take more than 16 MiB";
+const TOO_MANY: &str = "the images take more than 17 MiB";
 
 /// Colors are 0xAARRGGBB.
 #[derive(Debug)]

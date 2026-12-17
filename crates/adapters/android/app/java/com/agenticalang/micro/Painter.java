@@ -13,7 +13,7 @@ final class Painter implements Frame.Shapes {
             new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
 
     private final Path path = new Path();
-    private final Images images = new Images();
+    final Images images = new Images();
 
     /** No filter, so the pixels stay sharp. */
     private final Paint sharp = new Paint();
@@ -81,16 +81,16 @@ final class Painter implements Frame.Shapes {
         if (bitmap == null) {
             return;
         }
-        if (w >= 0) {
-            place.set(x, y, x + w, y + h);
+        if (w < 0) {
+            place.set(0, y, -w, y + h);
+            canvas.save();
+            canvas.translate(x - w, 0);
+            canvas.scale(-1, 1);
             canvas.drawBitmap(bitmap, null, place, sharp);
+            canvas.restore();
             return;
         }
-        place.set(0, y, -w, y + h);
-        canvas.save();
-        canvas.translate(x - w, 0);
-        canvas.scale(-1, 1);
+        place.set(x, y, x + w, y + h);
         canvas.drawBitmap(bitmap, null, place, sharp);
-        canvas.restore();
     }
 }

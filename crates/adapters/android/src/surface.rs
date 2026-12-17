@@ -336,12 +336,18 @@ impl Surface {
     pub fn take(&self) -> Taken {
         let mut state = self.lock();
         let Some(frame) = state.next.take() else {
-            return match state.phase {
-                Phase::Ended => Taken::Ended,
-                _ => Taken::Nothing,
-            };
+            if state.phase != Phase::Ended {
+                return Taken::Nothing;
+            }
+            // The process may outlive the activity.
+            state.last = None;
+            state.shown = None;
+            return Taken::Ended;
         };
-        state.shown = Some(Arc::clone(&frame));
+        // Java draws the last one again when there are no words.
+        if !frame.words.is_empty() {
+            state.shown = Some(Arc::clone(&frame));
+        }
         self.changed.notify_all();
         Taken::Frame(frame)
     }

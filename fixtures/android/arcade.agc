@@ -12,8 +12,8 @@ RED = 0xFFFB4D5C
 YELLOW = 0xFFFACC15
 SCENES = ["SHOOTER", "PIXEL FIRE", "3D FLAME", "LOAD"]
 
-# A frame holds some 37,000 flyers.
-MAX_SQUARES = 10000
+# A frame holds some 32,000 sprites.
+MAX_FLYERS = 10000
 
 # The shooter is this many pixels wide on any screen.
 COLUMNS = 72
@@ -501,9 +501,9 @@ end
 
 # ---- load
 
-# No more than fit in MAX_SQUARES.
+# No more than fit in MAX_FLYERS.
 def new_flyers(from: Int, wanted: Int) -> List[Flyer]
-  count = wanted.clamp(0, MAX_SQUARES - from)
+  count = wanted.clamp(0, MAX_FLYERS - from)
   (from...(from + count)).map do |index|
     seed = index * 10
     Flyer(
