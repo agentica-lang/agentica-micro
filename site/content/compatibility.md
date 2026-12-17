@@ -20,6 +20,7 @@ The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_by
 - The write buffer counts for `--max-heap` too, also after a close, until its bytes are out.
 - A `TCP.write` to a peer that is gone gives its error at the next write, send or flush, as the C VM does with `--schedulers 1`. With more schedulers the C VM may give it at once.
 - A closed socket sends its write buffer for at most 30 seconds. There is no `--flush-timeout` to change that.
+- When a task is in `TCP.flush`, or waits for the write buffer in a write or a send, as the socket closes, the 30 seconds start only when that call ends. Until then its own time limit applies, and an error or a timeout goes to the call and not to the warning of dropped bytes. In the C VM the 30 seconds start at the close.
 - Input that the adapter has read ahead counts as read by the program. A close with such input left ends the connection normally, where the C VM may reset it.
 
 The conformance manifest records 510 golden programs and their expected results.

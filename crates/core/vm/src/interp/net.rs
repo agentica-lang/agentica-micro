@@ -36,6 +36,14 @@ enum Side {
     Write,
 }
 
+/// A wait for the write buffer, which has no turns. Its end is kept here, as
+/// the buffer and the socket may change before the task runs.
+enum Flush {
+    Waits,
+    Out,
+    Failed(NetError),
+}
+
 /// A parked call, which runs again when its task wakes.
 pub(super) struct NetWait {
     socket: u64,
@@ -46,9 +54,7 @@ pub(super) struct NetWait {
     expired: bool,
     /// The text or the bytes of a send, and how many of them are out.
     sending: Option<(Value, usize)>,
-    /// A wait for the write buffer, which has no turns: until it holds at most
-    /// this many bytes.
-    flush: Option<usize>,
+    flush: Option<Flush>,
 }
 
 enum End {
@@ -130,7 +136,7 @@ impl Input {
         if count == 0
             && let Some(End::Failed(error)) = &self.end
         {
-            return Step::stream_failed(READ_FAILED, error);
+            return Ok(Step::System(READ_FAILED, copy(error)?, None));
         }
         let value = Value::try_bytes(pending.get(..count).unwrap_or_default());
         self.consume(count);
@@ -148,7 +154,9 @@ impl Input {
             }
             None if pending.len() > LIMIT => return Ok(Step::TooLong),
             None => match &self.end {
-                Some(End::Failed(error)) => return Step::stream_failed(READ_FAILED, error),
+                Some(End::Failed(error)) => {
+                    return Ok(Step::System(READ_FAILED, copy(error)?, None));
+                }
                 _ if pending.is_empty() => {
                     return Ok(Step::Fail("net.eof", "network: end of input"));
                 }
@@ -176,7 +184,7 @@ struct Socket {
     out_limit: usize,
     out_error: Option<NetError>,
     queues: [Vec<TaskKey>; 2],
-    /// The tasks that wait for the write buffer, each with its target.
+    /// The tasks that wait until the write buffer holds at most so many bytes.
     flushers: Vec<(TaskKey, usize)>,
     /// Closed for the program, and open until its last flusher ends.
     closing: bool,
@@ -252,6 +260,9 @@ impl Socket {
             }
             self.rest = None;
         }
+        if self.out.is_empty() {
+            return;
+        }
         match push(port, self.id, &self.out, &mut self.out_sent) {
             Ok(false) => return,
             Ok(true) => {}
@@ -271,11 +282,24 @@ impl Socket {
         port.close(self.id, unsent);
     }
 
-    /// An error leaves the buffer empty, so it wakes all of them.
-    fn wake_flushers(&self, scheduler: &mut Scheduler) -> Result<(), Code> {
+    /// `pump`, and the end of each wait that has what it waits for.
+    fn pump_out(&mut self, port: &dyn Net, scheduler: &mut Scheduler) -> Result<(), Code> {
+        self.pump(port);
         let unsent = self.unsent();
-        for (task, _) in self.flushers.iter().filter(|(_, target)| unsent <= *target) {
-            scheduler.wake(*task)?;
+        while let Some(at) = self
+            .flushers
+            .iter()
+            .position(|(_, target)| unsent <= *target)
+        {
+            let (task, _) = self.flushers.remove(at);
+            let end = match &self.out_error {
+                Some(error) => Flush::Failed(copy(error)?),
+                None => Flush::Out,
+            };
+            if let Some(wait) = &mut scheduler.task(task)?.net {
+                wait.flush = Some(end);
+            }
+            scheduler.wake(task)?;
         }
         Ok(())
     }
@@ -284,17 +308,15 @@ impl Socket {
     #[allow(clippy::disallowed_methods, reason = "one reserved slot")]
     fn flush(&mut self, task: TaskKey, deadline: Option<u64>, target: usize) -> Result<Step, Code> {
         if let Some(error) = &self.out_error {
-            return Step::stream_failed(WRITE_FAILED, error);
+            return Ok(Step::System(WRITE_FAILED, copy(error)?, None));
         }
         if self.unsent() <= target {
             return Ok(Step::Ok(Value::void()));
         }
-        if !self.flushers.iter().any(|(other, _)| *other == task) {
-            self.flushers.try_reserve(1).map_err(|_| HEAP)?;
-            self.flushers.push((task, target));
-        }
+        self.flushers.try_reserve(1).map_err(|_| HEAP)?;
+        self.flushers.push((task, target));
         let mut wait = NetWait::new(self.id, Side::Write, deadline, true);
-        wait.flush = Some(target);
+        wait.flush = Some(Flush::Waits);
         Ok(Step::Park(wait))
     }
 }
@@ -363,7 +385,7 @@ impl<'a> Network<'a> {
             return Ok(());
         };
         let socket = self.sockets.get_mut(at).ok_or(INTERNAL)?;
-        if linger && !socket.out.is_empty() && !socket.flushers.is_empty() {
+        if linger && !socket.flushers.is_empty() {
             socket.closing = true;
             for task in socket.queues.iter().flatten() {
                 scheduler.wake(*task)?;
@@ -412,12 +434,12 @@ impl<'a> Network<'a> {
             let Some(socket) = self.find_any(id) else {
                 continue;
             };
-            socket.pump(port);
+            socket.pump_out(port, scheduler)?;
             let [read, write] = &socket.queues;
             for task in read.first().into_iter().chain(write.first()) {
                 scheduler.wake(*task)?;
             }
-            socket.wake_flushers(scheduler)?;
+            self.end_closing(scheduler, id)?;
         }
         Ok(())
     }
@@ -451,8 +473,16 @@ impl<'a> Network<'a> {
         self.leave(scheduler, wait.socket, task, None)
     }
 
-    /// Takes `task` off the queues that it does not wait in. The last flusher of
-    /// a closed socket ends it.
+    /// The last flusher of a closed socket ends it.
+    fn end_closing(&mut self, scheduler: &mut Scheduler, id: u64) -> Result<(), Code> {
+        let ends = |s: &mut Socket| s.closing && s.flushers.is_empty();
+        if self.find_any(id).is_some_and(ends) {
+            self.close(scheduler, id, true)?;
+        }
+        Ok(())
+    }
+
+    /// Takes `task` off the queues that it does not wait in.
     fn leave(
         &mut self,
         scheduler: &mut Scheduler,
@@ -464,10 +494,7 @@ impl<'a> Network<'a> {
             return Ok(());
         };
         socket.leave(scheduler, task, parked)?;
-        if socket.closing && socket.flushers.is_empty() {
-            self.close(scheduler, id, true)?;
-        }
-        Ok(())
+        self.end_closing(scheduler, id)
     }
 }
 
@@ -501,19 +528,16 @@ enum Step {
     Park(NetWait),
 }
 
-impl Step {
-    /// The error stays with the socket for the next call, so this is a copy.
-    #[allow(clippy::disallowed_methods, reason = "room reserved before the copy")]
-    fn stream_failed(head: &'static str, error: &NetError) -> Result<Self, Code> {
-        let mut text = String::new();
-        text.try_reserve_exact(error.text.len()).map_err(|_| HEAP)?;
-        text.push_str(&error.text);
-        let error = NetError {
-            text: text.into(),
-            ..*error
-        };
-        Ok(Step::System(head, error, None))
-    }
+/// The error stays with the socket for the next call, so this is a copy.
+#[allow(clippy::disallowed_methods, reason = "room reserved before the copy")]
+fn copy(error: &NetError) -> Result<NetError, Code> {
+    let mut text = String::new();
+    text.try_reserve_exact(error.text.len()).map_err(|_| HEAP)?;
+    text.push_str(&error.text);
+    Ok(NetError {
+        text: text.into(),
+        ..*error
+    })
 }
 
 fn content(value: &Value) -> Option<&[u8]> {
@@ -608,13 +632,11 @@ impl<'a> Vm<'a> {
                 TIMED_OUT
             }
             Some(NetWait {
-                socket,
-                deadline_ms,
-                flush: Some(target),
-                ..
-            }) => match self.net.find_any(socket) {
-                Some(socket) => socket.flush(task, deadline_ms, target)?,
-                None => SOCKET_CLOSED,
+                flush: Some(end), ..
+            }) => match end {
+                Flush::Waits => SOCKET_CLOSED,
+                Flush::Out => Step::Ok(Value::void()),
+                Flush::Failed(error) => Step::System(WRITE_FAILED, error, None),
             },
             wait => self.tcp_step(op, &call, wait)?,
         };
@@ -921,14 +943,15 @@ impl<'a> Vm<'a> {
         if !has_turn {
             return Ok(Step::Park(parked));
         }
+        // First what is out by now, so that new bytes do not hold back a flush.
+        socket.pump_out(call.port, &mut self.scheduler)?;
         if let Some(error) = &socket.out_error {
-            return Ok(Step::stream_failed(WRITE_FAILED, error)?);
+            return Ok(Step::System(WRITE_FAILED, copy(error)?, None));
         }
         let bytes = content(&call.args[1]).ok_or(WRONG_TAG)?;
         if buffered || !socket.out.is_empty() {
             socket.buffer(bytes)?;
-            socket.pump(call.port);
-            socket.wake_flushers(&mut self.scheduler)?;
+            socket.pump_out(call.port, &mut self.scheduler)?;
             let limit = if buffered { socket.out_limit } else { 0 };
             if buffered && socket.unsent() <= limit {
                 return Ok(Step::Ok(Value::void()));

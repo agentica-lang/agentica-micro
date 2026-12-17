@@ -493,9 +493,9 @@ The VM picks a number for each socket and listener, and the port keeps what the
 number means. A call never blocks: it gives its result, an error, or `None` when
 it is not done. The VM then parks the task, and runs the call again when
 `Net::ready` names the socket. `Wait::net` is true while a task waits on a
-socket or a cancelled send has bytes left, so the adapter's wait ends when there
-is news. The port carries plain bytes, which leaves room for TLS: another way to
-open a socket, with errors of its own.
+socket, a cancelled send has bytes left or a write buffer holds some, so the
+adapter's wait ends when there is news. The port carries plain bytes, which
+leaves room for TLS: another way to open a socket, with errors of its own.
 
 An adapter with threads keeps to these rules:
 
@@ -511,11 +511,13 @@ An adapter with threads keeps to these rules:
   `write` has counted still goes out. A close that can block runs elsewhere. The
   close of a listener also closes the connections that no `accept` took.
 - `close` also gets what the write buffer held. The adapter sends it after the
-  close for at most 30 seconds, and drops the rest. If the process ends with the
-  run, it waits for these bytes first and tells how many it dropped.
+  close for at most 30 seconds, and drops the rest. They start with the copy of a
+  `write` that has not answered yet, which is not sent again. If the process ends
+  with the run, it waits for these bytes first and tells how many it dropped.
 - The adapter bounds the bytes it holds: a fixed amount read ahead, and one write
-  under way for each socket. An idle connection should hold little, as these
-  bytes may count for the memory limit (section 5).
+  under way for each socket. After a close it holds all that the write buffer
+  had. An idle connection should hold little, as these bytes may count for the
+  memory limit (section 5).
 - A dropped adapter closes what is open, as a run that stops early leaves it.
 
 The VM owns the rules, which are the ones of the C VM:
@@ -533,9 +535,12 @@ The VM owns the rules, which are the ones of the C VM:
   `TCP.write_limit` (64 KiB at first) until half of that is left. A send behind
   bytes of the buffer goes through it too. The first error of the buffer stays
   for each later write, send and flush.
+- A wait for the buffer ends when its bytes are out or fail, and keeps that
+  result: what other tasks then write or close does not change it.
 - `TCP.close`, the end of the owner and the end of the run let the buffer go
   out. A timeout drops it. A flush under way at the close goes on, so the VM
-  keeps the socket, closed for the program, until the last such flush ends.
+  keeps the socket, closed for the program, until the last such flush ends. The
+  30 seconds of the adapter start then.
 
 The native adapter (Linux) uses blocking `std` sockets with threads:
 
@@ -549,10 +554,11 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
 - A closed connection with bytes of the write buffer keeps its writer, and has
   one thread that ends it at the limit. The run waits for them at its end.
 - A connection holds at most three parts of 64 KiB of input and one of 256 KiB of
-  output, and nothing of them when idle. They count for `--max-heap`, as all
-  host I/O does (section 5). A listener address holds at most two connections
-  that no `accept` took. The stack of a reader has another 64 KiB in use, which
-  does not count, as no thread stack does.
+  output, and nothing of them when idle. A closed one holds what its write buffer
+  had until that is out. All this counts for `--max-heap`, as all host I/O does
+  (section 5). A listener address holds at most two connections that no `accept`
+  took. The stack of a reader has another 64 KiB in use, which does not count, as
+  no thread stack does.
 - News of sockets and of standard input come through one queue, so one wait ends
   on either, with no polling.
 

@@ -49,6 +49,7 @@ fn programs_print_what_the_c_vm_prints_and_close_every_socket() {
         "silent",
         "writes",
         "write_fails",
+        "settled",
         "turn_send",
         "turn_read"
     ) {
@@ -87,6 +88,7 @@ fn a_heap_limit_at_any_point_ends_the_run_and_closes_every_socket() {
         "silent",
         "writes",
         "write_fails",
+        "settled",
         "turn_send",
         "turn_read"
     ) {
