@@ -61,6 +61,7 @@ them.
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
+| `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, and the `Line` port for the lock and the wake. `no_std`. No adapter uses it yet. | nothing |
 | `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes the frame, and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). | hosted, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
@@ -529,6 +530,32 @@ The VM owns the rules, which are the ones of the C VM:
 The write buffer (`TCP.write`, `write_bytes`, `flush` and `write_limit`) is
 outside the profile.
 
+### The pipe between two VMs
+
+`micro-link` has what two VMs need to talk when each has its own heap. They
+share one `Pipe`: a ring of bytes each way, taken once when the pipe is made. A
+message is copied in and out, so no pointer crosses.
+
+- The room bounds the bytes that wait, 4 more for each message included. A
+  message that would not fit in an empty pipe is `TooBig` at once, as waiting
+  does not help. One that fits later waits, up to its time.
+- Sends end in the order they came, and so do receives: only the first one that
+  waits tries. One whose time ends while it waits for its turn does nothing,
+  also when its turn comes in the same pass. A copy is whole or not made, so a
+  timeout never breaks the pipe.
+- A side can close its way and go on receiving, or leave (it ended or crashed,
+  with its words). What it sent before still comes first. Then each call of the
+  other side says why there is no more.
+- A change says whether it is news for the other VM. It is only when a call
+  there found no room or no message, or at an end, so a busy VM is not woken for
+  each message.
+- A message that a cancelled receive had taken goes back to its place.
+
+The `Line` port is all that a target writes: a lock, and a wake that is not lost
+when it comes before the wait. Its contract for threads and for two cores is in
+its documentation (`link/src/lib.rs`). The fake line of the tests checks it: no
+change inside another, and no memory asked for or freed with the lock held.
+
 ## 4. Data flow
 
 ```text
@@ -807,7 +834,7 @@ when both versions match.
 
 ```text
 crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
-crates/adapters/{hosted,board,native,wasi,browser,esp32s3,pico,android}/
+crates/adapters/{hosted,board,link,native,wasi,browser,esp32s3,pico,android}/
 crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built

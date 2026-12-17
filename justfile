@@ -18,7 +18,7 @@ test:
 # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves the core is no_std + alloc.
 targets:
     cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value -p micro-wasi
-    cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board
+    cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board -p micro-link
 
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
