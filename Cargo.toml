@@ -10,6 +10,7 @@ members = [
     "crates/adapters/android",
     "crates/adapters/board",
     "crates/adapters/hosted",
+    "crates/adapters/link",
     "crates/adapters/native",
     "crates/adapters/wasi",
     "crates/testkit",

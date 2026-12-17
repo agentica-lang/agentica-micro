@@ -9,7 +9,8 @@ Architecture: `docs/design.md`.
 ```text
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  hosted (shared std), board (no_std: the Serial, Gpio and Screen
-                  host modules of the boards), plus one crate per target:
+                  host modules of the boards), link (no_std: the pipe between
+                  two VMs), plus one crate per target:
                   native wasi browser esp32s3 pico qemu android
 boards/           the host module declarations (.agc) a target ships: qemu/
                   esp32s3/ android/ (with its UI kit, ui.agc and ui/)
@@ -36,7 +37,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace                                 # under ~30 s on runner
 cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value
-cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board  # no std
+cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board -p micro-link  # no std
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 ```
 
@@ -60,7 +61,7 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
   or sleeps (`#![no_std]`, `#![forbid(unsafe_code)]`). The machine comes in
   through `micro-ports` traits. The core never waits: it returns a status.
 - Dependencies point inward: adapters use `vm` and `ports` (`qemu` and `hosted` also
-  `micro-board`); `vm` the other core crates; `diag` and
+  `micro-board`); `vm` the other core crates; `link`, `diag` and
   `ports` nothing; dev: `micro-testkit` only. The architecture test enforces
   it; a new crate or edge changes it and the design.
 - The loader trusts bytecode from the pinned compiler: a malformed or hostile

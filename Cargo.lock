@@ -60,6 +60,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "micro-link"
+version = "0.3.0"
+dependencies = [
+ "micro-testkit",
+]
+
+[[package]]
 name = "micro-native"
 version = "0.3.0"
 dependencies = [

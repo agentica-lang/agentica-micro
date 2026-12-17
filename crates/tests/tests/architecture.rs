@@ -19,6 +19,7 @@ const RULES: &[(&str, &str, &[&str])] = &[
     ("micro-builtins", "core/builtins", &["micro-diag", "micro-ports", "micro-value"]),
     ("micro-vm", "core/vm", &["micro-builtins", "micro-diag", "micro-format", "micro-ports", "micro-value"]),
     ("micro-board", "adapters/board", &["micro-vm", "micro-ports"]),
+    ("micro-link", "adapters/link", &[]),
     ("micro-hosted", "adapters/hosted", &["micro-board", "micro-vm", "micro-ports"]),
     ("micro-native", "adapters/native", &["micro-hosted", "micro-vm", "micro-ports"]),
     ("micro-wasi", "adapters/wasi", &["micro-hosted", "micro-vm", "micro-ports"]),
