@@ -11,9 +11,9 @@ not know, loading fails with exit 2 and the function name and arity, such as
 `invalid bytecode: unknown builtin: Serial.open/2`. A known C builtin outside
 the core profile fails only when called.
 
-The core profile is the one of the pinned release's bytecode spec (§18.5.1) plus `Bytes`, `UInt64` (`UInt64.*`, `Int.to_uint64`, `Int.to_uint64!`, `Int.wrap_uint64`, `Float.to_bits64`, `Float.from_bits64`), `String#bytes` (also of an interpolation), `Bytes.from_list`, `+`, `Bytes.concat`, `length`, `empty?`, `[i]`, `slice`, `take`, `drop`, `index`, `to_i`, `to_a`, `==` and `String.from_bytes`. `Bytes.build`, `decode`, `scrub` and `incomplete_utf8_length` are outside it.
+The core profile is the one of the pinned release's bytecode spec (§18.5.1) plus `Bytes`, `UInt64` (`UInt64.*`, `Int.to_uint64`, `Int.to_uint64!`, `Int.wrap_uint64`, `Float.to_bits64`, `Float.from_bits64`), `String#bytes` (also of an interpolation), `Bytes.from_list`, `+`, `Bytes.concat`, `length`, `empty?`, `[i]`, `slice`, `take`, `drop`, `index`, `to_i`, `to_a`, `==`, `String.from_bytes`, `Bytes.decode` and `String.encode` (the last two under the `http` feature). `Bytes.build`, `scrub` and `incomplete_utf8_length` are outside it.
 
-The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address`, `remote_port`, `write`, `write_bytes`, `flush` and `write_limit`, and client `TLS`: `client_context`, `connect` and `alpn`. `TCP` works on the native command line and Android, and client `TLS` works on Android. `TLS.listen`, `TLS.server_context` and `TLS.upgrade`, and all `TCP` and `TLS` calls on targets without them, fail with `RUNTIME-UNSUPPORTED-BUILTIN`.
+The profile also has `TCP`: `connect`, `listen`, `accept`, `read_line`, `recv_bytes`, `send`, `send_bytes`, `close`, `close_listener`, `local_port`, `remote_address`, `remote_port`, `write`, `write_bytes`, `flush` and `write_limit`, client `TLS`: `client_context`, `connect` and `alpn`, and the `std/http` client (`HttpWire.encode_request`, `read_response`, `chunked`, `chunk`, `chunk_read`, `clean_eof?`, `close_write`, `connect_context` and `idle?`). `TCP` and plain `http://` requests work on the native command line and Android, and client `TLS` and `https://` requests work on Android. `HTTP.get_response`, `post_response`, `start`, `send_request`, `read_body`, `open`, `upload` and `text` work; `HTTP.serve`, `serve_tls`, WebSocket, `connect_to`, TLS proxy tunneling (`HttpWire.upgrade_context`), `Zlib`, `TLS.listen`, `TLS.server_context` and `TLS.upgrade`, and all `TCP`, `TLS` and `HttpWire` calls on targets without them, fail with `RUNTIME-UNSUPPORTED-BUILTIN`.
 
 Android uses Java sockets and system TLS trust. `ca_file`, `cert_file` and `key_file` in `TLS.ClientOptions` must be empty on Android, as its programs have no files (a non-empty path fails `TLS.client_context` with `net.tls`), and ALPN needs Android 10 (API 29) or higher (earlier versions negotiate none and `TLS.alpn` returns `""`). Error text comes from Java, and the system
 error number is present when Java exposes an errno. A listener uses the
@@ -42,9 +42,9 @@ WASI refuses programs that call Link because it has no VM threads.
 
 The conformance manifest records 510 golden programs and their expected results.
 
-The `core` class has 248 programs supported by the core profile. Seventeen of them are covered by other goldens and are not run.
+The `core` class has 249 programs supported by the core profile. Seventeen of them are covered by other goldens and are not run.
 
-The `outside` class has 251 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, TLS and UDP, processes, and FFI.
+The `outside` class has 250 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, TLS and UDP, processes, and FFI.
 
 The `refused` class has 11 programs whose bytecode the loader rejects, including unsupported 32-bit floats and lazy values.
 

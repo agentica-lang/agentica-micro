@@ -501,9 +501,18 @@ it is not done. The VM then parks the task, and runs the call again when
 `Net::ready` names the socket. `Wait::net` is true while a task waits on a
 socket, a cancelled send has bytes left or a write buffer holds some, so the
 adapter's wait ends when there is news. `Net::tls` provides optional client TLS
-(`Tls::check_client`, `Tls::connect`, `Tls::alpn`); targets without it refuse
-`TLS` calls with `RUNTIME-UNSUPPORTED-BUILTIN`. After a TLS handshake, the
-socket uses the same `read`, `write`, `close` and limits as plain TCP.
+(`Tls::check_client`, `Tls::connect`, `Tls::alpn`, `Tls::clean_eof`); targets
+without it refuse `TLS` and `HttpWire.connect_context` calls with
+`RUNTIME-UNSUPPORTED-BUILTIN`. After a TLS handshake, the socket uses the same
+`read`, `write`, `close` and limits as plain TCP. `Net::close_write` closes the
+write half of a socket.
+
+The `http` feature of `micro-builtins` and `micro-vm` (off by default; on for
+native, Android and tests) enables the `std/http` client builtins
+(`HttpWire.encode_request`, `read_response`, `chunked`, `chunk.bytes`,
+`chunk_read`, `clean_eof?`, `close_write`, `connect_context`, `idle?`, plus
+`Bytes.decode` and `String.encode`). Targets with `http` off refuse them with
+`RUNTIME-UNSUPPORTED-BUILTIN`.
 
 An adapter with threads keeps to these rules:
 
@@ -929,9 +938,9 @@ file. The root `exclude` lists it. The core does not change.
 
 - A JIT (a compiler that makes machine code while the program runs).
 - Running the tasks of one VM across multiple cores.
-- TLS, UDP, HTTP, processes, `extern` (FFI, the foreign function interface, for
-  calls into other languages) and the environment. They fail with
-  `RUNTIME-UNSUPPORTED-BUILTIN`.
+- UDP, HTTP server, TLS server, processes, `extern` (FFI, the foreign function
+  interface, for calls into other languages) and the environment. They fail
+  with `RUNTIME-UNSUPPORTED-BUILTIN`.
 - A compiler. The pinned `agentica compile` makes every `.agcb`.
 - Session loads and the REPL (an interactive prompt).
 - Reading more than one format version.

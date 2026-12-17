@@ -634,6 +634,18 @@ def main() -> Void
 end
 ```
 
+`std/http` works on Android for both `http://` and `https://` requests:
+
+```agentica
+import HTTP from "std/http"
+
+def main() -> Void
+  response = HTTP.get_response("https://example.com/").unwrap!
+  puts(response.status.to_s)
+  puts(HTTP.text(response.body, response.headers).unwrap!)
+end
+```
+
 ## Link
 
 Android programs can run several VMs on separate threads with
