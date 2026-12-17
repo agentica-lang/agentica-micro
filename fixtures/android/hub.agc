@@ -5,8 +5,9 @@ BACKGROUND = 0xFF0E0E14
 PANEL = 0xFF1C1C26
 WHITE = 0xFFFFFFFF
 GREY = 0xFF8E8E9E
-DARK_RED = 0xFF900020
-RED = 0xFFF01538
+DARK_RED = 0xFF940127
+RED = 0xFFF3143E
+LOGO_WHITE = 0xFFFAFAFA
 PALETTE = [0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFFFACC15, 0xFFFB7185, 0xFF818CF8]
 ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "Widgets", "About"]
 HINTS = [
@@ -19,6 +20,18 @@ HINTS = [
 ]
 HEADER = 64.0
 GRAVITY = 900.0
+
+# The logo of Agentica, in the pixels of its 512 x 512 image.
+LOGO_TOP = 40.0
+LOGO_HEIGHT = 438.0
+LOGO_MIDDLE = 256.0
+LOGO_BOX = [256.0, 40.0, 470.0, 83.0, 470.0, 456.0, 256.0, 478.0, 42.0, 456.0, 42.0, 83.0]
+LOGO_RIGHT = [256.0, 40.0, 470.0, 83.0, 470.0, 456.0, 256.0, 478.0]
+LOGO_LETTER = [
+  217.0, 114.0, 296.0, 114.0, 425.0, 395.0, 353.0, 395.0, 324.0, 329.0, 188.0, 329.0, 159.0, 395.0, 87.0, 395.0,
+]
+LOGO_HOLE = [256.0, 183.0, 304.0, 285.0, 208.0, 285.0]
+LOGO_HOLE_RIGHT = [256.0, 183.0, 304.0, 285.0, 256.0, 285.0]
 
 struct Point
   x: Float
@@ -122,20 +135,20 @@ end
 
 # ---- menu
 
-def shield(cx: Float, top: Float, size: Float) -> Void
-  half = size * 0.42
-  shoulder = top + size * 0.2
-  waist = top + size * 0.68
-  tip = top + size
-  Canvas.polygon([cx, top, cx - half, shoulder, cx - half, waist, cx, tip], DARK_RED)
-  Canvas.polygon([cx, top, cx + half, shoulder, cx + half, waist, cx, tip], RED)
-  foot = top + size * 0.7
-  peak = top + size * 0.28
-  bar = top + size * 0.55
-  thick = size * 0.09
-  Canvas.line(cx, peak, cx - size * 0.2, foot, thick, WHITE)
-  Canvas.line(cx, peak, cx + size * 0.2, foot, thick, WHITE)
-  Canvas.line(cx - size * 0.12, bar, cx + size * 0.12, bar, thick, WHITE)
+def logo(cx: Float, top: Float, height: Float) -> Void
+  s = height / LOGO_HEIGHT
+  left = cx - LOGO_MIDDLE * s
+  above = top - LOGO_TOP * s
+  logo_part(LOGO_BOX, left, above, s, DARK_RED)
+  logo_part(LOGO_RIGHT, left, above, s, RED)
+  logo_part(LOGO_LETTER, left, above, s, LOGO_WHITE)
+  logo_part(LOGO_HOLE, left, above, s, DARK_RED)
+  logo_part(LOGO_HOLE_RIGHT, left, above, s, RED)
+end
+
+def logo_part(pixels: List[Float], left: Float, above: Float, s: Float, color: Int) -> Void
+  points = pixels.each_slice(2).flat_map { |pair| [left + pair[0] * s, above + pair[1] * s] }
+  Canvas.polygon(points, color)
 end
 
 # The menu is 698 high; a lower screen shrinks it, so the last row is there.
@@ -184,7 +197,7 @@ def draw_menu(pressed: Int, time: Float) -> Void
   s = menu_scale()
   Canvas.clear(BACKGROUND)
   Canvas.circle(w / 2.0, 84.0 * s, (74.0 + Math.sin(time * 2.0) * 5.0) * s, 0x30F01538)
-  shield(w / 2.0, 34.0 * s, 100.0 * s)
+  logo(w / 2.0, 34.0 * s, 100.0 * s)
   Canvas.text(w / 2.0, 180.0 * s, 26.0 * s, 0.5, WHITE, "Agentica Micro")
   for index in 0...ITEMS.size
     color = PALETTE[index]
@@ -548,7 +561,7 @@ def draw_about() -> Void
   ]
 
   Canvas.clear(BACKGROUND)
-  shield(middle, HEADER + 46.0 * s, 150.0 * s)
+  logo(middle, HEADER + 46.0 * s, 150.0 * s)
   lines.each_with_index do |line, index|
     Canvas.text(middle, HEADER + (256.0 + index.to_f * 26.0) * s, 16.0 * s, 0.5, WHITE, line)
   end
