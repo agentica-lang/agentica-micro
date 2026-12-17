@@ -1,0 +1,91 @@
+package com.agenticalang.micro;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+
+/** Reads a frame: the words that src/canvas.rs writes. */
+final class Frame {
+    private static final int CLEAR = 1;
+    private static final int RECT = 2;
+    private static final int CIRCLE = 3;
+    private static final int LINE = 4;
+    private static final int POLYGON = 5;
+    private static final int TEXT = 6;
+
+    interface Shapes {
+        void clear(int color);
+
+        void rect(float x, float y, float w, float h, float radius, int color);
+
+        void circle(float x, float y, float radius, int color);
+
+        void line(float x1, float y1, float x2, float y2, float width, int color);
+
+        void polygon(float[] points, int color);
+
+        void text(float x, float y, float size, float anchor, int color, String text);
+    }
+
+    private Frame() {}
+
+    /** Reads all of `in`, which starts at 0 and has the machine's byte order. */
+    static void read(ByteBuffer in, Shapes out) {
+        in.position(0);
+        while (in.hasRemaining()) {
+            int op = in.getInt();
+            switch (op) {
+                case CLEAR:
+                    out.clear(in.getInt());
+                    break;
+                case RECT:
+                    out.rect(
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getInt());
+                    break;
+                case CIRCLE:
+                    out.circle(in.getFloat(), in.getFloat(), in.getFloat(), in.getInt());
+                    break;
+                case LINE:
+                    out.line(
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getInt());
+                    break;
+                case POLYGON: {
+                    int color = in.getInt();
+                    float[] points = new float[in.getInt()];
+                    for (int i = 0; i < points.length; i++) {
+                        points[i] = in.getFloat();
+                    }
+                    out.polygon(points, color);
+                    break;
+                }
+                case TEXT:
+                    out.text(
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getFloat(),
+                            in.getInt(),
+                            text(in));
+                    break;
+                default:
+                    throw new IllegalStateException("unknown shape " + op);
+            }
+        }
+    }
+
+    private static String text(ByteBuffer in) {
+        byte[] bytes = new byte[in.getInt()];
+        in.get(bytes);
+        in.position((in.position() + 3) & ~3);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+}

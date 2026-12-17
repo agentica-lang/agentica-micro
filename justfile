@@ -206,3 +206,54 @@ site:
     make site
 
 verify: fmt-check lint test targets doc
+
+# Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
+# signed with a debug key made on the first run. Needs a JDK and, under
+# ANDROID_HOME (default ~/android/sdk), build-tools, a platform and the NDK.
+android PROGRAM:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sdk=${ANDROID_HOME:-$HOME/android/sdk}
+    newest() { find "$1" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1; }
+    tools=$(newest "$sdk/build-tools")
+    platform=$(newest "$sdk/platforms")/android.jar
+    ndk=$(newest "$sdk/ndk")/toolchains/llvm/prebuilt/linux-x86_64/bin
+    app=crates/adapters/android/app
+    out=target/android
+    key=$out/debug.keystore
+    rustup target add aarch64-linux-android
+    CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/aarch64-linux-android26-clang \
+        cargo build --locked --release --target aarch64-linux-android -p micro-android
+    rm -rf "$out/build"
+    mkdir -p "$out/build/"{classes,dex,assets,lib/arm64-v8a}
+    cp "{{PROGRAM}}" "$out/build/assets/main.agcb"
+    "$ndk/llvm-strip" -o "$out/build/lib/arm64-v8a/libmicro_android.so" \
+        target/aarch64-linux-android/release/libmicro_android.so
+    "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"
+    "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" \
+        --version-code 1 --version-name "$(cargo pkgid -p micro-android | sed 's/.*[#@]//')" \
+        -A "$out/build/assets" -o "$out/build/app.apk" "$out/build/res.zip"
+    javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/build/classes" \
+        $(find "$app/java" -name '*.java')
+    # The round trip of a frame: Rust writes canvas.frame (cargo test), Java reads it.
+    javac --release 17 -classpath "$out/build/classes" -d "$out/build/test" \
+        $(find "$app/test" -name '*.java')
+    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
+        < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
+    "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
+        $(find "$out/build/classes" -name '*.class')
+    (cd "$out/build" && jar --update --file app.apk -C dex classes.dex lib)
+    [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android \
+        -alias debug -keyalg RSA -validity 10000 -dname "CN=Android Debug"
+    "$tools/zipalign" -f -p 4 "$out/build/app.apk" "$out/build/aligned.apk"
+    "$tools/apksigner" sign --ks "$key" --ks-pass pass:android \
+        --out "$out/agentica-micro.apk" "$out/build/aligned.apk"
+    ls -l "$out/agentica-micro.apk"
+
+# Builds the app and opens it on the connected phone.
+android-run PROGRAM: (android PROGRAM)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
+    "$adb" install --no-incremental -r target/android/agentica-micro.apk
+    "$adb" shell am start -S -n com.agenticalang.micro/.MainActivity

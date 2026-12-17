@@ -56,6 +56,18 @@ each `fixtures/esp32s3/gifs/NAME.gif` as `NAME` (`src/gifs.rs`). The site page
 `microcontrollers/esp32s3.md` has the tools, the backup, the flash and
 the restore.
 
+## Android
+
+`crates/adapters/android/` is a library that the app in `app/` loads. The VM
+runs on its own thread; `src/surface.rs` is what it shares with the UI thread.
+The `Canvas` host module (`boards/android/canvas.agc`) writes each frame as a
+list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
+`unsafe` is allowed in `src/jni.rs` only. `just android PROGRAM.agcb` builds
+the app around one program, with no Gradle, and `just android-run` opens it on
+the connected phone. A failed program shows its diagnostic on the screen;
+its output is in `adb logcat -s agentica`. `cargo test -p micro-android` tests
+all but the Java and JNI sides.
+
 ## Local QEMU emulation
 
 `just qemu` builds `crates/adapters/qemu/` (`thumbv6m-none-eabi`) and runs it
