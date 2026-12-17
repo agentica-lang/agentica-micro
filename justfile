@@ -210,7 +210,7 @@ verify: fmt-check lint test targets doc
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
 # signed with a debug key made on the first run. Needs a JDK and, under
 # ANDROID_HOME (default ~/android/sdk), build-tools, a platform and the NDK.
-android PROGRAM:
+android PROGRAM="fixtures/android/hub.agcb":
     #!/usr/bin/env bash
     set -euo pipefail
     sdk=${ANDROID_HOME:-$HOME/android/sdk}
@@ -251,7 +251,7 @@ android PROGRAM:
     ls -l "$out/agentica-micro.apk"
 
 # Builds the app and opens it on the connected phone.
-android-run PROGRAM: (android PROGRAM)
+android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     #!/usr/bin/env bash
     set -euo pipefail
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb

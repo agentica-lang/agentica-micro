@@ -1,0 +1,539 @@
+import {Canvas, Event} from "../../boards/android/canvas"
+
+BACKGROUND = 0xFF0E0E14
+PANEL = 0xFF1C1C26
+WHITE = 0xFFFFFFFF
+GREY = 0xFF8E8E9E
+DARK_RED = 0xFF900020
+RED = 0xFFF01538
+PALETTE = [0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFFFACC15, 0xFFFB7185, 0xFF818CF8]
+ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "About"]
+HINTS = [
+  "drag to turn it",
+  "tap the sky",
+  "tap to add more",
+  "draw with a finger",
+  "what is running here",
+]
+HEADER = 64.0
+GRAVITY = 900.0
+
+struct Point
+  x: Float
+  y: Float
+  z: Float
+end
+
+struct Face
+  corners: List[Int]
+  color: Int
+end
+
+struct Spark
+  x: Float
+  y: Float
+  vx: Float
+  vy: Float
+  life: Float
+  color: Int
+end
+
+struct Ball
+  x: Float
+  y: Float
+  vx: Float
+  vy: Float
+  radius: Float
+  color: Int
+end
+
+struct Stroke
+  x1: Float
+  y1: Float
+  x2: Float
+  y2: Float
+  color: Int
+end
+
+# Time between frames, and the frames per second of the last half second.
+struct Pace
+  last: Int
+  step: Float
+  since: Int
+  frames: Int
+  fps: Int
+end
+
+def new_pace() -> Pace
+  now = Time.monotonic_ms()
+  Pace(last: now, step: 0.016, since: now, frames: 0, fps: 0)
+end
+
+def tick(pace: Pace) -> Pace
+  now = Time.monotonic_ms()
+  step = (now - pace.last).clamp(1, 50).to_f / 1000.0
+  span = now - pace.since
+  if span >= 500
+    Pace(last: now, step: step, since: now, frames: 1, fps: pace.frames * 1000 / span)
+  else
+    pace.with(last: now, step: step, frames: pace.frames + 1)
+  end
+end
+
+def fade(color: Int, alpha: Float) -> Int
+  color % 0x1000000 + (alpha.clamp(0.0, 1.0) * 255.0).to_i!() * 0x1000000
+end
+
+def shade(color: Int, light: Float) -> Int
+  red = scaled(color / 0x10000 % 256, light)
+  green = scaled(color / 0x100 % 256, light)
+  blue = scaled(color % 256, light)
+  0xFF000000 + red * 0x10000 + green * 0x100 + blue
+end
+
+def scaled(part: Int, light: Float) -> Int = (part.to_f * light).to_i!().clamp(0, 255)
+
+# From 0.0 up to 1.0, mixed from the clock: micro has no `Random`.
+def chance() -> Float
+  mixed = Time.monotonic_ns() % 1000003 * 48271 % 2147483647
+  mixed.to_f / 2147483647.0
+end
+
+def pick_color() -> Int = PALETTE[(chance() * PALETTE.size.to_f).to_i!()]
+
+def between(low: Float, high: Float) -> Float = low + chance() * (high - low)
+
+# The bar over every demo; a tap on it goes back to the menu.
+def header(title: String, note: String) -> Void
+  Canvas.rect(0.0, 0.0, Canvas.width(), HEADER, 0.0, PANEL)
+  Canvas.line(28.0, 24.0, 20.0, 32.0, 3.0, WHITE)
+  Canvas.line(20.0, 32.0, 28.0, 40.0, 3.0, WHITE)
+  Canvas.text(44.0, 39.0, 20.0, 0.0, WHITE, title)
+  Canvas.text(Canvas.width() - 16.0, 38.0, 14.0, 1.0, GREY, note)
+end
+
+def leaves?(event: Event) -> Bool
+  case event
+    Event.Back -> true
+    Event.Down(_, y) -> y < HEADER
+    _ -> false
+  end
+end
+
+# ---- menu
+
+def shield(cx: Float, top: Float, size: Float) -> Void
+  half = size * 0.42
+  shoulder = top + size * 0.2
+  waist = top + size * 0.68
+  tip = top + size
+  Canvas.polygon([cx, top, cx - half, shoulder, cx - half, waist, cx, tip], DARK_RED)
+  Canvas.polygon([cx, top, cx + half, shoulder, cx + half, waist, cx, tip], RED)
+  foot = top + size * 0.7
+  peak = top + size * 0.28
+  bar = top + size * 0.55
+  thick = size * 0.09
+  Canvas.line(cx, peak, cx - size * 0.2, foot, thick, WHITE)
+  Canvas.line(cx, peak, cx + size * 0.2, foot, thick, WHITE)
+  Canvas.line(cx - size * 0.12, bar, cx + size * 0.12, bar, thick, WHITE)
+end
+
+def row_top(index: Int) -> Float = 220.0 + index.to_f * 78.0
+
+def icon(index: Int, x: Float, y: Float, color: Int) -> Void
+  case index
+    0 ->
+      Canvas.polygon([x, y - 13.0, x + 12.0, y - 6.0, x, y + 1.0, x - 12.0, y - 6.0], color)
+      Canvas.polygon([x - 12.0, y - 4.0, x - 1.0, y + 3.0, x - 1.0, y + 15.0, x - 12.0, y + 8.0], shade(color, 0.7))
+      Canvas.polygon([x + 12.0, y - 4.0, x + 1.0, y + 3.0, x + 1.0, y + 15.0, x + 12.0, y + 8.0], shade(color, 0.5))
+    1 ->
+      for ray in 0...8
+        angle = ray.to_f * 0.7853982
+        dx = Math.cos(angle)
+        dy = Math.sin(angle)
+        Canvas.line(x + dx * 5.0, y + dy * 5.0, x + dx * 13.0, y + dy * 13.0, 3.0, color)
+      end
+    2 ->
+      Canvas.circle(x - 6.0, y + 4.0, 8.0, color)
+      Canvas.circle(x + 8.0, y - 6.0, 6.0, shade(color, 0.7))
+    3 ->
+      Canvas.line(x - 11.0, y + 8.0, x - 3.0, y - 8.0, 4.0, color)
+      Canvas.line(x - 3.0, y - 8.0, x + 3.0, y + 8.0, 4.0, color)
+      Canvas.line(x + 3.0, y + 8.0, x + 11.0, y - 8.0, 4.0, color)
+    _ ->
+      Canvas.circle(x, y - 10.0, 3.0, color)
+      Canvas.line(x, y - 1.0, x, y + 11.0, 5.0, color)
+  end
+end
+
+def draw_menu(pressed: Int, time: Float) -> Void
+  w = Canvas.width()
+  Canvas.clear(BACKGROUND)
+  Canvas.circle(w / 2.0, 84.0, 74.0 + Math.sin(time * 2.0) * 5.0, 0x30F01538)
+  shield(w / 2.0, 34.0, 100.0)
+  Canvas.text(w / 2.0, 180.0, 26.0, 0.5, WHITE, "Agentica Micro")
+  for index in 0...ITEMS.size
+    color = PALETTE[index]
+    slide = (1.0 - ((time - index.to_f * 0.08) / 0.35).clamp(0.0, 1.0)) * w
+    x = 16.0 + slide
+    y = row_top(index)
+    Canvas.rect(x, y, w - 32.0, 66.0, 14.0, if_pressed(index == pressed))
+    Canvas.rect(x, y + 14.0, 4.0, 38.0, 2.0, color)
+    icon(index, x + 36.0, y + 32.0, color)
+    Canvas.text(x + 68.0, y + 29.0, 18.0, 0.0, WHITE, ITEMS[index])
+    Canvas.text(x + 68.0, y + 49.0, 13.0, 0.0, GREY, HINTS[index])
+  end
+  Canvas.present()
+end
+
+def if_pressed(pressed: Bool) -> Int
+  return 0xFF34344A if pressed
+  PANEL
+end
+
+def row_at(y: Float) -> Int
+  for index in 0...ITEMS.size
+    top = row_top(index)
+    return index if y >= top and y < top + 66.0
+  end
+  -1
+end
+
+# The row the user taps, or -1 to leave the app.
+def choose() -> Int
+  started = Time.monotonic_ms()
+  pressed = -1
+  while true
+    event = Canvas.event()
+    case event
+      Event.Down(_, y) -> pressed = row_at(y)
+      Event.Move(_, y) ->
+        if row_at(y) != pressed
+          pressed = -1
+        end
+      Event.Up(_, _) ->
+        return pressed if pressed >= 0
+      Event.Back -> return -1
+      Event.Idle -> draw_menu(pressed, (Time.monotonic_ms() - started).to_f / 1000.0)
+    end
+  end
+  -1
+end
+
+# ---- 3D cube
+
+def turn(p: Point, yaw: Float, pitch: Float) -> Point
+  x = p.x * Math.cos(yaw) + p.z * Math.sin(yaw)
+  z = p.z * Math.cos(yaw) - p.x * Math.sin(yaw)
+  y = p.y * Math.cos(pitch) - z * Math.sin(pitch)
+  Point(x: x, y: y, z: z * Math.cos(pitch) + p.y * Math.sin(pitch))
+end
+
+def cube_corners() -> List[Point]
+  [-1.0, 1.0].flat_map do |x|
+    [-1.0, 1.0].flat_map do |y|
+      [-1.0, 1.0].map do |z|
+        Point(x: x, y: y, z: z)
+      end
+    end
+  end
+end
+
+def draw_face(face: Face, corners: List[Point]) -> Void
+  cx = Canvas.width() / 2.0
+  cy = (Canvas.height() + HEADER) / 2.0
+  size = Canvas.width() * 0.95
+  flat: List[Float] = []
+  for index in face.corners
+    p = corners[index]
+    depth = p.z + 4.0
+    flat = flat.push(cx + p.x * size / depth).push(cy + p.y * size / depth)
+  end
+  # Seen from the front the corners turn one way, from behind the other.
+  ax = flat[2] - flat[0]
+  ay = flat[3] - flat[1]
+  bx = flat[4] - flat[0]
+  by = flat[5] - flat[1]
+  area = ay * bx - ax * by
+  return if area <= 0.0
+  light = 0.35 + 0.65 * (area / (size * size * 0.42)).clamp(0.0, 1.0)
+  Canvas.polygon(flat, shade(face.color, light))
+end
+
+def cube_demo() -> Void
+  faces = [
+    Face(corners: [0, 1, 3, 2], color: PALETTE[0]),
+    Face(corners: [4, 6, 7, 5], color: PALETTE[1]),
+    Face(corners: [0, 4, 5, 1], color: PALETTE[2]),
+    Face(corners: [2, 3, 7, 6], color: PALETTE[3]),
+    Face(corners: [0, 2, 6, 4], color: PALETTE[4]),
+    Face(corners: [1, 5, 7, 3], color: PALETTE[5]),
+  ]
+  corners = cube_corners()
+  yaw = 0.6
+  pitch = 0.5
+  spin_x = 0.9
+  spin_y = 0.5
+  held = false
+  last_x = 0.0
+  last_y = 0.0
+  pace = new_pace()
+  while true
+    event = Canvas.event()
+    return if leaves?(event)
+    case event
+      Event.Down(x, y) ->
+        held = true
+        last_x = x
+        last_y = y
+        spin_x = 0.0
+        spin_y = 0.0
+      Event.Move(x, y) ->
+        yaw = yaw - (x - last_x) * 0.01
+        pitch = pitch + (y - last_y) * 0.01
+        spin_x = (last_x - x) * 0.4
+        spin_y = (y - last_y) * 0.4
+        last_x = x
+        last_y = y
+      Event.Up(_, _) -> held = false
+      _ ->
+        pace = tick(pace)
+        if not held
+          yaw = yaw + spin_x * pace.step
+          pitch = pitch + spin_y * pace.step
+        end
+        turned = corners.map { |p| turn(p, yaw, pitch) }
+        Canvas.clear(BACKGROUND)
+        for face in faces
+          draw_face(face, turned)
+        end
+        header("3D cube", "#{pace.fps} fps")
+        Canvas.present()
+    end
+  end
+end
+
+# ---- fireworks
+
+def burst(x: Float, y: Float) -> List[Spark]
+  color = pick_color()
+  (0...36).map do |index|
+    angle = index.to_f * 0.1745329
+    speed = between(60.0, 260.0)
+    Spark(
+      x: x,
+      y: y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: between(0.8, 1.5),
+      color: color,
+    )
+  end
+end
+
+def fly(spark: Spark, step: Float) -> Spark
+  spark.with(
+    x: spark.x + spark.vx * step,
+    y: spark.y + spark.vy * step,
+    vx: spark.vx * (1.0 - step),
+    vy: spark.vy * (1.0 - step) + 180.0 * step,
+    life: spark.life - step,
+  )
+end
+
+def fireworks_demo() -> Void
+  sparks: List[Spark] = []
+  wait = 0.2
+  pace = new_pace()
+  while true
+    event = Canvas.event()
+    return if leaves?(event)
+    case event
+      Event.Down(x, y) ->
+        sparks = sparks + burst(x, y)
+        wait = 2.0
+      Event.Idle ->
+        pace = tick(pace)
+        step = pace.step
+        wait = wait - step
+        if wait <= 0.0
+          sparks = sparks + burst(between(60.0, Canvas.width() - 60.0), between(140.0, Canvas.height() * 0.6))
+          wait = between(0.5, 1.1)
+        end
+        sparks = sparks.map { |spark| fly(spark, step) }.select { |spark| spark.life > 0.0 }
+        Canvas.clear(0xFF05050C)
+        for spark in sparks
+          color = fade(spark.color, spark.life)
+          Canvas.line(spark.x, spark.y, spark.x - spark.vx * 0.06, spark.y - spark.vy * 0.06, 3.0, color)
+        end
+        header("Fireworks", "#{sparks.size} sparks  #{pace.fps} fps")
+        Canvas.present()
+      _ -> next
+    end
+  end
+end
+
+# ---- bouncing balls
+
+def new_ball(x: Float, y: Float) -> Ball
+  Ball(
+    x: x,
+    y: y,
+    vx: between(-260.0, 260.0),
+    vy: between(-420.0, 0.0),
+    radius: between(12.0, 30.0),
+    color: pick_color(),
+  )
+end
+
+def bounce(ball: Ball, step: Float, w: Float, h: Float) -> Ball
+  vx = ball.vx
+  vy = ball.vy + GRAVITY * step
+  x = ball.x + vx * step
+  y = ball.y + vy * step
+  r = ball.radius
+  if x < r or x > w - r
+    vx = vx * -0.95
+    x = x.clamp(r, w - r)
+  end
+  if y > h - r
+    y = h - r
+    # A floor that keeps throwing them up, so they never rest.
+    vy = -between(0.75, 1.05) * Math.sqrt(2.0 * GRAVITY * h * 0.45)
+  end
+  ball.with(x: x, y: y, vx: vx, vy: vy)
+end
+
+def balls_demo() -> Void
+  w = Canvas.width()
+  h = Canvas.height()
+  balls = (0...8).map { |_| new_ball(between(40.0, w - 40.0), between(100.0, h / 2.0)) }
+  pace = new_pace()
+  while true
+    event = Canvas.event()
+    return if leaves?(event)
+    case event
+      Event.Down(x, y) ->
+        balls = (balls + [new_ball(x, y), new_ball(x, y), new_ball(x, y)]).reverse.take(80).reverse
+      Event.Idle ->
+        pace = tick(pace)
+        step = pace.step
+        balls = balls.map { |ball| bounce(ball, step, w, h) }
+        Canvas.clear(BACKGROUND)
+        for ball in balls
+          Canvas.circle(ball.x, ball.y, ball.radius, ball.color)
+          Canvas.circle(ball.x - ball.radius * 0.3, ball.y - ball.radius * 0.35, ball.radius * 0.25, 0x90FFFFFF)
+        end
+        header("Bouncing balls", "#{balls.size} balls  #{pace.fps} fps")
+        Canvas.present()
+      _ -> next
+    end
+  end
+end
+
+# ---- finger paint
+
+def swatch_x(index: Int) -> Float = Canvas.width() * (index.to_f + 0.5) / 7.0
+
+def draw_paint(strokes: List[Stroke], color: Int) -> Void
+  y = Canvas.height() - 40.0
+  Canvas.clear(0xFFF7F5EF)
+  for s in strokes
+    Canvas.line(s.x1, s.y1, s.x2, s.y2, 9.0, s.color)
+  end
+  Canvas.rect(0.0, y - 36.0, Canvas.width(), 76.0, 0.0, PANEL)
+  for index in 0...PALETTE.size
+    if PALETTE[index] == color
+      Canvas.circle(swatch_x(index), y, 21.0, WHITE)
+    end
+    Canvas.circle(swatch_x(index), y, 17.0, PALETTE[index])
+  end
+  Canvas.text(swatch_x(6), y + 5.0, 14.0, 0.5, WHITE, "clear")
+  header("Finger paint", "#{strokes.size} strokes")
+  Canvas.present()
+end
+
+def paint_demo() -> Void
+  strokes: List[Stroke] = []
+  color = PALETTE[2]
+  drawing = false
+  changed = true
+  last_x = 0.0
+  last_y = 0.0
+  while true
+    event = Canvas.event()
+    return if leaves?(event) and not drawing
+    case event
+      Event.Down(x, y) ->
+        changed = true
+        if y > Canvas.height() - 76.0
+          slot = (x * 7.0 / Canvas.width()).to_i!().clamp(0, 6)
+          if slot == 6
+            strokes = []
+          else
+            color = PALETTE[slot]
+          end
+        else
+          drawing = true
+          last_x = x
+          last_y = y
+          strokes = strokes.push(Stroke(x1: x, y1: y, x2: x, y2: y, color: color))
+        end
+      Event.Move(x, y) ->
+        if drawing
+          changed = true
+          strokes = strokes.push(Stroke(x1: last_x, y1: last_y, x2: x, y2: y, color: color))
+          last_x = x
+          last_y = y
+        end
+      Event.Up(_, _) -> drawing = false
+      Event.Back -> return
+      Event.Idle ->
+        if changed
+          changed = false
+          draw_paint(strokes, color)
+        else
+          Task.sleep(10)
+        end
+    end
+  end
+end
+
+# ---- about
+
+def about_page() -> Void
+  lines = [
+    "A bytecode VM written in Rust runs this app.",
+    "Menu, physics and 3D are Agentica code:",
+    "the Java side only draws shapes and",
+    "reads the touch screen.",
+    "",
+    "Screen: #{Canvas.width().round} x #{Canvas.height().round} dp",
+  ]
+  while true
+    event = Canvas.event()
+    return if leaves?(event)
+    if event == Event.Idle
+      Canvas.clear(BACKGROUND)
+      shield(Canvas.width() / 2.0, 110.0, 150.0)
+      lines.each_with_index do |line, index|
+        Canvas.text(Canvas.width() / 2.0, 320.0 + index.to_f * 26.0, 16.0, 0.5, WHITE, line)
+      end
+      header("About", "agentica-micro")
+      Canvas.present()
+    end
+  end
+end
+
+def main() -> Void
+  while true
+    case choose()
+      0 -> cube_demo()
+      1 -> fireworks_demo()
+      2 -> balls_demo()
+      3 -> paint_demo()
+      4 -> about_page()
+      _ -> return
+    end
+  end
+end
