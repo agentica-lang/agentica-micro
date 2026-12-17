@@ -326,10 +326,16 @@ end
 ## Ticks
 
 `subscriptions` of `Ui.App` is a function of the model that lists what the app
-listens to. The one kind is `Ui.Sub.Tick(ms, msg)`: `msg` comes to `update` every
-`ms` milliseconds (10 or more) while the list has it. The list is asked again
-after each change of the model, so a tick can start and stop with the model.
-This stopwatch counts only while its switch is on:
+listens to. The one kind is `Ui.Sub.Tick(ms, msg)`: `msg` comes to `update`
+every `ms` milliseconds (10 or more) while the list has it. The list is asked
+again after each draw, so a tick can start and stop with the model.
+
+A tick says "now", not how much time went by: it may come late, and none come
+while the app is hidden, nor are they made up later. To measure time, read
+`Time.monotonic_ms()` and let the tick only bring the next draw. A short period
+also makes many trees, and a button held through more than 64 of them says
+nothing. This stopwatch keeps when it started and what it had, and counts only
+while its switch is on:
 
 ```agentica
 import Ui from "boards/android/ui"
@@ -343,15 +349,28 @@ enum Msg
   Reset
 end
 
+# `before` is what was counted until the last start, `now` the clock at the
+# last message.
 struct Model
   running: Bool = false
-  tenths: Int = 0
+  started: Int = 0
+  before: Int = 0
+  now: Int = 0
+end
+
+def elapsed(model: Model) -> Int
+  return model.before if not model.running
+
+  model.before + model.now - model.started
 end
 
 def update(model: Model, msg: Msg) -> Ui.Step[Model, Msg]
+  now = Time.monotonic_ms()
+  ticked = model.with(now: now)
   after = case msg
-    Msg.Tick -> model.with(tenths: model.tenths + 1)
-    Msg.Run(running) -> model.with(running: running)
+    Msg.Tick -> ticked
+    Msg.Run(on) if on -> ticked.with(running: true, started: now)
+    Msg.Run(_) -> ticked.with(running: false, before: elapsed(ticked))
     Msg.Reset -> Model()
   end
 
@@ -365,7 +384,8 @@ def subscriptions(model: Model) -> List[Ui.Sub[Msg]]
 end
 
 def view(model: Model) -> Node[Msg]
-  time = "#{model.tenths / 10}.#{model.tenths % 10} s"
+  tenths = elapsed(model) / 100
+  time = "#{tenths / 10}.#{tenths % 10} s"
   shown: Node[Msg] = Ui.text(time, Ui.Look.Title, Ui.Align.Middle)
   run = Ui.toggle("Running", model.running, ->(on) { Msg.Run(on) })
   Node.Box(Node.Col([shown, run, Ui.button("Reset", Msg.Reset)]))
