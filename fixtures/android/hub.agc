@@ -8,14 +8,15 @@ GREY = 0xFF8E8E9E
 DARK_RED = 0xFF940127
 RED = 0xFFF3143E
 LOGO_WHITE = 0xFFFAFAFA
-PALETTE = [0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFFFACC15, 0xFFFB7185, 0xFF818CF8]
-ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "Widgets", "About"]
+PALETTE = [0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFFFACC15, 0xFFFB7185, 0xFF818CF8, 0xFF60A5FA]
+ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "Widgets", "Network", "About"]
 HINTS = [
   "drag to turn it",
   "tap the sky",
   "tap to add more",
   "draw with a finger",
   "look at each one",
+  "send an HTTP request",
   "what is running here",
 ]
 HEADER = 64.0
@@ -151,8 +152,8 @@ def logo_part(pixels: List[Float], left: Float, above: Float, s: Float, color: I
   Canvas.polygon(points, color)
 end
 
-# The menu is 698 high; a lower screen shrinks it, so the last row is there.
-def menu_scale() -> Float = (Canvas.height() / 698.0).clamp(0.0, 1.0)
+# The menu is 776 high; a lower screen shrinks it, so the last row is there.
+def menu_scale() -> Float = (Canvas.height() / 776.0).clamp(0.0, 1.0)
 
 def row_top(index: Int) -> Float = (220.0 + index.to_f * 78.0) * menu_scale()
 
@@ -535,6 +536,52 @@ def paint_demo() -> Void
   end
 end
 
+# ---- network
+
+def head(socket: TCP.Socket) -> Result[String]
+  try TCP.send(socket, "HEAD / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n", 5000)
+  TCP.read_line(socket, 5000)
+end
+
+def request() -> Result[String]
+  socket = try TCP.connect("example.com", 80, 5000)
+  reply = head(socket)
+  TCP.close(socket)
+  reply
+end
+
+def network_page() -> Void
+  text = ""
+  elapsed = ""
+  pressed = false
+  while true
+    Canvas.clear(BACKGROUND)
+    header("Network", elapsed)
+    Canvas.rect(16.0, 84.0, Canvas.width() - 32.0, 54.0, 10.0, PANEL)
+    Canvas.text(32.0, 118.0, 16.0, 0.0, WHITE, "Connect to example.com:80")
+    Canvas.text(16.0, 174.0, 14.0, 0.0, WHITE, text)
+    Canvas.present()
+    Canvas.wait(1000)
+    event = Canvas.event()
+    return if leaves?(event)
+    case event
+      Event.Down(_, y) -> pressed = y >= 84.0 and y <= 138.0
+      Event.Up(_, y) ->
+        if pressed and y >= 84.0 and y <= 138.0
+          started = Time.monotonic_ms()
+          answer = request()
+          elapsed = "#{Time.monotonic_ms() - started} ms"
+          text = case answer
+            ok(line) -> line
+            error(e) -> e.message.split("\n")[0]
+          end
+        end
+        pressed = false
+      _ -> next
+    end
+  end
+end
+
 # ---- about
 
 def about_page() -> Void
@@ -578,7 +625,8 @@ def main() -> Void
       2 -> balls_demo()
       3 -> paint_demo()
       4 -> Storybook.open()
-      5 -> about_page()
+      5 -> network_page()
+      6 -> about_page()
       _ -> return
     end
   end

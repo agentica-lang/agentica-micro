@@ -4,6 +4,8 @@
 
 ### Added
 
+- Android programs can connect and listen with `TCP`. The hub's Network
+  page sends an HTTP request and shows the response line and elapsed time.
 - `Canvas.image(columns, pixels, palette)` makes an image of the Android app
   from pixels, and `Canvas.sprite(image, x, y, w, h)` draws it as one shape
   with sharp pixels: a sprite, or the pixels of a fire or a small screen made

@@ -8,6 +8,7 @@ mod canvas;
 mod image;
 #[allow(unsafe_code)]
 mod jni;
+mod net;
 mod run;
 mod surface;
 mod tree;

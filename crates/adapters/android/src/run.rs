@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use micro_hosted::{StdClock, heap};
-use micro_ports::{Clock, CoarseClock, Console, HostValue, Memory, StdinRead, WriteError};
+use micro_ports::{Clock, CoarseClock, Console, HostValue, Memory, Net, StdinRead, WriteError};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
 use crate::canvas::{self, Canvas};
@@ -83,7 +83,12 @@ impl<L: FnMut(&str)> Console for AppHost<L> {
 
 /// Runs the program to its end; `Err` has the text of its failure, or of a
 /// task crash that nobody observed. `System.exit` is an end like any other.
-pub fn run(bytes: &[u8], surface: &Surface, log: impl FnMut(&str)) -> Result<(), String> {
+pub fn run(
+    bytes: &[u8],
+    surface: &Surface,
+    net: Option<&dyn Net>,
+    log: impl FnMut(&str),
+) -> Result<(), String> {
     let mut host = AppHost {
         clock: StdClock::new(),
         log,
@@ -93,6 +98,9 @@ pub fn run(bytes: &[u8], surface: &Surface, log: impl FnMut(&str)) -> Result<(),
     canvas.with_functions(|registry| {
         let mut vm = Vm::load_with_registry(bytes, registry)
             .map_err(|e| format!("invalid bytecode: {e}"))?;
+        if let Some(net) = net {
+            vm.set_net(net);
+        }
         vm.defer_task_summary();
         surface.wait_visible();
         let limit = heap::RunLimit::new(MAX_HEAP);
@@ -116,6 +124,9 @@ fn drive<L: FnMut(&str)>(
 ) -> Exit {
     loop {
         surface.wait_visible();
+        if surface.stopped() {
+            return Exit::Code(0);
+        }
         let wait = match vm.run(host, TURN_STEPS) {
             Status::Finished(exit) => return exit,
             Status::Yielded => None,
@@ -135,18 +146,21 @@ fn drive<L: FnMut(&str)>(
             let Some(wait) = wait.filter(|_| !woke) else {
                 break;
             };
+            if surface.stopped() || wait.net && surface.has_news() {
+                break;
+            }
             let now = host.now_ns();
             if wait.until_ns.is_some_and(|due| now >= due) {
                 break;
             }
             let wish = canvas.wish();
-            if wait.until_ns.is_none() && wish.is_none() {
+            if wait.until_ns.is_none() && wish.is_none() && !wait.net {
                 return Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)));
             }
             let limit = wait
                 .until_ns
                 .map(|due| Duration::from_nanos(due.saturating_sub(now)));
-            surface.wait(limit, wish);
+            surface.wait(limit, wish, wait.net);
         }
     }
 }
@@ -205,14 +219,14 @@ pub mod tests {
         ui: impl FnOnce(&Surface, Receiver<String>) -> T + Send,
     ) -> (Result<(), String>, T, Vec<String>) {
         let surface = Surface::new();
-        assert!(surface.begin());
+        assert!(surface.begin(0));
         surface.resize(400.0, 800.0, 800.0);
         let mut log = Vec::new();
         std::thread::scope(|scope| {
             let (lines, seen) = channel();
             let ui = scope.spawn(|| ui(&surface, seen));
             let end = End(&surface);
-            let result = run(bytes, &surface, |line| {
+            let result = run(bytes, &surface, None, |line| {
                 log.push(line.to_string());
                 let _ = lines.send(line.to_string());
             });
@@ -561,8 +575,9 @@ pub mod tests {
             {
                 open(title, 250.0 + 78.0 * row as f32);
             }
+            open("Network", 250.0 + 78.0 * 5.0);
             surface.resize(400.0, 310.0, 800.0);
-            open("About", (220.0 + 78.0 * 4.0 + 33.0) / 2.0);
+            open("About", (220.0 + 78.0 * 6.0 + 33.0) * 310.0 / 776.0);
             while surface.take() != Taken::Ended {
                 surface.push(Event::Back);
                 std::thread::yield_now();
@@ -708,7 +723,7 @@ pub mod tests {
     #[test]
     fn a_failed_program_stays_until_back() {
         let surface = Surface::new();
-        assert!(surface.begin());
+        assert!(surface.begin(0));
         surface.ask_keyboard(true);
         surface.fail(failure_frame("agentica: RUNTIME-HOST", (400.0, 800.0)));
         assert!(matches!(surface.take(), Taken::Frame(_)));
@@ -721,18 +736,18 @@ pub mod tests {
     #[test]
     fn a_new_activity_sees_the_last_frame_again() {
         let surface = Surface::new();
-        assert!(surface.begin());
+        assert!(surface.begin(0));
         surface.resize(400.0, 300.0, 800.0);
         surface.present(vec![1, 2].into());
         surface.ask_keyboard(true);
         let first = (surface.take(), surface.keyboard_asked());
-        assert!(!surface.begin());
+        assert!(!surface.begin(0));
         assert_eq!((surface.take(), surface.keyboard_asked()), first);
         assert_eq!(first.1, Some(true));
         assert_eq!(surface.size(), (400.0, 300.0));
         assert_eq!(surface.full_size(), (400.0, 800.0));
         surface.end();
-        assert!(surface.begin());
+        assert!(surface.begin(0));
         assert_eq!(surface.keyboard_asked(), None);
         let none = (0.0, 0.0);
         assert_eq!((surface.size(), surface.full_size()), (none, none));

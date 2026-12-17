@@ -1,7 +1,7 @@
 //! What the VM thread and the UI thread share: frames one way, input the
 //! other.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -123,6 +123,9 @@ struct State {
     shown: Option<Arc<Frame>>,
     paused: bool,
     phase: Phase,
+    session: u64,
+    stopped: bool,
+    news: BTreeSet<u64>,
     /// What the program asked for last.
     keyboard: bool,
     /// The UI thread has not heard of it.
@@ -198,6 +201,9 @@ impl Surface {
                 shown: None,
                 paused: false,
                 phase: Phase::Idle,
+                session: 0,
+                stopped: false,
+                news: BTreeSet::new(),
                 keyboard: false,
                 keyboard_asked: false,
             }),
@@ -212,7 +218,7 @@ impl Surface {
     /// Claims the surface for a new run. `false` when a program still runs
     /// (the activity was made again): its last frame is shown once more,
     /// and the keyboard if it was open.
-    pub fn begin(&self) -> bool {
+    pub fn begin(&self, session: u64) -> bool {
         let mut state = self.lock();
         if state.phase == Phase::Running {
             if state.next.is_none() {
@@ -232,7 +238,35 @@ impl Surface {
         state.keyboard = false;
         state.keyboard_asked = false;
         state.phase = Phase::Running;
+        state.session = session;
+        state.stopped = false;
+        state.news.clear();
         true
+    }
+
+    pub fn stop(&self) {
+        self.lock().stopped = true;
+        self.changed.notify_all();
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.lock().stopped
+    }
+
+    pub fn net_news(&self, session: u64, id: u64) {
+        let mut state = self.lock();
+        if state.session == session && state.phase == Phase::Running {
+            state.news.insert(id);
+            self.changed.notify_all();
+        }
+    }
+
+    pub fn net_ready(&self) -> Option<u64> {
+        self.lock().news.pop_first()
+    }
+
+    pub fn has_news(&self) -> bool {
+        !self.lock().news.is_empty()
     }
 
     pub fn end(&self) {
@@ -363,7 +397,7 @@ impl Surface {
 
     /// Blocks while the app is hidden or has no size yet.
     pub fn wait_visible(&self) {
-        let hidden = |state: &mut State| state.paused || state.size.0 <= 0.0;
+        let hidden = |state: &mut State| !state.stopped && (state.paused || state.size.0 <= 0.0);
         drop(
             self.changed
                 .wait_while(self.lock(), hidden)
@@ -376,11 +410,13 @@ impl Surface {
     }
 
     /// Blocks until `limit` is up or the wish comes true.
-    pub fn wait(&self, limit: Option<Duration>, wish: Option<Wish>) {
+    pub fn wait(&self, limit: Option<Duration>, wish: Option<Wish>, net: bool) {
         let event = wish.and_then(|wish| wish.event);
         let waiting = |state: &mut State| {
             let taken = wish.is_some_and(|wish| wish.frame) && state.next.is_none();
-            !taken && !(event.is_some() && state.has_event())
+            !state.stopped
+                && !taken
+                && !(event.is_some() && state.has_event() || net && !state.news.is_empty())
         };
         let due = event.map(|until| until.saturating_duration_since(Instant::now()));
         match limit.into_iter().chain(due).min() {

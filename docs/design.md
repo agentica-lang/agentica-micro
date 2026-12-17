@@ -488,7 +488,7 @@ text.
 
 `Vm::set_net(&net)` gives the VM a network. It is optional, like the host
 registry, and not a part of `Host`: a target without one needs no code, and its
-`TCP` calls fail with `RUNTIME-UNSUPPORTED-BUILTIN`. The native adapter has one,
+`TCP` calls fail with `RUNTIME-UNSUPPORTED-BUILTIN`. The native and Android adapters have one,
 and the tests also use `FakeNet`, a network in memory.
 
 The VM picks a number for each socket and listener, and the port keeps what the
@@ -563,6 +563,15 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
   no thread stack does.
 - News of sockets and of standard input come through one queue, so one wait ends
   on either, with no polling.
+
+On Android, Java's `Socket` and `ServerSocket` do blocking work on threads
+for opening, reading (or accepting) and writing. Each read or write holds
+up to 16 KiB, and each listener holds at most one accepted socket for the
+VM. Only the VM thread calls the port; Java publishes completions before
+notifying the same Rust wait that serves Canvas input. A closing writer
+has up to 30 seconds to send the remaining buffer. Closing the activity
+cancels the run and its sockets. A DNS lookup already in the system may
+return after cancellation, in which case its result is discarded.
 
 ### The pipe between two VMs
 
