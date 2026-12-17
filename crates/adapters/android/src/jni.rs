@@ -1,10 +1,11 @@
 //! The native methods of `Native.java`. They take numbers and direct
 //! buffers only.
 
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 use std::{panic, ptr, slice};
 
 use crate::canvas::MAX_WORDS;
+use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
 use crate::surface::{Event, Surface, Taken, Widget};
 
@@ -13,19 +14,110 @@ static SURFACE: Surface = Surface::new();
 type Env = *const *const *const c_void;
 type Object = *mut c_void;
 
+// The indices are from the JNI function table. The bridge and its local
+// references live only on the Java thread inside Native.run.
+macro_rules! jni {
+    ($env:expr, $index:literal, $signature:ty) => {
+        std::mem::transmute::<*const c_void, $signature>(*(*$env).add($index))
+    };
+}
+
+struct JavaSockets {
+    env: Env,
+    object: Object,
+    exchange: Object,
+    finish: Object,
+}
+
+#[repr(C)]
+union Argument {
+    int: i32,
+    long: i64,
+    object: Object,
+}
+
+impl JavaSockets {
+    unsafe fn new(env: Env, object: Object) -> Self {
+        unsafe {
+            type GetClass = unsafe extern "system" fn(Env, Object) -> Object;
+            type GetMethod =
+                unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> Object;
+            let class = jni!(env, 31, GetClass)(env, object);
+            let signature = c"(IJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I";
+            let exchange =
+                jni!(env, 33, GetMethod)(env, class, c"exchange".as_ptr(), signature.as_ptr());
+            let finish = jni!(env, 33, GetMethod)(env, class, c"finish".as_ptr(), c"()V".as_ptr());
+            Self {
+                env,
+                object,
+                exchange,
+                finish,
+            }
+        }
+    }
+}
+
+impl Bridge for JavaSockets {
+    fn finish(&self) {
+        unsafe {
+            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument);
+            jni!(self.env, 63, Call)(self.env, self.object, self.finish, ptr::null());
+        }
+    }
+
+    fn call(&self, op: Op, id: u64, arg: u64, input: &[u8], output: &mut [u8]) -> i32 {
+        let env = self.env;
+        // Java uses the buffers only during exchange, and only reads input.
+        unsafe {
+            type Direct = unsafe extern "system" fn(Env, Object, i64) -> Object;
+            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
+            let direct = jni!(env, 229, Direct);
+            let delete = jni!(env, 23, unsafe extern "system" fn(Env, Object));
+            let check = jni!(env, 228, unsafe extern "system" fn(Env) -> u8);
+            let clear = jni!(env, 17, unsafe extern "system" fn(Env));
+            let call = jni!(env, 51, Call);
+            let from = if input.is_empty() {
+                ptr::null_mut()
+            } else {
+                direct(env, input.as_ptr().cast_mut().cast(), input.len() as i64)
+            };
+            let to = if output.is_empty() || (!input.is_empty() && from.is_null()) {
+                ptr::null_mut()
+            } else {
+                direct(env, output.as_mut_ptr().cast(), output.len() as i64)
+            };
+            let mut answer = -6;
+            if matches!(op, Op::Close) && check(env) != 0 {
+                clear(env);
+            }
+            if matches!(op, Op::Close) || !to.is_null() && (input.is_empty() || !from.is_null()) {
+                let args = [
+                    Argument { int: op as i32 },
+                    Argument { long: id as i64 },
+                    Argument { long: arg as i64 },
+                    Argument { object: from },
+                    Argument { object: to },
+                ];
+                answer = call(env, self.object, self.exchange, args.as_ptr());
+            }
+            if check(env) != 0 {
+                clear(env);
+                output.fill(0);
+                answer = -6;
+            }
+            delete(env, from);
+            delete(env, to);
+            answer
+        }
+    }
+}
+
 /// # Safety
 /// `env` is the calling thread's JNI environment and `buffer` a live direct
 /// `ByteBuffer`.
 unsafe fn address(env: Env, buffer: Object) -> *mut u8 {
-    type Function = unsafe extern "system" fn(Env, Object) -> *mut c_void;
-    /// Its place in the JNI function table.
-    const GET_DIRECT_BUFFER_ADDRESS: usize = 230;
-    // SAFETY: as the function's contract says, and the JNI specification
-    // gives that place that signature.
-    unsafe {
-        let function = *(*env).add(GET_DIRECT_BUFFER_ADDRESS);
-        std::mem::transmute::<*const c_void, Function>(function)(env, buffer).cast()
-    }
+    type Address = unsafe extern "system" fn(Env, Object) -> *mut u8;
+    unsafe { jni!(env, 230, Address)(env, buffer) }
 }
 
 /// # Safety
@@ -38,7 +130,7 @@ unsafe fn copied(env: Env, buffer: Object, length: i32) -> Vec<u8> {
 
 #[cfg(target_os = "android")]
 fn log(line: &str) {
-    use std::ffi::{CString, c_char, c_int};
+    use std::ffi::{CString, c_int};
     #[link(name = "log")]
     unsafe extern "C" {
         fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
@@ -55,11 +147,14 @@ fn log(line: &str) {
 
 #[cfg(not(target_os = "android"))]
 fn log(line: &str) {
-    eprintln!("{line}");
+    println!("{line}");
 }
 
-fn play(program: &[u8]) {
-    let running = || run(program, &SURFACE, log);
+fn play(program: &[u8], net: JavaSockets) {
+    let running = || {
+        let sockets = Sockets::new(&SURFACE, net);
+        run(program, &SURFACE, Some(&sockets), log)
+    };
     let result = panic::catch_unwind(panic::AssertUnwindSafe(running))
         .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
     match result {
@@ -74,8 +169,22 @@ fn play(program: &[u8]) {
 
 /// 1 when the caller is to call `run`, 0 when a program runs already.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_agenticalang_micro_Native_begin(_: Env, _: Object) -> u8 {
-    SURFACE.begin().into()
+pub extern "system" fn Java_com_agenticalang_micro_Native_begin(
+    _: Env,
+    _: Object,
+    session: i64,
+) -> u8 {
+    SURFACE.begin(session as u64).into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_news(
+    _: Env,
+    _: Object,
+    session: i64,
+    id: i64,
+) {
+    SURFACE.net_news(session as u64, id as u64);
 }
 
 /// # Safety
@@ -87,11 +196,13 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_run(
     _: Object,
     program: Object,
     length: i32,
+    net: Object,
 ) {
     panic::set_hook(Box::new(|info| log(&info.to_string())));
     // SAFETY: as the function's contract says.
     let program = unsafe { copied(env, program, length) };
-    play(&program);
+    // SAFETY: net is a local reference to Sockets on this Java thread.
+    play(&program, unsafe { JavaSockets::new(env, net) });
 }
 
 /// Copies the next frame into `out` and returns its words, 0 when there is

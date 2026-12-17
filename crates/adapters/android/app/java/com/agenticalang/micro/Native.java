@@ -23,19 +23,23 @@ final class Native {
         System.loadLibrary("micro_android");
     }
 
+    private static long session;
+
     private Native() {}
 
     /** Runs a program on a thread of its own, unless one runs already. */
     static void start(ByteBuffer program, int length) {
-        if (begin()) {
-            new Thread(null, () -> run(program, length), "agentica", STACK).start();
+        if (begin(session + 1)) {
+            Sockets net = new Sockets(++session);
+            new Thread(null, () -> run(program, length, net), "agentica", STACK).start();
         }
     }
 
-    private static native boolean begin();
+    static native void news(long session, long id);
+    static native boolean begin(long session);
 
     /** Returns when the program is over. */
-    private static native void run(ByteBuffer program, int length);
+    static native void run(ByteBuffer program, int length, Sockets net);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);
