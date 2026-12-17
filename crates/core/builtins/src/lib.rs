@@ -25,13 +25,14 @@ mod result;
 mod sort;
 mod stdio;
 mod string;
+mod tcp;
 mod time;
 
 use micro_diag::Code;
 use micro_ports::Host;
 use micro_value::{TextCursor, Value};
 
-pub use bytes::Byt;
+pub use bytes::{Byt, from_utf8};
 pub use float::Float;
 pub use format::Fmt;
 pub use input::{Input, Stdin};
@@ -43,6 +44,7 @@ pub use native::{Machine, Nat, Next};
 pub use range::Rng;
 pub use result::{ErrorKit, Res};
 pub use string::Str;
+pub use tcp::Tcp;
 pub use time::Time;
 
 /// An entry of the table.
@@ -58,6 +60,8 @@ pub enum Builtin {
     ValueEqual,
     Task(Task),
     Channel(Channel),
+    /// `TCP.*`: the interpreter holds the sockets.
+    Tcp(Tcp),
     /// `System.args`: the program's arguments are the interpreter's state, so
     /// it answers this entry itself.
     Args,
@@ -203,7 +207,8 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| range::link(key, arity).map(Builtin::Range))
                 .or_else(|| result::link(key, arity).map(Builtin::Result))
                 .or_else(|| native::link(key, arity).map(Builtin::Native))
-                .or_else(|| time::link(key, arity).map(Builtin::Time));
+                .or_else(|| time::link(key, arity).map(Builtin::Time))
+                .or_else(|| tcp::link(key, arity).map(Builtin::Tcp));
         }
     })
 }
@@ -255,7 +260,7 @@ impl Builtin {
             Builtin::Range(entry) => range::call(entry, args),
             Builtin::Native(entry) => native::call(entry, args),
             Builtin::Time(entry) => time::call(entry, host, args),
-            Builtin::Result(_) | Builtin::Task(_) | Builtin::Channel(_) => WRONG,
+            Builtin::Result(_) | Builtin::Task(_) | Builtin::Channel(_) | Builtin::Tcp(_) => WRONG,
             Builtin::JsonParse => json::parse(args),
             Builtin::JsonEncode => json::encode(args, units),
             Builtin::Json(entry) => json::call_metered(entry, args, units),

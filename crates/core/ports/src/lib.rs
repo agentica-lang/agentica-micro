@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
-use alloc::{string::String, vec::Vec};
+use alloc::{borrow::Cow, string::String, vec::Vec};
 use core::num::NonZeroUsize;
 
 /// A coarse monotonic sample with the same origin as [`Clock::now_ns`].
@@ -269,4 +269,91 @@ impl HostTree {
         self.0.push(node);
         Ok(())
     }
+}
+
+/// Why a network operation failed: what the program sees of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NetError {
+    pub kind: NetErrorKind,
+    /// The system's error number, where there is one.
+    pub code: Option<i32>,
+    /// The system's words, such as `Connection refused`.
+    pub text: Cow<'static, str>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetErrorKind {
+    HostNotFound,
+    Refused,
+    TimedOut,
+    /// The peer reset or closed the connection.
+    Closed,
+    Failed,
+}
+
+/// The peer of a connection, or the local end of a listener.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    /// The IP address as text, empty when unknown: no scope id after an IPv6
+    /// one, and an IPv4 one mapped to IPv6 as `a.b.c.d`.
+    pub address: String,
+    pub port: u16,
+}
+
+/// `None` is an operation that is still under way.
+pub type NetResult<T> = Result<Option<T>, NetError>;
+
+/// Stream sockets, where the host has a network (`Vm::set_net`). The VM picks
+/// an id for each socket and listener, never twice the same, and keeps the
+/// timeouts and the owners.
+///
+/// No call blocks: one that cannot end now answers `None`, `ready` names its
+/// socket when there is news, and the VM makes the same call again. News of a
+/// socket repeats its read and its write, so a call may come again too early
+/// and answers `None` again.
+///
+/// Only the thread that runs the VM calls these methods. Other threads of an
+/// adapter may do the work; they never call the VM. They store a result first,
+/// then let `ready` name the socket, then end the adapter's wait. News that
+/// comes before a wait starts must end it at once, so the wait checks for it
+/// under its lock: the VM may ask to wait without a look at `ready`. News ends
+/// a wait only when `Wait::net` is true, as the VM may not take it otherwise.
+///
+/// The adapter bounds what it holds: it reads a fixed amount ahead and stops
+/// until the VM takes it, accepts a fixed number of connections ahead, and has
+/// one write under way for each socket. When it is dropped it closes what is
+/// still open, as a run that stops early leaves that to it.
+pub trait Net {
+    /// The first call for `id` starts to connect it.
+    fn connect(&self, id: u64, host: &str, port: u16) -> NetResult<Endpoint>;
+
+    /// The first call for `id` starts to listen; port 0 picks a free one.
+    fn listen(&self, id: u64, host: &str, port: u16) -> NetResult<Endpoint>;
+
+    /// Takes the next connection of `listener`, which becomes socket `id`. The
+    /// id counts only with an answer `Some`: after `None` keep nothing under
+    /// it, as the next call may bring another id and this one may go to another
+    /// socket. An error closes the listener, so a failure that passes (a
+    /// connection that is gone, no free descriptors) is tried again instead.
+    fn accept(&self, listener: u64, id: u64) -> NetResult<Endpoint>;
+
+    /// Copies what has come; 0 is the end of the input. `buf` is not empty.
+    fn read(&self, id: u64, buf: &mut [u8]) -> NetResult<usize>;
+
+    /// How many of `bytes` went out, at least one. An adapter may copy a part
+    /// of them, answer `None` while it sends that one copy, also when asked
+    /// again, and then its length: each call starts with the same bytes.
+    fn write(&self, id: u64, bytes: &[u8]) -> NetResult<usize>;
+
+    /// Ends a socket or a listener: once for each id of a `connect` or a
+    /// `listen`, also a failed one, and of an `accept` that gave `Some`. An
+    /// operation under way is dropped: nobody asks for its result, and what a
+    /// `write` has not counted may be lost. What it has counted still goes out.
+    /// A listener takes with it the connections that no `accept` took.
+    /// Where the platform's close can block, it runs on another thread.
+    fn close(&self, id: u64);
+
+    /// The next socket with news since it was last named here. One that is
+    /// closed, or has nothing new, does no harm.
+    fn ready(&self) -> Option<u64>;
 }

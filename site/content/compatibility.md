@@ -13,11 +13,11 @@ the core profile fails only when called.
 
 The core profile is the one of the pinned release's bytecode spec (§18.5.1) plus `Bytes`: `String#bytes` (also of an interpolation), `Bytes.from_list`, `+`, `Bytes.concat`, `length`, `empty?`, `[i]`, `slice`, `take`, `drop`, `index`, `to_i`, `to_a`, `==` and `String.from_bytes`. `Bytes.build`, `decode`, `scrub` and `incomplete_utf8_length` are outside it.
 
-The conformance manifest records 497 golden programs and their expected results.
+The conformance manifest records 510 golden programs and their expected results.
 
-The `core` class has 223 programs supported by the core profile. Sixteen of them are covered by other goldens and are not run.
+The `core` class has 237 programs supported by the core profile. Sixteen of them are covered by other goldens and are not run. Six `TCP` programs wait for a target with a network.
 
-The `outside` class has 224 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, network, processes, and FFI.
+The `outside` class has 223 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, network, processes, and FFI.
 
 The `refused` class has 50 programs whose bytecode the loader rejects, including unsupported 64-bit unsigned values, 32-bit floats, and lazy values.
 

@@ -82,6 +82,16 @@ impl Value {
         Ok(Self(Repr::Resource(token)))
     }
 
+    /// A handle whose drop tells no table: the VM ends its resource itself.
+    pub fn try_handle(key: ResourceKey, name: &'static str) -> Result<Self, TryReserveError> {
+        let releases = None;
+        Ok(Self(Repr::Resource(try_rc(Token {
+            key,
+            name,
+            releases,
+        })?)))
+    }
+
     pub fn resource_key(&self) -> Option<ResourceKey> {
         match &self.0 {
             Repr::Resource(token) => Some(token.key()),

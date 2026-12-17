@@ -131,13 +131,13 @@ fn the_manifest_has_one_valid_row_per_golden() {
 }
 
 #[test]
-fn profile_has_192_distinct_key_arity_lines() {
+fn profile_has_205_distinct_key_arity_lines() {
     let text = fs::read_to_string(folder().join("PROFILE")).unwrap();
     let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
-    assert_eq!(lines.len(), 192);
+    assert_eq!(lines.len(), 205);
     assert_eq!(
         lines.iter().collect::<BTreeSet<_>>().len(),
-        192,
+        205,
         "duplicate"
     );
     for line in lines {

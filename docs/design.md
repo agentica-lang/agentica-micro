@@ -55,7 +55,7 @@ them.
 |---|---|---|
 | `micro-diag` (`core/diag`) | Every stable code (`Code`, one macro list), `Diagnostic` (code, optional span). | nothing |
 | `micro-format` (`core/format`) | The `.agcb` file: header, versions, sections, opcodes, loader rules, `Program`. | diag |
-| `micro-ports` (`core/ports`) | Host ports: `Clock`, `Console`, `Memory`, `Files`, `HostRegistry`. | nothing |
+| `micro-ports` (`core/ports`) | Host ports: `Clock`, `Console`, `Memory`, `Files`, `Net`, `HostRegistry`. | nothing |
 | `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks, JSON values and their parser. | diag |
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
@@ -109,6 +109,7 @@ Console  write_stdout / write_stderr -> Result<(), WriteError>
          read_stdin(buf) -> Bytes(n >= 1) | Pending | Eof | Failed   never blocks
 Memory   available() -> usize           bytes left in the region (section 5)
 Files    where the target has a disk (issue #1)
+Net      sockets, where the target has a network (below)
 HostRegistry   board functions declared in a host module, and the
                on_cancel hook for their parked calls
 ```
@@ -463,6 +464,53 @@ Hosted adapters write this summary after flushing stdout.
 For dropped tasks, the VM keeps the count and the earliest unobserved crash
 text.
 
+### Net
+
+`Vm::set_net(&net)` gives the VM a network. It is optional, like the host
+registry, and not a part of `Host`: a target without one needs no code, and its
+`TCP` calls fail with `RUNTIME-UNSUPPORTED-BUILTIN`. No adapter has one yet; the
+tests use `FakeNet`, a network in memory.
+
+The VM picks a number for each socket and listener, and the port keeps what the
+number means. A call never blocks: it gives its result, an error, or `None` when
+it is not done. The VM then parks the task, and runs the call again when
+`Net::ready` names the socket. `Wait::net` is true while a task waits on a
+socket or a cancelled send has bytes left, so the adapter's wait ends when there
+is news. The port carries plain bytes, which leaves room for TLS: another way to
+open a socket, with errors of its own.
+
+An adapter with threads keeps to these rules:
+
+- Only the thread of the VM calls the port. The other threads never call the VM:
+  they store a result, then let `ready` name the socket, then end the wait.
+- News that comes before the wait starts ends it at once: the wait checks for it
+  under its lock. News ends a wait only when `Wait::net` is true.
+- News of a socket repeats its read and its write. A `write` whose copy still
+  goes out answers `None` again.
+- The id that `accept` gets counts only when it answers with a connection. Its
+  error closes the listener, so the adapter tries again after one that passes.
+- `close` drops the operation under way, whose result nobody asks for. What
+  `write` has counted still goes out. A close that can block runs elsewhere. The
+  close of a listener also closes the connections that no `accept` took.
+- The adapter bounds the bytes it holds: a fixed amount read ahead, and one write
+  under way for each socket. They are outside the VM's region (section 5).
+- A dropped adapter closes what is open, as a run that stops early leaves it.
+
+The VM owns the rules, which are the ones of the C VM:
+
+- One task reads a socket at a time and one writes; the others wait in order.
+  The time limit of a call covers this wait too.
+- `read_line` keeps at most 1 MiB with no line end. Input is read in parts of 4
+  to 64 KiB, so memory grows with what came and not with what was asked.
+- A timeout closes the socket if its operation was under way, as the peer may
+  have a part of it. The rest of a cancelled send goes on for the same reason. A
+  task that only waited for its turn leaves the socket open.
+- A socket closes once: on `TCP.close`, when the task that opened it ends (also
+  by a crash or a cancel), or at the end of the run.
+
+The write buffer (`TCP.write`, `write_bytes`, `flush` and `write_limit`) is
+outside the profile.
+
 ## 4. Data flow
 
 ```text
@@ -720,8 +768,9 @@ the run).
   region. Running out is a diagnostic, not an abort.
 - A profile, not an accidental subset. The `core` profile is a table in
   `builtins`. It lists Int, Float, String, List, Map, JSON, tasks, timers,
-  stdio, and files where the target has them. It is the profile of the
-  upstream spec (18.5.1) plus Bytes (`fixtures/conformance/PROFILE`). A
+  stdio, and files where the target has them. It is the profile of the upstream
+  spec (18.5.1) plus Bytes and TCP, but not the TCP write buffer
+  (`fixtures/conformance/PROFILE`). A
   profile is a fixed set of builtins. A known C builtin outside the profile
   fails only when called.
   The loader rejects an unknown key and arity, including an unresolved host
@@ -745,6 +794,7 @@ crates/{testkit,tests}/
 boards/<board>/*.agc                             host module declarations
 fixtures/format/<area>/<case>.hex + .expect      hand built
 fixtures/board/<name>.agc + .agcb                programs of the board modules
+fixtures/net/<name>.agc + .agcb + .stdout        TCP programs, with the output of the C VM
 fixtures/android/<name>.agc + .agcb              programs of the Canvas module
 fixtures/android/canvas.frame                    the words of a frame of canvas.agc
 fixtures/android/widgets.frame + .tree           the words of a tree of widgets.agc, and what Java reads
@@ -763,8 +813,8 @@ file. The root `exclude` lists it. The core does not change.
 
 - A JIT (a compiler that makes machine code while the program runs).
 - Threads and a multi-core scheduler.
-- TLS, TCP, HTTP, processes, `extern` (FFI, the foreign function interface, for
-  calls into other languages), the environment, and sockets. They fail with
+- TLS, UDP, HTTP, processes, `extern` (FFI, the foreign function interface, for
+  calls into other languages) and the environment. They fail with
   `RUNTIME-UNSUPPORTED-BUILTIN`.
 - A compiler. The pinned `agentica compile` makes every `.agcb`.
 - Session loads and the REPL (an interactive prompt).

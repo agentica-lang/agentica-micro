@@ -38,7 +38,7 @@ impl ErrorKit {
     /// An `Error` of kind `argument` (a bad argument of a builtin), made at
     /// `place`.
     pub fn argument(&self, message: Value, place: &str) -> Result<Value, Outcome> {
-        self.build(&self.argument, message, &self.details, place)
+        self.build(&self.argument, message, &self.none, &self.details, place)
     }
 
     pub fn builtin_failure(&self, kind: &str, message: Value, place: &str) -> Result<Value, Code> {
@@ -53,23 +53,23 @@ impl ErrorKit {
         details: Option<Value>,
         place: &str,
     ) -> Result<Value, Code> {
-        self.failure(
-            kind,
-            message,
-            details.as_ref().unwrap_or(&self.details),
-            place,
-        )
+        self.system_failure(kind, message, None, details, place)
     }
 
-    fn failure(
+    /// `code` is an Optional with the system's error number, or `None` for
+    /// `none`.
+    pub fn system_failure(
         &self,
         kind: &str,
         message: Value,
-        details: &Value,
+        code: Option<Value>,
+        details: Option<Value>,
         place: &str,
     ) -> Result<Value, Code> {
         let kind = Value::try_string(kind).map_err(|_| Code::RuntimeHeapLimit)?;
-        self.build(&kind, message, details, place)
+        let code = code.as_ref().unwrap_or(&self.none);
+        let details = details.as_ref().unwrap_or(&self.details);
+        self.build(&kind, message, code, details, place)
             .and_then(|error| Value::try_result(false, error).map_err(|_| HEAP))
             .map_err(|_| Code::RuntimeHeapLimit)
     }
@@ -78,13 +78,14 @@ impl ErrorKit {
         &self,
         kind: &Value,
         message: Value,
+        code: &Value,
         details: &Value,
         place: &str,
     ) -> Result<Value, Outcome> {
         let fields = [
             kind.clone(),
             message,
-            self.none.clone(),
+            code.clone(),
             details.clone(),
             self.none.clone(),
             located(place)?,
@@ -210,7 +211,7 @@ fn made(value: &Value, kit: Option<&ErrorKit>, place: &str) -> Result<Value, Out
         }
     } else {
         value.as_str().ok_or(WRONG)?;
-        kit.build(&kit.kind, value.clone(), &kit.details, place)?
+        kit.build(&kit.kind, value.clone(), &kit.none, &kit.details, place)?
     };
     Value::try_result(false, error).map_err(|_| HEAP)
 }

@@ -379,11 +379,13 @@ fn timer_rows() {
                 until_ns: Some(11_000_000),
                 stdin: false,
                 host: false,
+                net: false,
             },
             Wait {
                 until_ns: Some(31_000_000),
                 stdin: false,
                 host: false,
+                net: false,
             },
         ]
     );
@@ -518,6 +520,7 @@ fn timer_rows() {
         until_ns: None,
         stdin: false,
         host: false,
+        net: false,
     });
     assert_eq!(vm.run(&mut host, TURN_STEPS), waiting);
     host.wait_for(Some(u64::MAX));

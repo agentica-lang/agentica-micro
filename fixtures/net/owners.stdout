@@ -1,0 +1,11 @@
+ok("returned")
+error("network: end of input", kind: "net.eof")
+ok("crashed")
+error("network: end of input", kind: "net.eof")
+false
+ok("held")
+error("network: operation timed out", kind: "net.timeout")
+ok()
+ok("borrowed")
+ok()
+ok("still open")

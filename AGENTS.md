@@ -20,8 +20,8 @@ fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
                   builtins/ (grids from Python peers),
                   cli/ (files of the command line tests), board/ (programs
                   of the board modules), android/ (programs of the Canvas
-                  module), conformance/ (the manifest and skip list of the
-                  goldens, and the ones that pass)
+                  module), net/ (TCP programs), conformance/ (the manifest and
+                  skip list of the goldens, and the ones that pass)
 .agents/skills/   micro-development: recipes in references/
                   micro-release: version PR, binaries and release checks
 ```

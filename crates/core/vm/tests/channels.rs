@@ -457,6 +457,7 @@ fn coarse_channel_waits() {
                     until_ns,
                     stdin: false,
                     host: false,
+                    net: false,
                 }),
                 "{mode}"
             );
@@ -467,6 +468,7 @@ fn coarse_channel_waits() {
                 until_ns: None,
                 stdin: false,
                 host: false,
+                net: false,
             })
         } else {
             Status::Finished(Exit::Code(0))
