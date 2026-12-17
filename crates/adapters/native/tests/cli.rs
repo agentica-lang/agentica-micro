@@ -1591,6 +1591,10 @@ fn tcp_programs_over_localhost_print_what_the_c_vm_prints() {
             "sends",
             include_str!("../../../../fixtures/net/sends.stdout"),
         ),
+        (
+            "writes",
+            include_str!("../../../../fixtures/net/writes.stdout"),
+        ),
         ("ends", include_str!("../../../../fixtures/net/ends.stdout")),
     ] {
         let out = net_program(&[], name).output().unwrap();
@@ -1629,6 +1633,23 @@ fn a_wait_for_input_and_a_socket_ends_on_either() {
     assert_eq!(next(), r#"ok("typed")"#);
     socket.write_all(b"again\n").unwrap();
     assert_eq!(next(), r#"ok("again")"#);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn the_end_of_a_run_waits_for_the_write_buffer() {
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let mut child = net_program(&[], "leave").arg(port).spawn().unwrap();
+    let (mut socket, _) = listener.accept().unwrap();
+    // More than the system holds for a peer that does not read.
+    std::thread::sleep(Duration::from_millis(100));
+    let mut got = Vec::new();
+    socket.read_to_end(&mut got).unwrap();
+    assert_eq!(got.len(), 16_777_216);
     assert!(child.wait().unwrap().success());
 }
 

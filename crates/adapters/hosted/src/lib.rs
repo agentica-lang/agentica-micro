@@ -150,12 +150,15 @@ impl<R: StdinReader> Run<HostedHost<R>> for HostedRun<'_, '_> {
     }
 }
 
+/// `settle` runs when the program has ended, before its output is flushed and
+/// its failure is told; it may give a notice for standard error.
 pub fn run_with<R: StdinReader>(
     options: Options,
     bytes: &[u8],
     mut host: HostedHost<R>,
     net: Option<&dyn Net>,
     wait: impl FnMut(&mut HostedHost<R>, Wait),
+    settle: impl FnOnce() -> Option<String>,
 ) -> Result<i32, String> {
     // The badge `Screen` module has no screen to play on here:
     // its calls fail, and a program that handles the error (the
@@ -205,6 +208,9 @@ pub fn run_with<R: StdinReader>(
     let exit = run_to_end(&mut HostedRun(&mut vm), &mut host, TURN_STEPS, wait)
         .unwrap_or_else(|_| Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0))));
     drop(heap_limit);
+    if let Some(notice) = settle() {
+        host.console.write_notice(notice.as_bytes());
+    }
     if let Some(summary) = vm.task_summary() {
         host.console.write_notice(summary.as_bytes());
     }

@@ -9,10 +9,10 @@
   with sharp pixels: a sprite, or the pixels of a fire or a small screen made
   again for each frame. The arcade draws with them.
 - The `TCP` functions on the native command line, with the results and error
-  texts of the C VM: connect, listen and accept, lines and bytes, time limits.
-  A socket closes when the task that opened it ends. The write buffer
-  (`TCP.write`, `write_bytes`, `flush` and `write_limit`) and the targets with
-  no network give `RUNTIME-UNSUPPORTED-BUILTIN`.
+  texts of the C VM: connect, listen and accept, lines and bytes, time limits,
+  and the write buffer (`TCP.write`, `write_bytes`, `flush`, `write_limit`). A
+  socket closes when the task that opened it ends. The targets with no network
+  give `RUNTIME-UNSUPPORTED-BUILTIN`.
 - `fixtures/android/arcade.agc`: a pixel art shooter, a pixel fire, a 3D flame
   and a growing load, with the time that the VM takes for each frame.
 

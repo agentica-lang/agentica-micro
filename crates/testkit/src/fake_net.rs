@@ -192,9 +192,14 @@ impl Net for FakeNet {
         })
     }
 
-    fn close(&self, id: u64) {
+    fn close(&self, id: u64, unsent: Vec<u8>) {
         self.with(|net| {
             if let Some(at) = net.sockets.remove(&id) {
+                if !unsent.is_empty() && !net.ends[at ^ 1].closed {
+                    let copied = std::mem::take(&mut net.ends[at].sending);
+                    assert!(unsent.starts_with(&copied), "unsent from its first byte");
+                    net.ends[at ^ 1].input.extend(&unsent[copied.len()..]);
+                }
                 net.end(at);
             } else if let Some((_, backlog)) = net.listeners.remove(&id) {
                 backlog.into_iter().for_each(|end| net.end(end));

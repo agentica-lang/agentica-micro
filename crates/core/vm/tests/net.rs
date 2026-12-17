@@ -47,6 +47,9 @@ fn programs_print_what_the_c_vm_prints_and_close_every_socket() {
         "sends",
         "ends",
         "silent",
+        "writes",
+        "write_fails",
+        "settled",
         "turn_send",
         "turn_read"
     ) {
@@ -83,11 +86,14 @@ fn a_heap_limit_at_any_point_ends_the_run_and_closes_every_socket() {
         "sends",
         "ends",
         "silent",
+        "writes",
+        "write_fails",
+        "settled",
         "turn_send",
         "turn_read"
     ) {
         let mut ended = [0, 0];
-        for room in (12..26).map(|shift| 1 << shift) {
+        for room in (12..28).map(|shift| 1 << shift) {
             let net = FakeNet::default();
             let mut host = FakeHost::new();
             let mut vm = Vm::load(bytes).unwrap();

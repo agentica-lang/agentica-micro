@@ -25,8 +25,9 @@ impl StdinReader for WasiStdin {
 fn main() -> ExitCode {
     cli::run_cli(|options, bytes| {
         let host = HostedHost::new(WasiStdin);
-        run_with(options, bytes, host, None, |host, wait| {
+        let wait = |host: &mut HostedHost<WasiStdin>, wait| {
             poll::wait_step(host, wait, |_, plan| poll::wait_until(plan))
-        })
+        };
+        run_with(options, bytes, host, None, wait, || None)
     })
 }

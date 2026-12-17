@@ -328,9 +328,13 @@ pub type NetResult<T> = Result<Option<T>, NetError>;
 ///
 /// The adapter bounds what it holds: it reads a fixed amount ahead and stops
 /// until the VM takes it, accepts a fixed number of connections ahead, and has
-/// one write under way for each socket. An idle socket should hold little, as
-/// these bytes may count for the memory limit. When it is dropped it closes what is
-/// still open, as a run that stops early leaves that to it.
+/// one write under way for each socket. Only a closed socket holds more: all the
+/// `unsent` of its `close`, until it is out or dropped. An idle socket should
+/// hold little, as these bytes may count for the memory limit.
+///
+/// When the adapter is dropped it closes what is still open, as a run that stops
+/// early leaves that to it. This does not cut short a closed socket that still
+/// sends, which keeps its time as long as the process lives.
 pub trait Net {
     /// The first call for `id` starts to connect it.
     fn connect(&self, id: u64, host: &str, port: u16) -> NetResult<Endpoint>;
@@ -354,12 +358,26 @@ pub trait Net {
     fn write(&self, id: u64, bytes: &[u8]) -> NetResult<usize>;
 
     /// Ends a socket or a listener: once for each id of a `connect` or a
-    /// `listen`, also a failed one, and of an `accept` that gave `Some`. An
-    /// operation under way is dropped: nobody asks for its result, and what a
-    /// `write` has not counted may be lost. What it has counted still goes out.
+    /// `listen`, also a failed one, and of an `accept` that gave `Some`. What
+    /// `write` has counted still goes out. Nobody asks for the result of an
+    /// operation under way.
+    ///
+    /// `unsent` is what the write buffer held. When it is empty, a write under
+    /// way is dropped and the socket ends at once. Otherwise the adapter sends
+    /// it after the close, for at most 30 seconds, and then drops the rest.
+    ///
+    /// `unsent` starts with the bytes of the last `write` that has not yet
+    /// answered with its length, also when they are already out: the adapter
+    /// skips what it took of them, or the peer gets them twice.
+    ///
+    /// The call itself never waits. An adapter whose process ends with the run
+    /// waits for these bytes after it, within the same time, and tells the user
+    /// how many were dropped. They count as dropped when the time is up and when
+    /// the send fails.
+    ///
     /// A listener takes with it the connections that no `accept` took.
     /// Where the platform's close can block, it runs on another thread.
-    fn close(&self, id: u64);
+    fn close(&self, id: u64, unsent: Vec<u8>);
 
     /// The next socket with news since it was last named here. One that is
     /// closed, or has nothing new, does no harm.

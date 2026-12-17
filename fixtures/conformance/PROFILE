@@ -204,5 +204,9 @@ TCP.recv_bytes.bytes/2
 TCP.recv_bytes.bytes/3
 TCP.send/3
 TCP.send_bytes.bytes/3
+TCP.write/3
+TCP.write_bytes.bytes/3
+TCP.flush/2
+TCP.write_limit/2
 TCP.close/1
 TCP.close_listener/1

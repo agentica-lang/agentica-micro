@@ -18,7 +18,8 @@ use std::time::Duration;
 use micro_hosted::heap;
 use micro_hosted::{HostedHost, StdinReader, cli, run_with};
 use micro_ports::{Clock, StdinRead};
-use net::{News, Sockets};
+use micro_vm::Wait;
+use net::{LINGER, News, Sockets};
 
 #[cfg(not(test))]
 #[global_allocator]
@@ -147,12 +148,12 @@ impl StdinReader for NativeInput {
 
 fn main() -> ExitCode {
     cli::run_cli(|options, bytes| {
-        let sockets = Sockets::new();
+        let sockets = Sockets::new(LINGER);
         let host = HostedHost::new(NativeInput {
             input: None,
             tell: sockets.teller(),
         });
-        run_with(options, bytes, host, Some(&sockets), |host, wait| {
+        let wait = |host: &mut HostedHost<NativeInput>, wait: Wait| {
             let limit = wait
                 .until_ns
                 .map(|until| Duration::from_nanos(until.saturating_sub(host.now_ns())));
@@ -162,6 +163,14 @@ fn main() -> ExitCode {
                 (None, Some(limit)) if !wait.net => thread::sleep(limit),
                 _ => sockets.wait(limit, wait.net),
             });
+        };
+        run_with(options, bytes, host, Some(&sockets), wait, || {
+            let dropped = sockets.finish();
+            (dropped > 0).then(|| {
+                format!(
+                    "agentica: warning: closed sockets dropped {dropped} unsent bytes that the peer did not read in time\n"
+                )
+            })
         })
     })
 }
