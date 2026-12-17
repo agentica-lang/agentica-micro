@@ -38,22 +38,25 @@ uses the Linux x86_64 Android NDK.
 Install the Android parts with `sdkmanager` (from the
 [command line tools](https://developer.android.com/studio#command-line-tools-only)).
 The build looks for them under `ANDROID_HOME`, or `~/android/sdk` when it is
-not set:
+not set. `sdkmanager` asks you to accept the licenses first:
 
 ```sh
 export ANDROID_HOME=$HOME/android/sdk
+sdkmanager --sdk_root=$ANDROID_HOME --licenses
 sdkmanager --sdk_root=$ANDROID_HOME --install \
   "build-tools;35.0.0" "platforms;android-35" \
   "ndk;27.2.12479018" "platform-tools"
 ```
 
-On the phone, turn on developer options and USB debugging, connect it, and
-check that `adb devices` lists it.
+On the phone, turn on developer options and USB debugging, and connect it.
+The phone asks "Allow USB debugging?" the first time: allow it. Check that
+`adb devices` lists the phone as `device`, not `unauthorized`.
 
 ## A first app
 
 An app is a model, an `update` that changes it on a message, and a `view` that
-shows it. Save this as `counter.agc` in the root of the checkout:
+shows it. Save this as `counter.agc` in the root of the checkout. Run all the
+commands of this page there too:
 
 ```agentica
 import Ui from "boards/android/ui"
@@ -85,20 +88,21 @@ def main() -> Void
 end
 ```
 
-Install the package that the UI kit uses, compile, then build and install:
+Install the package that the UI kit uses, compile, then build, install and
+start the app on the connected phone:
 
 ```sh
 agentica install
 agentica compile counter.agc -o counter.agcb
-just android counter.agcb
 just android-run counter.agcb
 ```
 
-`just android` builds `target/android/agentica-micro.apk`, signed with the
-debug key of the Android tools (it makes one if there is none).
-`just android-run` builds the same app, installs it on the connected phone and
-starts it. The app is always `com.agenticalang.micro`, so an install replaces
-the program that was there before.
+`just android-run` builds the app first, so the first run takes a while: it
+compiles the VM for the phone. `just android counter.agcb` is only for the
+file: it builds `target/android/agentica-micro.apk`, signed with the debug key
+of the Android tools (it makes one if there is none), and installs nothing. The
+app is always `com.agenticalang.micro`, so an install replaces the program that
+was there before.
 
 ## How the loop works
 
@@ -118,11 +122,13 @@ and the screen shows `view` again.
   `Ui.Cmd.Quit` ends the app.
 - A `subscriptions` function of the model can ask for a message every so many
   milliseconds (see [Ticks](#ticks)).
-- The back button ends the app. To get a message of it, give
+- The back button ends the app, except that with a field's keyboard open the
+  first press closes the keyboard. To get a message of it, give
   `back: some(msg)` to `Ui.App`.
-- `Ui.run` gives the last model when the app ends.
+- `Ui.run` gives the last model when the app ends, or an error when `update`
+  or `view` stops with a runtime error.
 
-The details are in
+`Ui.App` also has `cmds`, the commands to run at the start. The details are in
 [`boards/android/ui.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/ui.agc).
 
 ## Layout
@@ -134,7 +140,7 @@ The details are in
 | `Node.Box(child)` | A child on a panel. |
 | `Node.Fill(child)` | A child that takes the room the others leave. |
 | `Node.Spacer` | Free room that fills. |
-| `Node.Scroll(key, child)` | A child that may be taller than the screen. |
+| `Node.Scroll(key, child)` | A child that may be taller than the screen. In a row or a column it fills, with no `Fill` around it. |
 
 When the children of a row do not fit, the last ones get less room or none: put
 `Node.Fill` around the one that should give way, such as a long text. A scroll
@@ -228,8 +234,9 @@ its own:
 just android-run fixtures/android/storybook.agcb
 ```
 
-A bound `Ui.text` or `Ui.button` needs its type when it is not an argument,
-such as `title: Node[Msg] = Ui.text("Hi")`.
+A bound `Ui.text` or `Ui.progress` needs its type when it is not an argument,
+such as `title: Node[Msg] = Ui.text("Hi")`. A `Ui.button` or a widget with a
+`change` function gets it from its message.
 
 ### Values
 
@@ -405,14 +412,23 @@ For a drawing or a game, skip the kit and use `Canvas`. A frame starts empty:
 draw all of it, then `Canvas.present()`, which waits until the screen has
 taken the frame. Positions and sizes are in dp from the top left corner, and
 colors are `0xAARRGGBB`. `Canvas.width()` and `Canvas.height()` give the
-size. The shapes are `clear`, `rect`, `circle`, `line`, `polygon` and `text`.
+size. The shapes:
+
+| Call | What it draws |
+| --- | --- |
+| `Canvas.clear(color)` | Fills the screen and drops what the frame had. |
+| `Canvas.rect(x, y, w, h, radius, color)` | A filled rectangle with round corners. |
+| `Canvas.circle(x, y, radius, color)` | A filled circle. |
+| `Canvas.line(x1, y1, x2, y2, width, color)` | A line with round ends. |
+| `Canvas.polygon(points, color)` | A filled polygon through `x1, y1, x2, y2...`, 3 points or more. |
+| `Canvas.text(x, y, size, anchor, color, text)` | One line on the baseline `y`; `anchor` is where `x` falls in it: 0.0 start, 0.5 middle, 1.0 end. |
 
 A program that draws only when something changes waits for input with
 `Canvas.wait(ms)`, then reads one event with `Canvas.event()`. The events are
 `Down`, `Move` and `Up` with the position of a finger, `Back`, `Resize` (the
 size changed, such as when the keyboard opens), the typed `Text`, `Backspace`
 and `Enter`, and `Idle` when there is none. This program puts a dot where a
-finger touches:
+finger touches, and keeps the newest 5,000:
 
 ```agentica
 import {Canvas, Event} from "boards/android/canvas"
@@ -421,6 +437,7 @@ BACKGROUND = 0xFF0E0E14
 DOT = 0xFF22D3EE
 WHITE = 0xFFFFFFFF
 RADIUS = 24.0
+MAX_DOTS = 5000
 
 struct Dot
   x: Float
@@ -437,6 +454,11 @@ def draw(dots: List[Dot]) -> Void
   Canvas.present()
 end
 
+def added(dots: List[Dot], x: Float, y: Float) -> List[Dot]
+  all = dots.push(Dot(x: x, y: y))
+  all.drop((all.size - MAX_DOTS).clamp(0, all.size))
+end
+
 def main() -> Void
   dots: List[Dot] = []
   draw(dots)
@@ -444,10 +466,10 @@ def main() -> Void
     Canvas.wait(1000)
     case Canvas.event()
       Event.Down(x, y) ->
-        dots = dots.push(Dot(x: x, y: y))
+        dots = added(dots, x, y)
         draw(dots)
       Event.Move(x, y) ->
-        dots = dots.push(Dot(x: x, y: y))
+        dots = added(dots, x, y)
         draw(dots)
       Event.Resize -> draw(dots)
       Event.Back -> return
@@ -502,6 +524,9 @@ def main() -> Void
   end
 end
 ```
+
+`Up(-1.0, -1.0)` is a touch that the system took away, such as by a gesture;
+the program above skips it with `x >= 0.0`.
 
 A keyboard cannot move the cursor or select: its arrows and its swipe over the
 space bar do nothing. The calls are described in
