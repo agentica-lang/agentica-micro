@@ -308,13 +308,15 @@ impl ResponseScan {
         for &byte in buf.get(self.scanned..).unwrap_or_default() {
             self.scanned = self.scanned.saturating_add(1);
             let line_len = self.scanned.saturating_sub(self.line_start);
+            if byte == b'\n'
+                && (line_len < 2 || buf.get(self.scanned.saturating_sub(2)) != Some(&b'\r'))
+            {
+                return Err(HttpError::BareLf);
+            }
             if self.block_start != 0 && self.scanned.saturating_sub(self.block_start) > MAX_BLOCK {
                 return Err(HttpError::BlockTooLarge);
             }
             if byte == b'\n' {
-                if line_len < 2 || buf.get(self.scanned.saturating_sub(2)) != Some(&b'\r') {
-                    return Err(HttpError::BareLf);
-                }
                 if line_len > MAX_LINE.saturating_add(2) {
                     return Err(HttpError::LineTooLong);
                 }
@@ -1438,11 +1440,17 @@ mod tests {
             bytes.extend(core::iter::repeat_n(b'a', 8187));
             bytes.extend_from_slice(b"\r\n");
         }
-        let mut scan = ResponseScan::default();
-        assert_eq!(scan.advance(&bytes), Ok(false));
-        assert_eq!(scan.allowance(), 1);
-        bytes.push(b'\r');
-        assert_eq!(scan.advance(&bytes), Err(HttpError::BlockTooLarge));
+        for (next, error) in [
+            (b'\r', HttpError::BlockTooLarge),
+            (b'\n', HttpError::BareLf),
+        ] {
+            let mut scan = ResponseScan::default();
+            assert_eq!(scan.advance(&bytes), Ok(false));
+            assert_eq!(scan.allowance(), 1);
+            bytes.push(next);
+            assert_eq!(scan.advance(&bytes), Err(error));
+            bytes.pop();
+        }
     }
 
     #[test]

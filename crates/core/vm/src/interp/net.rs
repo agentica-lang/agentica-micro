@@ -1371,6 +1371,8 @@ mod tests {
                 let step =
                     vm.http_builtin(&host, micro_builtins::http::Http::Idle, 0, 2, &mut turn);
                 assert!(matches!(step, Ok(Flow::Park)));
+                assert!(matches!(port.accept(1, 3), Ok(Some(_))));
+                assert!(matches!(port.write(3, b"x"), Ok(None)));
             } else {
                 assert!(vm.net.find(2).ok_or(INTERNAL)?.enter(Side::Read, task)?);
                 vm.scheduler.task(task)?.net = Some(NetWait::new(2, Side::Read, Some(1), false));
@@ -1389,7 +1391,10 @@ mod tests {
                 .ok_or(INTERNAL)?;
             assert_eq!(ok, slow_probe);
             if slow_probe {
-                assert_eq!(value.as_bool(), Some(true));
+                assert_eq!(value.as_bool(), Some(false), "pending input approved reuse");
+                let mut byte = [0];
+                assert_eq!(port.read(2, &mut byte), Ok(Some(1)));
+                assert_eq!(&byte, b"x");
             }
         }
         Ok(())

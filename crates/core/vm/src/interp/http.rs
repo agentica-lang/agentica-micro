@@ -413,13 +413,13 @@ impl Vm<'_> {
         if !has_turn {
             return Ok(Step::Park(NetWait::new(id, Side::Read, deadline, false)));
         }
-        if !socket.input.pending().is_empty() || socket.input.end.is_some() {
+        if wait.as_ref().is_some_and(NetWait::expired)
+            || !socket.input.pending().is_empty()
+            || socket.input.end.is_some()
+        {
             return Ok(Step::Ok(Value::bool(false)));
         }
         match call.port.probe(id) {
-            Ok(None) if wait.as_ref().is_some_and(NetWait::expired) => {
-                Ok(Step::Ok(Value::bool(true)))
-            }
             Ok(None) => {
                 let mut parked = NetWait::new(id, Side::Read, deadline, true);
                 parked.probing = true;

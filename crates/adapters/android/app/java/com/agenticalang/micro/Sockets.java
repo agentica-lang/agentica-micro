@@ -594,11 +594,11 @@ final class Sockets {
                     }));
                     return PENDING;
                 }
+                if (op == PROBE && link.input != null) return 0;
                 int state = link.read.status(out);
                 if (op == PROBE && state == PENDING && !link.readIsProbe) return 1;
                 if (state < 0) return state;
                 if (op == PROBE) {
-                    if (link.input != null) return 0;
                     link.read = null;
                     return 1;
                 }

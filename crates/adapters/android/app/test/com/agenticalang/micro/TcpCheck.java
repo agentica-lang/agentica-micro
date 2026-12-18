@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
@@ -17,14 +18,24 @@ import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 
 public final class TcpCheck {
+    private static int awaitExchange(String operation, Sockets net, int op, long id, long arg,
+            ByteBuffer in, ByteBuffer out) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        int result;
+        while ((result = net.exchange(op, id, arg, in, out)) == -1) {
+            if (System.nanoTime() - deadline >= 0) {
+                throw new AssertionError(operation + " still pending");
+            }
+            Thread.yield();
+        }
+        return result;
+    }
+
     private static int open(Sockets net, int op, long id, int port) {
         ByteBuffer host = ByteBuffer.wrap("127.0.0.1".getBytes(StandardCharsets.US_ASCII));
         ByteBuffer reply = ByteBuffer.allocate(512);
-        int result;
-        do {
-            result = net.exchange(op, id, port, host, reply);
-            Thread.yield();
-        } while (result == -1);
+        String operation = op == Sockets.LISTEN ? "LISTEN" : "CONNECT";
+        int result = awaitExchange(operation, net, op, id, port, host, reply);
         if (result < 0) throw new AssertionError("open failed: " + result);
         return Short.toUnsignedInt(reply.getShort(0));
     }
@@ -81,25 +92,46 @@ public final class TcpCheck {
                     if (net.exchange(11, 1, 0, null, reply) != 1) {
                         throw new AssertionError("idle probe waited on an abandoned read");
                     }
+                    checkPublishedInputBeforeReadCompletion(net, reply);
                     peer.getOutputStream().write('x');
-                    int state;
-                    do {
-                        state = net.exchange(3, 1, 1, null, reply);
-                        Thread.yield();
-                    } while (state == -1);
+                    int state = awaitExchange("READ", net, 3, 1, 1, null, reply);
                     if (state != 1 || reply.get(0) != 'x') throw new AssertionError("read lost its bytes");
 
                     if (net.exchange(11, 1, 0, null, reply) != -1) {
                         throw new AssertionError("a new probe must wait for its own check");
                     }
-                    do {
-                        state = net.exchange(11, 1, 0, null, reply);
-                        Thread.yield();
-                    } while (state == -1);
+                    state = awaitExchange("PROBE", net, 11, 1, 0, null, reply);
                     if (state != 1) throw new AssertionError("probe did not report idle input");
                 }
             } finally {
                 net.finish();
+            }
+        }
+    }
+
+    private static void checkPublishedInputBeforeReadCompletion(Sockets net, ByteBuffer reply)
+            throws ReflectiveOperationException {
+        synchronized (net) {
+            var links = Sockets.class.getDeclaredField("links");
+            links.setAccessible(true);
+            Object link = ((java.util.Map<?, ?>) links.get(net)).get(1L);
+            var input = link.getClass().getDeclaredField("input");
+            input.setAccessible(true);
+            var count = link.getClass().getDeclaredField("count");
+            count.setAccessible(true);
+            try {
+                for (byte[] bytes : new byte[][] { { 'x' }, {} }) {
+                    input.set(link, bytes);
+                    count.setInt(link, bytes.length);
+                    int state = net.exchange(11, 1, 0, null, reply);
+                    if (state != 0) {
+                        throw new AssertionError("probe missed published input of length "
+                                + bytes.length + ": " + state);
+                    }
+                }
+            } finally {
+                input.set(link, null);
+                count.setInt(link, 0);
             }
         }
     }
@@ -179,11 +211,8 @@ public final class TcpCheck {
                 ByteBuffer in = ByteBuffer.allocate(4 + host.length);
                 in.putInt(host.length).put(host).flip();
                 ByteBuffer reply = ByteBuffer.allocate(512);
-                int result;
-                do {
-                    result = net.exchange(Sockets.CONNECT_TLS, 1, server.getLocalPort(), in, reply);
-                    Thread.yield();
-                } while (result == -1);
+                int result = awaitExchange("CONNECT_TLS", net, Sockets.CONNECT_TLS,
+                        1, server.getLocalPort(), in, reply);
                 if (result < 0) throw new AssertionError("trusted TLS connect failed: " + result);
 
                 if (net.exchange(10, 1, 0, null, reply) != 0) {
@@ -193,7 +222,7 @@ public final class TcpCheck {
                 // Send 1 byte so the peer enters its wait, then fill the buffer and close with a 200 ms linger.
                 ByteBuffer one = ByteBuffer.wrap(new byte[] { 'x' });
                 net.exchange(4, 1, 0, one, reply); // WRITE
-                while (net.exchange(5, 1, 0, null, reply) == -1) Thread.yield(); // SENT
+                awaitExchange("SENT", net, 5, 1, 0, null, reply);
 
                 byte[] tail = new byte[8 * 1024 * 1024];
                 net.exchange(Sockets.CLOSE, 1, 200L << 32, ByteBuffer.wrap(tail), null);
@@ -266,11 +295,8 @@ public final class TcpCheck {
                 ByteBuffer in = ByteBuffer.allocate(4 + host.length);
                 in.putInt(host.length).put(host).flip();
                 ByteBuffer reply = ByteBuffer.allocate(512);
-                int result;
-                do {
-                    result = net.exchange(Sockets.CONNECT_TLS, 1, server.getLocalPort(), in, reply);
-                    Thread.yield();
-                } while (result == -1);
+                int result = awaitExchange("CONNECT_TLS", net, Sockets.CONNECT_TLS,
+                        1, server.getLocalPort(), in, reply);
                 if (result != -7) {
                     throw new AssertionError("expected untrusted TLS refusal (-7), got " + result);
                 }
