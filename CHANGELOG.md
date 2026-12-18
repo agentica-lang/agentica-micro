@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0-beta.1] - 2026-12-18
+
 ### Added
 
 - `std/http` client (`HttpWire.encode_request`, `read_response`, `chunked`,
@@ -171,7 +173,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.3.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.4.0-beta.1...HEAD
+[0.4.0-beta.1]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.3.0...0.4.0-beta.1
 [0.3.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.3.0-beta.2...0.3.0
 [0.3.0-beta.2]:
