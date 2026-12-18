@@ -24,6 +24,7 @@ pub(super) const OUTSIDE: &[(&str, u32)] = &[
     ("BddScenario.srand", 1),
     ("BddScenario.uncount", 0),
     ("Bytes.build", 1),
+    #[cfg(not(feature = "http"))]
     ("Bytes.decode", 2),
     ("Bytes.incomplete_utf8_length", 1),
     ("Bytes.scrub", 2),
@@ -67,19 +68,28 @@ pub(super) const OUTSIDE: &[(&str, u32)] = &[
     ("FrontEnd.std_source", 1),
     ("FrontEnd.stdin_bytes.bytes", 0),
     ("HttpWire.accept", 1),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.chunk.bytes", 3),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.chunk_read", 2),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.chunked", 1),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.clean_eof?", 1),
     ("HttpWire.close_server", 1),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.close_write", 1),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.connect_context", 4),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.encode_request", 8),
     ("HttpWire.encode_response", 3),
     ("HttpWire.error_answer", 1),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.idle?", 2),
     ("HttpWire.local_port", 1),
     ("HttpWire.read_head.bytes", 4),
+    #[cfg(not(feature = "http"))]
     ("HttpWire.read_response", 4),
     ("HttpWire.server", 3),
     ("HttpWire.spawn", 3),
@@ -282,6 +292,7 @@ pub(super) const OUTSIDE: &[(&str, u32)] = &[
     ("Std.source", 1),
     ("String.edit_distance", 2),
     ("String.edit_distance", 3),
+    #[cfg(not(feature = "http"))]
     ("String.encode", 2),
     ("String.jaro_winkler", 2),
     ("System.env", 1),

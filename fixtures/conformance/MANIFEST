@@ -147,22 +147,22 @@ handle-task-return	outside	builtin File.open/3
 heredoc	core	-
 heredoc-error	core	-
 hmac	outside	builtin OpenSSL.HMAC.sha256_hexdigest.bytes/2
-http-client	outside	builtin HttpWire.encode_request/8
-http-client-cancel	outside	builtin HttpWire.encode_request/8
-http-client-extra-bytes	outside	builtin HttpWire.encode_request/8
-http-errors	outside	builtin HttpWire.encode_request/8
+http-client	outside	builtin Task.spawn_owning/2
+http-client-cancel	outside	builtin Task.spawn_owning/2
+http-client-extra-bytes	outside	builtin Task.spawn_owning/2
+http-errors	outside	builtin Task.spawn_owning/2
 http-json	outside	builtin JSON.schema/1
-http-server	outside	builtin HttpWire.encode_request/8
-http-server-cancelled-body	outside	builtin HttpWire.encode_request/8
-http-server-close	outside	builtin HttpWire.encode_request/8
+http-server	outside	builtin Task.spawn_owning/2
+http-server-cancelled-body	outside	builtin Task.spawn_owning/2
+http-server-close	outside	builtin Task.spawn_owning/2
 http-server-crash	outside	builtin Task.unobserved_crash/0
-http-server-owner-cancel	outside	builtin HttpWire.encode_request/8
+http-server-owner-cancel	outside	builtin Task.spawn_owning/2
 http-server-owner-crash	outside	builtin Task.spawn_owning/2
-http-server-slow	outside	builtin HttpWire.encode_request/8
+http-server-slow	outside	builtin Task.spawn_owning/2
 http-server-spawn-owning	outside	builtin Task.spawn_owning/2
-http-server-stream	outside	builtin HttpWire.encode_request/8
-http-server-stream-backed-up	outside	builtin HttpWire.encode_request/8
-http-server-stream-reason	outside	builtin HttpWire.encode_request/8
+http-server-stream	outside	builtin Task.spawn_owning/2
+http-server-stream-backed-up	outside	builtin Task.spawn_owning/2
+http-server-stream-reason	outside	builtin Task.spawn_owning/2
 implicit-return	core	-
 imports	core	-
 imports-named	core	-
@@ -314,7 +314,7 @@ range-enumerable	core	-
 range-size-overflow	core	-
 range-to-a-count	core	-
 ranges	core	-
-record-defaults	outside	builtin HttpWire.encode_request/8
+record-defaults	outside	builtin Task.spawn_owning/2
 ref-new	outside	builtin Ref.new/0
 regex-literal	outside	builtin RegexEngine.search/7
 result-registers	core	-
@@ -458,7 +458,7 @@ tcp-echo	core	-
 tcp-errors	core	-
 tcp-exit	core	-
 tcp-limits	core	-
-tcp-recv-no-limit	outside	builtin Bytes.decode/2
+tcp-recv-no-limit	core	-
 tcp-tasks	core	-
 template-codec	outside	builtin JSON.schema/1
 term-decode	refused	LOAD-UNSUPPORTED-FLOAT32
@@ -479,7 +479,7 @@ test-protocol	outside	builtin Test.test/2
 test-report-exit	core	-
 test-report-run	core	-
 test-run-task	outside	builtin Test.run/1
-text-codecs	outside	builtin String.encode/2
+text-codecs	outside	builtin Bytes.scrub/2
 time	core	-
 time-dates	outside	builtin Time.Date.new/3
 time-math	outside	builtin Time.Date.format_iso8601/1
@@ -500,10 +500,10 @@ udp-errors	outside	builtin UDP.bind/2
 unicode-error	core	-
 unwrap-control-error	core	-
 unwrap-error	core	-
-utf8-error-position	outside	builtin Bytes.decode/2
+utf8-error-position	outside	builtin Path.join/1
 value-equality	core	-
-written-type-names	outside	builtin HttpWire.encode_request/8
-written-type-names-files	outside	builtin HttpWire.encode_request/8
+written-type-names	outside	builtin Task.spawn_owning/2
+written-type-names-files	outside	builtin Task.spawn_owning/2
 x25519	outside	builtin OpenSSL.Digest.hexdecode.bytes/1
 young-steppers	outside	builtin String.edit_distance/2
 zlib-bytes	outside	builtin Zlib.deflate.bytes/3

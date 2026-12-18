@@ -501,9 +501,24 @@ it is not done. The VM then parks the task, and runs the call again when
 `Net::ready` names the socket. `Wait::net` is true while a task waits on a
 socket, a cancelled send has bytes left or a write buffer holds some, so the
 adapter's wait ends when there is news. `Net::tls` provides optional client TLS
-(`Tls::check_client`, `Tls::connect`, `Tls::alpn`); targets without it refuse
-`TLS` calls with `RUNTIME-UNSUPPORTED-BUILTIN`. After a TLS handshake, the
-socket uses the same `read`, `write`, `close` and limits as plain TCP.
+(`Tls::check_client`, `Tls::connect`, `Tls::alpn`, `Tls::clean_eof`); targets
+without it refuse `TLS` and `HttpWire.connect_context` calls with
+`RUNTIME-UNSUPPORTED-BUILTIN`. After a TLS handshake, the socket uses the same
+`read`, `write`, `close` and limits as plain TCP. `Net::close_write` closes the
+write half of a socket after its buffered writes finish. `Net::probe` checks
+whether input is idle and keeps any bytes it finds. An idle check on an
+outstanding read answers from what has arrived. A slow probe releases its
+turn at the deadline, returns `false` and leaves the socket open.
+Response-head reads
+advance a scan across waits and take at most 4 KiB per read, within the space
+left for a line and the header block.
+
+The `http` feature of `micro-builtins` and `micro-vm` (off by default; on for
+native, Android and tests) enables the `std/http` client builtins
+(`HttpWire.encode_request`, `read_response`, `chunked`, `chunk.bytes`,
+`chunk_read`, `clean_eof?`, `close_write`, `connect_context`, `idle?`, plus
+`Bytes.decode` and `String.encode`). Targets with `http` off refuse them with
+`RUNTIME-UNSUPPORTED-BUILTIN`.
 
 An adapter with threads keeps to these rules:
 
@@ -556,12 +571,12 @@ The native adapter (Linux) uses blocking `std` sockets with threads:
   cancelled one goes on until the system gives up, which is about two minutes for
   each address that does not answer, and then closes what it opened. The exit of
   the program waits for no thread.
-- A connection has a reader from its first read to the end of the input, and a
+- A connection has a reader from its first read to close, and a
   writer from its first send. A listener has one thread for each address. The
   close of the socket ends them.
 - A closed connection with bytes of the write buffer keeps its writer, and has
   one thread that ends it at the limit. The run waits for them at its end.
-- A connection holds at most three parts of 64 KiB of input and one of 256 KiB of
+- A connection holds at most one part of 64 KiB of input and one of 256 KiB of
   output, and nothing of them when idle. A closed one holds what its write buffer
   had until that is out. VM write buffers count for `--max-heap` until close.
   A listener address holds at most two connections that no `accept`
@@ -579,10 +594,12 @@ has up to 30 seconds to send the remaining buffer. A recreated activity
 shows the same run, and its sockets live until that run ends. A DNS lookup
 may return after cancellation, in which case its result is discarded.
 
-For client TLS, Android connects a plain `Socket` first, wraps it in an
+For client TLS, Android connects a plain `Socket` first and wraps it in an
 `SSLSocket` with system trust, `HTTPS` hostname verification, SNI for hostnames
 (none for IP literals), TLSv1.2 and TLSv1.3 only, and ALPN on API 29 or higher.
-Because `SSLSocket.close` sends `close_notify` and can block or write, closing
+The transport records TCP EOF so a TLS read that ends on a bare FIN can
+report truncation. Because `SSLSocket.close` sends `close_notify` and can
+block or write, closing
 an `SSLSocket` (including one still handshaking) runs on a background thread
 instead of the VM thread.
 
@@ -929,9 +946,9 @@ file. The root `exclude` lists it. The core does not change.
 
 - A JIT (a compiler that makes machine code while the program runs).
 - Running the tasks of one VM across multiple cores.
-- TLS, UDP, HTTP, processes, `extern` (FFI, the foreign function interface, for
-  calls into other languages) and the environment. They fail with
-  `RUNTIME-UNSUPPORTED-BUILTIN`.
+- UDP, HTTP server, TLS server, processes, `extern` (FFI, the foreign function
+  interface, for calls into other languages) and the environment. They fail
+  with `RUNTIME-UNSUPPORTED-BUILTIN`.
 - A compiler. The pinned `agentica compile` makes every `.agcb`.
 - Session loads and the REPL (an interactive prompt).
 - Reading more than one format version.

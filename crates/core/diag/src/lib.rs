@@ -90,6 +90,7 @@ codes! {
     RuntimeTaskCrashed = "RUNTIME-TASK-CRASHED",
     RuntimeTaskAwaitCycle = "RUNTIME-TASK-AWAIT-CYCLE",
     RuntimeStepLimit = "RUNTIME-STEP-LIMIT",
+    RuntimeTlsContextAlpn = "RUNTIME-TLS-CONTEXT-ALPN",
     RuntimeUnsupportedBuiltin = "RUNTIME-UNSUPPORTED-BUILTIN",
     RuntimeUnwrapError = "RUNTIME-UNWRAP-ERROR",
     RuntimeUnwrapNone = "RUNTIME-UNWRAP-NONE",

@@ -5,6 +5,8 @@ import android.system.ErrnoException;
 import android.system.OsConstants;
 import java.io.Closeable;
 import java.io.EOFException;
+import java.io.FilterInputStream;
+import java.io.InputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.*;
@@ -33,7 +35,7 @@ import javax.net.ssl.SSLSocketFactory;
 /** Blocking Java sockets. Only the VM thread calls exchange. */
 final class Sockets {
     static final int CONNECT = 0, LISTEN = 1, ACCEPT = 2, CLOSE = 6, CONNECT_TLS = 7;
-    private static final int READ = 3, WRITE = 4, SENT = 5, ALPN = 8;
+    private static final int READ = 3, WRITE = 4, SENT = 5, ALPN = 8, CLOSE_WRITE = 9, CLEAN_EOF = 10, PROBE = 11;
     private static final int PENDING = -1;
     private static final int CHUNK = 16 * 1024;
     private static final ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1);
@@ -149,6 +151,33 @@ final class Sockets {
         }
     }
 
+    private static final class TlsTransport extends Socket {
+        boolean readThroughStream, eof;
+
+        TlsTransport() {
+            super(Proxy.NO_PROXY);
+        }
+
+        // Conscrypt can report either TLS close_notify or a bare TCP FIN as -1.
+        @Override public InputStream getInputStream() throws IOException {
+            return new FilterInputStream(super.getInputStream()) {
+                @Override public int read() throws IOException {
+                    readThroughStream = true;
+                    int got = in.read();
+                    if (got < 0) eof = true;
+                    return got;
+                }
+
+                @Override public int read(byte[] bytes, int offset, int length) throws IOException {
+                    readThroughStream = true;
+                    int got = in.read(bytes, offset, length);
+                    if (got < 0) eof = true;
+                    return got;
+                }
+            };
+        }
+    }
+
     private final class Link {
         Socket socket;
         Socket plainSocket;
@@ -163,6 +192,7 @@ final class Sockets {
         byte[] input;
         int count;
         String alpn = "";
+        boolean cleanEof, readIsProbe;
 
         boolean opening(Closeable candidate) {
             synchronized (Sockets.this) {
@@ -172,11 +202,11 @@ final class Sockets {
             }
         }
 
-        Socket connectPlain(String host, int port) throws Throwable {
+        Socket connectPlain(String host, int port, boolean tls) throws Throwable {
             IOException failed = new UnknownHostException(host);
             InetAddress[] addresses = InetAddress.getAllByName(host);
             for (int i = 0; i < addresses.length; i++) {
-                Socket candidate = new Socket(Proxy.NO_PROXY);
+                Socket candidate = tls ? new TlsTransport() : new Socket(Proxy.NO_PROXY);
                 if (!opening(candidate)) {
                     shut(candidate);
                     return null;
@@ -201,7 +231,7 @@ final class Sockets {
 
         void open(String host, int port, boolean listen) throws Throwable {
             if (!listen) {
-                Socket plain = connectPlain(host, port);
+                Socket plain = connectPlain(host, port, false);
                 if (plain == null) return;
                 boolean abort = false;
                 synchronized (Sockets.this) {
@@ -251,7 +281,7 @@ final class Sockets {
             String tlsHost = host.endsWith(".") && host.length() > 1
                     ? host.substring(0, host.length() - 1)
                     : host;
-            Socket plain = connectPlain(host, port);
+            Socket plain = connectPlain(host, port, true);
             if (plain == null) return;
             SSLSocket ssl = null;
             try {
@@ -355,19 +385,34 @@ final class Sockets {
             }
         }
 
-        void read(int size) throws IOException {
+        void read(int size, boolean probe) throws IOException {
             byte[] chunk = new byte[size];
             int got;
+            boolean clean = true;
+            if (probe) socket.setSoTimeout(1);
             try {
                 got = Math.max(0, socket.getInputStream().read(chunk));
+            } catch (SocketTimeoutException e) {
+                if (probe) return;
+                throw e;
             } catch (EOFException e) {
-                if (socket instanceof SSLSocket) got = 0;
-                else throw e;
+                if (socket instanceof SSLSocket) {
+                    got = 0;
+                    clean = false;
+                } else {
+                    throw e;
+                }
+            } finally {
+                if (probe && !socket.isClosed()) socket.setSoTimeout(0);
             }
             synchronized (Sockets.this) {
                 if (!closed) {
                     input = chunk;
                     count = got;
+                    if (got == 0 && plainSocket instanceof TlsTransport) {
+                        TlsTransport transport = (TlsTransport) plainSocket;
+                        cleanEof = clean && transport.readThroughStream && !transport.eof;
+                    }
                 }
             }
         }
@@ -538,17 +583,29 @@ final class Sockets {
         switch (op) {
             case ACCEPT:
             case READ:
+            case PROBE:
                 if (link.read == null) {
                     Job job = link.read = new Job();
+                    link.readIsProbe = op == PROBE;
                     if (link.reader == null) link.reader = worker(op == ACCEPT ? "accept" : "read");
                     link.reader.execute(() -> job.perform(id, () -> {
                         if (op == ACCEPT) link.accept();
-                        else link.read((int) arg);
+                        else link.read(op == PROBE ? 1 : (int) arg, op == PROBE);
                     }));
                     return PENDING;
                 }
+                if (op == PROBE && link.input != null) return 0;
                 int state = link.read.status(out);
+                if (op == PROBE && state == PENDING && !link.readIsProbe) return 1;
                 if (state < 0) return state;
+                if (op == PROBE) {
+                    link.read = null;
+                    return 1;
+                }
+                if (op == READ && link.input == null) {
+                    link.read = null;
+                    return exchange(op, id, arg, in, out);
+                }
                 if (op == ACCEPT) {
                     Link next = new Link();
                     next.socket = link.accepted;
@@ -582,6 +639,13 @@ final class Sockets {
                 int n = Math.min(bytes.length, out.remaining());
                 out.put(bytes, 0, n);
                 return n;
+            case CLOSE_WRITE:
+                if (link.socket != null && !(link.socket instanceof SSLSocket)) {
+                    try { link.socket.shutdownOutput(); } catch (Throwable ignored) {}
+                }
+                return 0;
+            case CLEAN_EOF:
+                return (!(link.socket instanceof SSLSocket) || link.cleanEof) ? 1 : 0;
             default:
                 return -6;
         }

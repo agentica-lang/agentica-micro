@@ -14,6 +14,7 @@ test:
     cargo fetch --locked --manifest-path crates/adapters/qemu/Cargo.toml
     cargo fetch --locked --manifest-path crates/adapters/esp32s3/Cargo.toml
     cargo test --locked --workspace
+    cargo test --locked -p micro-vm --no-default-features --test report http_and_codecs_are_refused_with_the_feature_off
 
 # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves the core is no_std + alloc.
 targets:

@@ -13,11 +13,11 @@ use super::{Fault, Flow, INTERNAL, Turn, Vm, WRONG_TAG};
 
 const HEAP: Code = Code::RuntimeHeapLimit;
 const NO_HOST: &str = "network: host not found";
-const READ_FAILED: &str = "could not read from the stream";
+pub(super) const READ_FAILED: &str = "could not read from the stream";
 const WRITE_FAILED: &str = "could not write to the stream";
-const SOCKET: &str = "TCP.Socket";
+pub(super) const SOCKET: &str = "TCP.Socket";
 const LISTENER: &str = "TCP.Listener";
-const TLS_CONTEXT: &str = "TLS.Context";
+pub(super) const TLS_CONTEXT: &str = "TLS.Context";
 /// The longest line, and the most bytes of one call.
 const LIMIT: usize = 1_048_576;
 /// What the write buffer holds before a write waits, unless the program says.
@@ -25,14 +25,14 @@ const OUT_LIMIT: usize = 65_536;
 const READ_AHEAD: usize = 4096;
 const READ_MOST: usize = 65_536;
 
-const SOCKET_CLOSED: Step = Step::Fail("net.closed", "network: socket is closed");
+pub(super) const SOCKET_CLOSED: Step = Step::Fail("net.closed", "network: socket is closed");
 const LISTENER_CLOSED: Step = Step::Fail("net.closed", "network: listener is closed");
 const TIMED_OUT: Step = Step::Fail("net.timeout", "network: operation timed out");
 
 /// What a task waits for on a socket. The first task of `Read` and of `Write`
 /// does its operation and the others wait for their turn.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(super) enum Side {
     Read,
     Write,
 }
@@ -53,38 +53,51 @@ pub(super) struct NetWait {
     /// Whether its operation is under way, or it waits for its turn.
     has_turn: bool,
     expired: bool,
+    pub(super) probing: bool,
     /// The text or the bytes of a send, and how many of them are out.
     sending: Option<(Value, usize)>,
     flush: Option<Flush>,
+    #[cfg(feature = "http")]
+    pub(super) head_scan: micro_builtins::http::ResponseScan,
 }
 
-enum End {
+pub(super) enum End {
     Eof,
     Failed(NetError),
 }
 
 #[derive(Default)]
-struct Input {
+pub(super) struct Input {
     data: Vec<u8>,
     start: usize,
     /// The bytes after `start` that hold no line feed.
     scanned: usize,
-    end: Option<End>,
+    pub(super) end: Option<End>,
 }
 
 impl Input {
-    fn pending(&self) -> &[u8] {
+    pub(super) fn pending(&self) -> &[u8] {
         self.data.get(self.start..).unwrap_or_default()
     }
 
     /// Reads once. `false` when nothing has come.
-    fn fill(&mut self, port: &dyn Net, id: u64, want: Option<usize>) -> Result<bool, Code> {
+    pub(super) fn fill(
+        &mut self,
+        port: &dyn Net,
+        id: u64,
+        want: Option<usize>,
+    ) -> Result<bool, Code> {
+        let room = want
+            .map_or(0, |n| n.saturating_sub(self.pending().len()))
+            .clamp(READ_AHEAD, READ_MOST);
+        self.fill_room(port, id, room)
+    }
+
+    pub(super) fn fill_room(&mut self, port: &dyn Net, id: u64, room: usize) -> Result<bool, Code> {
         self.data.drain(..self.start);
         self.start = 0;
         let have = self.data.len();
-        let room = want
-            .map_or(0, |n| n.saturating_sub(have))
-            .clamp(READ_AHEAD, READ_MOST);
+
         self.data.try_reserve(room).map_err(|_| HEAP)?;
         self.data.resize(have.saturating_add(room), 0);
         let got = port.read(id, self.data.get_mut(have..).unwrap_or_default());
@@ -122,7 +135,7 @@ impl Input {
             }
     }
 
-    fn consume(&mut self, count: usize) {
+    pub(super) fn consume(&mut self, count: usize) {
         self.start = self.start.saturating_add(count);
         self.scanned = 0;
         if self.pending().is_empty() {
@@ -170,12 +183,12 @@ impl Input {
     }
 }
 
-struct Socket {
+pub(super) struct Socket {
     id: u64,
     /// The task whose end closes the socket.
     owner: TaskKey,
     peer: Option<(Value, u16)>,
-    input: Input,
+    pub(super) input: Input,
     /// The rest of a cancelled send, which keeps the turn to write.
     rest: Option<(Value, usize)>,
     /// What `TCP.write` left, sent up to `out_sent`. Nothing while there is a
@@ -189,6 +202,7 @@ struct Socket {
     flushers: Vec<(TaskKey, usize)>,
     /// Closed for the program, and open until its last flusher ends.
     closing: bool,
+    half_close_pending: bool,
 }
 
 impl Socket {
@@ -202,7 +216,7 @@ impl Socket {
 
     /// Whether it is the turn of `task`, which joins the queue if needed.
     #[allow(clippy::disallowed_methods, reason = "one reserved slot")]
-    fn enter(&mut self, side: Side, task: TaskKey) -> Result<bool, Code> {
+    pub(super) fn enter(&mut self, side: Side, task: TaskKey) -> Result<bool, Code> {
         let queue = self.queue(side);
         if !queue.contains(&task) {
             queue.try_reserve(1).map_err(|_| HEAP)?;
@@ -261,16 +275,33 @@ impl Socket {
             }
             self.rest = None;
         }
-        if self.out.is_empty() {
-            return;
+        if !self.out.is_empty() {
+            match push(port, self.id, &self.out, &mut self.out_sent) {
+                Ok(false) => return,
+                Ok(true) => {}
+                Err(error) => self.out_error = Some(error),
+            }
+            self.out = Vec::new();
+            self.out_sent = 0;
         }
-        match push(port, self.id, &self.out, &mut self.out_sent) {
-            Ok(false) => return,
-            Ok(true) => {}
-            Err(error) => self.out_error = Some(error),
+        self.finish_half_close(port);
+    }
+
+    #[cfg(feature = "http")]
+    pub(super) fn request_half_close(&mut self, port: &dyn Net) {
+        self.half_close_pending = true;
+        self.finish_half_close(port);
+    }
+
+    fn finish_half_close(&mut self, port: &dyn Net) {
+        if self.half_close_pending
+            && self.rest.is_none()
+            && self.out.is_empty()
+            && self.queues[1].is_empty()
+        {
+            self.half_close_pending = false;
+            port.close_write(self.id);
         }
-        self.out = Vec::new();
-        self.out_sent = 0;
     }
 
     fn end(&mut self, port: &dyn Net, linger: bool) {
@@ -322,12 +353,12 @@ impl Socket {
     }
 }
 
-struct TlsContext {
+pub(super) struct TlsContext {
     id: u64,
     ca_file: String,
     cert_file: String,
     key_file: String,
-    alpn: Vec<String>,
+    pub(super) alpn: Vec<String>,
 }
 
 impl TlsContext {
@@ -375,13 +406,13 @@ impl<'a> Network<'a> {
         }
     }
 
-    fn find_context(&self, id: u64) -> Option<&TlsContext> {
+    pub(super) fn find_context(&self, id: u64) -> Option<&TlsContext> {
         let at = self.contexts.binary_search_by_key(&id, |c| c.id).ok()?;
         self.contexts.get(at)
     }
 
     /// The socket of a handle.
-    fn find(&mut self, id: u64) -> Option<&mut Socket> {
+    pub(super) fn find(&mut self, id: u64) -> Option<&mut Socket> {
         self.find_any(id).filter(|socket| !socket.closing)
     }
 
@@ -394,7 +425,7 @@ impl<'a> Network<'a> {
     /// deadline does not start; the close of a socket in time goes first.
     fn is_late(&mut self, wait: &NetWait, now_ms: u64) -> bool {
         wait.expired
-            || !wait.has_turn
+            || (!wait.has_turn || wait.probing)
                 && wait.deadline_ms.is_some_and(|deadline| deadline <= now_ms)
                 && self.find(wait.socket).is_some()
     }
@@ -421,6 +452,7 @@ impl<'a> Network<'a> {
             queues: Default::default(),
             flushers: Vec::new(),
             closing: false,
+            half_close_pending: false,
         });
     }
 
@@ -538,25 +570,37 @@ impl<'a> Network<'a> {
         task: TaskKey,
         parked: Option<&NetWait>,
     ) -> Result<(), Code> {
+        let port = self.port;
         let Some(socket) = self.find_any(id) else {
             return Ok(());
         };
         socket.leave(scheduler, task, parked)?;
+        if let Some(port) = port {
+            socket.finish_half_close(port);
+        }
         self.end_closing(scheduler, id)
     }
 }
 
 impl NetWait {
-    fn new(socket: u64, side: Side, deadline_ms: Option<u64>, has_turn: bool) -> Self {
+    pub(super) fn new(socket: u64, side: Side, deadline_ms: Option<u64>, has_turn: bool) -> Self {
         Self {
             socket,
             side,
             deadline_ms,
             has_turn,
             expired: false,
+            probing: false,
             sending: None,
             flush: None,
+            #[cfg(feature = "http")]
+            head_scan: Default::default(),
         }
+    }
+
+    #[cfg(feature = "http")]
+    pub(super) fn expired(&self) -> bool {
+        self.expired
     }
 
     pub(super) fn expire(&mut self) {
@@ -565,7 +609,7 @@ impl NetWait {
 }
 
 /// How one run of a call ends.
-enum Step {
+pub(super) enum Step {
     Done(Value),
     Ok(Value),
     Text(Outcome),
@@ -574,6 +618,13 @@ enum Step {
     /// A system error under this first line, and the host and port of an open.
     System(&'static str, NetError, Option<(Value, i64)>),
     Park(NetWait),
+}
+
+/// The error stays with the socket for the next call, so this is a copy.
+#[allow(clippy::disallowed_methods, reason = "room reserved before the copy")]
+#[cfg(feature = "http")]
+pub(super) fn copy_net_error(error: &NetError) -> Result<NetError, Code> {
+    copy(error)
 }
 
 /// The error stays with the socket for the next call, so this is a copy.
@@ -672,7 +723,7 @@ impl<'a> Vm<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn net_builtin<H: Host>(
+    pub(super) fn net_builtin<H: Host>(
         &mut self,
         host: &H,
         start: usize,
@@ -706,8 +757,14 @@ impl<'a> Vm<'a> {
             args: &args,
             arity,
         };
+        let wait = wait.map(|mut wait| {
+            if self.net.is_late(&wait, call.now_ms) {
+                wait.expire();
+            }
+            wait
+        });
         let step = match wait {
-            Some(wait) if self.net.is_late(&wait, call.now_ms) => {
+            Some(wait) if wait.expired && !wait.probing => {
                 // The peer may have a part of the operation under way.
                 if wait.has_turn && !is_accept {
                     self.net.close(&mut self.scheduler, wait.socket, false)?;
@@ -1056,7 +1113,7 @@ impl<'a> Vm<'a> {
         Ok(Step::Ok(handle))
     }
 
-    fn tls_connect(
+    pub(super) fn tls_connect(
         &mut self,
         tls: &dyn Tls,
         call: &Call<'_>,
@@ -1227,23 +1284,23 @@ fn try_copy_str(s: &str) -> Result<String, Code> {
     Ok(out)
 }
 
-struct Call<'c> {
-    task: TaskKey,
-    port: &'c dyn Net,
+pub(super) struct Call<'c> {
+    pub(super) task: TaskKey,
+    pub(super) port: &'c dyn Net,
     now_ms: u64,
-    args: &'c [Value; 4],
+    pub(super) args: &'c [Value; 4],
     arity: usize,
 }
 
 impl Call<'_> {
-    fn int(&self, index: usize) -> Result<i64, Fault> {
+    pub(super) fn int(&self, index: usize) -> Result<i64, Fault> {
         self.args
             .get(index)
             .and_then(Value::as_int)
             .ok_or(WRONG_TAG)
     }
 
-    fn id(&self, name: &str) -> Result<u64, Fault> {
+    pub(super) fn id(&self, name: &str) -> Result<u64, Fault> {
         let handle = &self.args[0];
         let key = handle.resource_key().ok_or(WRONG_TAG)?;
         if handle.resource_name() != Some(name) {
@@ -1254,7 +1311,7 @@ impl Call<'_> {
 
     /// When the timeout of argument `index` ends, set by the first run of the
     /// call; no limit when the call has no such argument.
-    fn deadline(
+    pub(super) fn deadline(
         &self,
         index: usize,
         wait: &Option<NetWait>,
@@ -1274,5 +1331,104 @@ impl Call<'_> {
         } else {
             Ok(Some(timer_deadline(self.now_ms, timeout.unsigned_abs())))
         })
+    }
+}
+
+#[cfg(all(test, feature = "http"))]
+mod tests {
+    use super::*;
+    use micro_testkit::FakeNet;
+
+    #[test]
+    fn idle_expiry_releases_the_read_queue_without_closing() -> Result<(), Code> {
+        for slow_probe in [false, true] {
+            let port = FakeNet::with_pending_probe();
+            let mut host = micro_testkit::FakeHost::default();
+            let mut vm = Vm::load(include_bytes!(
+                "../../../../../fixtures/net/http_client.agcb"
+            ))
+            .map_err(|_| INTERNAL)?;
+            vm.set_net(&port);
+            assert!(matches!(port.listen(1, "localhost", 8000), Ok(Some(_))));
+            assert!(matches!(
+                Net::connect(&port, 2, "localhost", 8000),
+                Ok(None)
+            ));
+            assert!(matches!(
+                Net::connect(&port, 2, "localhost", 8000),
+                Ok(Some(_))
+            ));
+            let task = vm.scheduler.active_key()?;
+            vm.net.insert(2, task);
+            vm.grow(2).map_err(|fault| fault.code)?;
+            *vm.register_mut(0, 0).map_err(|fault| fault.code)? = handle(SOCKET, 2, 0)?;
+            *vm.register_mut(0, 1).map_err(|fault| fault.code)? = Value::int(1);
+            let mut turn = Turn {
+                budget: 100,
+                used: 0,
+            };
+            if slow_probe {
+                let step =
+                    vm.http_builtin(&host, micro_builtins::http::Http::Idle, 0, 2, &mut turn);
+                assert!(matches!(step, Ok(Flow::Park)));
+                assert!(matches!(port.accept(1, 3), Ok(Some(_))));
+                assert!(matches!(port.write(3, b"x"), Ok(None)));
+            } else {
+                assert!(vm.net.find(2).ok_or(INTERNAL)?.enter(Side::Read, task)?);
+                vm.scheduler.task(task)?.net = Some(NetWait::new(2, Side::Read, Some(1), false));
+            }
+            host.wait_for(Some(2_000_000));
+            let step = vm.http_builtin(&host, micro_builtins::http::Http::Idle, 0, 2, &mut turn);
+            assert!(matches!(step, Ok(Flow::Next)));
+            let socket = vm.net.find(2);
+            assert!(socket.is_some(), "idle expiry closed the socket");
+            assert!(socket.ok_or(INTERNAL)?.queue(Side::Read).is_empty());
+            let (ok, value) = vm
+                .state
+                .registers
+                .first()
+                .and_then(Value::as_result)
+                .ok_or(INTERNAL)?;
+            assert_eq!(ok, slow_probe);
+            if slow_probe {
+                assert_eq!(value.as_bool(), Some(false), "pending input approved reuse");
+                let mut byte = [0];
+                assert_eq!(port.read(2, &mut byte), Ok(Some(1)));
+                assert_eq!(&byte, b"x");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn half_close_waits_for_the_write_acknowledgement() -> Result<(), Code> {
+        let port = FakeNet::default();
+        assert!(matches!(port.listen(1, "localhost", 8000), Ok(Some(_))));
+        assert!(matches!(
+            Net::connect(&port, 2, "localhost", 8000),
+            Ok(None)
+        ));
+        assert!(matches!(
+            Net::connect(&port, 2, "localhost", 8000),
+            Ok(Some(_))
+        ));
+        assert!(matches!(port.accept(1, 3), Ok(Some(_))));
+        let mut net = Network::default();
+        net.insert(
+            2,
+            TaskKey {
+                index: 0,
+                generation: 0,
+            },
+        );
+        let socket = net.find(2).ok_or(INTERNAL)?;
+        socket.buffer(b"last")?;
+        socket.pump(&port);
+        socket.request_half_close(&port);
+        assert!(matches!(port.read(3, &mut [0; 4]), Ok(Some(4))));
+        assert!(matches!(port.read(3, &mut [0; 4]), Ok(None)));
+        socket.pump(&port);
+        assert!(matches!(port.read(3, &mut [0; 4]), Ok(Some(0))));
+        Ok(())
     }
 }

@@ -4,6 +4,11 @@
 
 ### Added
 
+- `std/http` client (`HttpWire.encode_request`, `read_response`, `chunked`,
+  `chunk.bytes`, `chunk_read`, `clean_eof?`, `close_write`, `connect_context`,
+  `idle?`, plus `Bytes.decode` and `String.encode`) behind the `http` feature:
+  plain `http://` on the native command line, and `http://` and `https://` on
+  Android.
 - `UInt64`: constants, types, arithmetic and comparison opcodes (`ADD_U` to
   `LE_U`), `UInt64.*` builtins, `Int.to_uint64`/`to_uint64!`/`wrap_uint64`,
   `Float.to_bits64`/`from_bits64`, sorting, map and set keys, and JSON.

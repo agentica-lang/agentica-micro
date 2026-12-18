@@ -68,7 +68,7 @@ fn recursion() -> Vec<u8> {
     file(&[], 0, &[f], 0)
 }
 
-fn unsupported_builtin() -> Vec<u8> {
+fn unsupported_builtin(name: &str, arity: u32) -> Vec<u8> {
     let code = vec![
         op(STEP, 1, 0, 0),
         opx(CALL_BUILTIN, 0, 0),
@@ -76,10 +76,10 @@ fn unsupported_builtin() -> Vec<u8> {
     ];
     let f = F {
         params: 0,
-        registers: 1,
+        registers: arity,
         code,
     };
-    file_with(&[("Bytes.incomplete_utf8_length", 1)], &[], 0, &[f], 0)
+    file_with(&[(name, arity)], &[], 0, &[f], 0)
 }
 
 fn json(code: &str, message: &str) -> String {
@@ -114,7 +114,7 @@ fn a_failure_is_one_json_line_with_the_message_of_its_code() {
             ),
         ),
         (
-            line_of(&unsupported_builtin(), None),
+            line_of(&unsupported_builtin("Bytes.incomplete_utf8_length", 1), None),
             json(
                 "RUNTIME-UNSUPPORTED-BUILTIN",
                 "Bytes.incomplete_utf8_length/1 is not in this VM's profile",
@@ -123,6 +123,20 @@ fn a_failure_is_one_json_line_with_the_message_of_its_code() {
     ];
     for (seen, expected) in rows {
         assert_eq!(seen, expected);
+    }
+}
+
+#[cfg(not(feature = "http"))]
+#[test]
+fn http_and_codecs_are_refused_with_the_feature_off() {
+    for (name, arity) in [("HttpWire.read_response", 4), ("Bytes.decode", 2)] {
+        assert_eq!(
+            line_of(&unsupported_builtin(name, arity), None),
+            json(
+                "RUNTIME-UNSUPPORTED-BUILTIN",
+                &format!("{name}/{arity} is not in this VM's profile")
+            ),
+        );
     }
 }
 

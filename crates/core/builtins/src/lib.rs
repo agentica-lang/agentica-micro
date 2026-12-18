@@ -9,10 +9,14 @@ extern crate alloc;
 
 mod bytes;
 mod case_ignorable;
+#[cfg(feature = "http")]
+mod codec;
 mod convert;
 mod cost;
 mod float;
 mod format;
+#[cfg(feature = "http")]
+pub mod http;
 mod input;
 mod int;
 mod json;
@@ -34,8 +38,12 @@ use micro_ports::Host;
 use micro_value::{TextCursor, Value};
 
 pub use bytes::{Byt, from_utf8};
+#[cfg(feature = "http")]
+pub use codec::Codec;
 pub use float::Float;
 pub use format::Fmt;
+#[cfg(feature = "http")]
+pub use http::Http;
 pub use input::{Input, Stdin};
 pub use int::Int;
 pub use json::Json;
@@ -66,6 +74,12 @@ pub enum Builtin {
     Tcp(Tcp),
     /// `TLS.*`: client TLS over `TCP` sockets.
     Tls(Tls),
+    /// `HttpWire.*`: HTTP/1.1 client wire builtins.
+    #[cfg(feature = "http")]
+    Http(Http),
+    /// `Bytes.decode` and `String.encode`.
+    #[cfg(feature = "http")]
+    Codec(Codec),
     /// `System.args`: the program's arguments are the interpreter's state, so
     /// it answers this entry itself.
     Args,
@@ -199,7 +213,7 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
         ("Channel.closed?", 1) => Builtin::Channel(Channel::Closed),
         ("Channel.empty?", 1) => Builtin::Channel(Channel::Empty),
         _ => {
-            return int::link(key, arity)
+            let base = int::link(key, arity)
                 .map(Builtin::Int)
                 .or_else(|| json::link(key, arity).map(Builtin::Json))
                 .or_else(|| float::link(key, arity).map(Builtin::Float))
@@ -216,6 +230,16 @@ pub fn link(key: &str, arity: u32) -> Option<Builtin> {
                 .or_else(|| tcp::link(key, arity).map(Builtin::Tcp))
                 .or_else(|| tcp::link_tls(key, arity).map(Builtin::Tls))
                 .or_else(|| uint64::link(key, arity).map(Builtin::UInt64));
+            #[cfg(feature = "http")]
+            {
+                return base
+                    .or_else(|| http::link(key, arity).map(Builtin::Http))
+                    .or_else(|| codec::link(key, arity).map(Builtin::Codec));
+            }
+            #[cfg(not(feature = "http"))]
+            {
+                return base;
+            }
         }
     })
 }
@@ -268,11 +292,15 @@ impl Builtin {
             Builtin::Native(entry) => native::call(entry, args),
             Builtin::Time(entry) => time::call(entry, host, args),
             Builtin::UInt64(entry) => uint64::call(entry, args),
+            #[cfg(feature = "http")]
+            Builtin::Codec(entry) => codec::call(entry, args),
             Builtin::Result(_)
             | Builtin::Task(_)
             | Builtin::Channel(_)
             | Builtin::Tcp(_)
             | Builtin::Tls(_) => WRONG,
+            #[cfg(feature = "http")]
+            Builtin::Http(_) => WRONG,
             Builtin::JsonParse => json::parse(args),
             Builtin::JsonEncode => json::encode(args, units),
             Builtin::Json(entry) => json::call_metered(entry, args, units),

@@ -1761,3 +1761,191 @@ fn link_runs_and_joins_native_vms() {
         );
     }
 }
+
+#[test]
+fn http_wire_matches_official_vm() {
+    let out = net_program(&[], "http_wire").output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let expected = include_str!("../../../../fixtures/net/http_wire.stdout");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
+#[test]
+fn http_client_end_to_end() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (stop, stopped) = std::sync::mpsc::channel();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let read_req = |reader: &mut BufReader<std::net::TcpStream>| -> Option<(String, usize)> {
+            let mut first = String::new();
+            if reader.read_line(&mut first).ok()? == 0 {
+                return None;
+            }
+            let mut content_len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).ok()? == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':')
+                    && k.eq_ignore_ascii_case("content-length")
+                {
+                    content_len = v.trim().parse().unwrap_or(0);
+                }
+            }
+            if content_len > 0 {
+                let mut body = vec![0u8; content_len];
+                reader.read_exact(&mut body).ok()?;
+            }
+            Some((first, content_len))
+        };
+
+        let keep_alive = ["/keep1", "/keep2", "/head", "/gzip"];
+        while Instant::now() < deadline {
+            let (mut stream, _) = match listener.accept() {
+                Ok(connection) => connection,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    let wait = stopped.recv_timeout(Duration::from_millis(5));
+                    if !matches!(wait, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                        break;
+                    }
+                    continue;
+                }
+                Err(error) => panic!("accept: {error}"),
+            };
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1));
+            stream.set_read_timeout(Some(remaining)).unwrap();
+            stream.set_write_timeout(Some(remaining)).unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut kept = 0;
+            while let Some((line, len)) = read_req(&mut reader) {
+                let path = line.split_whitespace().nth(1).unwrap_or("");
+                if keep_alive.contains(&path) || (kept > 0 && kept < keep_alive.len()) {
+                    assert_eq!(
+                        Some(&path),
+                        keep_alive.get(kept),
+                        "keep-alive socket request order"
+                    );
+                    kept += 1;
+                }
+                match path {
+                    "/get" => {
+                        let _ =
+                            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+                    }
+                    "/post" => {
+                        let body = format!("len={len}");
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                    "/chunked" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nab\xC3\r\n2\r\n\xB1z\r\n0\r\nX-Tr: 1\r\n\r\n",
+                        );
+                    }
+                    "/no-length" => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\neof-body");
+                        break;
+                    }
+                    "/status404" => {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nnope");
+                    }
+                    "/redirect" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n",
+                        );
+                    }
+                    "/keep1" => {
+                        let _ =
+                            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\none");
+                    }
+                    "/keep2" => {
+                        let _ =
+                            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\ntwo");
+                    }
+                    "/head" => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n");
+                    }
+                    "/gzip" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 3\r\n\r\n\x1f\x8b\x08",
+                        );
+                    }
+                    "/bad-chunk" => {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\naXX",
+                        );
+                        break;
+                    }
+                    "/early-close" => {
+                        let _ = stream.write_all(b"HTTP/1.1 200 ");
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            assert!(
+                kept == 0 || kept == keep_alive.len(),
+                "keep-alive socket closed early"
+            );
+        }
+    });
+
+    let base = format!("http://127.0.0.1:{port}");
+    let mut child = net_program(&[], "http_client")
+        .arg(base)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut timed_out = false;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            timed_out = true;
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let out = child.wait_with_output().unwrap();
+    let _ = stop.send(());
+    server.join().unwrap();
+    assert!(!timed_out, "HTTP client exceeded the test deadline");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let expected = "\
+get: 200 hello
+post: 200 len=5
+chunked: 200 ab\u{00f1}z
+no_length: 200 eof-body
+error_status: 404 nope
+redirect: 302 [\"/next\"]
+keep1: 200 one
+keep2: 200 two
+head: 200 len=0
+gzip: 200 enc=[\"gzip\"] bytes=[31, 139, 8]
+bad_chunk: error(http.protocol, some(400))
+early_close: error(http.closed, none)
+";
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}

@@ -9,6 +9,9 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+http = ["micro-builtins/http"]
+
 [dependencies]
 micro-builtins.workspace = true
 micro-diag.workspace = true

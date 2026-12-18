@@ -6,7 +6,7 @@ pub(crate) fn sized(entry: Builtin) -> bool {
     if let Builtin::Bytes(entry) = entry {
         return bytes::sized(entry);
     }
-    matches!(
+    let sized_std = matches!(
         entry,
         Builtin::Puts
             | Builtin::Print
@@ -44,7 +44,13 @@ pub(crate) fn sized(entry: Builtin) -> bool {
             | Builtin::Format(Fmt::Text)
             | Builtin::JsonParse
             | Builtin::Json(Json::Get | Json::List)
-    )
+    );
+    #[cfg(feature = "http")]
+    {
+        sized_std || matches!(entry, Builtin::Codec(_))
+    }
+    #[cfg(not(feature = "http"))]
+    sized_std
 }
 
 pub(crate) fn units(mut value: &Value) -> usize {

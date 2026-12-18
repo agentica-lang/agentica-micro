@@ -150,6 +150,8 @@ pub(crate) fn call<H: Host>(
         | Builtin::Tls(_)
         | Builtin::Time(_)
         | Builtin::UInt64(_) => WRONG,
+        #[cfg(feature = "http")]
+        Builtin::Http(_) | Builtin::Codec(_) => WRONG,
     }
 }
 
@@ -205,5 +207,7 @@ fn unary(entry: Builtin, arg: &Value, host: &mut impl Console, units: &mut usize
         | Builtin::Tls(_)
         | Builtin::Time(_)
         | Builtin::UInt64(_) => WRONG,
+        #[cfg(feature = "http")]
+        Builtin::Http(_) | Builtin::Codec(_) => WRONG,
     }
 }
