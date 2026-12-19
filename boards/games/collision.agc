@@ -62,7 +62,8 @@ def point_in_box?(x: Float, y: Float, box: Box) -> Bool
 end
 
 def point_in_circle?(x: Float, y: Float, circle: Circle) -> Bool
-  dist2(x, y, circle.x, circle.y) <= circle.r * circle.r
+  r = radius(circle)
+  dist2(x, y, circle.x, circle.y) <= r * r
 end
 
 def boxes?(a: Box, b: Box) -> Bool
@@ -70,7 +71,7 @@ def boxes?(a: Box, b: Box) -> Bool
 end
 
 def circles?(a: Circle, b: Circle) -> Bool
-  reach = a.r + b.r
+  reach = radius(a) + radius(b)
   dist2(a.x, a.y, b.x, b.y) <= reach * reach
 end
 
@@ -80,8 +81,9 @@ def closest_in_box(x: Float, y: Float, box: Box) -> List[Float]
 end
 
 def circle_box?(circle: Circle, box: Box) -> Bool
+  r = radius(circle)
   near = closest_in_box(circle.x, circle.y, box)
-  dist2(circle.x, circle.y, near[0], near[1]) <= circle.r * circle.r
+  dist2(circle.x, circle.y, near[0], near[1]) <= r * r
 end
 
 def box_circle?(box: Box, circle: Circle) -> Bool = circle_box?(circle, box)
@@ -107,8 +109,9 @@ end
 
 ## Does the segment touch the circle? The small raycast: a shot, a swipe.
 def segment_circle?(x1: Float, y1: Float, x2: Float, y2: Float, circle: Circle) -> Bool
+  r = radius(circle)
   near = closest_on_segment(x1, y1, x2, y2, circle.x, circle.y)
-  dist2(near[0], near[1], circle.x, circle.y) <= circle.r * circle.r
+  dist2(near[0], near[1], circle.x, circle.y) <= r * r
 end
 
 ## Where a ray from `x`, `y` along the direction `dx`, `dy` first
@@ -180,7 +183,8 @@ end
 ## for its box. A circle filed only by its center (with `insert`) is
 ## missed by a query whose cells do not include that center cell.
 def insert_circle(grid: Grid, id: Int, circle: Circle) -> Grid
-  insert_box(grid, id, box_at(circle.x, circle.y, circle.r * 2.0, circle.r * 2.0))
+  r = radius(circle)
+  insert_box(grid, id, box_at(circle.x, circle.y, r * 2.0, r * 2.0))
 end
 
 ## File `id` under the one cell of a point. Points only: a shape with
@@ -195,7 +199,8 @@ def clear_grid(grid: Grid) -> Grid = grid.with(entries: [])
 ## Ids filed in the cells the circle covers, each once, in file order.
 ## A candidate is not a hit: confirm with the overlap tests above.
 def near_circle(grid: Grid, circle: Circle) -> List[Int]
-  near_box(grid, box_at(circle.x, circle.y, circle.r * 2.0, circle.r * 2.0))
+  r = radius(circle)
+  near_box(grid, box_at(circle.x, circle.y, r * 2.0, r * 2.0))
 end
 
 def near_box(grid: Grid, box: Box) -> List[Int]
@@ -217,6 +222,16 @@ def near_box(grid: Grid, box: Box) -> List[Int]
 end
 
 private
+
+# A circle radius, clamped to 0 or more: every circle helper and
+# grid filing reads it from here, so insert and overlap agree.
+def radius(circle: Circle) -> Float
+  if circle.r > 0.0
+    circle.r
+  else
+    0.0
+  end
+end
 
 # A box side, clamped to 0 or more.
 def width(box: Box) -> Float

@@ -131,6 +131,17 @@ def main() -> Void
     approx(Camera2D.zoomed(inverted, 3.0).zoom, 3.0) and approx(Camera2D.zoomed(inverted, 100.0).zoom, 4.0),
   )
 
+  dead_range = Camera2D.Camera2D(min_zoom: -4.0, max_zoom: -2.0, view_w: 100.0, view_h: 100.0)
+  failed += check(
+    "camera zoomed falls back from a dead range",
+    approx(Camera2D.zoomed(dead_range, 3.0).zoom, 3.0) and approx(Camera2D.zoomed(dead_range, 100.0).zoom, 8.0),
+  )
+
+  panned = Camera2D.pan_by(Camera2D.new_camera(400.0, 800.0), 5.0, -3.0)
+  failed += check("camera pan_by moves the center", approx(panned.x, 5.0) and approx(panned.y, -3.0))
+  zoom_factor = Camera2D.zoom_by(cam, 2.0)
+  failed += check("camera zoom_by multiplies", approx(zoom_factor.zoom, 4.0))
+
   # ---- collision: overlaps, segment, raycast
   box = Collision.Box(x: 10.0, y: 10.0, w: 20.0, h: 20.0)
   failed += check("boxes touching", Collision.boxes?(box, Collision.Box(x: 30.0, y: 10.0, w: 5.0, h: 5.0)))
@@ -151,6 +162,22 @@ def main() -> Void
   )
 
   failed += check("point in box edge", Collision.point_in_box?(10.0, 20.0, box))
+  failed += check("box center", approx(Collision.center_x(box), 20.0) and approx(Collision.center_y(box), 20.0))
+  failed += check(
+    "point in circle",
+    Collision.point_in_circle?(3.0, 4.0, Collision.circle_at(0.0, 0.0, 5.0)) and
+    not Collision.point_in_circle?(6.0, 0.0, Collision.circle_at(0.0, 0.0, 5.0)),
+  )
+
+  failed += check("box circle reversed", Collision.box_circle?(box, Collision.circle_at(35.0, 20.0, 6.0)))
+  failed += check("distance 3-4-5", approx(Collision.dist(0.0, 0.0, 3.0, 4.0), 5.0))
+  nearest = Collision.closest_on_segment(0.0, 0.0, 10.0, 0.0, 5.0, 5.0)
+  past_end = Collision.closest_on_segment(0.0, 0.0, 10.0, 0.0, 20.0, 3.0)
+  failed += check(
+    "closest on segment",
+    approx(nearest[0], 5.0) and approx(nearest[1], 0.0) and approx(past_end[0], 10.0) and approx(past_end[1], 0.0),
+  )
+
   failed += check(
     "segment hits circle",
     Collision.segment_circle?(-10.0, 0.0, 10.0, 0.0, Collision.circle_at(0.0, 3.0, 4.0)),
@@ -192,6 +219,15 @@ def main() -> Void
   circled = Collision.insert_circle(Collision.new_grid(64.0), 7, Collision.circle_at(70.0, 0.0, 30.0))
   found = Collision.near_circle(circled, Collision.circle_at(35.0, 0.0, 10.0))
   failed += check("grid circle found off-center", found.size == 1 and found[0] == 7)
+  ghost = Collision.insert_circle(Collision.new_grid(16.0), 1, Collision.circle_at(0.0, 0.0, -30.0))
+  far_miss = Collision.near_circle(ghost, Collision.circle_at(35.0, 0.0, 10.0))
+  far_overlap = Collision.circles?(Collision.circle_at(35.0, 0.0, 10.0), Collision.circle_at(0.0, 0.0, -30.0))
+  failed += check("negative radius: grid and overlap agree far", far_miss.size == 0 and not far_overlap)
+  center_hit = Collision.near_circle(ghost, Collision.circle_at(0.0, 0.0, 5.0))
+  failed += check(
+    "negative radius: grid and overlap agree at center",
+    center_hit.size == 1 and Collision.point_in_circle?(0.0, 0.0, Collision.circle_at(0.0, 0.0, -30.0)),
+  )
 
   # ---- animation: clips in the three modes
   loop_player = Animation.advance(
@@ -361,8 +397,8 @@ def main() -> Void
 
   capped_pool = Particles.emit(Particles.new_pool(2), steady.with(rate: 1000.0), 1.0, 9)
   failed += check(
-    "emit caps at free slots",
-    Particles.alive_count(capped_pool.pool) == 2 and capped_pool.emitter.owed > 900.0,
+    "emit caps at free slots and owed at capacity",
+    Particles.alive_count(capped_pool.pool) == 2 and approx(capped_pool.emitter.owed, 2.0),
   )
 
   crowded = Particles.burst(Particles.new_pool(2), 0.0, 0.0, 2, Particles.sparks(0.0, 0.0, 111), 3)

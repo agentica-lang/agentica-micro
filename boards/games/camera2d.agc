@@ -50,9 +50,10 @@ def pan_to(cam: Camera2D, x: Float, y: Float) -> Camera2D = cam.with(x: x, y: y)
 def pan_by(cam: Camera2D, dx: Float, dy: Float) -> Camera2D = cam.with(x: cam.x + dx, y: cam.y + dy)
 
 ## Set the zoom, clamped to the camera's range. 1.0 is one to one. An
-## inverted range (above) is read swapped, and a range that starts at
-## or below 0 clamps from its top, so the clamp never sees min above
-## max.
+## inverted range (above) is read swapped, a range that starts at or
+## below 0 clamps from its top, and a range with no positive end at
+## all falls back to the default 0.1 to 8.0, so the clamp never sees
+## min above max or a non-positive zoom.
 def zoomed(cam: Camera2D, zoom: Float) -> Camera2D
   lo = cam.min_zoom
   hi = cam.max_zoom
@@ -60,7 +61,10 @@ def zoomed(cam: Camera2D, zoom: Float) -> Camera2D
     lo = cam.max_zoom
     hi = cam.min_zoom
   end
-  if lo <= 0.0
+  if hi <= 0.0
+    lo = 0.1
+    hi = 8.0
+  elsif lo <= 0.0
     lo = hi
   end
   cam.with(zoom: zoom.clamp(lo, hi))
@@ -127,6 +131,9 @@ end
 ## The nearest point of the view to the center decides, so a circle
 ## past a corner counts only when it truly reaches the corner.
 def visible_circle?(cam: Camera2D, x: Float, y: Float, r: Float) -> Bool
+  if r < 0.0
+    r = 0.0
+  end
   view = visible(cam)
   nx = x.clamp(view.x, view.x + view.w)
   ny = y.clamp(view.y, view.y + view.h)

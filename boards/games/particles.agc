@@ -112,10 +112,11 @@ end
 
 ## Spawn from an emitter for `dt` seconds, at `rate` a second, and give
 ## the emitter back with its leftover sparks owed. The count is capped
-## at the pool's free slots; what does not fit stays owed, without
-## bound and by design: pacing owed sparks is the caller's job. A
-## negative `dt` or `rate` counts as 0. Deterministic in `seed`; the
-## caller advances it however it likes between calls.
+## at the pool's free slots, and the leftover owed is capped at the
+## pool's capacity: past that the excess is discarded, so a stall
+## cannot turn the emitter into a permanent filler that ignores the
+## rate. A negative `dt` or `rate` counts as 0. Deterministic in
+## `seed`; the caller advances it however it likes between calls.
 def emit(pool: Pool, emitter: Emitter, dt: Float, seed: Int) -> Emitted
   if dt < 0.0
     dt = 0.0
@@ -134,7 +135,14 @@ def emit(pool: Pool, emitter: Emitter, dt: Float, seed: Int) -> Emitted
     count = free
   end
   after = burst(pool, emitter.x, emitter.y, count, emitter, seed)
-  Emitted(pool: after, emitter: emitter.with(owed: owed - count.to_f))
+  leftover = owed - count.to_f
+  if leftover > pool.parts.size.to_f
+    leftover = pool.parts.size.to_f
+  end
+  if leftover < 0.0
+    leftover = 0.0
+  end
+  Emitted(pool: after, emitter: emitter.with(owed: leftover))
 end
 
 ## Born at once: `count` sparks from `x`, `y` at `emitter`'s spreads,

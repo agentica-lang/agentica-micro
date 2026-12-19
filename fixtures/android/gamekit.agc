@@ -283,7 +283,9 @@ def main() -> Void
           )
         end
       Event.Up(_, _, _) -> dragging = false
-      Event.Resize -> world = world.with(cam: Camera2D.resized(world.cam, Canvas.width(), Canvas.height()))
+      Event.Resize ->
+        dragging = false
+        world = world.with(cam: Camera2D.resized(world.cam, Canvas.width(), Canvas.height()))
       _ -> nil
     end
 

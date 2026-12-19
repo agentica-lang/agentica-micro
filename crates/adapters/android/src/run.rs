@@ -927,11 +927,10 @@ pub mod tests {
         assert_eq!((result, played), (Ok(()), [true; 4]));
     }
 
-    /// The GameKit fixture (`gamekit.agcb`) plays at 400x800: fixed
-    /// steps run and draw, the pause tap at the top right (x=370 is
-    /// past width-70, y=20 is above the 56 bar) toggles twice, a drag
-    /// pans the camera and two hard drags pan it far enough left that
-    /// the enemy wraps around (the teleport step), and Back ends it.
+    /// Smoke test: the GameKit fixture (`gamekit.agcb`) plays without
+    /// error at 400x800 — a few frames, the pause tap at the top right
+    /// (x=370 is past width-70, y=20 is above the 56 bar) on and off,
+    /// drags across the screen, and Back to end it.
     #[test]
     fn the_gamekit_fixture_plays() {
         const GAMEKIT: &[u8] = include_bytes!("../../../../fixtures/android/gamekit.agcb");
