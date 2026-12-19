@@ -17,8 +17,10 @@ enum Tone
   Quiet
 end
 
-## What a `Web` page says: it loaded, the page itself failed to load, its script posted a message, or the title it
-## had when it loaded. `Failed` carries the url and what went wrong; the other three carry one text.
+## What a `Web` page says: it loaded, its script posted a message, the title it had when it loaded, or the page
+## itself could not be loaded. `Failed` is that last one: the url and what went wrong, for a load failure of the
+## page itself (no network, say); a page that loads with an error status still says `Loaded` and its `Title`.
+## The other three carry one text.
 enum WebEvent
   Loaded(String)
   Failed(String, String)
@@ -107,7 +109,8 @@ end
 ## One web page at `url`; `on_event` gets each `WebEvent` it gives. Another key is another web view, the same key
 ## with another url loads that url, and the same key and url never reload on a redraw. An empty url loads
 ## nothing, and taking a url away discards the page with its history and scripts; another url after that starts
-## fresh. In a row or a column it fills.
+## fresh. In a row or a column it fills. The phone's back button goes to the page while it can go back and has
+## the focus (it gets it when tapped); otherwise it is the app's back.
 ##
 ## Security by default: JavaScript is off unless `javascript` is true. Only then may the page run JavaScript, use
 ## DOM storage (of no use without JavaScript) and call `Agentica.postMessage(text)` to send a `Message`. File and
@@ -116,7 +119,8 @@ end
 ##
 ## While JavaScript is on, the bridge is there for the page and its frames, across navigations the page makes by
 ## itself (a tapped link included), until the view goes or the flag turns off. Turning it on does not run the
-## scripts of a page already shown; they run when a url loads.
+## scripts of a page already shown; they run when a url loads. Posts wait their turn, at most 64 deep; a post
+## past a full queue is dropped, not queued.
 def web[Msg](key: String, url: String, on_event: Fn[WebEvent, Msg], javascript: Bool = false) -> Node[Msg]
   Node.Web(key, url, on_event, javascript)
 end

@@ -19,7 +19,8 @@
   `Message(text)`, `Title(text)`). JavaScript is off unless asked for, and
   only then can the page post a `Message` with `Agentica.postMessage`; file
   and content access stay off and mixed content is never allowed. Android's
-  back button goes to the page while it can go back. Recompile Android
+  back button goes to the page while it can go back and has the focus
+  (once tapped); otherwise it goes to the app as any back does. Recompile Android
   programs that use the UI kit.
 
 ### Changed

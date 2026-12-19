@@ -44,6 +44,7 @@ import android.widget.TextView;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /** Shows a tree as Android's own widgets. A view stays while a tree has the same kind in its place. */
@@ -79,6 +80,9 @@ final class Widgets extends FrameLayout {
 
     /** The text on its way to the program; UTF-8 has 3 bytes at most for a character of Java. */
     private static final ByteBuffer typed = ByteBuffer.allocateDirect(MAX_TYPED * 3);
+
+    /** Half the typed budget, less the joining newline: two halves join to no more than MAX_TYPED. */
+    private static final int HALF_TYPED = (MAX_TYPED - 1) / 2;
 
     // The news of a web page, in the value of its widget event, as in wire.agc.
     private static final int WEB_LOADED = 0;
@@ -171,11 +175,11 @@ final class Widgets extends FrameLayout {
         /** A web widget's bridge to its page; null for the other views. */
         Bridge bridge;
 
-        /** The node and its tree's version, paired when put on the screen; a web widget's news goes to this pair. */
-        At at;
+        /** The node and its tree's version, paired when put on the screen. Volatile for the bridge thread. */
+        volatile At at;
 
-        /** Its view left the screen: news from it, queued or not, goes nowhere. */
-        boolean gone;
+        /** Its view left the screen: news from it, queued or not, goes nowhere. Volatile for the bridge thread. */
+        volatile boolean gone;
     }
 
     /** A node with the version of the tree that showed it. */
@@ -338,9 +342,10 @@ final class Widgets extends FrameLayout {
                 web.setFocusableInTouchMode(true);
                 web.setWebViewClient(client(shown));
                 web.setOnKeyListener((v, keyCode, event) -> {
-                    // Back goes to the page while it can go back, as in a browser.
+                    // Back goes to the page while it can go back and has the focus; holding it does not go again.
                     if (keyCode == KeyEvent.KEYCODE_BACK
                             && event.getAction() == KeyEvent.ACTION_DOWN
+                            && event.getRepeatCount() == 0
                             && web.canGoBack()) {
                         web.goBack();
                         return true;
@@ -481,12 +486,16 @@ final class Widgets extends FrameLayout {
 
     /** As the filters of a field leave it. */
     private static String cut(String text) {
+        return cut(text, MAX_TYPED);
+    }
+
+    private static String cut(String text, int limit) {
         String plain = CONTROL.matcher(text).replaceAll(" ");
-        if (plain.length() <= MAX_TYPED) {
+        if (plain.length() <= limit) {
             return plain;
         }
-        boolean half = Character.isHighSurrogate(plain.charAt(MAX_TYPED - 1));
-        return plain.substring(0, half ? MAX_TYPED - 1 : MAX_TYPED);
+        boolean half = Character.isHighSurrogate(plain.charAt(limit - 1));
+        return plain.substring(0, half ? limit - 1 : limit);
     }
 
     /**
@@ -532,7 +541,8 @@ final class Widgets extends FrameLayout {
                     String url = request.getUrl() == null ? "" : request.getUrl().toString();
                     String failed =
                             error.getDescription() == null ? "" : error.getDescription().toString();
-                    tellWeb(shown, WEB_FAILED, cut(url) + "\n" + cut(failed));
+                    // Each half gets half the budget, so both survive the joining.
+                    tellWeb(shown, WEB_FAILED, cut(url, HALF_TYPED) + "\n" + cut(failed, HALF_TYPED));
                 }
             }
         };
@@ -540,8 +550,12 @@ final class Widgets extends FrameLayout {
 
     /** The page's one way to speak, there only while its JavaScript is on; it answers on this thread. */
     private final class Bridge {
+        /** Posts waiting for the UI thread; past this, a post is dropped until the queue drains. */
+        private static final int MAX_POSTS = 64;
+
         private final Shown shown;
         private final WebView web;
+        private final AtomicInteger pending = new AtomicInteger();
 
         Bridge(Shown shown, WebView web) {
             this.shown = shown;
@@ -552,12 +566,25 @@ final class Widgets extends FrameLayout {
         public void postMessage(String text) {
             // The pair (tree, node) is taken as the page posts it: one read, on this thread.
             At at = shown.at;
-            String message = text == null ? "" : text;
-            web.post(() -> {
-                if (at != null && !shown.gone) {
-                    tellWeb(at.tree, at.node.number, WEB_MESSAGE, cut(message));
-                }
-            });
+            String message = cut(text == null ? "" : text);
+            if (pending.incrementAndGet() > MAX_POSTS) {
+                pending.decrementAndGet();
+                return;
+            }
+            try {
+                web.post(() -> {
+                    try {
+                        if (at != null && !shown.gone) {
+                            tellWeb(at.tree, at.node.number, WEB_MESSAGE, message);
+                        }
+                    } finally {
+                        pending.decrementAndGet();
+                    }
+                });
+            } catch (RuntimeException e) {
+                pending.decrementAndGet();
+                throw e;
+            }
         }
     }
 
