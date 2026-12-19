@@ -244,7 +244,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     rustup target add "$target"
     linker="CARGO_TARGET_${target^^}_LINKER"
     env "${linker//-/_}=$ndk/${target}26-clang" \
-        RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+        RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384" \
         cargo build --locked --release --target "$target" -p micro-android
     rm -rf "$out/build"
     mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
@@ -257,10 +257,31 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     fi
     "$ndk/llvm-strip" -o "$out/build/lib/$abi/libmicro_android.so" \
         "target/$target/release/libmicro_android.so"
-    # Every LOAD segment aligned to 16 KB (0x4000), for phones with
-    # 16 KB memory pages as well as those with 4 KB ones.
-    "$ndk/llvm-readelf" -lW "$out/build/lib/$abi/libmicro_android.so" \
-        | awk '$1 == "LOAD" && $NF != "0x4000" { bad = 1 } END { exit bad }'
+    # At least one LOAD segment, each aligned to a power of two of at
+    # least 16 KB, for phones with 16 KB memory pages as well as 4 KB.
+    loads=0
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        set -- $line
+        [ "$1" = LOAD ] || continue
+        loads=$((loads + 1))
+        align=
+        for word in $line; do align=$word; done
+        if [[ ! $align =~ ^0x[0-9a-fA-F]+$ ]]; then
+            printf 'LOAD alignment is not hex: %s\n' "$line" >&2
+            exit 1
+        fi
+        align=$((align))
+        if [ $((align & (align - 1))) -ne 0 ] || [ "$align" -lt 16384 ]; then
+            printf 'LOAD alignment below 16 KB or not a power of two: %s\n' \
+                "$line" >&2
+            exit 1
+        fi
+    done <<< "$("$ndk/llvm-readelf" -lW "$out/build/lib/$abi/libmicro_android.so")"
+    if [ "$loads" -lt 1 ]; then
+        printf 'no LOAD segment in libmicro_android.so\n' >&2
+        exit 1
+    fi
     "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"
     "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" \
         --version-code 1 --version-name "$(cargo pkgid -p micro-android | sed 's/.*[#@]//')" \
