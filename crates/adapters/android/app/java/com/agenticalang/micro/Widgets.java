@@ -23,6 +23,7 @@ import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -137,6 +138,31 @@ final class Widgets extends FrameLayout {
         setVisibility(INVISIBLE);
     }
 
+    /** Pauses the web pages on the screen, as the activity pauses. */
+    void pause() {
+        visit(this, true);
+    }
+
+    /** Resumes the web pages on the screen, as the activity resumes. */
+    void resume() {
+        visit(this, false);
+    }
+
+    private static void visit(View view, boolean pause) {
+        if (view instanceof WebView) {
+            if (pause) {
+                ((WebView) view).onPause();
+            } else {
+                ((WebView) view).onResume();
+            }
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                visit(group.getChildAt(i), pause);
+            }
+        }
+    }
+
     /** When there is no field to type in any more. */
     private void hideKeyboard() {
         if (!(findFocus() instanceof EditText)) {
@@ -198,7 +224,8 @@ final class Widgets extends FrameLayout {
         View view = parent.getChildAt(index);
         Shown shown = view == null ? null : (Shown) view.getTag();
         Tree.Node before = shown == null ? null : shown.node;
-        if (before == null || !node.follows(before)) {
+        // A view whose renderer went away is replaced too, not reused.
+        if (before == null || shown.gone || !node.follows(before)) {
             if (view != null) {
                 parent.removeViewAt(index);
                 destroy(view);
@@ -345,9 +372,10 @@ final class Widgets extends FrameLayout {
                     // Back goes to the page while it can go back and has the focus; holding it does not go again.
                     if (keyCode == KeyEvent.KEYCODE_BACK
                             && event.getAction() == KeyEvent.ACTION_DOWN
-                            && event.getRepeatCount() == 0
                             && web.canGoBack()) {
-                        web.goBack();
+                        if (event.getRepeatCount() == 0) {
+                            web.goBack();
+                        }
                         return true;
                     }
                     return false;
@@ -524,8 +552,20 @@ final class Widgets extends FrameLayout {
     private WebViewClient client(Shown shown) {
         return new WebViewClient() {
             @Override
+            public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
+                String scheme = request.getUrl() == null ? null : request.getUrl().getScheme();
+                // A page navigating by itself (a tapped link, a script) may only load a web page: http, https,
+                // data or about. Anything else (a number to dial, a file, another app) does not load. Urls the
+                // program loads are not gated here.
+                return !("http".equalsIgnoreCase(scheme)
+                        || "https".equalsIgnoreCase(scheme)
+                        || "data".equalsIgnoreCase(scheme)
+                        || "about".equalsIgnoreCase(scheme));
+            }
+
+            @Override
             public void onPageFinished(WebView web, String url) {
-                tellWeb(shown, WEB_LOADED, cut(url));
+                tellWeb(shown, WEB_LOADED, cut(url == null ? "" : url));
                 // The title it had on loading: WebViewClient has no title callback of its own.
                 String title = web.getTitle();
                 if (title != null && !title.isEmpty()) {
@@ -544,6 +584,20 @@ final class Widgets extends FrameLayout {
                     // Each half gets half the budget, so both survive the joining.
                     tellWeb(shown, WEB_FAILED, cut(url, HALF_TYPED) + "\n" + cut(failed, HALF_TYPED));
                 }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView web, RenderProcessGoneDetail detail) {
+                // The renderer went away (crashed or killed for memory): say so once, drop the view, keep going.
+                At at = shown.at;
+                if (at != null && !shown.gone) {
+                    tellWeb(at.tree, at.node.number, WEB_FAILED,
+                            cut(at.node.texts[1], HALF_TYPED)
+                                    + "\n"
+                                    + cut("the web page's renderer went away", HALF_TYPED));
+                }
+                destroy(web);
+                return true;
             }
         };
     }
@@ -604,14 +658,17 @@ final class Widgets extends FrameLayout {
         Native.widget(tree, number, 0, code, buffer, bytes.length);
     }
 
-    /** Frees a web view that is leaving the screen, and the web views under it. */
+    /** Frees a web view that is leaving the screen, and the web views under it. A freed web view is not freed again. */
     private static void destroy(View view) {
         Object tag = view.getTag();
+        boolean gone = tag instanceof Shown && ((Shown) tag).gone;
         if (tag instanceof Shown) {
             ((Shown) tag).gone = true;
         }
         if (view instanceof WebView) {
-            ((WebView) view).destroy();
+            if (!gone) {
+                ((WebView) view).destroy();
+            }
         } else if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
