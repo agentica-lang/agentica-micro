@@ -17,6 +17,15 @@ enum Tone
   Quiet
 end
 
+## What a `Web` page says: it loaded, the page itself failed to load, its script posted a message, or the title it
+## had when it loaded. `Failed` carries the url and what went wrong; the other three carry one text.
+enum WebEvent
+  Loaded(String)
+  Failed(String, String)
+  Message(String)
+  Title(String)
+end
+
 ## `Msg` is what the app's `update` gets. The parts that hold others are written as they are here, `Node.Col([...])`,
 ## and the rest with the functions below. They are no functions because the checker passes the type of a tree down
 ## through a variant and not through a generic function, where `[Ui.text("a"), ...]` fails.
@@ -44,6 +53,8 @@ enum Node[Msg]
   Progress(Float)
   ## Key, text, hint, change, password, enabled.
   Field(String, String, String, Fn[String, Msg], Bool, Bool)
+  ## Key, url, event, javascript.
+  Web(String, String, Fn[WebEvent, Msg], Bool)
 end
 
 ## One line, cut with "…" where it does not fit.
@@ -91,4 +102,16 @@ def field[Msg](
   enabled: Bool = true,
 ) -> Node[Msg]
   Node.Field(key, text, hint, change, password, enabled)
+end
+
+## One web page at `url`; `on_event` gets each `WebEvent` it gives. Another key is another web view, the same key
+## with another url loads that url, and the same key and url never reload on a redraw. An empty url loads
+## nothing. In a row or a column it fills.
+##
+## Security by default: JavaScript is off unless `javascript` is true. Only then may the page run JavaScript, use
+## DOM storage (of no use without JavaScript) and call `Agentica.postMessage(text)` to send a `Message`. File and
+## content access stay off and mixed content is never allowed, with the flag either way. A loaded page that may
+## call the bridge can post any text, so take a `Message` as input from the web, like typed text.
+def web[Msg](key: String, url: String, on_event: Fn[WebEvent, Msg], javascript: Bool = false) -> Node[Msg]
+  Node.Web(key, url, on_event, javascript)
 end

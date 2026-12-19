@@ -1,12 +1,13 @@
 import Ui from "../../boards/android/ui"
 import {Node} from "../../boards/android/ui"
 
-# A list that grows and shrinks, with Android's own widgets. `update` prints
-# each message.
+# A list that grows and shrinks, with Android's own widgets, and a web page
+# at the end. `update` prints each message.
 
 enum Msg
   Add
   Drop(Int)
+  Web(Ui.WebEvent)
 end
 
 struct Model
@@ -19,6 +20,7 @@ def update(model: Model, msg: Msg) -> Ui.Step[Model, Msg]
   after = case msg
     Msg.Add -> Model(next: model.next + 1, items: model.items.push(model.next))
     Msg.Drop(item) -> model.with(items: model.items.filter { |each| each != item })
+    Msg.Web(_) -> model
   end
 
   Ui.Step(model: after)
@@ -29,6 +31,7 @@ def view(model: Model) -> Node[Msg]
     Node.Box(Node.Row([Ui.text("Ñandú 😀", Ui.Look.Title), Node.Spacer, Ui.button("Add", Msg.Add)])),
     Node.Scroll("items", Node.Col(model.items.map(&row))),
     Ui.text("#{model.items.size} items", Ui.Look.Note, Ui.Align.Middle),
+    Ui.web("page", "https://example.com/", ->(event) { Msg.Web(event) }),
   ])
 end
 

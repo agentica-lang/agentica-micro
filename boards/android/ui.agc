@@ -45,6 +45,7 @@ export Tree.Align
 export Tree.Look
 export Tree.Node
 export Tree.Tone
+export Tree.WebEvent
 export Tree.button
 export Tree.checkbox
 export Tree.choice
@@ -53,6 +54,7 @@ export Tree.progress
 export Tree.slider
 export Tree.text
 export Tree.toggle
+export Tree.web
 
 ## What `run` runs: the first model, how a message changes it and what it shows. `cmds` are the commands to run at the
 ## start, and `back` is the message of the phone's back button, which ends an app that has none. `subscriptions` gives

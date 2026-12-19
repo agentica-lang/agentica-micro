@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- Android `Ui.web(key, url, on_event, javascript)`: a web page widget whose
+  events arrive as `Ui.WebEvent` (`Loaded(url)`, `Failed(url, error)`,
+  `Message(text)`, `Title(text)`). JavaScript is off unless asked for, and
+  only then can the page post a `Message` with `Agentica.postMessage`; file
+  and content access stay off and mixed content is never allowed. Android's
+  back button goes to the page while it can go back. Recompile Android
+  programs that use the UI kit.
+
 ### Changed
 
 - Android `Event.Down`, `Event.Move` and `Event.Up` carry the finger's

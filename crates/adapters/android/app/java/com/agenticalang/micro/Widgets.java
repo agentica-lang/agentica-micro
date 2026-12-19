@@ -16,11 +16,18 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
@@ -73,6 +80,12 @@ final class Widgets extends FrameLayout {
     /** The text on its way to the program; UTF-8 has 3 bytes at most for a character of Java. */
     private static final ByteBuffer typed = ByteBuffer.allocateDirect(MAX_TYPED * 3);
 
+    // The news of a web page, in the value of its widget event, as in wire.agc.
+    private static final int WEB_LOADED = 0;
+    private static final int WEB_FAILED = 1;
+    private static final int WEB_MESSAGE = 2;
+    private static final int WEB_TITLE = 3;
+
     private static final int MATCH = LayoutParams.MATCH_PARENT;
     private static final int WRAP = LayoutParams.WRAP_CONTENT;
 
@@ -109,7 +122,14 @@ final class Widgets extends FrameLayout {
         if (getVisibility() == INVISIBLE) {
             return;
         }
+        View[] gone = new View[getChildCount()];
+        for (int i = 0; i < gone.length; i++) {
+            gone[i] = getChildAt(i);
+        }
         removeAllViews();
+        for (View view : gone) {
+            destroy(view);
+        }
         setVisibility(INVISIBLE);
     }
 
@@ -147,6 +167,9 @@ final class Widgets extends FrameLayout {
 
         /** A finger is on it, as far as it heard: one that is disabled hears nothing. */
         boolean touched;
+
+        /** A web widget's bridge to its page; null for the other views. */
+        Bridge bridge;
     }
 
     /** Makes the child of `parent` at `index` show `node`. */
@@ -157,6 +180,7 @@ final class Widgets extends FrameLayout {
         if (before == null || !node.follows(before)) {
             if (view != null) {
                 parent.removeViewAt(index);
+                destroy(view);
             }
             before = null;
             shown = new Shown();
@@ -166,7 +190,8 @@ final class Widgets extends FrameLayout {
         }
         shown.node = node;
         update(view, before, shown);
-        if (view instanceof ViewGroup && node.kind != Tree.CHOICE) {
+        // A choice and a web view keep their own children: they are not in the tree.
+        if (view instanceof ViewGroup && node.kind != Tree.CHOICE && node.kind != Tree.WEB) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < node.children.length; i++) {
                 put(group, i, node.children[i]);
@@ -174,18 +199,29 @@ final class Widgets extends FrameLayout {
             int extra = group.getChildCount() - node.children.length;
             // It asks for a layout, also when it has nothing to remove.
             if (extra > 0) {
+                View[] gone = new View[extra];
+                for (int i = 0; i < extra; i++) {
+                    gone[i] = group.getChildAt(node.children.length + i);
+                }
                 group.removeViews(node.children.length, extra);
+                for (View lost : gone) {
+                    destroy(lost);
+                }
             }
         }
     }
 
     private ViewGroup.LayoutParams place(ViewGroup parent, int index, Tree.Node node) {
         if (!(parent instanceof LinearLayout)) {
-            return new LayoutParams(MATCH, parent == this ? MATCH : WRAP);
+            // A web view in a frame takes the frame, as the root takes this screen.
+            return new LayoutParams(MATCH, node.kind == Tree.WEB || parent == this ? MATCH : WRAP);
         }
         boolean row = ((LinearLayout) parent).getOrientation() == LinearLayout.HORIZONTAL;
-        boolean wide = node.kind == Tree.SLIDER || node.kind == Tree.PROGRESS || node.kind == Tree.FIELD;
-        boolean fills = node.has(Tree.FILL) || row && wide;
+        boolean wide = node.kind == Tree.SLIDER
+                || node.kind == Tree.PROGRESS
+                || node.kind == Tree.FIELD
+                || node.kind == Tree.WEB;
+        boolean fills = node.has(Tree.FILL) || row && wide || node.kind == Tree.WEB;
         // A spacer that takes the height of its row would take all there is.
         int height = fills && !row || node.kind == Tree.SPACER ? 0 : WRAP;
         LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(
@@ -277,6 +313,24 @@ final class Widgets extends FrameLayout {
                 field.addTextChangedListener(types(shown));
                 return field;
             }
+            case Tree.WEB: {
+                WebView web = new WebView(context);
+                web.setFocusableInTouchMode(true);
+                web.setWebViewClient(client(shown));
+                web.setOnKeyListener((v, keyCode, event) -> {
+                    // Back goes to the page while it can go back, as in a browser.
+                    if (keyCode == KeyEvent.KEYCODE_BACK
+                            && event.getAction() == KeyEvent.ACTION_DOWN
+                            && web.canGoBack()) {
+                        web.goBack();
+                        return true;
+                    }
+                    return false;
+                });
+                shown.bridge = new Bridge(shown, web);
+                script(web, shown, node.has(Tree.SCRIPT));
+                return web;
+            }
             default:
                 throw new IllegalStateException("unknown widget " + node.kind);
         }
@@ -288,7 +342,7 @@ final class Widgets extends FrameLayout {
         boolean renamed = before == null || !Arrays.equals(before.texts, node.texts);
         boolean flagged = before == null || before.flags != node.flags;
         boolean enabled = node.has(Tree.ENABLED);
-        if (flagged && node.kind >= Tree.BUTTON && node.kind != Tree.PROGRESS) {
+        if (flagged && node.kind >= Tree.BUTTON && node.kind != Tree.PROGRESS && node.kind != Tree.WEB) {
             view.setEnabled(enabled);
             if (!enabled) {
                 // A finger on it makes no click, and the view does not hear it lift.
@@ -381,6 +435,19 @@ final class Widgets extends FrameLayout {
                 }
                 break;
             }
+            case Tree.WEB: {
+                WebView web = (WebView) view;
+                if (before == null
+                        || before.has(Tree.SCRIPT) != node.has(Tree.SCRIPT)) {
+                    script(web, shown, node.has(Tree.SCRIPT));
+                }
+                // Another key makes another view (see Tree.Node.follows); the same key
+                // with another url loads it, and the same key and url never reload.
+                if (renamed && !node.texts[1].isEmpty()) {
+                    web.loadUrl(node.texts[1]);
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -400,6 +467,98 @@ final class Widgets extends FrameLayout {
         }
         boolean half = Character.isHighSurrogate(plain.charAt(MAX_TYPED - 1));
         return plain.substring(0, half ? MAX_TYPED - 1 : MAX_TYPED);
+    }
+
+    /**
+     * A web page's settings and bridge. Off by default: JavaScript, DOM storage and {@code Agentica} are there
+     * only while the tree asks for them in the node's flag. File and content access and mixed content stay off
+     * either way.
+     */
+    private void script(WebView web, Shown shown, boolean on) {
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(on);
+        // DOM storage is of no use to a page whose JavaScript does not run.
+        settings.setDomStorageEnabled(on);
+        settings.setAllowFileAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (on) {
+            web.addJavascriptInterface(shown.bridge, "Agentica");
+        } else {
+            web.removeJavascriptInterface("Agentica");
+        }
+    }
+
+    /** A web page's news, as the codes above: loaded, the page itself failed, a posted message, the title. */
+    private WebViewClient client(Shown shown) {
+        return new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView web, String url) {
+                tellWeb(shown, WEB_LOADED, cut(url));
+                // The title it had on loading: WebViewClient has no title callback of its own.
+                String title = web.getTitle();
+                if (title != null && !title.isEmpty()) {
+                    tellWeb(shown, WEB_TITLE, cut(title));
+                }
+            }
+
+            @Override
+            public void onReceivedError(
+                    WebView web, WebResourceRequest request, WebResourceError error) {
+                // Only the page itself failing is news; a missing picture is not.
+                if (request.isForMainFrame()) {
+                    String url = request.getUrl() == null ? "" : request.getUrl().toString();
+                    String failed =
+                            error.getDescription() == null ? "" : error.getDescription().toString();
+                    tellWeb(shown, WEB_FAILED, cut(url) + "\n" + cut(failed));
+                }
+            }
+        };
+    }
+
+    /** The page's one way to speak, there only while its JavaScript is on; it answers on this thread. */
+    private final class Bridge {
+        private final Shown shown;
+        private final WebView web;
+
+        Bridge(Shown shown, WebView web) {
+            this.shown = shown;
+            this.web = web;
+        }
+
+        @JavascriptInterface
+        public void postMessage(String text) {
+            int tree = version;
+            int number = shown.node.number;
+            String message = cut(text == null ? "" : text);
+            web.post(() -> tellWeb(tree, number, WEB_MESSAGE, message));
+        }
+    }
+
+    private void tellWeb(Shown shown, int code, String text) {
+        tellWeb(version, shown.node.number, code, text);
+    }
+
+    /** Serial 0, as a press: the news is not a value the tree echoes, and none in a row is dropped for the last. */
+    private void tellWeb(int tree, int number, int code, String text) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        ByteBuffer buffer = ByteBuffer.allocateDirect(bytes.length);
+        buffer.put(bytes);
+        Native.widget(tree, number, 0, code, buffer, bytes.length);
+    }
+
+    /** Frees a web view that is leaving the screen, and the web views under it. */
+    private static void destroy(View view) {
+        if (view instanceof WebView) {
+            ((WebView) view).destroy();
+        } else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                destroy(group.getChildAt(i));
+            }
+        }
     }
 
     private static void look(TextView text, Tree.Node node) {

@@ -15,6 +15,14 @@ COUNTS = [2, 3, 12, 0]
 HIGHS = [1.0, 100.0, 0.0]
 LINES = [3, 60]
 MAX_LOG = 6
+# The web page's urls: a real page without JavaScript, a data page whose script
+# posts a message (it needs the JavaScript toggle on before it loads), and one
+# that fails to load.
+SITES = [
+  "https://example.com/",
+  "data:text/html,%3Ch1%3EEcho%3C/h1%3E%3Cscript%3EAgentica.postMessage('hello%20from%20the%20page')%3C/script%3E",
+  "https://this-domain-does-not-exist.invalid/",
+]
 
 STORIES = [
   Story(page: Page.Text, name: "Text", hint: "one line, cut where it does not fit"),
@@ -28,6 +36,7 @@ STORIES = [
   Story(page: Page.Progress, name: "Progress", hint: "how much is done"),
   Story(page: Page.Layout, name: "Rows and boxes", hint: "who shrinks, who takes the room"),
   Story(page: Page.Scroll, name: "Scroll", hint: "a page longer than the screen"),
+  Story(page: Page.Web, name: "Web", hint: "a web page; JavaScript only if asked"),
 ]
 
 struct Story
@@ -49,6 +58,7 @@ enum Page
   Progress
   Layout
   Scroll
+  Web
 end
 
 enum Msg
@@ -66,6 +76,9 @@ enum Msg
   Range(Int)
   Typed(String)
   Secret(String)
+  Web(Ui.WebEvent)
+  Site(Int)
+  Script(Bool)
   Clear
   Moving(Bool)
   Tick
@@ -84,6 +97,8 @@ struct Model
   value: Float = 0.5
   typed: String = ""
   secret: String = ""
+  site: Int = 0
+  script: Bool = false
   moving: Bool = false
   log: List[String] = []
 end
@@ -139,7 +154,9 @@ def changed(model: Model, msg: Msg) -> Model
       return model.with(value: 0.0) if model.value >= 1.0
 
       model.with(value: model.value + 0.01)
-    Msg.Open(_), Msg.Back, Msg.Tapped -> model
+    Msg.Site(index) -> model.with(site: index)
+    Msg.Script(on) -> model.with(script: on)
+    Msg.Open(_), Msg.Back, Msg.Tapped, Msg.Web(_) -> model
   end
 end
 
@@ -211,6 +228,7 @@ def component(model: Model) -> Node[Msg]
     Page.Layout -> rows(words)
     Page.Field -> Ui.field("typed", model.typed, ->(text) { Msg.Typed(text) }, "Your name", false, model.enabled)
     Page.Form -> form(model)
+    Page.Web -> Ui.web("story", SITES[model.site], ->(event) { Msg.Web(event) }, model.script)
     Page.Scroll, Page.Home -> Node.Col((0...LINES[model.style]).map(&line))
   end
 end
@@ -265,6 +283,11 @@ def controls(model: Model) -> List[Node[Msg]]
     Page.Form -> []
     Page.Layout -> [words_of(model)]
     Page.Scroll -> [style(model, ["3 lines", "60 lines"])]
+    Page.Web ->
+      [
+        Ui.choice(["Example", "JS echo", "Broken"], model.site, ->(index) { Msg.Site(index) }),
+        Ui.toggle("JavaScript", model.script, ->(on) { Msg.Script(on) }),
+      ]
     Page.Home -> []
   end
 end

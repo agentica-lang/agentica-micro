@@ -10,6 +10,7 @@ const WIDGETS: &[u8] = include_bytes!("../../../../fixtures/android/widgets.agcb
 const ADD: i32 = 5;
 const DROP_1: i32 = 11;
 const TITLE: i32 = 3;
+const WEB: i32 = 21;
 
 const STORYBOOK: &[u8] = include_bytes!("../../../../fixtures/android/storybook.agcb");
 const VALUES: &[u8] = include_bytes!("../../../../fixtures/android/values.agcb");
@@ -167,6 +168,36 @@ fn a_tree_says_the_last_value_it_answers() {
 }
 
 #[test]
+fn web_events_are_the_news_of_the_page() {
+    let ((), log) = play(WIDGETS, |surface| {
+        tree(surface, 1);
+        // Serial 0, as a press: news, not a value. The code is in the value.
+        surface.push(value(1, WEB, 0, 0, "https://example.com/"));
+        tree(surface, 2);
+        surface.push(value(1, WEB, 0, 1, "https://example.com/\nDNS failed"));
+        tree(surface, 3);
+        surface.push(value(1, WEB, 0, 2, "ñandú 😀"));
+        tree(surface, 4);
+        surface.push(value(1, WEB, 0, 3, "Example"));
+        tree(surface, 5);
+        // A code that is not news says nothing, and the next one still comes.
+        surface.push(value(1, WEB, 0, 9, "anything"));
+        surface.push(value(1, WEB, 0, 2, "again"));
+        tree(surface, 6);
+    });
+    assert_eq!(
+        log,
+        [
+            "Msg.Web(WebEvent.Loaded(\"https://example.com/\"))",
+            "Msg.Web(WebEvent.Failed(\"https://example.com/\", \"DNS failed\"))",
+            "Msg.Web(WebEvent.Message(\"ñandú 😀\"))",
+            "Msg.Web(WebEvent.Title(\"Example\"))",
+            "Msg.Web(WebEvent.Message(\"again\"))",
+        ]
+    );
+}
+
+#[test]
 fn unread_values_of_a_widget_come_as_the_last_one() {
     let surface = Surface::new();
     let (old, new) = (value(1, NAME, 1, 0, "a"), value(1, NAME, 2, 0, "ab"));
@@ -207,6 +238,8 @@ fn values((kind, _, texts): &Shown) -> Vec<i32> {
         &CHOICE => (0..texts.len() as i32).collect(),
         10 => vec![0, 500, 1000],
         12 => vec![0],
+        // The news of a web page, by its code (see wire.agc).
+        13 => vec![0, 1, 2, 3],
         _ => vec![],
     }
 }
@@ -298,7 +331,7 @@ fn the_storybook_plays_to_its_end() {
             send(back.unwrap(), 0);
         }
     });
-    assert_eq!(pages, 11);
+    assert_eq!(pages, 12);
     assert!(empty_choices > 0);
     for text in [
         "Msg.Picked(11)",
@@ -308,7 +341,7 @@ fn the_storybook_plays_to_its_end() {
     ] {
         assert!(texts.contains(text), "{text}");
     }
-    assert_eq!(kinds, (0..13).collect(), "each widget has a page");
+    assert_eq!(kinds, (0..14).collect(), "each widget has a page");
 }
 
 #[test]
