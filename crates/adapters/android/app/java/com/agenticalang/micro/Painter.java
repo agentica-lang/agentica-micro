@@ -98,14 +98,12 @@ final class Painter implements Frame.Shapes {
         source.set(srcX, srcY, srcX + srcW, srcY + srcH);
         boolean turned = rotation != 0;
         if (turned) {
-            // Around the centre of the destination: x + w/2 also when
-            // w is negative, where the drawn bounds are [x + w, x].
-            float centreX = x + w / 2;
-            float centreY = y + h / 2;
+            float pivotX = centreX(x, w);
+            float pivotY = centreY(y, h);
             canvas.save();
-            canvas.translate(centreX, centreY);
+            canvas.translate(pivotX, pivotY);
             canvas.rotate(rotation);
-            canvas.translate(-centreX, -centreY);
+            canvas.translate(-pivotX, -pivotY);
         }
         if (w < 0) {
             place.set(0, y, -w, y + h);
@@ -121,5 +119,18 @@ final class Painter implements Frame.Shapes {
         if (turned) {
             canvas.restore();
         }
+    }
+
+    /**
+     * The centre of the destination a sprite is drawn over, the pivot of its rotation:
+     * with a negative `w` the drawn bounds are {@code [x, x - w]}, so the centre is
+     * {@code x + |w| / 2} for both signs. Pure, so a check can hold it still.
+     */
+    static float centreX(float x, float w) {
+        return x + Math.abs(w) / 2;
+    }
+
+    static float centreY(float y, float h) {
+        return y + Math.abs(h) / 2;
     }
 }
