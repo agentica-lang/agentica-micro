@@ -734,6 +734,8 @@ mod tests {
         packed: i32,
         fill: u32,
         short: bool,
+        /// When set, `pixels` answers this code instead of decoding.
+        fail_pixels: i32,
         bounds_calls: Cell<i32>,
         pixels_calls: Cell<i32>,
     }
@@ -744,6 +746,7 @@ mod tests {
                 packed,
                 fill: 0xFFFF_FFFF,
                 short: false,
+                fail_pixels: 0,
                 bounds_calls: Cell::new(0),
                 pixels_calls: Cell::new(0),
             }
@@ -758,6 +761,9 @@ mod tests {
 
         fn pixels(&self, _name: &str, out: &mut [u32]) -> i32 {
             self.pixels_calls.set(self.pixels_calls.get() + 1);
+            if self.fail_pixels != 0 {
+                return self.fail_pixels;
+            }
             out.fill(self.fill);
             let count = out.len() as i32;
             if self.short { count - 1 } else { count }
@@ -867,6 +873,7 @@ mod tests {
             (-1, NO_ASSET),
             (-2, NOT_PNG),
             (-3, LOAD_FAILED),
+            (-4, SIZE),
             ((2049 << 12) | 1, SIZE),
             ((1 << 12) | 2049, SIZE),
             (1, SIZE),
@@ -892,6 +899,22 @@ mod tests {
                 Err(LOAD_FAILED)
             );
         });
+        // A refusal from `pixels` after a valid `bounds` names the same:
+        // the picture refused at the second read is refused as such.
+        for (code, want) in [(-1, NO_ASSET), (-2, NOT_PNG), (-4, SIZE), (-3, LOAD_FAILED)] {
+            let fake = Fake {
+                fail_pixels: code,
+                ..Fake::new((2 << 12) | 2)
+            };
+            offered(Some(&fake), |_, call| {
+                assert_eq!(
+                    call("Canvas.load", vec![HostValue::String("tiles.png".into())]),
+                    Err(want),
+                    "pixels code {code}"
+                );
+            });
+            assert_eq!(fake.pixels_calls.get(), 1, "pixels code {code}");
+        }
         offered(None, |_, call| {
             assert_eq!(
                 call("Canvas.load", vec![HostValue::String("tiles.png".into())]),
@@ -917,8 +940,21 @@ mod tests {
                     "{name}"
                 );
             }
+            // 257 bytes is past the name cap, refused before the bridge.
+            let long = "a".repeat(257);
+            assert_eq!(
+                call("Canvas.load", vec![HostValue::String(long)]),
+                Err("a name is 1 to 256 bytes")
+            );
+            // 256 bytes reaches the bridge.
+            let at_cap = "a".repeat(128) + "/" + &"a".repeat(123) + ".png";
+            assert_eq!(at_cap.len(), 256);
+            assert_eq!(
+                call("Canvas.load", vec![HostValue::String(at_cap)]),
+                Ok(HostCall::Done(HostValue::Resource(0)))
+            );
         });
-        assert_eq!(fake.bounds_calls.get(), 0);
+        assert_eq!(fake.bounds_calls.get(), 1);
     }
 
     /// The committed fixture (`fixtures/android/tiles.agc` over

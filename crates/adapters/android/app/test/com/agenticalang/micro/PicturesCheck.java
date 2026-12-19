@@ -1,8 +1,13 @@
 package com.agenticalang.micro;
 
+import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 /**
  * Checks the caps and the header reading of {@code Pictures} without a phone:
@@ -33,7 +38,14 @@ final class PicturesCheck {
 
         refuseHeader("a JPEG", headerWith("JFIF", 64, 48), Pictures.NOT_PNG);
         refuseHeader("no signature", new byte[24], Pictures.NOT_PNG);
-        refuseHeader("truncated", java.util.Arrays.copyOf(header(64, 48), 10), Pictures.NOT_PNG);
+        refuseHeader("truncated", Arrays.copyOf(header(64, 48), 10), Pictures.NOT_PNG);
+        // The header reader over a stream: whole, one byte at a time,
+        // cut short and empty reads.
+        checkStream("a whole header stream", header(64, 48), (64 << 12) | 48);
+        checkStream("one byte at a time", oneAtATime(header(64, 48)), (64 << 12) | 48);
+        refuseStream("a truncated header stream", Arrays.copyOf(header(64, 48), 10), Pictures.NOT_PNG);
+        refuseStream("one byte short", oneAtATime(Arrays.copyOf(header(64, 48), 23)), Pictures.NOT_PNG);
+        refuseStream("an empty stream", new byte[0], Pictures.NOT_PNG);
         refuseHeader("wide zeros", header(0, 48), Pictures.NOT_PNG);
         refuseHeader("tall zeros", header(64, 0), Pictures.NOT_PNG);
         refuseHeader("too wide", header(2049, 48), Pictures.TOO_BIG);
@@ -132,6 +144,38 @@ final class PicturesCheck {
 
     private static void refuseHeader(String what, byte[] head, int want) {
         int got = Pictures.header(head);
+        if (got != want) {
+            throw new AssertionError(what + ": " + got);
+        }
+    }
+
+    /** A stream that hands its bytes over one at a time. */
+    private static InputStream oneAtATime(byte[] bytes) {
+        return new FilterInputStream(new ByteArrayInputStream(bytes)) {
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws IOException {
+                return super.read(buffer, offset, Math.min(length, 1));
+            }
+        };
+    }
+
+    private static void checkStream(String what, byte[] bytes, int want) {
+        checkStream(what, new ByteArrayInputStream(bytes), want);
+    }
+
+    private static void checkStream(String what, InputStream stream, int want) {
+        int got = Pictures.readSize(stream);
+        if (got != want) {
+            throw new AssertionError(what + ": " + got);
+        }
+    }
+
+    private static void refuseStream(String what, byte[] bytes, int want) {
+        refuseStream(what, new ByteArrayInputStream(bytes), want);
+    }
+
+    private static void refuseStream(String what, InputStream stream, int want) {
+        int got = Pictures.readSize(stream);
         if (got != want) {
             throw new AssertionError(what + ": " + got);
         }

@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -49,7 +50,8 @@ final class Pictures {
     /**
      * The asset under {@code name}, as a stream, or
      * null, with the refusal in {@code code} when given. A missing asset
-     * is {@link #NOT_THERE}; any other failure to open is {@link #FAILED}.
+     * ({@link FileNotFoundException}) is {@link #NOT_THERE}; any other
+     * failure to open is {@link #FAILED}.
      */
     private InputStream open(String name, int[] code) {
         if (name == null || assets == null) {
@@ -58,13 +60,36 @@ final class Pictures {
         }
         try {
             return assets.open(name);
-        } catch (IOException failure) {
+        } catch (FileNotFoundException failure) {
             code[0] = NOT_THERE;
             return null;
-        } catch (RuntimeException failure) {
+        } catch (IOException | RuntimeException failure) {
             code[0] = FAILED;
             return null;
         }
+    }
+
+    /**
+     * The packed size of the PNG at the head of {@code stream}, or a
+     * refusal code: reads at most {@link #HEADER} bytes, however the
+     * stream hands them over, so a truncated file is {@link #NOT_PNG}
+     * and a failure to read is {@link #FAILED}.
+     */
+    static int readSize(InputStream stream) {
+        byte[] head = new byte[HEADER];
+        int read = 0;
+        try {
+            while (read < HEADER) {
+                int got = stream.read(head, read, HEADER - read);
+                if (got < 0) {
+                    break;
+                }
+                read += got;
+            }
+        } catch (IOException failure) {
+            return FAILED;
+        }
+        return read < HEADER ? NOT_PNG : header(head);
     }
 
     /**
@@ -80,19 +105,7 @@ final class Pictures {
             return code[0];
         }
         try (stream) {
-            byte[] head = new byte[HEADER];
-            int read = 0;
-            while (read < HEADER) {
-                int got = stream.read(head, read, HEADER - read);
-                if (got < 0) {
-                    break;
-                }
-                read += got;
-            }
-            if (read < HEADER) {
-                return NOT_PNG;
-            }
-            return header(head);
+            return readSize(stream);
         } catch (IOException failure) {
             return FAILED;
         }
@@ -112,16 +125,7 @@ final class Pictures {
             return code[0];
         }
         try (stream) {
-            byte[] head = new byte[HEADER];
-            int read = 0;
-            while (read < HEADER) {
-                int got = stream.read(head, read, HEADER - read);
-                if (got < 0) {
-                    break;
-                }
-                read += got;
-            }
-            int size = read < HEADER ? NOT_PNG : header(head);
+            int size = readSize(stream);
             if (size < 0) {
                 return size;
             }
