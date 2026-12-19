@@ -4,7 +4,7 @@
 use std::ffi::{c_char, c_void};
 use std::{panic, ptr, slice};
 
-use crate::canvas::MAX_WORDS;
+use crate::canvas::{MAX_WORDS, Pictures};
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
 use crate::sound::Ops as SoundOps;
@@ -309,6 +309,125 @@ impl SoundOps for JavaSound {
     }
 }
 
+struct JavaPictures {
+    env: Env,
+    object: Object,
+    bounds: Object,
+    pixels: Object,
+}
+
+impl JavaPictures {
+    // SAFETY: as `JavaStore::new`, for the methods of `Pictures.java`.
+    unsafe fn new(env: Env, object: Object) -> Self {
+        unsafe {
+            type GetClass = unsafe extern "system" fn(Env, Object) -> Object;
+            type GetMethod =
+                unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> Object;
+            let class = jni!(env, 31, GetClass)(env, object);
+            let bounds = jni!(env, 33, GetMethod)(
+                env,
+                class,
+                c"bounds".as_ptr(),
+                c"(Ljava/nio/ByteBuffer;)I".as_ptr(),
+            );
+            let pixels = jni!(env, 33, GetMethod)(
+                env,
+                class,
+                c"pixels".as_ptr(),
+                c"(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I".as_ptr(),
+            );
+            Self {
+                env,
+                object,
+                bounds,
+                pixels,
+            }
+        }
+    }
+
+    fn named(name: &str) -> Vec<u8> {
+        // Java sees a little-endian name length, then the name, and
+        // uses the buffer only during the call.
+        let mut input = Vec::with_capacity(4 + name.len());
+        input.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        input.extend_from_slice(name.as_bytes());
+        input
+    }
+}
+
+impl Pictures for JavaPictures {
+    fn bounds(&self, name: &str) -> i32 {
+        let mut input = Self::named(name);
+        let env = self.env;
+        // SAFETY: in stays alive until the call returns.
+        unsafe {
+            type Direct = unsafe extern "system" fn(Env, Object, i64) -> Object;
+            type Delete = unsafe extern "system" fn(Env, Object);
+            type Check = unsafe extern "system" fn(Env) -> u8;
+            type Clear = unsafe extern "system" fn(Env);
+            let direct = jni!(env, 229, Direct);
+            let from = direct(env, input.as_mut_ptr().cast(), input.len() as i64);
+            let mut answer = -3;
+            if !from.is_null() {
+                let args = [Argument { object: from }];
+                answer = self.call(self.bounds, &args, -3);
+            } else if jni!(env, 228, Check)(env) != 0 {
+                jni!(env, 17, Clear)(env);
+            }
+            jni!(env, 23, Delete)(env, from);
+            answer
+        }
+    }
+
+    fn pixels(&self, name: &str, out: &mut [u32]) -> i32 {
+        let mut input = Self::named(name);
+        let env = self.env;
+        // SAFETY: in and out stay alive until the call returns.
+        unsafe {
+            type Direct = unsafe extern "system" fn(Env, Object, i64) -> Object;
+            type Delete = unsafe extern "system" fn(Env, Object);
+            type Check = unsafe extern "system" fn(Env) -> u8;
+            type Clear = unsafe extern "system" fn(Env);
+            let direct = jni!(env, 229, Direct);
+            let from = direct(env, input.as_mut_ptr().cast(), input.len() as i64);
+            let to = if from.is_null() {
+                ptr::null_mut()
+            } else {
+                direct(env, out.as_mut_ptr().cast(), (out.len() * 4) as i64)
+            };
+            let mut answer = -3;
+            if !from.is_null() && !to.is_null() {
+                let args = [Argument { object: from }, Argument { object: to }];
+                answer = self.call(self.pixels, &args, -3);
+            } else if jni!(env, 228, Check)(env) != 0 {
+                jni!(env, 17, Clear)(env);
+            }
+            jni!(env, 23, Delete)(env, from);
+            jni!(env, 23, Delete)(env, to);
+            answer
+        }
+    }
+}
+
+impl JavaPictures {
+    fn call(&self, method: Object, args: &[Argument], fallback: i32) -> i32 {
+        let env = self.env;
+        // SAFETY: the arguments live until the call returns, and no
+        // exception is left pending when the answer is taken.
+        unsafe {
+            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
+            type Check = unsafe extern "system" fn(Env) -> u8;
+            type Clear = unsafe extern "system" fn(Env);
+            let answer = jni!(env, 51, Call)(env, self.object, method, args.as_ptr());
+            if jni!(env, 228, Check)(env) != 0 {
+                jni!(env, 17, Clear)(env);
+                return fallback;
+            }
+            answer
+        }
+    }
+}
+
 /// # Safety
 /// `env` is the calling thread's JNI environment and `buffer` a live direct
 /// `ByteBuffer`.
@@ -353,7 +472,13 @@ pub(crate) fn log_line(line: &str) {
     log(line);
 }
 
-fn play(program: &[u8], net: JavaSockets, store: JavaStore, sound: JavaSound) {
+fn play(
+    program: &[u8],
+    net: JavaSockets,
+    store: JavaStore,
+    sound: JavaSound,
+    pictures: JavaPictures,
+) {
     let running = || {
         let sockets = Sockets::new(&SURFACE, net);
         run(
@@ -362,6 +487,7 @@ fn play(program: &[u8], net: JavaSockets, store: JavaStore, sound: JavaSound) {
             Some(&sockets),
             Some(&store as &dyn StoreOps),
             Some(&sound as &dyn SoundOps),
+            Some(&pictures as &dyn Pictures),
             std::sync::Arc::new(log),
         )
     };
@@ -410,16 +536,19 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_run(
     net: Object,
     store: Object,
     sound: Object,
+    pictures: Object,
 ) {
     panic::set_hook(Box::new(|info| log(&info.to_string())));
     // SAFETY: as the function's contract says.
     let program = unsafe { copied(env, program, length) };
-    // SAFETY: net, store and sound are local references on this Java thread.
+    // SAFETY: net, store, sound and pictures are local references on this
+    // Java thread.
     play(
         &program,
         unsafe { JavaSockets::new(env, net) },
         unsafe { JavaStore::new(env, store) },
         unsafe { JavaSound::new(env, sound) },
+        unsafe { JavaPictures::new(env, pictures) },
     );
 }
 

@@ -286,6 +286,7 @@ mod tests {
                 Some(&sockets),
                 None,
                 None,
+                None,
                 std::sync::Arc::new(move |line| out.lock().unwrap().push(line.to_owned())),
             ),
             Ok(())

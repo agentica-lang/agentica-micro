@@ -38,7 +38,8 @@ final class Native {
             Sockets net = new Sockets(++session);
             Store store = new Store(context);
             sound = new Sound(context);
-            new Thread(null, () -> run(program, length, net, store, sound), "agentica", STACK)
+            Pictures pictures = new Pictures(context);
+            new Thread(null, () -> run(program, length, net, store, sound, pictures), "agentica", STACK)
                     .start();
         }
     }
@@ -47,7 +48,8 @@ final class Native {
     static native boolean begin(long session);
 
     /** Returns when the program is over. */
-    static native void run(ByteBuffer program, int length, Sockets net, Store store, Sound sound);
+    static native void run(
+            ByteBuffer program, int length, Sockets net, Store store, Sound sound, Pictures pictures);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);

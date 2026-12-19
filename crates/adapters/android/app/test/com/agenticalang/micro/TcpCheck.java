@@ -67,7 +67,7 @@ public final class TcpCheck {
                     if (!Arrays.equals(tail, buffered.getInputStream().readAllBytes())) throw new AssertionError("tail");
                     Native.resize(400, 800, 800);
                     // The tcp program never calls the store, so it has no context here.
-                    Native.run(program, bytes.length, net, new Store(null), new Sound(null));
+                    Native.run(program, bytes.length, net, new Store(null), new Sound(null), new Pictures(null));
                     peer.setSoTimeout(2000);
                     if (peer.getInputStream().read() != -1) throw new AssertionError("socket still open");
                 }
