@@ -16,6 +16,7 @@ use micro_ports::{
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
 use crate::canvas::{self, Canvas};
+use crate::sound::{Ops as SoundOps, Sound};
 use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
 
@@ -136,6 +137,7 @@ pub fn run(
     surface: impl Into<SurfaceRef>,
     net: Option<&dyn Net>,
     store: Option<&dyn StoreOps>,
+    sound: Option<&dyn SoundOps>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<(), String> {
     let surface = surface.into();
@@ -151,7 +153,7 @@ pub fn run(
         Some(Arc::new(move || notify_surface.notify())),
         run_child,
         |program, message| (program.log)(message),
-        |links, program, _| run_first(links, program, net, store),
+        |links, program, _| run_first(links, program, net, store, sound),
     )
 }
 
@@ -303,10 +305,12 @@ fn run_first(
     program: &AndroidProgram,
     net: Option<&dyn Net>,
     store: Option<&dyn StoreOps>,
+    sound: Option<&dyn SoundOps>,
 ) -> Result<(), String> {
     let surface = &*program.surface;
     let canvas = Canvas::new(surface);
-    canvas.with_functions(|canvas_registry| {
+    let sound = sound.map(Sound::new);
+    let result = canvas.with_functions(|canvas_registry| {
         let run_with: &dyn for<'r> Fn(HostRegistry<'r>) -> Result<(), String> = &|first_registry| {
             with_combined_registry(links, first_registry, |registry| {
                 run_vm(
@@ -327,6 +331,11 @@ fn run_first(
                         if release.name == canvas::IMAGE_RESOURCE {
                             canvas.release(release.id);
                         }
+                        if release.name == crate::sound::CLIP_RESOURCE
+                            && let Some(sound) = &sound
+                        {
+                            sound.release(release.id);
+                        }
                     },
                     |host, wait| {
                         if wait.net && surface.has_news() {
@@ -345,15 +354,27 @@ fn run_first(
                 )
             })
         };
+        let with_sound: &dyn Fn(HostRegistry<'_>) -> Result<(), String> =
+            &|merged: HostRegistry<'_>| match &sound {
+                Some(sound) => sound
+                    .with_functions(|sound_registry| with_merged(merged, sound_registry, run_with)),
+                None => crate::sound::without_sound(|sound_registry| {
+                    with_merged(merged, sound_registry, run_with)
+                }),
+            };
         match store {
             Some(ops) => Store::new(ops).with_functions(|store_registry| {
-                with_merged(canvas_registry, store_registry, run_with)
+                with_merged(canvas_registry, store_registry, with_sound)
             }),
             None => crate::store::without_store(|store_registry| {
-                with_merged(canvas_registry, store_registry, run_with)
+                with_merged(canvas_registry, store_registry, with_sound)
             }),
         }
-    })
+    });
+    if let Some(sound) = &sound {
+        sound.release_all();
+    }
+    result
 }
 
 fn run_child(
@@ -365,39 +386,44 @@ fn run_child(
     let surface = &*program.surface;
     canvas::without_screen(|canvas_registry| {
         crate::store::without_store(|store_registry| {
-            with_merged(canvas_registry, store_registry, |first_registry| {
-                with_combined_registry(links, first_registry, |registry| {
-                    run_vm(
-                        links,
-                        program,
-                        Launch {
-                            args: &args,
-                            net: None,
-                        },
-                        registry,
-                        |vm, host| {
-                            surface.wait_visible_until(|| links.machine().stopped());
-                            if links.machine().stopped() {
-                                return Status::Yielded;
-                            }
-                            vm.run(host, TURN_STEPS)
-                        },
-                        |_| {},
-                        |host, wait| {
-                            let now = host.now_ns();
-                            match wait.until_ns {
-                                Some(due) if now >= due => return,
-                                Some(due) => {
-                                    let limit = Duration::from_nanos(due.saturating_sub(now));
-                                    let _ = news.recv_timeout(limit);
-                                }
-                                None => {
-                                    let _ = news.recv();
-                                }
-                            }
-                            links.machine().wake().received();
-                        },
-                    )
+            with_merged(canvas_registry, store_registry, |merged_registry| {
+                crate::sound::without_sound(|sound_registry| {
+                    with_merged(merged_registry, sound_registry, |first_registry| {
+                        with_combined_registry(links, first_registry, |registry| {
+                            run_vm(
+                                links,
+                                program,
+                                Launch {
+                                    args: &args,
+                                    net: None,
+                                },
+                                registry,
+                                |vm, host| {
+                                    surface.wait_visible_until(|| links.machine().stopped());
+                                    if links.machine().stopped() {
+                                        return Status::Yielded;
+                                    }
+                                    vm.run(host, TURN_STEPS)
+                                },
+                                |_| {},
+                                |host, wait| {
+                                    let now = host.now_ns();
+                                    match wait.until_ns {
+                                        Some(due) if now >= due => return,
+                                        Some(due) => {
+                                            let limit =
+                                                Duration::from_nanos(due.saturating_sub(now));
+                                            let _ = news.recv_timeout(limit);
+                                        }
+                                        None => {
+                                            let _ = news.recv();
+                                        }
+                                    }
+                                    links.machine().wake().received();
+                                },
+                            )
+                        })
+                    })
                 })
             })
         })
@@ -471,6 +497,7 @@ pub mod tests {
             let result = run(
                 bytes,
                 Arc::clone(&surface),
+                None,
                 None,
                 None,
                 Arc::new(move |line| {
@@ -1182,6 +1209,7 @@ pub mod tests {
                 let result = run(
                     LINK_TEST,
                     Arc::clone(&surface),
+                    None,
                     None,
                     None,
                     Arc::new(|_| {}),

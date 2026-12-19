@@ -1,0 +1,609 @@
+//! The `Sound` host module (`boards/android/sound.agc`): short clips
+//! loaded from bundled assets and played through the `Ops` bridge
+//! that `Sound.java` answers with a `SoundPool`. Every call is
+//! charged to the limits of `boards/android/sound.agc` before the
+//! bridge is touched, so past a limit nothing is loaded or played.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use micro_hosted::heap;
+use micro_ports::{HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue};
+
+/// The longest loaded asset name, in UTF-8 bytes.
+pub const MAX_NAME: usize = 256;
+/// The longest asset a clip may be loaded from, in bytes. The pool
+/// side charges it; here it only names the shared limit.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const MAX_BYTES: usize = 1024 * 1024;
+/// The longest clip, in milliseconds, charged on the pool side.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const MAX_MS: i64 = 10_000;
+/// How many clips may be loaded at a time.
+pub const MAX_CLIPS: usize = 16;
+
+/// The name of the `Clip` resource, as in `boards/android/sound.agc`.
+pub const CLIP_RESOURCE: &str = "Clip";
+
+/// The bridge to Java. `load` gives the pool's sound id (above 0), or
+/// -1 when there is no asset under `name`, -2 past the byte cap, -4
+/// past the duration cap, -5 when the asset is not a playable sound
+/// and -3 for any other failure. `play` gives the pool's stream id
+/// (above 0), or 0 when the play did not start.
+pub trait Ops {
+    fn load(&self, name: &str) -> i32;
+    fn play(&self, sound_id: i32, volume: f32, rate: f32) -> i32;
+    fn stop(&self, stream_id: i32);
+    fn unload(&self, sound_id: i32);
+    /// Releases the pool itself, once the program is over.
+    fn release(&self);
+}
+
+const ARGUMENTS: &str = "unexpected arguments";
+const BAD_NAME: &str = "a name is 1 to 256 bytes";
+const BAD_PATH: &str = "a name is a relative path: no empty, \".\" or \"..\" part and no backslash";
+const TOO_MANY_CLIPS: &str = "at most 16 clips may be loaded at a time";
+const NOT_THERE: &str = "there is no bundled asset under that name";
+const TOO_BIG: &str = "a clip is at most 1 MiB";
+const TOO_LONG: &str = "a clip is at most 10 seconds";
+const NOT_SOUND: &str = "that asset is not a sound the phone can play";
+const FAILED: &str = "the sound could not do that";
+const NO_SOUND: &str = "only the first VM has sound";
+const BAD_VOLUME: &str = "volume is 0.0 to 1.0";
+const BAD_RATE: &str = "rate is 0.5 to 2.0";
+const NO_STREAM: &str = "the clip did not start playing";
+
+type Call = Result<HostCall, &'static str>;
+
+#[derive(Default)]
+struct State {
+    /// The clips the program holds, by the id it sees them under:
+    /// the pool's sound id for each.
+    clips: BTreeMap<u32, i32>,
+    /// The streams still sounding by that reckoning, by the clip
+    /// each plays.
+    streams: BTreeMap<i32, u32>,
+    next_clip: u32,
+}
+
+/// A bundled asset path: relative, and inside the assets, as in
+/// `Store`. A part is at most 255 bytes, the most a filesystem name
+/// can hold.
+fn path(name: &str) -> Result<(), &'static str> {
+    if name.is_empty() || name.len() > MAX_NAME || name.contains('\0') {
+        return Err(BAD_NAME);
+    }
+    if name.starts_with('/')
+        || name.contains('\\')
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == ".." || part.len() > 255)
+    {
+        return Err(BAD_PATH);
+    }
+    Ok(())
+}
+
+fn done(value: HostValue) -> Call {
+    Ok(HostCall::Done(value))
+}
+
+pub struct Sound<'a> {
+    ops: &'a dyn Ops,
+    state: RefCell<State>,
+}
+
+impl<'a> Sound<'a> {
+    pub fn new(ops: &'a dyn Ops) -> Self {
+        Self {
+            ops,
+            state: RefCell::default(),
+        }
+    }
+
+    fn load(&self, args: &[HostValue]) -> Call {
+        let [HostValue::String(name)] = args else {
+            return Err(ARGUMENTS);
+        };
+        path(name)?;
+        let mut state = self.state.borrow_mut();
+        if state.clips.len() >= MAX_CLIPS {
+            return Err(TOO_MANY_CLIPS);
+        }
+        let sound_id = heap::host_io(|| self.ops.load(name));
+        match sound_id {
+            found if found > 0 => {}
+            -1 => return Err(NOT_THERE),
+            -2 => return Err(TOO_BIG),
+            -4 => return Err(TOO_LONG),
+            -5 => return Err(NOT_SOUND),
+            _ => return Err(FAILED),
+        }
+        while state.clips.contains_key(&state.next_clip) {
+            state.next_clip = state.next_clip.wrapping_add(1);
+        }
+        let id = state.next_clip;
+        state.next_clip = id.wrapping_add(1);
+        state.clips.insert(id, sound_id);
+        done(HostValue::Resource(id.into()))
+    }
+
+    fn play(&self, args: &[HostValue]) -> Call {
+        let [
+            HostValue::Resource(clip),
+            HostValue::Float(volume),
+            HostValue::Float(rate),
+        ] = args
+        else {
+            return Err(ARGUMENTS);
+        };
+        if !(0.0..=1.0).contains(volume) {
+            return Err(BAD_VOLUME);
+        }
+        if !(0.5..=2.0).contains(rate) {
+            return Err(BAD_RATE);
+        }
+        let mut state = self.state.borrow_mut();
+        let Some(sound_id) = u32::try_from(*clip)
+            .ok()
+            .and_then(|id| state.clips.get(&id).copied())
+        else {
+            return Err(ARGUMENTS);
+        };
+        let stream_id = heap::host_io(|| self.ops.play(sound_id, *volume as f32, *rate as f32));
+        if stream_id <= 0 {
+            return Err(NO_STREAM);
+        }
+        let id = *clip as u32;
+        state.streams.insert(stream_id, id);
+        done(HostValue::Int(stream_id.into()))
+    }
+
+    fn stop(&self, args: &[HostValue]) -> Call {
+        let [HostValue::Int(stream)] = args else {
+            return Err(ARGUMENTS);
+        };
+        if *stream <= 0 {
+            return Err(ARGUMENTS);
+        }
+        let stream_id = i32::try_from(*stream).map_err(|_| ARGUMENTS)?;
+        heap::host_io(|| self.ops.stop(stream_id));
+        self.state.borrow_mut().streams.remove(&stream_id);
+        done(HostValue::Void)
+    }
+
+    /// Forgets a clip the program has dropped: the plays of it stop
+    /// and its sound is unloaded.
+    pub fn release(&self, id: u64) {
+        let Ok(id) = u32::try_from(id) else {
+            return;
+        };
+        let mut state = self.state.borrow_mut();
+        let Some(sound_id) = state.clips.remove(&id) else {
+            return;
+        };
+        let streams: Vec<i32> = state
+            .streams
+            .iter()
+            .filter(|(_, clip)| **clip == id)
+            .map(|(stream, _)| *stream)
+            .collect();
+        for stream_id in streams {
+            heap::host_io(|| self.ops.stop(stream_id));
+            state.streams.remove(&stream_id);
+        }
+        heap::host_io(|| self.ops.unload(sound_id));
+    }
+
+    /// Unloads what the program still holds and releases the pool.
+    pub fn release_all(&self) {
+        let clips: Vec<u64> = self
+            .state
+            .borrow()
+            .clips
+            .keys()
+            .map(|id| (*id).into())
+            .collect();
+        for id in clips {
+            self.release(id);
+        }
+        heap::host_io(|| self.ops.release());
+    }
+
+    /// Runs `body` with the registry of the module; the VM that uses
+    /// it lives inside `body`.
+    pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+        with_registry(self, body)
+    }
+}
+
+fn with_registry<R>(sound: &Sound<'_>, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+    let load = |args: Vec<HostValue>| sound.load(&args);
+    let play = |args: Vec<HostValue>| sound.play(&args);
+    let stop = |args: Vec<HostValue>| sound.stop(&args);
+    let calls: [&dyn Fn(Vec<HostValue>) -> Call; 3] = [&load, &play, &stop];
+    let function = |key, params, returns, call| HostFunction {
+        key,
+        params,
+        returns,
+        call,
+    };
+    let functions = [
+        function(
+            "Sound.load",
+            &[HostType::String],
+            HostReturn::Value(HostType::Resource(CLIP_RESOURCE)),
+            calls[0],
+        ),
+        function(
+            "Sound.play",
+            &[
+                HostType::Resource(CLIP_RESOURCE),
+                HostType::Float,
+                HostType::Float,
+            ],
+            HostReturn::Value(HostType::Int),
+            calls[1],
+        ),
+        function(
+            "Sound.stop",
+            &[HostType::Int],
+            HostReturn::Value(HostType::Void),
+            calls[2],
+        ),
+    ];
+    body(HostRegistry::new(&functions))
+}
+
+/// Runs `body` with a `Sound` registry whose calls all fail, for
+/// child VMs.
+pub fn without_sound<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+    let fail = |_: Vec<HostValue>| Err(NO_SOUND);
+    let handler: &dyn Fn(Vec<HostValue>) -> Call = &fail;
+    let function = |key, params, returns| HostFunction {
+        key,
+        params,
+        returns,
+        call: handler,
+    };
+    let functions = [
+        function(
+            "Sound.load",
+            &[HostType::String],
+            HostReturn::Value(HostType::Resource(CLIP_RESOURCE)),
+        ),
+        function(
+            "Sound.play",
+            &[
+                HostType::Resource(CLIP_RESOURCE),
+                HostType::Float,
+                HostType::Float,
+            ],
+            HostReturn::Value(HostType::Int),
+        ),
+        function(
+            "Sound.stop",
+            &[HostType::Int],
+            HostReturn::Value(HostType::Void),
+        ),
+    ];
+    body(HostRegistry::new(&functions))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::surface::{Surface, Taken};
+
+    type Recorded = (Vec<(i32, u32, u32)>, Vec<i32>, Vec<i32>, bool);
+
+    /// The bridge in memory: the assets of the fixture, and a record
+    /// of every play, stop, unload and release.
+    struct Fake {
+        state: Mutex<FakeState>,
+    }
+
+    #[derive(Default)]
+    struct FakeState {
+        next_sound: i32,
+        next_stream: i32,
+        plays: Vec<(i32, u32, u32)>,
+        stops: Vec<i32>,
+        unloads: Vec<i32>,
+        released: bool,
+    }
+
+    impl Fake {
+        fn new() -> Self {
+            Self {
+                state: Mutex::new(FakeState::default()),
+            }
+        }
+
+        fn snapshot(&self) -> Recorded {
+            let state = self.state.lock().unwrap();
+            (
+                state.plays.clone(),
+                state.stops.clone(),
+                state.unloads.clone(),
+                state.released,
+            )
+        }
+    }
+
+    impl Ops for Fake {
+        fn load(&self, name: &str) -> i32 {
+            let mut state = self.state.lock().unwrap();
+            match name {
+                "silent.wav" => 900,
+                "beep.wav" => {
+                    state.next_sound += 1;
+                    state.next_sound
+                }
+                "big.wav" => -2,
+                "long.wav" => -4,
+                "bad.wav" => -5,
+                _ => -1,
+            }
+        }
+
+        fn play(&self, sound_id: i32, volume: f32, rate: f32) -> i32 {
+            let mut state = self.state.lock().unwrap();
+            state
+                .plays
+                .push((sound_id, volume.to_bits(), rate.to_bits()));
+            // The silent clip's plays never start, as with a pool
+            // that has no free stream.
+            if sound_id == 900 {
+                return 0;
+            }
+            state.next_stream += 1;
+            state.next_stream
+        }
+
+        fn stop(&self, stream_id: i32) {
+            self.state.lock().unwrap().stops.push(stream_id);
+        }
+
+        fn unload(&self, sound_id: i32) {
+            self.state.lock().unwrap().unloads.push(sound_id);
+        }
+
+        fn release(&self) {
+            self.state.lock().unwrap().released = true;
+        }
+    }
+
+    fn clip(id: u64) -> HostValue {
+        HostValue::Resource(id)
+    }
+
+    fn play_args(id: u64, volume: f64, rate: f64) -> Vec<HostValue> {
+        vec![clip(id), HostValue::Float(volume), HostValue::Float(rate)]
+    }
+
+    /// Runs `body` with the registry over `fake`, a caller by key,
+    /// and the `Sound` itself for the drops a registry call cannot see.
+    fn offered(body: impl FnOnce(&Sound<'_>, &Fake, &dyn Fn(&str, Vec<HostValue>) -> Call)) {
+        let fake = Fake::new();
+        let sound = Sound::new(&fake);
+        sound.with_functions(|registry| {
+            let call = |key: &str, args: Vec<HostValue>| {
+                let function = registry
+                    .functions()
+                    .iter()
+                    .find(|function| function.key == key)
+                    .unwrap();
+                (function.call)(args)
+            };
+            body(&sound, &fake, &call);
+        });
+    }
+
+    #[test]
+    fn the_caps_are_the_ones_sound_agc_names() {
+        assert_eq!(
+            (MAX_NAME, MAX_BYTES, MAX_MS, MAX_CLIPS),
+            (256, 1024 * 1024, 10_000, 16)
+        );
+    }
+
+    #[test]
+    fn loads_plays_and_stops() {
+        offered(|sound, fake, call| {
+            let loaded = call("Sound.load", vec![HostValue::String("beep.wav".into())]);
+            assert_eq!(loaded, Ok(HostCall::Done(clip(0))));
+            // Two plays of the one clip sound together.
+            assert_eq!(
+                call("Sound.play", play_args(0, 0.5, 1.0)),
+                Ok(HostCall::Done(HostValue::Int(1)))
+            );
+            assert_eq!(
+                call("Sound.play", play_args(0, 1.0, 2.0)),
+                Ok(HostCall::Done(HostValue::Int(2)))
+            );
+            assert_eq!(
+                call("Sound.stop", vec![HostValue::Int(1)]),
+                Ok(HostCall::Done(HostValue::Void))
+            );
+            let (plays, stops, unloads, released) = fake.snapshot();
+            assert_eq!(
+                plays,
+                [
+                    (1, 0.5_f32.to_bits(), 1.0_f32.to_bits()),
+                    (1, 1.0_f32.to_bits(), 2.0_f32.to_bits()),
+                ]
+            );
+            assert_eq!(stops, [1]);
+            assert_eq!(unloads, Vec::<i32>::new());
+            assert!(!released);
+            // Dropping the clip stops its other play and unloads it.
+            sound.release(0);
+            let (_, stops, unloads, _) = fake.snapshot();
+            assert_eq!(stops, [1, 2]);
+            assert_eq!(unloads, [1]);
+            assert_eq!(call("Sound.play", play_args(0, 0.5, 1.0)), Err(ARGUMENTS));
+        });
+    }
+
+    #[test]
+    fn refusals_load_and_play_nothing() {
+        offered(|_, fake, call| {
+            for (name, want) in [
+                ("missing.wav", NOT_THERE),
+                ("big.wav", TOO_BIG),
+                ("long.wav", TOO_LONG),
+                ("bad.wav", NOT_SOUND),
+            ] {
+                assert_eq!(
+                    call("Sound.load", vec![HostValue::String(name.into())]),
+                    Err(want),
+                    "{name:?}"
+                );
+            }
+            for name in [
+                ".",
+                "./a.wav",
+                "a/./b.wav",
+                "../up.wav",
+                "/rooted.wav",
+                "a//b.wav",
+                "a\\b.wav",
+                "trailing/",
+            ] {
+                assert_eq!(
+                    call("Sound.load", vec![HostValue::String(name.into())]),
+                    Err(BAD_PATH),
+                    "{name:?}"
+                );
+            }
+            assert_eq!(
+                call("Sound.load", vec![HostValue::String(String::new())]),
+                Err(BAD_NAME)
+            );
+            assert_eq!(
+                call(
+                    "Sound.load",
+                    vec![HostValue::String("n".repeat(MAX_NAME + 1))]
+                ),
+                Err(BAD_NAME)
+            );
+            assert_eq!(call("Sound.load", vec![]), Err(ARGUMENTS));
+            // The silent clip loads, but its play never starts.
+            assert_eq!(
+                call("Sound.load", vec![HostValue::String("silent.wav".into())]),
+                Ok(HostCall::Done(clip(0)))
+            );
+            assert_eq!(call("Sound.play", play_args(0, 0.5, 1.0)), Err(NO_STREAM));
+            assert_eq!(call("Sound.play", play_args(9, 0.5, 1.0)), Err(ARGUMENTS));
+            for volume in [-0.5, 1.5, f64::NAN] {
+                assert_eq!(
+                    call("Sound.play", play_args(0, volume, 1.0)),
+                    Err(BAD_VOLUME),
+                    "{volume:?}"
+                );
+            }
+            for rate in [0.25, 2.5, f64::NAN] {
+                assert_eq!(
+                    call("Sound.play", play_args(0, 0.5, rate)),
+                    Err(BAD_RATE),
+                    "{rate:?}"
+                );
+            }
+            assert_eq!(call("Sound.stop", vec![HostValue::Int(0)]), Err(ARGUMENTS));
+            assert_eq!(call("Sound.stop", vec![HostValue::Int(-1)]), Err(ARGUMENTS));
+            let (plays, stops, unloads, _) = fake.snapshot();
+            assert_eq!(plays.len(), 1);
+            assert_eq!(stops, Vec::<i32>::new());
+            assert_eq!(unloads, Vec::<i32>::new());
+        });
+    }
+
+    #[test]
+    fn the_sixteenth_clip_loads_and_the_seventeenth_does_not() {
+        offered(|_, _, call| {
+            for want in 0..MAX_CLIPS as u64 {
+                assert_eq!(
+                    call("Sound.load", vec![HostValue::String("beep.wav".into())]),
+                    Ok(HostCall::Done(clip(want)))
+                );
+            }
+            assert_eq!(
+                call("Sound.load", vec![HostValue::String("beep.wav".into())]),
+                Err(TOO_MANY_CLIPS)
+            );
+        });
+    }
+
+    #[test]
+    fn child_vms_have_no_sound() {
+        without_sound(|registry| {
+            for function in registry.functions() {
+                let args: Vec<HostValue> = function
+                    .params
+                    .iter()
+                    .map(|param| match param {
+                        HostType::Float => HostValue::Float(1.0),
+                        HostType::Int => HostValue::Int(1),
+                        HostType::Resource(_) => HostValue::Resource(0),
+                        _ => HostValue::String(String::new()),
+                    })
+                    .collect();
+                assert_eq!((function.call)(args), Err(NO_SOUND), "{}", function.key);
+            }
+        });
+    }
+
+    const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/sound.agcb");
+
+    #[test]
+    fn the_fixture_program_runs_over_the_bridge() {
+        let fake = Fake::new();
+        let surface = std::sync::Arc::new(Surface::new());
+        assert!(surface.begin(0));
+        surface.resize(400.0, 800.0, 800.0);
+        let log = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let (result, _lines) = std::thread::scope(|scope| {
+            let ui_surface = std::sync::Arc::clone(&surface);
+            let ui = scope.spawn(move || {
+                while !matches!(ui_surface.take(), Taken::Ended) {
+                    std::thread::yield_now();
+                }
+            });
+            let out = std::sync::Arc::clone(&log);
+            let result = crate::run::run(
+                PROGRAM,
+                surface.clone(),
+                None,
+                None,
+                Some(&fake),
+                std::sync::Arc::new(move |line| out.lock().unwrap().push(line.to_string())),
+            );
+            surface.end();
+            (result, ui.join().unwrap())
+        });
+        assert_eq!(result, Ok(()));
+        let lines = log.lock().unwrap();
+        assert_eq!(
+            lines.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["streams 1 2", "reloaded", "3"]
+        );
+        let (plays, stops, unloads, released) = fake.snapshot();
+        assert_eq!(
+            plays,
+            [
+                (1, 0.5_f32.to_bits(), 1.0_f32.to_bits()),
+                (1, 1.0_f32.to_bits(), 2.0_f32.to_bits()),
+                (2, 0.25_f32.to_bits(), 0.5_f32.to_bits()),
+            ]
+        );
+        // The second stop of stream 1 reaches the pool (a no-op
+        // there); dropping the first clip stops stream 2, and the
+        // end of the run stops stream 3 and releases the pool.
+        assert_eq!(stops, [1, 1, 2, 3]);
+        assert_eq!(unloads, [1, 2]);
+        assert!(released);
+    }
+}
