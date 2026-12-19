@@ -15,7 +15,7 @@ use micro_ports::{
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
-use crate::canvas::{self, Canvas};
+use crate::canvas::{self, Canvas, Pictures as PicturesOps};
 use crate::sound::{Ops as SoundOps, Sound};
 use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
@@ -138,6 +138,7 @@ pub fn run(
     net: Option<&dyn Net>,
     store: Option<&dyn StoreOps>,
     sound: Option<&dyn SoundOps>,
+    pictures: Option<&dyn PicturesOps>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<(), String> {
     let surface = surface.into();
@@ -153,7 +154,7 @@ pub fn run(
         Some(Arc::new(move || notify_surface.notify())),
         run_child,
         |program, message| (program.log)(message),
-        |links, program, _| run_first(links, program, net, store, sound),
+        |links, program, _| run_first(links, program, net, store, sound, pictures),
     )
 }
 
@@ -306,9 +307,10 @@ fn run_first(
     net: Option<&dyn Net>,
     store: Option<&dyn StoreOps>,
     sound: Option<&dyn SoundOps>,
+    pictures: Option<&dyn PicturesOps>,
 ) -> Result<(), String> {
     let surface = &*program.surface;
-    let canvas = Canvas::new(surface);
+    let canvas = Canvas::new(surface, pictures);
     let sound = sound.map(Sound::new);
     let result = canvas.with_functions(|canvas_registry| {
         let run_with: &dyn for<'r> Fn(HostRegistry<'r>) -> Result<(), String> = &|first_registry| {
@@ -500,6 +502,7 @@ pub mod tests {
                 None,
                 None,
                 None,
+                None,
                 Arc::new(move |line| {
                     log_out.lock().unwrap().push(line.to_string());
                     let _ = send.send(line.to_string());
@@ -598,7 +601,7 @@ pub mod tests {
     #[test]
     fn variant_arity_tells_the_old_event_from_the_new() {
         let surface = Surface::new();
-        let canvas = Canvas::new(&surface);
+        let canvas = Canvas::new(&surface, None);
         let arity = |bytes: &[u8], owner: &str, variants: usize, tag: &str| {
             canvas.with_functions(|registry| {
                 let vm = Vm::load_with_registry(bytes, registry).expect("load");
@@ -1209,6 +1212,7 @@ pub mod tests {
                 let result = run(
                     LINK_TEST,
                     Arc::clone(&surface),
+                    None,
                     None,
                     None,
                     None,
