@@ -73,6 +73,13 @@ struct Stroke
   color: Int
 end
 
+# A finger painting: its id, and where that finger was last seen.
+struct Finger
+  id: Int
+  x: Float
+  y: Float
+end
+
 # Time between frames, and the frames per second of the last half second.
 struct Pace
   last: Int
@@ -490,39 +497,52 @@ end
 def paint_demo() -> Void
   strokes: List[Stroke] = []
   color = PALETTE[2]
-  drawing = false
+  touches: List[Finger] = []
   changed = true
   width = 0.0
   height = 0.0
-  last_x = 0.0
-  last_y = 0.0
   while true
     event = Canvas.event()
-    return if leaves?(event) and not drawing
+    return if leaves?(event) and touches.size == 0
     case event
-      Event.Down(_, x, y) ->
-        changed = true
-        if y > Canvas.height() - 76.0
-          slot = ((x * 7.0) / Canvas.width()).to_i!().clamp(0, 6)
-          if slot == 6
-            strokes = []
-          else
-            color = PALETTE[slot]
-          end
-        else
-          drawing = true
-          last_x = x
-          last_y = y
-          strokes = add_stroke(strokes, Stroke(x1: x, y1: y, x2: x, y2: y, color: color))
-        end
-      Event.Move(_, x, y) ->
-        if drawing
+      Event.Down(id, x, y) ->
+        # In the header a down starts nothing while a finger paints (with none down, the
+        # guard above already left): no point is marked and no touch is tracked for it.
+        if y >= HEADER
           changed = true
-          strokes = add_stroke(strokes, Stroke(x1: last_x, y1: last_y, x2: x, y2: y, color: color))
-          last_x = x
-          last_y = y
+          if y > Canvas.height() - 76.0
+            slot = ((x * 7.0) / Canvas.width()).to_i!().clamp(0, 6)
+            if slot == 6
+              strokes = []
+            else
+              color = PALETTE[slot]
+            end
+          else
+            touches = touches.push(Finger(id: id, x: x, y: y))
+            strokes = add_stroke(strokes, Stroke(x1: x, y1: y, x2: x, y2: y, color: color))
+          end
         end
-      Event.Up(_, _, _) -> drawing = false
+      Event.Move(id, x, y) ->
+        # Each finger paints from where that finger was, never from another one's point.
+        moving: List[Finger] = []
+        for touch in touches
+          if touch.id == id
+            changed = true
+            strokes = add_stroke(strokes, Stroke(x1: touch.x, y1: touch.y, x2: x, y2: y, color: color))
+            moving = moving.push(Finger(id: id, x: x, y: y))
+          else
+            moving = moving.push(touch)
+          end
+        end
+        touches = moving
+      Event.Up(id, _, _) ->
+        lifted: List[Finger] = []
+        for touch in touches
+          if touch.id != id
+            lifted = lifted.push(touch)
+          end
+        end
+        touches = lifted
       Event.Back -> return
       Event.Idle ->
         if changed or Canvas.width() != width or Canvas.height() != height

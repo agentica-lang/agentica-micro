@@ -8,7 +8,7 @@ An Android app written in Agentica is one APK with the VM inside it and one
 compiled program. The program draws with Android's own widgets, or on a canvas
 for drawings and games, and reads touches and the keyboard. The build is for
 arm64 (`aarch64-linux-android`), and the app runs on Android 8.0 (API 26) or
-later, in portrait.
+later.
 
 The repository has a demo that uses the canvas: a menu with a 3D cube,
 fireworks, bouncing balls and finger paint
@@ -423,6 +423,7 @@ size. The shapes:
 | `Canvas.polygon(points, color)` | A filled polygon through `x1, y1, x2, y2...`, 3 points or more. |
 | `Canvas.text(x, y, size, anchor, color, text)` | One line on the baseline `y`; `anchor` is where `x` falls in it: 0.0 start, 0.5 middle, 1.0 end. |
 | `Canvas.sprite(image, x, y, w, h)` | An image over the rectangle, with sharp pixels; a negative `w` mirrors it. |
+| `Canvas.sprite_atlas(image, x, y, w, h, src_x, src_y, src_w, src_h, rotation, tint)` | Part of the image over the rectangle, turned by `rotation` degrees and multiplied by the tint `0xAARRGGBB` (`0xFFFFFFFF` is the image as it is). |
 
 ### Pixel art
 
@@ -575,7 +576,7 @@ and a longer typing program is
 
 ## Limits
 
-- One program per app, in portrait, for arm64 only.
+- One program per app, for arm64 only.
 - A tree has at most 2,000 widgets, 256 KiB of text and 14 levels; past that
   the program ends with `RUNTIME-HOST`.
 - A press says nothing when no button is in that place any more, or after 64
@@ -586,7 +587,7 @@ and a longer typing program is
   heap of 256 MiB at most, then `RUNTIME-HEAP-LIMIT`.
 - One task draws, and one task waits in `Canvas.wait`; another one gets
   `RUNTIME-HOST`.
-- A frame holds about 37,000 lines, 52,000 circles or 20,000 sprites.
+- A frame holds about 37,000 lines, 52,000 circles or about 18,000 sprites.
 - Draw many sprites from few images: on a phone of 2018, a frame with 2,000
   different small images takes some 0.12 seconds, and one with 2,000 sprites of
   3 images 0.05.

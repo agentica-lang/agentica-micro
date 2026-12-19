@@ -1,6 +1,7 @@
 //! The Android app: the VM as a library the activity loads. `run` drives a
 //! program on its own thread, `surface` is what it shares with the UI
-//! thread, `canvas` the `Canvas` host module and `jni` the calls from Java.
+//! thread, `canvas` the `Canvas` host module, `store` the `Store` one
+//! and `jni` the calls from Java.
 
 #![deny(unsafe_code)]
 
@@ -10,6 +11,7 @@ mod image;
 mod jni;
 mod net;
 mod run;
+mod store;
 mod surface;
 mod tree;
 #[cfg(test)]

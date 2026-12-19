@@ -68,8 +68,9 @@ final class FrameCheck implements Frame.Shapes {
             float y,
             float w,
             float h,
-            float rotation) {
-        print("sprite", image, columns, rows, srcX, srcY, srcW, srcH, x, y, w, h, rotation);
+            float rotation,
+            int tint) {
+        print("sprite", image, columns, rows, srcX, srcY, srcW, srcH, x, y, w, h, rotation, tint);
     }
 
 }

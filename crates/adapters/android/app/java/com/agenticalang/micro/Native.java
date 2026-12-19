@@ -1,5 +1,6 @@
 package com.agenticalang.micro;
 
+import android.content.Context;
 import java.nio.ByteBuffer;
 
 /** The VM library (src/jni.rs). Buffers are direct. */
@@ -28,10 +29,11 @@ final class Native {
     private Native() {}
 
     /** Runs a program on a thread of its own, unless one runs already. */
-    static void start(ByteBuffer program, int length) {
+    static void start(ByteBuffer program, int length, Context context) {
         if (begin(session + 1)) {
             Sockets net = new Sockets(++session);
-            new Thread(null, () -> run(program, length, net), "agentica", STACK).start();
+            Store store = new Store(context);
+            new Thread(null, () -> run(program, length, net, store), "agentica", STACK).start();
         }
     }
 
@@ -39,7 +41,7 @@ final class Native {
     static native boolean begin(long session);
 
     /** Returns when the program is over. */
-    static native void run(ByteBuffer program, int length, Sockets net);
+    static native void run(ByteBuffer program, int length, Sockets net, Store store);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);

@@ -7,6 +7,7 @@ use std::{panic, ptr, slice};
 use crate::canvas::MAX_WORDS;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
+use crate::store::{Op as StoreOp, Ops as StoreOps};
 use crate::surface::{Event, Surface, Taken, Widget};
 
 static SURFACE: Surface = Surface::new();
@@ -112,6 +113,77 @@ impl Bridge for JavaSockets {
     }
 }
 
+struct JavaStore {
+    env: Env,
+    object: Object,
+    exchange: Object,
+}
+
+impl JavaStore {
+    // SAFETY: as `JavaSockets::new`, for `Store.exchange`.
+    unsafe fn new(env: Env, object: Object) -> Self {
+        unsafe {
+            type GetClass = unsafe extern "system" fn(Env, Object) -> Object;
+            type GetMethod =
+                unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> Object;
+            let class = jni!(env, 31, GetClass)(env, object);
+            let signature = c"(ILjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I";
+            let exchange =
+                jni!(env, 33, GetMethod)(env, class, c"exchange".as_ptr(), signature.as_ptr());
+            Self {
+                env,
+                object,
+                exchange,
+            }
+        }
+    }
+}
+
+impl StoreOps for JavaStore {
+    fn call(&self, op: StoreOp, name: &str, value: &[u8], out: &mut [u8]) -> i32 {
+        // Java sees the name length, the name and then the value, and
+        // uses the buffers only during exchange.
+        let mut input = Vec::with_capacity(4 + name.len() + value.len());
+        input.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        input.extend_from_slice(name.as_bytes());
+        input.extend_from_slice(value);
+        let env = self.env;
+        // SAFETY: in and out stay alive until the call returns.
+        unsafe {
+            type Direct = unsafe extern "system" fn(Env, Object, i64) -> Object;
+            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
+            let direct = jni!(env, 229, Direct);
+            let delete = jni!(env, 23, unsafe extern "system" fn(Env, Object));
+            let check = jni!(env, 228, unsafe extern "system" fn(Env) -> u8);
+            let clear = jni!(env, 17, unsafe extern "system" fn(Env));
+            let from = direct(env, input.as_mut_ptr().cast(), input.len() as i64);
+            // As in `JavaSockets::call`: a failed input buffer leaves an
+            // exception pending, and no other JNI call may follow it.
+            let to = if out.is_empty() || from.is_null() {
+                ptr::null_mut()
+            } else {
+                direct(env, out.as_mut_ptr().cast(), out.len() as i64)
+            };
+            let mut answer = -3;
+            if !from.is_null() && (out.is_empty() || !to.is_null()) {
+                let args = [
+                    Argument { int: op as i32 },
+                    Argument { object: from },
+                    Argument { object: to },
+                ];
+                answer = jni!(env, 51, Call)(env, self.object, self.exchange, args.as_ptr());
+            }
+            if check(env) != 0 {
+                clear(env);
+                answer = -3;
+            }
+            delete(env, from);
+            delete(env, to);
+            answer
+        }
+    }
+}
+
 /// # Safety
 /// `env` is the calling thread's JNI environment and `buffer` a live direct
 /// `ByteBuffer`.
@@ -150,10 +222,16 @@ fn log(line: &str) {
     println!("{line}");
 }
 
-fn play(program: &[u8], net: JavaSockets) {
+fn play(program: &[u8], net: JavaSockets, store: JavaStore) {
     let running = || {
         let sockets = Sockets::new(&SURFACE, net);
-        run(program, &SURFACE, Some(&sockets), std::sync::Arc::new(log))
+        run(
+            program,
+            &SURFACE,
+            Some(&sockets),
+            Some(&store as &dyn StoreOps),
+            std::sync::Arc::new(log),
+        )
     };
     let result = panic::catch_unwind(panic::AssertUnwindSafe(running))
         .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
@@ -197,12 +275,15 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_run(
     program: Object,
     length: i32,
     net: Object,
+    store: Object,
 ) {
     panic::set_hook(Box::new(|info| log(&info.to_string())));
     // SAFETY: as the function's contract says.
     let program = unsafe { copied(env, program, length) };
-    // SAFETY: net is a local reference to Sockets on this Java thread.
-    play(&program, unsafe { JavaSockets::new(env, net) });
+    // SAFETY: net and store are local references on this Java thread.
+    play(&program, unsafe { JavaSockets::new(env, net) }, unsafe {
+        JavaStore::new(env, store)
+    });
 }
 
 /// Copies the next frame into `out` and returns its words, 0 when there is

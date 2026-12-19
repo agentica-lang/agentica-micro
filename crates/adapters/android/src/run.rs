@@ -16,6 +16,7 @@ use micro_ports::{
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
 use crate::canvas::{self, Canvas};
+use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
@@ -134,6 +135,7 @@ pub fn run(
     bytes: &[u8],
     surface: impl Into<SurfaceRef>,
     net: Option<&dyn Net>,
+    store: Option<&dyn StoreOps>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<(), String> {
     let surface = surface.into();
@@ -149,8 +151,37 @@ pub fn run(
         Some(Arc::new(move || notify_surface.notify())),
         run_child,
         |program, message| (program.log)(message),
-        |links, program, _| run_first(links, program, net),
+        |links, program, _| run_first(links, program, net, store),
     )
+}
+
+/// One registry out of two, with both cancel hooks (the first hears its
+/// tickets as abandoned with no outcome, as in `with_combined_registry`).
+fn with_merged<R>(
+    first: HostRegistry<'_>,
+    second: HostRegistry<'_>,
+    body: impl FnOnce(HostRegistry<'_>) -> R,
+) -> R {
+    let functions: Vec<_> = first
+        .functions()
+        .iter()
+        .chain(second.functions())
+        .copied()
+        .collect();
+    let first_cancel = first.cancel_hook();
+    let second_cancel = second.cancel_hook();
+    let cancel = |cancel: HostCancel| {
+        if let Some(hook) = first_cancel {
+            hook(HostCancel {
+                ticket: cancel.ticket,
+                outcome: None,
+            });
+        }
+        if let Some(hook) = second_cancel {
+            hook(cancel);
+        }
+    };
+    body(first.with_functions(&functions).on_cancel(&cancel))
 }
 
 fn with_combined_registry<R>(
@@ -271,46 +302,57 @@ fn run_first(
     links: &Links<Threads<AndroidProgram>>,
     program: &AndroidProgram,
     net: Option<&dyn Net>,
+    store: Option<&dyn StoreOps>,
 ) -> Result<(), String> {
     let surface = &*program.surface;
     let canvas = Canvas::new(surface);
     canvas.with_functions(|canvas_registry| {
-        with_combined_registry(links, canvas_registry, |registry| {
-            run_vm(
-                links,
-                program,
-                Launch { args: &[], net },
-                registry,
-                |vm, host| {
-                    surface.wait_visible();
-                    while let Some(ticket) = heap::host_io(|| canvas.over()) {
-                        if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
-                            return Status::Finished(Exit::Failed(d));
+        let run_with: &dyn for<'r> Fn(HostRegistry<'r>) -> Result<(), String> = &|first_registry| {
+            with_combined_registry(links, first_registry, |registry| {
+                run_vm(
+                    links,
+                    program,
+                    Launch { args: &[], net },
+                    registry,
+                    |vm, host| {
+                        surface.wait_visible();
+                        while let Some(ticket) = heap::host_io(|| canvas.over()) {
+                            if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
+                                return Status::Finished(Exit::Failed(d));
+                            }
                         }
-                    }
-                    vm.run(host, TURN_STEPS)
-                },
-                |release| {
-                    if release.name == canvas::IMAGE_RESOURCE {
-                        canvas.release(release.id);
-                    }
-                },
-                |host, wait| {
-                    if wait.net && surface.has_news() {
-                        return;
-                    }
-                    let now = host.now_ns();
-                    if wait.until_ns.is_some_and(|due| now >= due) {
-                        return;
-                    }
-                    let wish = canvas.wish();
-                    let limit = wait
-                        .until_ns
-                        .map(|due| Duration::from_nanos(due.saturating_sub(now)));
-                    surface.wait(limit, wish, wait.net, Some(links.machine().wake()));
-                },
-            )
-        })
+                        vm.run(host, TURN_STEPS)
+                    },
+                    |release| {
+                        if release.name == canvas::IMAGE_RESOURCE {
+                            canvas.release(release.id);
+                        }
+                    },
+                    |host, wait| {
+                        if wait.net && surface.has_news() {
+                            return;
+                        }
+                        let now = host.now_ns();
+                        if wait.until_ns.is_some_and(|due| now >= due) {
+                            return;
+                        }
+                        let wish = canvas.wish();
+                        let limit = wait
+                            .until_ns
+                            .map(|due| Duration::from_nanos(due.saturating_sub(now)));
+                        surface.wait(limit, wish, wait.net, Some(links.machine().wake()));
+                    },
+                )
+            })
+        };
+        match store {
+            Some(ops) => Store::new(ops).with_functions(|store_registry| {
+                with_merged(canvas_registry, store_registry, run_with)
+            }),
+            None => crate::store::without_store(|store_registry| {
+                with_merged(canvas_registry, store_registry, run_with)
+            }),
+        }
     })
 }
 
@@ -322,38 +364,42 @@ fn run_child(
 ) -> Result<(), String> {
     let surface = &*program.surface;
     canvas::without_screen(|canvas_registry| {
-        with_combined_registry(links, canvas_registry, |registry| {
-            run_vm(
-                links,
-                program,
-                Launch {
-                    args: &args,
-                    net: None,
-                },
-                registry,
-                |vm, host| {
-                    surface.wait_visible_until(|| links.machine().stopped());
-                    if links.machine().stopped() {
-                        return Status::Yielded;
-                    }
-                    vm.run(host, TURN_STEPS)
-                },
-                |_| {},
-                |host, wait| {
-                    let now = host.now_ns();
-                    match wait.until_ns {
-                        Some(due) if now >= due => return,
-                        Some(due) => {
-                            let limit = Duration::from_nanos(due.saturating_sub(now));
-                            let _ = news.recv_timeout(limit);
-                        }
-                        None => {
-                            let _ = news.recv();
-                        }
-                    }
-                    links.machine().wake().received();
-                },
-            )
+        crate::store::without_store(|store_registry| {
+            with_merged(canvas_registry, store_registry, |first_registry| {
+                with_combined_registry(links, first_registry, |registry| {
+                    run_vm(
+                        links,
+                        program,
+                        Launch {
+                            args: &args,
+                            net: None,
+                        },
+                        registry,
+                        |vm, host| {
+                            surface.wait_visible_until(|| links.machine().stopped());
+                            if links.machine().stopped() {
+                                return Status::Yielded;
+                            }
+                            vm.run(host, TURN_STEPS)
+                        },
+                        |_| {},
+                        |host, wait| {
+                            let now = host.now_ns();
+                            match wait.until_ns {
+                                Some(due) if now >= due => return,
+                                Some(due) => {
+                                    let limit = Duration::from_nanos(due.saturating_sub(now));
+                                    let _ = news.recv_timeout(limit);
+                                }
+                                None => {
+                                    let _ = news.recv();
+                                }
+                            }
+                            links.machine().wake().received();
+                        },
+                    )
+                })
+            })
         })
     })
 }
@@ -425,6 +471,7 @@ pub mod tests {
             let result = run(
                 bytes,
                 Arc::clone(&surface),
+                None,
                 None,
                 Arc::new(move |line| {
                     log_out.lock().unwrap().push(line.to_string());
@@ -614,7 +661,7 @@ pub mod tests {
         assert_eq!(frames[0].len(), lines * 7);
     }
 
-    /// A sprite is 13 words: with 12 already spent the last one fits in
+    /// A sprite is 14 words: with 8 already spent the last one fits in
     /// exactly the words that are left, and the frame is full.
     #[test]
     fn a_sprite_fits_in_exactly_the_words_left() {
@@ -628,8 +675,8 @@ pub mod tests {
         assert_eq!(frames[0].len(), canvas::MAX_WORDS);
     }
 
-    /// With nothing spent first, 12 words are left over and a sprite
-    /// (13 words) is refused whole: the frame stops 12 short.
+    /// With nothing spent first, 8 words are left over and a sprite
+    /// (14 words) is refused whole: the frame stops 8 short.
     #[test]
     fn a_sprite_needs_all_its_words() {
         let bytes = include_bytes!("../../../../fixtures/android/sprite-no-fit.agcb");
@@ -639,7 +686,25 @@ pub mod tests {
             log.iter().any(|line| line.contains("RUNTIME-HOST")),
             "{log:?}"
         );
-        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 12);
+        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 8);
+    }
+
+    /// A source rect component past the `i32` range (4294967297, which
+    /// would wrap to 1 as a `u32`) goes out as -1 in its word: the
+    /// painter refuses a negative origin or size and draws nothing,
+    /// instead of drawing the wrapped rect.
+    #[test]
+    fn an_out_of_range_source_rect_goes_out_as_minus_one() {
+        let bytes = include_bytes!("../../../../fixtures/android/sprite-wrap.agcb");
+        let (result, frames, _) = play(bytes, &[]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(frames.len(), 1);
+        // Two sprites of 14 words: op, id, columns, rows, src_x, src_y, src_w, src_h, ...
+        assert_eq!(frames[0].len(), 28);
+        assert_eq!(frames[0][4], u32::MAX, "src_x of the first sprite");
+        assert_eq!(frames[0][6], 1, "src_w of the first sprite");
+        assert_eq!(frames[0][14 + 4], 0, "src_x of the second sprite");
+        assert_eq!(frames[0][14 + 6], u32::MAX, "src_w of the second sprite");
     }
 
     #[test]
@@ -927,6 +992,50 @@ pub mod tests {
         assert_eq!((result, played), (Ok(()), [true; 4]));
     }
 
+    /// Smoke test: the GameKit fixture (`gamekit.agcb`) plays without
+    /// error at 400x800 — a few frames, the pause tap at the top right
+    /// (x=370 is past width-70, y=20 is above the 56 bar) on and off,
+    /// drags across the screen, and Back to end it.
+    #[test]
+    fn the_gamekit_fixture_plays() {
+        const GAMEKIT: &[u8] = include_bytes!("../../../../fixtures/android/gamekit.agcb");
+        let frames = |surface: &Surface, count| {
+            let mut left = count;
+            while left > 0 {
+                match surface.take() {
+                    Taken::Frame(_) => left -= 1,
+                    Taken::Nothing => std::thread::yield_now(),
+                    Taken::Ended => return false,
+                }
+            }
+            true
+        };
+        let (result, played, _) = play_with(GAMEKIT, |surface, _| {
+            let mut played = frames(surface, 10);
+            for _ in 0..2 {
+                surface.push(Event::Down(0, 370.0, 20.0));
+                surface.push(Event::Up(0, 370.0, 20.0));
+                played &= frames(surface, 5);
+            }
+            surface.push(Event::Down(0, 200.0, 400.0));
+            surface.push(Event::Move(0, 260.0, 400.0));
+            surface.push(Event::Up(0, 260.0, 400.0));
+            played &= frames(surface, 60);
+            for _ in 0..2 {
+                surface.push(Event::Down(0, 200.0, 400.0));
+                surface.push(Event::Move(0, 390.0, 400.0));
+                surface.push(Event::Up(0, 390.0, 400.0));
+                played &= frames(surface, 10);
+            }
+            surface.push(Event::Back);
+            while surface.take() != Taken::Ended {
+                std::thread::yield_now();
+            }
+            played
+        });
+        assert_eq!((result, played), (Ok(()), true));
+    }
+
     #[test]
     fn a_failure_frame_fits_the_screen() {
         let lines = "a message\n".repeat(40_000);
@@ -1070,7 +1179,13 @@ pub mod tests {
                 let ui_surface = Arc::clone(&surface);
                 let ui = scope.spawn(move || drain(&ui_surface, &[]));
                 let end = End(&surface);
-                let result = run(LINK_TEST, Arc::clone(&surface), None, Arc::new(|_| {}));
+                let result = run(
+                    LINK_TEST,
+                    Arc::clone(&surface),
+                    None,
+                    None,
+                    Arc::new(|_| {}),
+                );
                 drop(end);
                 assert_eq!(result, Ok(()));
                 ui.join().unwrap()
