@@ -9,9 +9,12 @@ import java.util.Arrays;
  * gets comes in down, moves, up for each id. The kinds are the ones {@code Native.event} takes.
  */
 final class Touch {
-    static final int DOWN = 0;
-    static final int MOVE = 1;
-    static final int UP = 2;
+    // Native's kinds, tied here so the two cannot drift apart: these are compile-time
+    // constants, inlined by javac, so naming them does not load Native (whose static
+    // initialiser loads the VM library) — TouchCheck still runs on a plain host.
+    static final int DOWN = Native.DOWN;
+    static final int MOVE = Native.MOVE;
+    static final int UP = Native.UP;
 
     /** Where a touch goes: the screen sends it to {@code Native.event}. */
     interface Sink {

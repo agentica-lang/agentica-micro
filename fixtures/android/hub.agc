@@ -506,17 +506,21 @@ def paint_demo() -> Void
     return if leaves?(event) and touches.size == 0
     case event
       Event.Down(id, x, y) ->
-        changed = true
-        if y > Canvas.height() - 76.0
-          slot = ((x * 7.0) / Canvas.width()).to_i!().clamp(0, 6)
-          if slot == 6
-            strokes = []
+        # In the header a down starts nothing while a finger paints (with none down, the
+        # guard above already left): no point is marked and no touch is tracked for it.
+        if y >= HEADER
+          changed = true
+          if y > Canvas.height() - 76.0
+            slot = ((x * 7.0) / Canvas.width()).to_i!().clamp(0, 6)
+            if slot == 6
+              strokes = []
+            else
+              color = PALETTE[slot]
+            end
           else
-            color = PALETTE[slot]
+            touches = touches.push(Finger(id: id, x: x, y: y))
+            strokes = add_stroke(strokes, Stroke(x1: x, y1: y, x2: x, y2: y, color: color))
           end
-        else
-          touches = touches.push(Finger(id: id, x: x, y: y))
-          strokes = add_stroke(strokes, Stroke(x1: x, y1: y, x2: x, y2: y, color: color))
         end
       Event.Move(id, x, y) ->
         # Each finger paints from where that finger was, never from another one's point.
