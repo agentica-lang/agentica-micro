@@ -37,7 +37,6 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        immersive();
         frame.limit(0);
         screen = new Screen(this);
         widgets = new Widgets(this);
@@ -46,6 +45,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         both.addView(screen);
         both.addView(widgets);
         setContentView(both);
+        // The decor view (made by setContentView) has no insets controller until it is
+        // attached, so the bars are hidden from a post, which runs once it is.
+        getWindow().getDecorView().post(() -> immersive());
         byte[] program = program();
         ByteBuffer buffer = ByteBuffer.allocateDirect(program.length);
         buffer.put(program);
@@ -91,23 +93,31 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
     /** Hides the system bars; a swipe shows them for a moment, then they go again. */
     private void immersive() {
+        View decor = getWindow() == null ? null : getWindow().getDecorView();
+        if (decor == null) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsetsController bars = getWindow().getInsetsController();
-            if (bars != null) {
-                bars.setSystemBarsBehavior(
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                bars.hide(WindowInsets.Type.systemBars());
+            // A decor view that is not attached has no insets controller yet: ask again
+            // from a post, which runs once it is, rather than touching a null window.
+            WindowInsetsController bars = decor.getWindowInsetsController();
+            if (bars == null) {
+                if (!decor.isAttachedToWindow()) {
+                    decor.post(() -> immersive());
+                }
+                return;
             }
+            bars.setSystemBarsBehavior(
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            bars.hide(WindowInsets.Type.systemBars());
         } else {
-            getWindow()
-                    .getDecorView()
-                    .setSystemUiVisibility(
-                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                    | View.SYSTEM_UI_FLAG_FULLSCREEN
-                                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
     }
 
