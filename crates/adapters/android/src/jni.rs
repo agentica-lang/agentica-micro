@@ -157,7 +157,9 @@ impl StoreOps for JavaStore {
             let check = jni!(env, 228, unsafe extern "system" fn(Env) -> u8);
             let clear = jni!(env, 17, unsafe extern "system" fn(Env));
             let from = direct(env, input.as_mut_ptr().cast(), input.len() as i64);
-            let to = if out.is_empty() {
+            // As in `JavaSockets::call`: a failed input buffer leaves an
+            // exception pending, and no other JNI call may follow it.
+            let to = if out.is_empty() || from.is_null() {
                 ptr::null_mut()
             } else {
                 direct(env, out.as_mut_ptr().cast(), out.len() as i64)
