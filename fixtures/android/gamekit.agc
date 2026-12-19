@@ -53,7 +53,6 @@ struct World
   zoom_tween: Animation.Tween
   pool: Particles.Pool
   chimney: Particles.Emitter
-  hit_sparks: Particles.Emitter
 end
 
 def color_of(letter: String) -> Int
@@ -89,7 +88,6 @@ def new_world() -> World
     zoom_tween: Animation.new_tween(0.55, 1.0, 1.4, Animation.Ease.OutCubic),
     pool: Particles.new_pool(220),
     chimney: Particles.embers(TOWER_X, TOWER_Y - 16.0),
-    hit_sparks: Particles.sparks(0.0, 0.0),
   )
 end
 
@@ -105,6 +103,9 @@ def fixed_step(world: World, dt: Float) -> World
 
   player = Animation.advance(world.player, dt)
   ex = world.ex + ENEMY_SPEED * dt
+  # A teleport this step leaves `prev_x` at the new place, so the
+  # render interpolation never sweeps the enemy across the screen.
+  prev_x = world.ex
   hp = world.hp
   kills = world.kills
   cool = world.cool - dt
@@ -114,6 +115,7 @@ def fixed_step(world: World, dt: Float) -> World
   view = Camera2D.visible(cam)
   if ex - ENEMY_W / 2.0 > view.x + view.w + 30.0
     ex = view.x - 30.0 - ENEMY_W / 2.0
+    prev_x = ex
     hp = 3
   end
 
@@ -128,6 +130,7 @@ def fixed_step(world: World, dt: Float) -> World
       kills = kills + 1
       pool = Particles.burst(pool, ex, ENEMY_Y, 26, Particles.sparks(ex, ENEMY_Y, 0xFFFACC15), seed + 31)
       ex = view.x - 30.0 - ENEMY_W / 2.0
+      prev_x = ex
       hp = 3
     end
   end
@@ -137,7 +140,7 @@ def fixed_step(world: World, dt: Float) -> World
 
   world.with(
     ex: ex,
-    px: world.ex,
+    px: prev_x,
     hp: hp,
     kills: kills,
     cool: cool,
@@ -261,9 +264,11 @@ def main() -> Void
 
     case event
       Event.Down(_, x, y) ->
-        dragging = true
-        grab_cam = world.cam
-        anchor = Camera2D.to_world(grab_cam, x, y)
+        if not pauses?(event)
+          dragging = true
+          grab_cam = world.cam
+          anchor = Camera2D.to_world(grab_cam, x, y)
+        end
       Event.Move(_, x, y) ->
         if dragging
           here = Camera2D.to_world(grab_cam, x, y)

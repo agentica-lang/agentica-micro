@@ -30,8 +30,9 @@ struct Loop
   last_ns: Int = 0
   acc: Float = 0.0
   # How far into the next step the leftover accumulator sits, 0.0 to 1.0
-  # (whole steps still owed sit in `acc`). Rendering draws between the
-  # last two simulation states at `between(prev, now, alpha)`.
+  # (whole steps still owed sit in `acc`). Valid between the last two
+  # simulation states once the owed steps are drained (`steps_ready`
+  # is 0); render then draws at `between(prev, now, alpha)`.
   alpha: Float = 0.0
   paused: Bool = false
   # Frames shown since `since_ns`, and the rate of the last closed window.
@@ -97,11 +98,18 @@ end
 
 def pause(loop: Loop) -> Loop = loop.with(paused: true, acc: 0.0, alpha: 0.0)
 
+## Resuming at `now_ns`: the paused time stands still for the loop, so
+## the next `advance` grants no catch-up burst. The pure mirror of
+## `resume`, with the clock injected.
+def resume_at(loop: Loop, now_ns: Int) -> Loop = loop.with(paused: false, last_ns: now_ns)
+
 ## Resuming re-reads the clock on the next `advance`, so the paused time
 ## is never simulated.
-def resume(loop: Loop) -> Loop = loop.with(paused: false, last_ns: Time.monotonic_ns())
+def resume(loop: Loop) -> Loop = resume_at(loop, Time.monotonic_ns())
 
 ## Between two states of a value: `alpha` 0.0 is `prev`, 1.0 is `now`.
+## Read `alpha` after draining the owed steps (`steps_ready` is 0), as
+## the fixture does: then it sits between the last two states.
 def between(prev: Float, now: Float, alpha: Float) -> Float
   part = alpha.clamp(0.0, 1.0)
   prev + (now - prev) * part

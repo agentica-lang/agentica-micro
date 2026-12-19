@@ -1,5 +1,6 @@
-## Overlap tests for boxes and circles, and a plain spatial hash grid to
-## find the pairs worth testing. Touching counts as overlap everywhere.
+## Overlap tests for boxes and circles, and a plain linear grid filter
+## to find the pairs worth testing (fine for small scenes). Touching
+## counts as overlap everywhere.
 ## Coordinates are whatever space the game keeps: boxes by their top left
 ## corner, circles by their center. Pure `Float` data in, `Bool` out.
 
@@ -24,7 +25,8 @@ struct Entry
 end
 
 ## A grid of `cell` world units. Entries are filed by the cells a shape
-## covers, so a query only reads the cells its shape covers.
+## covers; a query is a linear scan over the entries (dedup makes it
+## cost O(n·k) for n entries over k cells), fine for small scenes.
 struct Grid
   cell: Float = 64.0
   entries: List[Entry] = []
@@ -94,6 +96,7 @@ end
 ## Where a ray from `x`, `y` along the unit direction `dx`, `dy` first
 ## enters the box, as a distance; `none` when it misses or starts inside.
 def ray_box(x: Float, y: Float, dx: Float, dy: Float, box: Box) -> Optional[Float]
+  return none if point_in_box?(x, y, box)
   hits: List[Float] = []
   if dx != 0.0
     hits = hits.push((box.x - x) / dx).push((box.x + box.w - x) / dx)
@@ -120,7 +123,7 @@ def ray_box(x: Float, y: Float, dx: Float, dy: Float, box: Box) -> Optional[Floa
   best
 end
 
-# ---- spatial hash
+# ---- grid (linear candidate filter)
 
 def new_grid(cell: Float = 64.0) -> Grid = Grid(cell: cell)
 
@@ -159,10 +162,14 @@ def near_circle(grid: Grid, circle: Circle) -> List[Int]
 end
 
 def near_box(grid: Grid, box: Box) -> List[Int]
+  min_cx = cell_of(grid, box.x)
+  max_cx = cell_of(grid, box.x + box.w)
+  min_cy = cell_of(grid, box.y)
+  max_cy = cell_of(grid, box.y + box.h)
   ids: List[Int] = []
   for entry in grid.entries
-    if entry.cx >= cell_of(grid, box.x) and entry.cx <= cell_of(grid, box.x + box.w)
-      if entry.cy >= cell_of(grid, box.y) and entry.cy <= cell_of(grid, box.y + box.h)
+    if entry.cx >= min_cx and entry.cx <= max_cx
+      if entry.cy >= min_cy and entry.cy <= max_cy
         if not has(ids, entry.id)
           ids = ids.push(entry.id)
         end

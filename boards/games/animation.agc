@@ -59,10 +59,13 @@ end
 def new_player(clip: Clip) -> Player = Player(clip: clip, frame: 0)
 
 ## Advance by `dt` seconds. `entered` says the frame changed on this
-## step; `done` holds once a `Once` (or a finished ping) rests.
+## step; `done` belongs to `Once` alone, and holds once it rests on its
+## last frame.
 def advance(player: Player, dt: Float) -> Player
   clip = player.clip
-  return player.with(entered: false) if clip.frames <= 1 or clip.fps <= 0.0
+  if clip.frames <= 1 or clip.fps <= 0.0
+    return player.with(entered: false, frame: 0, done: player.done or clip.play == Play.Once)
+  end
   time = player.time + dt
   if time < 0.0
     time = 0.0
@@ -74,7 +77,7 @@ def advance(player: Player, dt: Float) -> Player
   case clip.play
     Play.Loop ->
       wrapped = frame % count
-      entered = wrapped != player.frame
+      entered = frame != (player.time * clip.fps).to_i!()
       frame = wrapped
     Play.Once ->
       if frame >= count

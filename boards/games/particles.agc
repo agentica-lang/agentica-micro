@@ -81,7 +81,12 @@ end
 ## `drag` is the share of speed kept per second (1.0 keeps all of it).
 def update(pool: Pool, dt: Float, gravity_y: Float = 0.0, drag: Float = 1.0) -> Pool
   keep = drag.clamp(0.0, 1.0)
-  decay = (1.0 - (1.0 - keep) * dt).clamp(0.0, 1.0)
+  decay = 1.0
+  if keep <= 0.0 and dt > 0.0
+    decay = 0.0
+  elsif keep < 1.0
+    decay = Math.exp(dt * Math.log(keep))
+  end
   Pool(
     parts: pool.parts.map do |part|
       next_part = part
@@ -100,13 +105,18 @@ def update(pool: Pool, dt: Float, gravity_y: Float = 0.0, drag: Float = 1.0) -> 
 end
 
 ## Spawn from an emitter for `dt` seconds, at `rate` a second, and give
-## the emitter back with its leftover sparks owed. Deterministic in
+## the emitter back with its leftover sparks owed. The count is capped
+## at the pool's free slots; what does not fit stays owed. Deterministic in
 ## `seed`; the caller advances it however it likes between calls.
 def emit(pool: Pool, emitter: Emitter, dt: Float, seed: Int) -> Emitted
   owed = emitter.owed + emitter.rate * dt
   count = owed.to_i!()
   if count < 0
     count = 0
+  end
+  free = pool.parts.size - alive_count(pool)
+  if count > free
+    count = free
   end
   after = burst(pool, emitter.x, emitter.y, count, emitter, seed)
   Emitted(pool: after, emitter: emitter.with(owed: owed - count.to_f))
@@ -190,10 +200,10 @@ private
 # Put `spark` in the first free slot, or over the oldest particle when
 # the pool is full, so a burst never refuses to be born.
 def spawn(pool: Pool, spark: Particle) -> Pool
+  return pool if pool.parts.size == 0
   for index in 0...pool.parts.size
     return Pool(parts: pool.parts.set(index, spark)) if pool.parts[index].age >= pool.parts[index].life
   end
-  return Pool(parts: [spark]) if pool.parts.size == 0
   oldest = 0
   for index in 0...pool.parts.size
     if pool.parts[index].age >= pool.parts[oldest].age
@@ -204,7 +214,11 @@ def spawn(pool: Pool, spark: Particle) -> Pool
 end
 
 def noise(seed: Int) -> Int
-  mixed = ((seed % 2147483647) * 48271 + 11) % 2147483647
+  mixed = seed % 2147483647
+  if mixed < 0
+    mixed = mixed + 2147483647
+  end
+  mixed = (mixed * 48271 + 11) % 2147483647
   (mixed * (mixed % 65521 + 3)) % 2147483647
 end
 

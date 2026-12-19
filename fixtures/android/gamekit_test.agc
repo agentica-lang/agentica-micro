@@ -1,0 +1,278 @@
+# Committed host test of the pure GameKit libraries (`boards/games/`):
+# every check prints nothing when it passes and one `FAIL <name>` line
+# when it does not, and `main` ends with `gamekit ok` only when all of
+# them passed. `crates/tests/tests/gamekit.rs` runs this program on the
+# VM with a fake host and asserts on that last line. Keep the two in
+# step.
+#
+# Recompile with the pinned agentica:
+#   agentica compile fixtures/android/gamekit_test.agc -o fixtures/android/gamekit_test.agcb
+
+import GameLoop from "../../boards/games/game_loop"
+import Camera2D from "../../boards/games/camera2d"
+import Collision from "../../boards/games/collision"
+import Animation from "../../boards/games/animation"
+import Particles from "../../boards/games/particles"
+
+def check(name: String, good: Bool) -> Int
+  if good
+    0
+  else
+    puts("FAIL #{name}")
+    1
+  end
+end
+
+def approx(a: Float, b: Float) -> Bool
+  d = a - b
+  if d < 0.0
+    d = 0.0 - d
+  end
+  d < 0.001
+end
+
+def hit_at(got: Optional[Float], want: Float) -> Bool
+  case got
+    some(t) -> approx(t, want)
+    none -> false
+  end
+end
+
+def missed(got: Optional[Float]) -> Bool
+  case got
+    some(_) -> false
+    none -> true
+  end
+end
+
+def speeds_in(pool: Particles.Pool, low: Float, high: Float) -> Bool
+  for part in Particles.alive(pool)
+    speed2 = part.vx * part.vx + part.vy * part.vy
+    return false if speed2 < low or speed2 > high
+  end
+  true
+end
+
+def main() -> Void
+  failed = 0
+
+  # ---- game_loop, with the clock injected
+  loop = GameLoop.advance(GameLoop.Loop(last_ns: 0, since_ns: 0), 50000000)
+  failed += check("loop steps at 50ms", GameLoop.steps_ready(loop) == 3)
+  failed += check("loop alpha fraction", approx(GameLoop.between(0.0, 10.0, loop.alpha), 1.25))
+  drained = GameLoop.stepped(loop)
+  drained = GameLoop.stepped(drained)
+  drained = GameLoop.stepped(drained)
+  failed += check("loop stepped drains", GameLoop.steps_ready(drained) == 0)
+  failed += check("loop alpha after drain", approx(drained.alpha, 0.125))
+  capped = GameLoop.advance(GameLoop.Loop(last_ns: 0, since_ns: 0), 10000000000)
+  failed += check("loop caps steps", GameLoop.steps_ready(capped) == 5)
+  windowed = GameLoop.advance(GameLoop.Loop(last_ns: 0, since_ns: 0), 500000000)
+  failed += check("loop fps window", windowed.fps == 2)
+  paused = GameLoop.pause(loop)
+  failed += check("loop paused grants none", GameLoop.steps_ready(GameLoop.advance(paused, 900000000)) == 0)
+  resumed = GameLoop.resume_at(paused, 1000000000)
+  failed += check("loop resume_at one step", GameLoop.steps_ready(GameLoop.advance(resumed, 1016000000)) == 1)
+  failed += check("between clamps", approx(GameLoop.between(2.0, 4.0, 2.0), 4.0))
+
+  # ---- camera2d
+  cam = Camera2D.pan_to(Camera2D.new_camera(400.0, 800.0), 10.0, 20.0)
+  cam = Camera2D.zoomed(cam, 2.0)
+  back = Camera2D.to_world(cam, 246.0, 346.0)
+  failed += check("camera round trip", approx(back.x, 33.0) and approx(back.y, -7.0))
+  failed += check("camera zoom clamps", approx(Camera2D.zoomed(cam, 100.0).zoom, 8.0))
+  view = Camera2D.visible(cam)
+  failed += check(
+    "camera visible rect",
+    approx(view.x, -90.0) and approx(view.y, -180.0) and approx(view.w, 200.0) and approx(view.h, 400.0),
+  )
+
+  followed = Camera2D.follow(Camera2D.new_camera(400.0, 800.0), 100.0, -50.0, 2.0, 0.25)
+  failed += check("camera follow halfway", approx(followed.x, 50.0) and approx(followed.y, -25.0))
+  clamped = Camera2D.clamp_to(Camera2D.new_camera(400.0, 800.0), 0.0, 0.0, 1000.0, 1000.0)
+  failed += check("camera clamp_to edges", approx(clamped.x, 200.0) and approx(clamped.y, 400.0))
+  centered = Camera2D.clamp_to(Camera2D.new_camera(400.0, 800.0), 0.0, 0.0, 100.0, 100.0)
+  failed += check("camera clamp_to small world", approx(centered.x, 50.0) and approx(centered.y, 50.0))
+  small = Camera2D.new_camera(100.0, 100.0)
+  failed += check("camera circle past corner misses", not Camera2D.visible_circle?(small, 70.0, 70.0, 25.0))
+  failed += check("camera circle past corner reaches", Camera2D.visible_circle?(small, 70.0, 70.0, 30.0))
+
+  # ---- collision: overlaps, segment, raycast
+  box = Collision.Box(x: 10.0, y: 10.0, w: 20.0, h: 20.0)
+  failed += check("boxes touching", Collision.boxes?(box, Collision.Box(x: 30.0, y: 10.0, w: 5.0, h: 5.0)))
+  failed += check("boxes apart", not Collision.boxes?(box, Collision.Box(x: 31.0, y: 10.0, w: 5.0, h: 5.0)))
+  failed += check(
+    "circles touching",
+    Collision.circles?(Collision.circle_at(0.0, 0.0, 5.0), Collision.circle_at(10.0, 0.0, 5.0)),
+  )
+
+  failed += check(
+    "circle box hit",
+    Collision.circle_box?(Collision.circle_at(0.0, 0.0, 5.0), Collision.box_at(6.0, 0.0, 4.0, 4.0)),
+  )
+
+  failed += check(
+    "circle box miss",
+    not Collision.circle_box?(Collision.circle_at(0.0, 0.0, 5.0), Collision.box_at(30.0, 0.0, 4.0, 4.0)),
+  )
+
+  failed += check("point in box edge", Collision.point_in_box?(10.0, 20.0, box))
+  failed += check(
+    "segment hits circle",
+    Collision.segment_circle?(-10.0, 0.0, 10.0, 0.0, Collision.circle_at(0.0, 3.0, 4.0)),
+  )
+
+  failed += check(
+    "segment misses circle",
+    not Collision.segment_circle?(-10.0, 0.0, 10.0, 0.0, Collision.circle_at(0.0, 5.0, 4.0)),
+  )
+
+  failed += check(
+    "segment endpoint touch",
+    Collision.segment_circle?(0.0, 0.0, 4.0, 0.0, Collision.circle_at(8.0, 0.0, 4.0)),
+  )
+
+  failed += check("ray hits face", hit_at(Collision.ray_box(0.0, 20.0, 1.0, 0.0, box), 10.0))
+  failed += check("ray misses", missed(Collision.ray_box(-10.0, 0.0, 1.0, 0.0, box)))
+  failed += check("ray from inside is none", missed(Collision.ray_box(15.0, 15.0, 1.0, 0.0, box)))
+  failed += check("ray from border is none", missed(Collision.ray_box(10.0, 20.0, 1.0, 0.0, box)))
+  failed += check("ray hits corner", hit_at(Collision.ray_box(0.0, 0.0, 1.0, 1.0, box), 10.0))
+  failed += check("ray parallel misses", missed(Collision.ray_box(0.0, 5.0, 1.0, 0.0, box)))
+
+  # ---- collision: grid filter
+  grid = Collision.insert_box(Collision.new_grid(32.0), 7, Collision.box_at(0.0, 0.0, 10.0, 10.0))
+  near = Collision.near_circle(grid, Collision.circle_at(0.0, 0.0, 4.0))
+  failed += check("grid dedups ids", near.size == 1 and near[0] == 7)
+  failed += check("grid far is empty", Collision.near_circle(grid, Collision.circle_at(500.0, 500.0, 4.0)).size == 0)
+  neg = Collision.insert(Collision.new_grid(32.0), 3, -40.0, -50.0)
+  failed += check("grid negative coords", Collision.near_circle(neg, Collision.circle_at(-40.0, -50.0, 4.0)).size == 1)
+  failed += check("grid clear", Collision.clear_grid(neg).entries.size == 0)
+
+  # ---- animation: clips in the three modes
+  loop_player = Animation.advance(
+    Animation.new_player(Animation.Clip(frames: 4, fps: 10.0, play: Animation.Play.Loop)),
+    0.05,
+  )
+
+  failed += check("loop clip stays", loop_player.frame == 0 and not loop_player.entered)
+  loop_player = Animation.advance(loop_player, 0.06)
+  failed += check("loop clip enters frame 1", loop_player.frame == 1 and loop_player.entered)
+  cycle = Animation.advance(Animation.new_player(Animation.Clip(frames: 4, fps: 10.0, play: Animation.Play.Loop)), 0.4)
+  failed += check("loop clip exact cycle enters", cycle.frame == 0 and cycle.entered)
+  once = Animation.advance(Animation.new_player(Animation.Clip(frames: 4, fps: 10.0, play: Animation.Play.Once)), 0.35)
+  failed += check("once clip not done yet", once.frame == 3 and not once.done)
+  once = Animation.advance(once, 0.1)
+  failed += check("once clip rests done", once.frame == 3 and once.done and not once.entered)
+  single = Animation.advance(
+    Animation.new_player(Animation.Clip(frames: 1, fps: 10.0, play: Animation.Play.Once)),
+    0.1,
+  )
+
+  failed += check("once single frame done", single.frame == 0 and single.done)
+  ping = Animation.new_player(Animation.Clip(frames: 3, fps: 10.0, play: Animation.Play.PingPong))
+  ping = Animation.advance(ping, 0.15)
+  at1 = ping.frame == 1
+  ping = Animation.advance(ping, 0.1)
+  at2 = ping.frame == 2
+  ping = Animation.advance(ping, 0.1)
+  back1 = ping.frame == 1
+  ping = Animation.advance(ping, 0.1)
+  back0 = ping.frame == 0 and not ping.done
+  failed += check("pingpong walks and returns", at1 and at2 and back1 and back0)
+
+  # ---- animation: easing and tweens
+  failed += check(
+    "ease endpoints smooth",
+    approx(Animation.ease(Animation.Ease.Smooth, 0.0), 0.0) and
+    approx(Animation.ease(Animation.Ease.Smooth, 1.0), 1.0),
+  )
+
+  failed += check(
+    "ease endpoints outcubic",
+    approx(Animation.ease(Animation.Ease.OutCubic, 0.0), 0.0) and
+    approx(Animation.ease(Animation.Ease.OutCubic, 1.0), 1.0),
+  )
+
+  failed += check(
+    "ease endpoints inout",
+    approx(Animation.ease(Animation.Ease.InOut, 0.0), 0.0) and approx(Animation.ease(Animation.Ease.InOut, 1.0), 1.0),
+  )
+
+  tween = Animation.new_tween(2.0, 10.0, 2.0, Animation.Ease.Linear)
+  failed += check("tween at start", approx(Animation.value(tween), 2.0))
+  tween = Animation.advance_tween(tween, 1.0)
+  failed += check("tween halfway", approx(Animation.value(tween), 6.0) and not Animation.done?(tween))
+  tween = Animation.advance_tween(tween, 1.0)
+  failed += check("tween at end", approx(Animation.value(tween), 10.0) and Animation.done?(tween))
+  tween = Animation.advance_tween(tween, 5.0)
+  failed += check("tween past end stays", approx(Animation.value(tween), 10.0))
+
+  # ---- particles: pool, owed, cap, reuse, drag, seeds
+  failed += check(
+    "pool zero stays zero",
+    Particles.burst(Particles.new_pool(0), 0.0, 0.0, 5, Particles.embers(0.0, 0.0), 1).parts.size == 0,
+  )
+
+  steady = Particles.Emitter(
+    x: 0.0,
+    y: 0.0,
+    rate: 10.0,
+    life: 5.0,
+    life_spread: 0.0,
+    speed: 10.0,
+    speed_spread: 0.0,
+    spread: 0.0,
+  )
+
+  made = Particles.emit(Particles.new_pool(50), steady, 0.25, 7)
+  failed += check("emit spawns whole sparks", Particles.alive_count(made.pool) == 2 and approx(made.emitter.owed, 0.5))
+  made = Particles.emit(made.pool, made.emitter, 0.25, 8)
+  failed += check("emit spends the owed", Particles.alive_count(made.pool) == 5 and approx(made.emitter.owed, 0.0))
+  capped_pool = Particles.emit(Particles.new_pool(2), steady.with(rate: 1000.0), 1.0, 9)
+  failed += check(
+    "emit caps at free slots",
+    Particles.alive_count(capped_pool.pool) == 2 and capped_pool.emitter.owed > 900.0,
+  )
+
+  crowded = Particles.burst(Particles.new_pool(2), 0.0, 0.0, 5, Particles.embers(0.0, 0.0), 3)
+  failed += check("burst reuses oldest", crowded.parts.size == 2 and Particles.alive_count(crowded) == 2)
+  short = Particles.Emitter(x: 0.0, y: 0.0, life: 0.3, life_spread: 0.0, speed: 10.0, speed_spread: 0.0, spread: 0.0)
+  fading = Particles.burst(Particles.new_pool(10), 0.0, 0.0, 3, short, 5)
+  fading = Particles.update(Particles.update(fading, 0.2), 0.2)
+  failed += check("pool drains past life", Particles.alive_count(fading) == 0)
+  straight = Particles.Emitter(
+    x: 0.0,
+    y: 0.0,
+    angle: 0.0,
+    spread: 0.0,
+    speed: 100.0,
+    speed_spread: 0.0,
+    life: 100.0,
+    life_spread: 0.0,
+  )
+
+  burst_one = Particles.burst(Particles.new_pool(5), 0.0, 0.0, 1, straight, 11)
+  dragged = Particles.update(burst_one, 1.0, 0.0, 0.25)
+  failed += check("drag keeps a quarter per second", approx(Particles.alive(dragged)[0].vx, 25.0))
+  aimed = Particles.Emitter(
+    x: 0.0,
+    y: 0.0,
+    speed: 100.0,
+    speed_spread: 10.0,
+    spread: 3.1416,
+    life: 5.0,
+    life_spread: 0.0,
+  )
+
+  seeded = Particles.burst(Particles.new_pool(50), 0.0, 0.0, 12, aimed, -99999)
+  failed += check(
+    "negative seed stays in range",
+    Particles.alive_count(seeded) == 12 and speeds_in(seeded, 8100.0, 12100.0),
+  )
+
+  if failed > 0
+    puts("#{failed} failures")
+  else
+    puts("gamekit ok")
+  end
+end

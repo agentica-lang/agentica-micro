@@ -102,6 +102,13 @@ def visible_box?(cam: Camera2D, x: Float, y: Float, w: Float, h: Float) -> Bool
 end
 
 ## Does a world circle (center `x`, `y`, radius `r`) touch the view?
+## The nearest point of the view to the center decides, so a circle
+## past a corner counts only when it truly reaches the corner.
 def visible_circle?(cam: Camera2D, x: Float, y: Float, r: Float) -> Bool
-  visible_box?(cam, x - r, y - r, r * 2.0, r * 2.0)
+  view = visible(cam)
+  nx = x.clamp(view.x, view.x + view.w)
+  ny = y.clamp(view.y, view.y + view.h)
+  dx = x - nx
+  dy = y - ny
+  dx * dx + dy * dy <= r * r
 end
