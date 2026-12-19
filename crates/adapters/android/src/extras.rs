@@ -40,11 +40,12 @@ type Call = Result<HostCall, &'static str>;
 
 pub struct Phone<'a> {
     ops: &'a dyn Ops,
+    released: std::cell::Cell<bool>,
 }
 
 /// Dropping the phone stops the sensors too, so a VM panic unwinding
-/// through the run unregisters them as a finished program does. The
-/// Java side makes a second stop a no-op.
+/// through the run unregisters them as a finished program does;
+/// `release` itself stops them only once, however it is reached.
 impl Drop for Phone<'_> {
     fn drop(&mut self) {
         self.release();
@@ -68,12 +69,18 @@ fn done(value: HostValue) -> Call {
 
 impl<'a> Phone<'a> {
     pub fn new(ops: &'a dyn Ops) -> Self {
-        Self { ops }
+        Self {
+            ops,
+            released: std::cell::Cell::new(false),
+        }
     }
 
-    /// Stops the sensors, as `Sound` releases its pool.
+    /// Stops the sensors, as `Sound` releases its pool. Only the first
+    /// call (or the drop, on a panic) reaches the bridge.
     pub fn release(&self) {
-        heap::host_io(|| self.ops.release());
+        if !self.released.replace(true) {
+            heap::host_io(|| self.ops.release());
+        }
     }
 
     fn send(&self, args: &[HostValue], what: impl Fn(&dyn Ops, &str)) -> Call {
@@ -246,6 +253,7 @@ mod tests {
         vibrations: Vec<i64>,
         switches: Vec<bool>,
         released: bool,
+        release_calls: i32,
     }
 
     impl Fake {
@@ -306,7 +314,9 @@ mod tests {
         }
 
         fn release(&self) {
-            self.state.lock().unwrap().released = true;
+            let mut state = self.state.lock().unwrap();
+            state.released = true;
+            state.release_calls += 1;
         }
     }
 
@@ -393,6 +403,24 @@ mod tests {
                 )
             );
         });
+    }
+
+    /// The bridge is released once: an explicit release followed by the
+    /// drop (the normal end) does not reach it twice, and the drop alone
+    /// (a panic unwinding the run) still does.
+    #[test]
+    fn release_reaches_the_bridge_once_however_the_program_ends() {
+        let fake = Fake::new(None);
+        {
+            let phone = Phone::new(&fake);
+            phone.release();
+            phone.release();
+        }
+        assert_eq!(fake.state.lock().unwrap().release_calls, 1);
+        {
+            let _phone = Phone::new(&fake);
+        }
+        assert_eq!(fake.state.lock().unwrap().release_calls, 2);
     }
 
     #[test]
@@ -546,6 +574,12 @@ mod tests {
                 texts(&vibrated)
             );
 
+            // Toggling back on subscribes again, and readings come anew.
+            surface.push(press(vibrated[1] as i32, button(&vibrated, "Sensors off")));
+            let _on = until("Sensors on");
+            surface.push(Event::Sensor(1, 0.5, 0.5, 0.5));
+            let _gyro = until("gyro 5 5 5");
+
             surface.push(Event::Back);
             running.join().unwrap()
         });
@@ -553,7 +587,7 @@ mod tests {
         let (opened, shared, copied, vibrations, switches, released) = fake.snapshot();
         assert!(opened.is_empty() && shared.is_empty() && copied.is_empty());
         assert_eq!(vibrations, [200]);
-        assert_eq!(switches, [true, false]);
+        assert_eq!(switches, [true, false, true]);
         assert!(released);
     }
 

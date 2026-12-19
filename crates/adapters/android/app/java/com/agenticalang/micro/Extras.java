@@ -42,6 +42,11 @@ final class Extras implements SensorEventListener {
     private boolean wanted;
     private boolean listening;
     private boolean paused;
+    // Serializes the lifecycle calls: `sensors`/`release` come from the VM
+    // thread, `paused` from the UI thread. `onSensorChanged` deliberately
+    // does not take it: it only hands the reading to `Native.sensor`, and
+    // holding it there could invert the lock order against that call.
+    private final Object lock = new Object();
 
     Extras(Context context) {
         this.context = context;
@@ -108,9 +113,11 @@ final class Extras implements SensorEventListener {
     }
 
     /**
-     * Copies what is on the clipboard into {@code out} as UTF-8, cut at
+     * Copies the text on the clipboard into {@code out} as UTF-8, cut at
      * its length, and gives how many bytes it wrote; -1 when the phone
-     * gives nothing (nothing there, or the app is in the background).
+     * gives no text (nothing there, a clip that is not text, or the app
+     * in the background). Only the item's own text is read: coercing a
+     * uri item to text could make the phone load it.
      */
     int clipboardGet(ByteBuffer out) {
         try {
@@ -119,7 +126,7 @@ final class Extras implements SensorEventListener {
             if (clip == null || clip.getItemCount() == 0) {
                 return -1;
             }
-            CharSequence value = clip.getItemAt(0).coerceToText(context);
+            CharSequence value = clip.getItemAt(0).getText();
             if (value == null) {
                 return -1;
             }
@@ -167,20 +174,25 @@ final class Extras implements SensorEventListener {
 
     /** Asks for the accelerometer and gyroscope readings, or stops them. */
     void sensors(int on) {
-        wanted = on != 0;
-        apply();
+        synchronized (lock) {
+            wanted = on != 0;
+            apply();
+        }
     }
 
     /** The activity paused ({@code true}) or resumed ({@code false}). */
     void paused(boolean value) {
-        paused = value;
-        apply();
+        synchronized (lock) {
+            paused = value;
+            apply();
+        }
     }
 
     /**
      * Makes the listener match what is wanted while not paused. A failed
      * registration unregisters whatever did register and leaves
-     * {@code listening} false, so asking again retries.
+     * {@code listening} false, so asking again retries. Caller holds
+     * {@code lock} (as does {@link #stop} and the lazy manager setup).
      */
     private void apply() {
         if (!wanted || paused) {
