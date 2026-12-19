@@ -77,6 +77,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     @Override
     protected void onPause() {
         Choreographer.getInstance().removeFrameCallback(this);
+        if (screen != null) {
+            screen.cancelTouches();
+        }
         Native.pause(true);
         super.onPause();
     }
@@ -191,7 +194,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         @Override
         protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             // The system may be resizing the window for the keyboard.
-            full = keyboard.wanted() && width == oldWidth ? Math.max(full, height) : height;
+            if (width != oldWidth && typing()) {
+                // Rotating with the keyboard open: height is reduced by the keyboard, not
+                // the full height, so full is not lowered to it; settle() fixes full once
+                // the keyboard is closed at the new size.
+                full = Math.max(full, height);
+            } else {
+                full = keyboard.wanted() && width == oldWidth ? Math.max(full, height) : height;
+            }
             resize(height);
         }
 
@@ -263,13 +273,31 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             Frame.read(frame, painter);
         }
 
+        /**
+         * Ends every finger still down, as a cancel does, so no touch outlives the pause or
+         * the detach: its id cannot poison the next touch that reuses it.
+         */
+        void cancelTouches() {
+            fingers.cancel();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            fingers.cancel();
+            super.onDetachedFromWindow();
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             int index = event.getActionIndex();
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                case MotionEvent.ACTION_POINTER_DOWN:
+                    // Only the first finger may move the cursor: a later one does not restart
+                    // the composition the keyboard is making.
                     keyboard.touched();
+                    send(Touch.DOWN, event, index);
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
                     send(Touch.DOWN, event, index);
                     break;
                 case MotionEvent.ACTION_MOVE:
