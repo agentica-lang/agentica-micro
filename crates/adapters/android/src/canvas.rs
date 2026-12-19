@@ -222,7 +222,7 @@ impl State {
                 LOAD_FAILED
             });
         }
-        let image = Image::from_argb(columns as i64, rows as i64, &pixels, &self.image_bytes)?;
+        let image = Image::from_argb(columns as i64, rows as i64, pixels, &self.image_bytes)?;
         self.insert(image)
     }
 

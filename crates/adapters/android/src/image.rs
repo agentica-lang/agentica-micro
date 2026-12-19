@@ -64,7 +64,7 @@ impl Image {
     pub fn from_argb(
         columns: i64,
         rows: i64,
-        pixels: &[u32],
+        pixels: Vec<u32>,
         used: &Arc<AtomicUsize>,
     ) -> Result<Self, &'static str> {
         let columns = usize::try_from(columns).map_err(|_| SIZE)?;
@@ -81,7 +81,7 @@ impl Image {
         used.fetch_add(bytes, Ordering::Relaxed);
         Ok(Self {
             columns,
-            pixels: pixels.to_vec(),
+            pixels,
             used: Arc::clone(used),
         })
     }
@@ -130,7 +130,7 @@ mod tests {
     fn decoded_pixels_keep_their_alpha_and_charge() {
         let used = used();
         let pixels = [0x0000_0000, 0x80FF_0000, 0xFFFF_FFFF, 0x0102_0304];
-        let image = Image::from_argb(2, 2, &pixels, &used).unwrap();
+        let image = Image::from_argb(2, 2, pixels.to_vec(), &used).unwrap();
         assert_eq!(image.pixels, pixels);
         assert_eq!(image.rows(), 2);
         let charge = used.load(Ordering::Relaxed);
@@ -144,21 +144,24 @@ mod tests {
         let used = used();
         for (columns, rows) in [(0, 1), (1, 0), (2049, 1), (1, 2049), (-1, 1)] {
             assert_eq!(
-                Image::from_argb(columns, rows, &[0], &used).err(),
+                Image::from_argb(columns, rows, vec![0], &used).err(),
                 Some(SIZE),
                 "{columns}x{rows}"
             );
         }
-        assert_eq!(Image::from_argb(2, 2, &[0, 0, 0], &used).err(), Some(SIZE));
+        assert_eq!(
+            Image::from_argb(2, 2, vec![0, 0, 0], &used).err(),
+            Some(SIZE)
+        );
         assert!(!Image::fits(2049, 1, &used));
         assert!(Image::fits(2048, 2048, &used));
         // One biggest image fits; a second one does not.
         let big = vec![0xFFFF_FFFF; 2048 * 2048];
-        let image = Image::from_argb(2048, 2048, &big, &used).unwrap();
+        let image = Image::from_argb(2048, 2048, big.clone(), &used).unwrap();
         assert!(Image::fits(1, 1, &used));
         assert!(!Image::fits(2048, 2048, &used));
         assert_eq!(
-            Image::from_argb(2048, 2048, &big, &used).err(),
+            Image::from_argb(2048, 2048, big, &used).err(),
             Some(TOO_MANY)
         );
         drop(image);

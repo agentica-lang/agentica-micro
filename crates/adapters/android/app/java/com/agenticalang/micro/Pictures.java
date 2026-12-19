@@ -14,8 +14,15 @@ import java.nio.IntBuffer;
  * Loads a bundled PNG for {@code Canvas.load} ({@code src/canvas.rs}).
  * The size is read from the PNG header and refused past the caps
  * before anything is decoded; only then does {@link BitmapFactory}
- * decode the picture, in {@code ARGB_8888} and unscaled, so its alpha
- * is the alpha of the file. Answers are the codes {@code canvas.rs}
+ * decode the picture, in {@code ARGB_8888} and unscaled. The pixels
+ * are taken back with {@code Bitmap.getPixels}, which returns
+ * non-premultiplied {@code 0xAARRGGBB} ints: the alpha of the file is
+ * retained, and the colours of pixels with a low alpha may round on
+ * the way. The bitmap is never drawn, only read, so it is decoded
+ * with {@code inPremultiplied} false and no manual premultiplying or
+ * unpremultiplying is done here (and {@code copyPixelsToBuffer} is
+ * not used: it would hand over the raw stored layout, which is not
+ * the contract above). Answers are the codes {@code canvas.rs}
  * names: a packed size, or -1 no asset, -2 not a PNG, -3 failure,
  * -4 a side past {@link #MAX_SIDE}.
  */
@@ -124,6 +131,9 @@ final class Pictures {
                 BitmapFactory.Options options = new BitmapFactory.Options();
                 options.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 options.inScaled = false;
+                // Not drawn, only read back: unpremultiplied storage
+                // keeps getPixels from rounding through a premultiply.
+                options.inPremultiplied = false;
                 Bitmap bitmap = BitmapFactory.decodeStream(again, null, options);
                 if (bitmap == null) {
                     return NOT_PNG;
@@ -131,15 +141,22 @@ final class Pictures {
                 try {
                     int width = bitmap.getWidth();
                     int height = bitmap.getHeight();
-                    int count = width * height;
-                    if (width != size >> 12 || height != (size & 0xFFF) || out.remaining() < count * 4) {
+                    if (width != size >> 12 || height != (size & 0xFFF)) {
                         return FAILED;
                     }
-                    int[] colors = new int[count];
-                    bitmap.getPixels(colors, 0, width, 0, 0, width, height);
+                    int count = width * height;
+                    if (out.remaining() < count * 4) {
+                        return FAILED;
+                    }
                     out.order(ByteOrder.nativeOrder());
                     IntBuffer ints = out.asIntBuffer();
-                    ints.put(colors);
+                    // One row of scratch at a time, never the picture:
+                    // at most MAX_SIDE ints, whatever the height.
+                    int[] row = new int[width];
+                    for (int y = 0; y < height; y++) {
+                        bitmap.getPixels(row, 0, width, 0, y, width, 1);
+                        ints.put(row);
+                    }
                     return count;
                 } finally {
                     bitmap.recycle();
@@ -152,8 +169,13 @@ final class Pictures {
         }
     }
 
-    /** The refusal for a size, or 0 when both sides fit the caps. */
-    static int refusal(int width, int height) {
+    /**
+     * The refusal for a size, or 0 when both sides fit the caps. The
+     * sides are longs: a PNG size is an unsigned 32-bit count, and a
+     * huge one (past the sign bit) is oversize, never a small or
+     * negative side that slips past.
+     */
+    static int refusal(long width, long height) {
         if (width <= 0 || height <= 0) {
             return NOT_PNG;
         }
@@ -165,9 +187,10 @@ final class Pictures {
 
     /**
      * The packed size of the PNG whose first {@link #HEADER} bytes are
-     * {@code head}, or a refusal code: the signature and the IHDR chunk
-     * are checked, and the size is refused past the caps, all before a
-     * decode could allocate a pixel.
+     * {@code head}, or a refusal code: the signature, the IHDR chunk
+     * and its length (13, the size of its data) are checked, and the
+     * size is refused past the caps, all before a decode could
+     * allocate a pixel.
      */
     static int header(byte[] head) {
         if (head == null || head.length < HEADER) {
@@ -179,23 +202,27 @@ final class Pictures {
                 return NOT_PNG;
             }
         }
+        if (head[8] != 0 || head[9] != 0 || head[10] != 0 || head[11] != 13) {
+            return NOT_PNG;
+        }
         if (head[12] != 'I' || head[13] != 'H' || head[14] != 'D' || head[15] != 'R') {
             return NOT_PNG;
         }
-        int width = bigEndian(head, 16);
-        int height = bigEndian(head, 20);
+        long width = bigEndian(head, 16);
+        long height = bigEndian(head, 20);
         int refuse = refusal(width, height);
         if (refuse != 0) {
             return refuse;
         }
-        return (width << 12) | height;
+        return ((int) width << 12) | (int) height;
     }
 
-    private static int bigEndian(byte[] bytes, int at) {
-        return ((bytes[at] & 0xFF) << 24)
-                | ((bytes[at + 1] & 0xFF) << 16)
-                | ((bytes[at + 2] & 0xFF) << 8)
-                | (bytes[at + 3] & 0xFF);
+    /** The unsigned big-endian 32-bit count at {@code at}. */
+    private static long bigEndian(byte[] bytes, int at) {
+        return ((bytes[at] & 0xFFL) << 24)
+                | ((bytes[at + 1] & 0xFFL) << 16)
+                | ((bytes[at + 2] & 0xFFL) << 8)
+                | (bytes[at + 3] & 0xFFL);
     }
 
     /**

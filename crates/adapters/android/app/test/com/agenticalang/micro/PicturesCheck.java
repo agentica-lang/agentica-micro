@@ -39,10 +39,23 @@ final class PicturesCheck {
         refuseHeader("too wide", header(2049, 48), Pictures.TOO_BIG);
         refuseHeader("too tall", header(64, 2049), Pictures.TOO_BIG);
         refuseHeader("a long file is too big first", header(99999, 99999), Pictures.TOO_BIG);
+        // A PNG size is unsigned: past the sign bit it is oversize,
+        // never a negative side that reads as small or empty.
+        refuseHeader("unsigned huge width", header(-1, 48), Pictures.TOO_BIG);
+        refuseHeader("unsigned huge height", header(64, -1), Pictures.TOO_BIG);
+        refuseHeader("past the sign bit", header(0x8000_0000, 48), Pictures.TOO_BIG);
+        byte[] shortChunk = header(64, 48);
+        shortChunk[11] = 12;
+        refuseHeader("IHDR length 12", shortChunk, Pictures.NOT_PNG);
+        byte[] longChunk = header(64, 48);
+        longChunk[11] = 14;
+        refuseHeader("IHDR length 14", longChunk, Pictures.NOT_PNG);
 
         if (Pictures.refusal(0, 0) != Pictures.NOT_PNG
                 || Pictures.refusal(2049, 1) != Pictures.TOO_BIG
-                || Pictures.refusal(2048, 2048) != 0) {
+                || Pictures.refusal(2048, 2048) != 0
+                || Pictures.refusal(0xFFFF_FFFFL, 1) != Pictures.TOO_BIG
+                || Pictures.refusal(1, 0x8000_0000L) != Pictures.TOO_BIG) {
             throw new AssertionError("refusal");
         }
     }

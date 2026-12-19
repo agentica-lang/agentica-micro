@@ -88,8 +88,9 @@ host module Canvas
 
   # A PNG bundled with the app, loaded as an image like `image` makes
   # one: `name` is a path in the app's assets, such as "tiles.png" or
-  # "fx/tiles.png". The picture keeps its alpha (0x00000000 is clear),
-  # is not scaled, and counts toward the same 17 MiB of images. Make
+  # "fx/tiles.png". The picture keeps its alpha (0x00000000 is clear;
+  # the colours of pixels with a low alpha may round a little), is
+  # not scaled, and counts toward the same 17 MiB of images. Make
   # it once and keep it, as `image`.
   #
   # RUNTIME-HOST when there is no asset under `name`, when it is not a
