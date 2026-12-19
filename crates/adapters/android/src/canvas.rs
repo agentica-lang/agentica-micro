@@ -148,18 +148,28 @@ impl State {
         Ok(HostCall::Done(HostValue::Resource(id.into())))
     }
 
+    /// SPRITE v2 words (14): `SPRITE`, image id, columns, rows, the source
+    /// rect in the image as `src_x, src_y, src_w, src_h` pixels, then
+    /// `x, y, w, h` (each a Float's bits) and the rotation in degrees,
+    /// clockwise around the centre of the destination rect. No alpha
+    /// word: the image's own pixels carry it. `Frame.java` reads the same
+    /// words. Until a program can name a rect or a rotation, the whole
+    /// image with no rotation goes out.
     fn sprite(&mut self, args: &[HostValue]) -> Call {
         let [HostValue::Resource(id), place @ ..] = args else {
             return Err(ARGUMENTS);
         };
         let id = *id as u32;
-        self.reserve(4 + place.len())?;
+        self.reserve(10 + place.len())?;
         let image = self.images.get(&id).ok_or(ARGUMENTS)?;
         let sides = [image.columns as u32, image.rows() as u32];
+        let source = [0, 0, image.columns as u32, image.rows() as u32];
         self.frame.images.entry(id).or_insert(Arc::clone(image));
         self.frame.words.extend([SPRITE, id]);
         self.frame.words.extend(sides);
+        self.frame.words.extend(source);
         self.frame.words.extend(words(place)?);
+        self.frame.words.push(number(0.0));
         Ok(HostCall::Done(HostValue::Void))
     }
 
@@ -264,9 +274,15 @@ impl State {
 fn event_value(event: Option<Event>) -> Call {
     use HostValue::{Float, Int, String};
     let (tag, fields) = match event {
-        Some(Event::Down(x, y)) => ("Down", vec![Float(x.into()), Float(y.into())]),
-        Some(Event::Move(x, y)) => ("Move", vec![Float(x.into()), Float(y.into())]),
-        Some(Event::Up(x, y)) => ("Up", vec![Float(x.into()), Float(y.into())]),
+        Some(Event::Down(id, x, y)) => (
+            "Down",
+            vec![Int(id.into()), Float(x.into()), Float(y.into())],
+        ),
+        Some(Event::Move(id, x, y)) => (
+            "Move",
+            vec![Int(id.into()), Float(x.into()), Float(y.into())],
+        ),
+        Some(Event::Up(id, x, y)) => ("Up", vec![Int(id.into()), Float(x.into()), Float(y.into())]),
         Some(Event::Back) => ("Back", vec![]),
         Some(Event::Text(text)) => ("Text", vec![String(text)]),
         Some(Event::Backspace(_)) => ("Backspace", vec![]),
@@ -300,13 +316,13 @@ fn with_registry<R>(
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
     use HostType::{Bool, Bytes, Float, Int, String, Void};
-    const POINT: &[HostType] = &[Float, Float];
+    const TOUCH: &[HostType] = &[Int, Float, Float];
     const EVENT: HostType = HostType::Enum(
         "Event",
         &[
-            ("Down", POINT),
-            ("Move", POINT),
-            ("Up", POINT),
+            ("Down", TOUCH),
+            ("Move", TOUCH),
+            ("Up", TOUCH),
             ("Back", &[]),
             ("Text", &[String]),
             ("Backspace", &[]),

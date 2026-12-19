@@ -464,7 +464,7 @@ when the program drops it and no frame shows it. A shooter with sprites and a fi
 
 A program that draws only when something changes waits for input with
 `Canvas.wait(ms)`, then reads one event with `Canvas.event()`. The events are
-`Down`, `Move` and `Up` with the position of a finger, `Back`, `Resize` (the
+`Down`, `Move` and `Up` with the id of a finger and its position, `Back`, `Resize` (the
 size changed, such as when the keyboard opens), the typed `Text`, `Backspace`
 and `Enter`, and `Idle` when there is none. This program puts a dot where a
 finger touches, and keeps the newest 5,000:
@@ -504,10 +504,10 @@ def main() -> Void
   while true
     Canvas.wait(1000)
     case Canvas.event()
-      Event.Down(x, y) ->
+      Event.Down(_, x, y) ->
         dots = added(dots, x, y)
         draw(dots)
-      Event.Move(x, y) ->
+      Event.Move(_, x, y) ->
         dots = added(dots, x, y)
         draw(dots)
       Event.Resize -> draw(dots)
@@ -544,7 +544,7 @@ def main() -> Void
   while true
     Canvas.wait(1000)
     case Canvas.event()
-      Event.Up(x, _) ->
+      Event.Up(_, x, _) ->
         if x >= 0.0
           Canvas.keyboard(true)
         end
@@ -564,7 +564,7 @@ def main() -> Void
 end
 ```
 
-`Up(-1.0, -1.0)` is a touch that the system took away, such as by a gesture;
+`Up(id, -1.0, -1.0)` is a touch that the system took away, such as by a gesture;
 the program above skips it with `x >= 0.0`.
 
 A keyboard cannot move the cursor or select: its arrows and its swipe over the

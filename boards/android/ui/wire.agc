@@ -82,6 +82,10 @@ CHOICE = 9
 SLIDER = 10
 PROGRESS = 11
 FIELD = 12
+# Reserved for the Web widget (lane 1A, not a Node yet): no children, texts
+# are [key, url], and its uses come on the Event.Widget channel like every
+# widget (serial, value, text); the key is its identity, as with Field.
+WEB = 13
 
 # Flags.
 ENABLED = 1

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Android `Event.Down`, `Event.Move` and `Event.Up` carry the finger's
+  pointer id as a first `Int` field (`Down(id, x, y)`; a touch the system
+  takes away is `Up(id, -1.0, -1.0)`). Only the first finger down is
+  followed for now.
+
 ## [0.4.0-beta.1] - 2026-12-18
 
 ### Added

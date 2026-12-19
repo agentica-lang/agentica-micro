@@ -40,6 +40,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         screen = new Screen(this);
         widgets = new Widgets(this);
         FrameLayout both = new FrameLayout(this);
+        // The GPU lane puts its SurfaceView first, under screen and widgets.
         both.addView(screen);
         both.addView(widgets);
         setContentView(both);
@@ -119,7 +120,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
     @Override
     public void onBackPressed() {
-        Native.event(Native.BACK, 0, 0);
+        Native.event(Native.BACK, 0, 0, 0);
     }
 
     private final class Screen extends View {
@@ -249,8 +250,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                     break;
                 case MotionEvent.ACTION_CANCEL:
                     if (finger != MotionEvent.INVALID_POINTER_ID) {
+                        int gone = finger;
                         finger = MotionEvent.INVALID_POINTER_ID;
-                        Native.event(Native.UP, -1, -1);
+                        Native.event(Native.UP, gone, -1, -1);
                     }
                     break;
                 default:
@@ -260,7 +262,11 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         }
 
         private void send(int kind, MotionEvent event, int index) {
-            Native.event(kind, event.getX(index) / density, event.getY(index) / density);
+            Native.event(
+                    kind,
+                    event.getPointerId(index),
+                    event.getX(index) / density,
+                    event.getY(index) / density);
         }
     }
 }

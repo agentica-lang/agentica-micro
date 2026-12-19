@@ -132,7 +132,7 @@ fn a_tree_that_shows_the_same_has_a_version_of_its_own() {
         surface.push(press(1, DROP_1));
         let again = tree(surface, 3);
         // No message, no frame.
-        surface.push(Event::Down(1.0, 1.0));
+        surface.push(Event::Down(0, 1.0, 1.0));
         surface.resize(400.0, 700.0, 800.0);
         while surface.has_event() {
             std::thread::yield_now();

@@ -444,7 +444,11 @@ pub mod tests {
     fn a_program_draws_frames_and_reads_input() {
         let (result, frames, log) = play(
             PROGRAM,
-            &[Event::Down(1.5, 2.0), Event::Up(3.0, 4.0), Event::Back],
+            &[
+                Event::Down(7, 1.5, 2.0),
+                Event::Up(9, 3.0, 4.0),
+                Event::Back,
+            ],
         );
         assert_eq!(result, Ok(()));
         let words: Vec<u32> = include_str!("../../../../fixtures/android/canvas.frame")
@@ -455,8 +459,8 @@ pub mod tests {
         assert_eq!(
             log,
             [
-                "Event.Down(1.5, 2.0)",
-                "Event.Up(3.0, 4.0)",
+                "Event.Down(7, 1.5, 2.0)",
+                "Event.Up(9, 3.0, 4.0)",
                 "Event.Back",
                 "Event.Idle"
             ]
@@ -650,12 +654,12 @@ pub mod tests {
                 shows(surface, "0 characters, 800 dp").is_some(),
             );
             step("no keyboard yet", surface.keyboard_asked().is_none());
-            surface.push(Event::Down(9.0, 9.0));
-            surface.push(Event::Up(-1.0, -1.0));
+            surface.push(Event::Down(0, 9.0, 9.0));
+            surface.push(Event::Up(0, -1.0, -1.0));
             surface.push(Event::Text("ñ".into()));
             step("no tap", shows(surface, "1 characters, 800 dp").is_some());
             step("still no keyboard", surface.keyboard_asked().is_none());
-            surface.push(Event::Up(9.0, 9.0));
+            surface.push(Event::Up(0, 9.0, 9.0));
             step("a tap", shows(surface, "ñ|").is_some());
             step("the keyboard", surface.keyboard_asked() == Some(true));
             step("asked once", surface.keyboard_asked().is_none());
@@ -716,31 +720,31 @@ pub mod tests {
     #[test]
     fn the_hub_opens_each_row_and_leaves() {
         const HUB: &[u8] = include_bytes!("../../../../fixtures/android/hub.agcb");
-        let down = |surface: &Surface, y| surface.push(Event::Down(200.0, y));
+        let down = |surface: &Surface, y| surface.push(Event::Down(0, 200.0, y));
         let (result, steps, _) = play_with(HUB, |surface, _| {
             let mut steps = vec![("menu", shows(surface, "Agentica Micro").is_some())];
             down(surface, 250.0);
-            surface.push(Event::Up(-1.0, -1.0));
+            surface.push(Event::Up(0, -1.0, -1.0));
             // The frame on its way may be from before the touch.
             let after = (0..4).all(|_| shows(surface, "Agentica Micro").is_some());
             steps.push(("a cancelled touch", after));
             let mut open = |title, y| {
                 down(surface, y);
-                surface.push(Event::Up(200.0, y));
+                surface.push(Event::Up(0, 200.0, y));
                 steps.push((title, shows(surface, title).is_some()));
                 if title == "Finger paint" {
                     down(surface, 300.0);
                     let mut last = None;
                     for _ in 0..40 {
                         // Half of the queue: the last batch may be unread.
-                        (0..120).for_each(|x| surface.push(Event::Move(x as f32, 300.0)));
+                        (0..120).for_each(|x| surface.push(Event::Move(0, x as f32, 300.0)));
                         last = shows(surface, title);
                     }
                     steps.push((
                         "at most 4000 strokes",
                         last.is_some_and(|frame| frame.words.len() < 4100 * 7),
                     ));
-                    surface.push(Event::Up(1.0, 300.0));
+                    surface.push(Event::Up(0, 1.0, 300.0));
                 }
                 if title == "About" {
                     surface.resize(400.0, 300.0, 800.0);
@@ -750,7 +754,7 @@ pub mod tests {
                     steps.push(("all of the about text", inside));
                 }
                 down(surface, 20.0);
-                surface.push(Event::Up(200.0, 20.0));
+                surface.push(Event::Up(0, 200.0, 20.0));
                 steps.push(("menu", shows(surface, "Agentica Micro").is_some()));
             };
             let row_y = |row: usize, height: f32| {
@@ -796,11 +800,11 @@ pub mod tests {
         let (result, played, _) = play_with(ARCADE, |surface, _| {
             let played = [0.0, 1.0, 2.0, 3.0].map(|row: f32| {
                 let y = 300.0 + 64.0 * row;
-                surface.push(Event::Down(200.0, y));
-                surface.push(Event::Up(200.0, y));
+                surface.push(Event::Down(0, 200.0, y));
+                surface.push(Event::Up(0, 200.0, y));
                 let opened = frames(surface, 10);
-                surface.push(Event::Down(120.0, 600.0));
-                surface.push(Event::Move(300.0, 500.0));
+                surface.push(Event::Down(0, 120.0, 600.0));
+                surface.push(Event::Move(0, 300.0, 500.0));
                 let played = opened && frames(surface, 60);
                 surface.push(Event::Back);
                 played && frames(surface, 3)
@@ -843,30 +847,33 @@ pub mod tests {
             assert_eq!(surface.pop(), Some(Event::Resize), "{size:?}");
         }
         surface.resize(400.0, 300.0, 800.0);
-        surface.push(Event::Down(0.0, 0.0));
-        (0..300).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
-        surface.push(Event::Up(1.0, 1.0));
+        surface.push(Event::Down(0, 0.0, 0.0));
+        (0..300).for_each(|x| surface.push(Event::Move(0, x as f32, 0.0)));
+        surface.push(Event::Up(0, 1.0, 1.0));
         surface.push(Event::Back);
         assert_eq!(surface.pop(), Some(Event::Resize));
         let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
         assert_eq!(events.len(), 256);
-        assert_eq!(events[..2], [Event::Down(0.0, 0.0), Event::Move(47.0, 0.0)]);
-        assert_eq!(events[254..], [Event::Up(1.0, 1.0), Event::Back]);
-        (0..300).for_each(|x| surface.push(Event::Up(x as f32, 0.0)));
-        assert_eq!(surface.pop(), Some(Event::Up(44.0, 0.0)));
+        assert_eq!(
+            events[..2],
+            [Event::Down(0, 0.0, 0.0), Event::Move(0, 47.0, 0.0)]
+        );
+        assert_eq!(events[254..], [Event::Up(0, 1.0, 1.0), Event::Back]);
+        (0..300).for_each(|x| surface.push(Event::Up(0, x as f32, 0.0)));
+        assert_eq!(surface.pop(), Some(Event::Up(0, 44.0, 0.0)));
     }
 
     #[test]
     fn a_full_queue_keeps_typed_input() {
         let surface = Surface::new();
         for i in 0..300 {
-            surface.push(Event::Up(i as f32, 0.0));
+            surface.push(Event::Up(0, i as f32, 0.0));
             if i % 3 == 0 {
                 surface.push_text("é");
                 surface.push(Event::Enter);
             }
         }
-        (0..999).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
+        (0..999).for_each(|x| surface.push(Event::Move(0, x as f32, 0.0)));
         let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
         let count = |event: Event| events.iter().filter(|e| **e == event).count();
         assert_eq!(events.len(), 256);
@@ -880,7 +887,7 @@ pub mod tests {
             surface.push(Event::Enter);
         }
         assert!(!surface.push_text("b"));
-        surface.push(Event::Down(1.0, 1.0));
+        surface.push(Event::Down(0, 1.0, 1.0));
         let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
         assert_eq!(events.len(), 256);
         assert_eq!(events.last(), Some(&Event::Enter));

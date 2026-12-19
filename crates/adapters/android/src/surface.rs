@@ -22,9 +22,12 @@ pub const MAX_PASTE: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    Down(f32, f32),
-    Move(f32, f32),
-    Up(f32, f32),
+    /// The `Int` is the pointer id Android gives the finger; today only
+    /// the first finger down comes. A touch taken away ends with
+    /// `Up(id, -1.0, -1.0)`.
+    Down(i32, f32, f32),
+    Move(i32, f32, f32),
+    Up(i32, f32, f32),
     Back,
     Text(String),
     /// So many presses in a row; the program reads them one by one.

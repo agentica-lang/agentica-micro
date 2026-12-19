@@ -25,7 +25,19 @@ final class Frame {
 
         void text(float x, float y, float size, float anchor, int color, String text);
 
-        void sprite(int image, int columns, int rows, float x, float y, float w, float h);
+        void sprite(
+                int image,
+                int columns,
+                int rows,
+                int srcX,
+                int srcY,
+                int srcW,
+                int srcH,
+                float x,
+                float y,
+                float w,
+                float h,
+                float rotation);
     }
 
     private Frame() {}
@@ -79,10 +91,18 @@ final class Frame {
                             Tree.text(in));
                     break;
                 case SPRITE:
+                    // v2: id, columns, rows, the source rect in pixels, x, y, w, h and
+                    // the rotation in degrees clockwise around the destination centre.
+                    // No alpha word: the image's own pixels carry it (src/canvas.rs).
                     out.sprite(
                             in.getInt(),
                             in.getInt(),
                             in.getInt(),
+                            in.getInt(),
+                            in.getInt(),
+                            in.getInt(),
+                            in.getInt(),
+                            in.getFloat(),
                             in.getFloat(),
                             in.getFloat(),
                             in.getFloat(),

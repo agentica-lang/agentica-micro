@@ -277,24 +277,39 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_pause(_: Env, _: Objec
     SURFACE.pause(paused != 0);
 }
 
-/// `kind` is one of the constants of `Native.java`.
+/// `kind` is one of the constants of `Native.java`. For a touch, `pointer`
+/// is the id Android gives the finger; for the other kinds it is unused
+/// and `x` is how many for a backspace.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_agenticalang_micro_Native_event(
     _: Env,
     _: Object,
     kind: i32,
+    pointer: i32,
     x: f32,
     y: f32,
 ) {
     SURFACE.push(match kind {
-        0 => Event::Down(x, y),
-        1 => Event::Move(x, y),
-        2 => Event::Up(x, y),
+        0 => Event::Down(pointer, x, y),
+        1 => Event::Move(pointer, x, y),
+        2 => Event::Up(pointer, x, y),
         3 => Event::Back,
         4 => Event::Backspace(x as u32),
         _ => Event::Enter,
     });
 }
+
+// GPU surface lifecycle, frozen for the lane that adds Vulkan (no such
+// code yet; `Native.java` has the same signatures). A SurfaceView under
+// the shapes screen and the widgets gives its holder:
+//   gpuSurface(holder)  Java: static native void gpuSurface(SurfaceHolder)
+//     Rust: ANativeWindow_fromSurface(env, holder_surface), keep the
+//     window; a null window means the Java painter stays the fallback.
+//   gpuSize(w, h)       Java: static native void gpuSize(int, int)
+//     Rust: the SurfaceView's pixel size changed; rebuild the swapchain.
+//   gpuGone()           Java: static native void gpuGone()
+//     Rust: wait for the device to be idle, destroy the swapchain and
+//     release the window; calls after it draw nothing until gpuSurface.
 
 /// # Safety
 /// Called by the JVM; `text` is a direct buffer of at least `length` bytes.

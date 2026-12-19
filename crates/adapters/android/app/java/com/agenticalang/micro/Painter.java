@@ -4,6 +4,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 
 /** Draws the shapes of a frame on the canvas of a view. */
@@ -19,6 +20,7 @@ final class Painter implements Frame.Shapes {
     private final Paint sharp = new Paint();
 
     private final RectF place = new RectF();
+    private final Rect source = new Rect();
     private Canvas canvas;
 
     Painter() {
@@ -76,21 +78,44 @@ final class Painter implements Frame.Shapes {
     }
 
     @Override
-    public void sprite(int image, int columns, int rows, float x, float y, float w, float h) {
+    public void sprite(
+            int image,
+            int columns,
+            int rows,
+            int srcX,
+            int srcY,
+            int srcW,
+            int srcH,
+            float x,
+            float y,
+            float w,
+            float h,
+            float rotation) {
         Bitmap bitmap = images.get(image, columns, rows);
-        if (bitmap == null) {
+        if (bitmap == null || srcW <= 0 || srcH <= 0) {
             return;
+        }
+        source.set(srcX, srcY, srcX + srcW, srcY + srcH);
+        boolean turned = rotation != 0;
+        if (turned) {
+            canvas.save();
+            canvas.translate(x + w / 2, y + h / 2);
+            canvas.rotate(rotation);
+            canvas.translate(-w / 2, -h / 2);
         }
         if (w < 0) {
             place.set(0, y, -w, y + h);
             canvas.save();
             canvas.translate(x - w, 0);
             canvas.scale(-1, 1);
-            canvas.drawBitmap(bitmap, null, place, sharp);
+            canvas.drawBitmap(bitmap, source, place, sharp);
             canvas.restore();
-            return;
+        } else {
+            place.set(x, y, x + w, y + h);
+            canvas.drawBitmap(bitmap, source, place, sharp);
         }
-        place.set(x, y, x + w, y + h);
-        canvas.drawBitmap(bitmap, null, place, sharp);
+        if (turned) {
+            canvas.restore();
+        }
     }
 }

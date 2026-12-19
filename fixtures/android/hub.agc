@@ -131,7 +131,7 @@ end
 def leaves?(event: Event) -> Bool
   case event
     Event.Back -> true
-    Event.Down(_, y) -> y < HEADER
+    Event.Down(_, _, y) -> y < HEADER
     _ -> false
   end
 end
@@ -236,12 +236,12 @@ def choose() -> Int
   while true
     event = Canvas.event()
     case event
-      Event.Down(_, y) -> pressed = row_at(y)
-      Event.Move(_, y) ->
+      Event.Down(_, _, y) -> pressed = row_at(y)
+      Event.Move(_, _, y) ->
         if row_at(y) != pressed
           pressed = -1
         end
-      Event.Up(_, y) ->
+      Event.Up(_, _, y) ->
         return pressed if pressed >= 0 and row_at(y) == pressed
         pressed = -1
       Event.Back -> return -1
@@ -310,13 +310,13 @@ def cube_demo() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(x, y) ->
+      Event.Down(_, x, y) ->
         held = true
         last_x = x
         last_y = y
         spin_x = 0.0
         spin_y = 0.0
-      Event.Move(x, y) ->
+      Event.Move(_, x, y) ->
         yaw = yaw - (x - last_x) * 0.01
         pitch = pitch + (y - last_y) * 0.01
         spin_x = (last_x - x) * 0.4
@@ -324,7 +324,7 @@ def cube_demo() -> Void
         last_x = x
         last_y = y
         moved = Time.monotonic_ms()
-      Event.Up(_, _) ->
+      Event.Up(_, _, _) ->
         held = false
         # A finger that rested before it lifted leaves the cube still.
         if Time.monotonic_ms() - moved > 100
@@ -377,7 +377,7 @@ def fireworks_demo() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(x, y) ->
+      Event.Down(_, x, y) ->
         sparks = sparks + burst(x, y)
         wait = 2.0
       Event.Idle ->
@@ -440,7 +440,7 @@ def balls_demo() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(x, y) -> balls = (balls + [new_ball(x, y), new_ball(x, y), new_ball(x, y)]).reverse.take(80).reverse
+      Event.Down(_, x, y) -> balls = (balls + [new_ball(x, y), new_ball(x, y), new_ball(x, y)]).reverse.take(80).reverse
       Event.Idle ->
         pace = tick(pace)
         step = pace.step
@@ -500,7 +500,7 @@ def paint_demo() -> Void
     event = Canvas.event()
     return if leaves?(event) and not drawing
     case event
-      Event.Down(x, y) ->
+      Event.Down(_, x, y) ->
         changed = true
         if y > Canvas.height() - 76.0
           slot = ((x * 7.0) / Canvas.width()).to_i!().clamp(0, 6)
@@ -515,14 +515,14 @@ def paint_demo() -> Void
           last_y = y
           strokes = add_stroke(strokes, Stroke(x1: x, y1: y, x2: x, y2: y, color: color))
         end
-      Event.Move(x, y) ->
+      Event.Move(_, x, y) ->
         if drawing
           changed = true
           strokes = add_stroke(strokes, Stroke(x1: last_x, y1: last_y, x2: x, y2: y, color: color))
           last_x = x
           last_y = y
         end
-      Event.Up(_, _) -> drawing = false
+      Event.Up(_, _, _) -> drawing = false
       Event.Back -> return
       Event.Idle ->
         if changed or Canvas.width() != width or Canvas.height() != height
@@ -568,8 +568,8 @@ def network_page() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(_, y) -> pressed = y >= 84.0 and y <= 138.0
-      Event.Up(_, y) ->
+      Event.Down(_, _, y) -> pressed = y >= 84.0 and y <= 138.0
+      Event.Up(_, _, y) ->
         if pressed and y >= 84.0 and y <= 138.0
           started = Time.monotonic_ms()
           answer = request()
