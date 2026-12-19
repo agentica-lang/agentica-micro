@@ -974,6 +974,50 @@ pub mod tests {
         assert_eq!((result, played), (Ok(()), [true; 4]));
     }
 
+    /// Smoke test: the GameKit fixture (`gamekit.agcb`) plays without
+    /// error at 400x800 — a few frames, the pause tap at the top right
+    /// (x=370 is past width-70, y=20 is above the 56 bar) on and off,
+    /// drags across the screen, and Back to end it.
+    #[test]
+    fn the_gamekit_fixture_plays() {
+        const GAMEKIT: &[u8] = include_bytes!("../../../../fixtures/android/gamekit.agcb");
+        let frames = |surface: &Surface, count| {
+            let mut left = count;
+            while left > 0 {
+                match surface.take() {
+                    Taken::Frame(_) => left -= 1,
+                    Taken::Nothing => std::thread::yield_now(),
+                    Taken::Ended => return false,
+                }
+            }
+            true
+        };
+        let (result, played, _) = play_with(GAMEKIT, |surface, _| {
+            let mut played = frames(surface, 10);
+            for _ in 0..2 {
+                surface.push(Event::Down(0, 370.0, 20.0));
+                surface.push(Event::Up(0, 370.0, 20.0));
+                played &= frames(surface, 5);
+            }
+            surface.push(Event::Down(0, 200.0, 400.0));
+            surface.push(Event::Move(0, 260.0, 400.0));
+            surface.push(Event::Up(0, 260.0, 400.0));
+            played &= frames(surface, 60);
+            for _ in 0..2 {
+                surface.push(Event::Down(0, 200.0, 400.0));
+                surface.push(Event::Move(0, 390.0, 400.0));
+                surface.push(Event::Up(0, 390.0, 400.0));
+                played &= frames(surface, 10);
+            }
+            surface.push(Event::Back);
+            while surface.take() != Taken::Ended {
+                std::thread::yield_now();
+            }
+            played
+        });
+        assert_eq!((result, played), (Ok(()), true));
+    }
+
     #[test]
     fn a_failure_frame_fits_the_screen() {
         let lines = "a message\n".repeat(40_000);
