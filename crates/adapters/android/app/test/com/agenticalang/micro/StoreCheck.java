@@ -26,6 +26,9 @@ final class StoreCheck {
                 throw new AssertionError("path " + bad);
             }
         }
+        if (Store.goodPath(repeat('n', 256)) || !Store.goodPath(repeat('n', 255))) {
+            throw new AssertionError("part of 255 bytes");
+        }
         for (String good : new String[] {".store-tmp", "a.txt", "sub/notes.txt"}) {
             if (!Store.goodPath(good)) {
                 throw new AssertionError("path " + good);
@@ -94,12 +97,29 @@ final class StoreCheck {
             if (!Arrays.equals(keep, Files.readAllBytes(kept.toPath()))) {
                 throw new AssertionError("kept");
             }
+            // The same path again: the new content replaces the old.
+            byte[] second = "second".getBytes(StandardCharsets.UTF_8);
+            if (!Store.writeAtomically(other, second)
+                    || !Arrays.equals(second, Files.readAllBytes(other.toPath()))) {
+                throw new AssertionError("overwritten");
+            }
+            // Orphans of a hard kill are swept at startup; a file the
+            // program named .store-tmp is not one of them.
+            Files.write(new File(dir, ".store-123.tmp").toPath(), new byte[] {1});
+            Files.write(new File(dir, "sub/.store-9.tmp").toPath(), new byte[] {2});
+            Store.sweepTemps(dir);
+            if (!Arrays.equals(keep, Files.readAllBytes(kept.toPath()))) {
+                throw new AssertionError("swept a program file");
+            }
             Set<String> names = new TreeSet<>();
             for (File file : dir.listFiles()) {
                 names.add(file.getName());
             }
             if (!names.equals(Set.of(".store-tmp", "other.txt", "sub"))) {
                 throw new AssertionError("leftovers " + names);
+            }
+            if (new File(dir, "sub/.store-9.tmp").exists()) {
+                throw new AssertionError("nested orphan");
             }
         } catch (java.io.IOException failure) {
             throw new AssertionError("write", failure);

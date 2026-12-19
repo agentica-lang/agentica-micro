@@ -37,6 +37,7 @@ pub trait Ops {
 
 const ARGUMENTS: &str = "unexpected arguments";
 const BAD_KEY: &str = "a key or name is 1 to 256 bytes";
+const NUL_VALUE: &str = "a value cannot contain NUL";
 const BAD_PATH: &str = "a name is a relative path: no empty, \".\" or \"..\" part and no backslash";
 const TOO_BIG: &str = "past the store limit";
 const NOT_THERE: &str = "there is nothing under that name";
@@ -59,14 +60,15 @@ fn key(name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A private file or asset path: relative, and inside its space.
+/// A private file or asset path: relative, and inside its space. A
+/// part is at most 255 bytes, the most a filesystem name can hold.
 fn path(name: &str) -> Result<(), &'static str> {
     key(name)?;
     if name.starts_with('/')
         || name.contains('\\')
         || name
             .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
+            .any(|part| part.is_empty() || part == "." || part == ".." || part.len() > 255)
     {
         return Err(BAD_PATH);
     }
@@ -133,6 +135,9 @@ impl<'a> Store<'a> {
         key(name)?;
         if value.len() > MAX_VALUE {
             return Err(TOO_BIG);
+        }
+        if value.contains('\0') {
+            return Err(NUL_VALUE);
         }
         self.call(Op::KvSet, name, value.as_bytes(), &mut [])?;
         done(HostValue::Void)
@@ -432,6 +437,40 @@ mod tests {
                 call("Store.read_bytes", values(&["d.bin"])),
                 Ok(HostCall::Done(HostValue::Bytes(vec![0, 1, 255])))
             );
+            // Exactly at each cap still round-trips.
+            let big = "x".repeat(MAX_VALUE);
+            assert_eq!(
+                call("Store.set", values(&["big", &big])),
+                Ok(HostCall::Done(HostValue::Void))
+            );
+            match call("Store.get", values(&["big"])) {
+                Ok(HostCall::Done(HostValue::Compound(tree))) => {
+                    let nodes = tree.into_nodes();
+                    assert_eq!(
+                        nodes,
+                        [
+                            HostNode::Optional(true),
+                            HostNode::Scalar(HostValue::String(big)),
+                        ]
+                    );
+                }
+                other => panic!("get at the cap: {other:?}"),
+            }
+            let blob = vec![7_u8; MAX_FILE];
+            assert_eq!(
+                call(
+                    "Store.write_bytes",
+                    vec![
+                        HostValue::String("at-cap.bin".into()),
+                        HostValue::Bytes(blob.clone()),
+                    ],
+                ),
+                Ok(HostCall::Done(HostValue::Void))
+            );
+            assert_eq!(
+                call("Store.read_bytes", values(&["at-cap.bin"])),
+                Ok(HostCall::Done(HostValue::Bytes(blob)))
+            );
         });
     }
 
@@ -478,6 +517,13 @@ mod tests {
                 );
             }
             assert_eq!(call("Store.write_text", values(&["", "x"])), Err(BAD_KEY));
+            // One part of 256 bytes fits the name cap but no filesystem.
+            let long_part = "n".repeat(256);
+            assert_eq!(
+                call("Store.write_text", values(&[&long_part, "x"])),
+                Err(BAD_PATH)
+            );
+            assert_eq!(call("Store.set", values(&["k", "a\0b"])), Err(NUL_VALUE));
             // A ".." or a backslash is a legal key: only paths refuse them.
             assert_eq!(
                 call("Store.set", values(&["..\\key", "v"])),

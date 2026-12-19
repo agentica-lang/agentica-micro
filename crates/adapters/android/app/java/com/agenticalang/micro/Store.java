@@ -45,6 +45,28 @@ final class Store {
 
     Store(Context context) {
         app = context == null ? null : context.getApplicationContext();
+        if (app != null) {
+            // A hard kill between the write and the rename leaves its
+            // temporary behind; sweep those at startup (only that
+            // pattern, never a file the program named).
+            sweepTemps(app.getFilesDir());
+        }
+    }
+
+    /** Deletes every {@code .store-*.tmp} under {@code root}, recursively. */
+    static void sweepTemps(File root) {
+        File[] files = root.listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            if (file.isDirectory()) {
+                sweepTemps(file);
+            } else if (file.getName().startsWith(".store-")
+                    && file.getName().endsWith(".tmp")) {
+                file.delete();
+            }
+        }
     }
 
     /**
@@ -125,7 +147,10 @@ final class Store {
     }
 
     private int set(String name, byte[] value) {
-        if (badKey(name) || value.length > MAX_VALUE) {
+        if (badKey(name)) {
+            return FAILED;
+        }
+        if (value.length > MAX_VALUE) {
             return TOO_BIG;
         }
         String text = new String(value, StandardCharsets.UTF_8);
@@ -300,7 +325,10 @@ final class Store {
             return false;
         }
         for (String part : name.split("/", -1)) {
-            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
+            if (part.isEmpty()
+                    || part.equals(".")
+                    || part.equals("..")
+                    || part.getBytes(StandardCharsets.UTF_8).length > 255) {
                 return false;
             }
         }
