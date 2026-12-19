@@ -5,6 +5,7 @@ use std::ffi::{c_char, c_void};
 use std::{panic, ptr, slice};
 
 use crate::canvas::{MAX_WORDS, Pictures};
+use crate::extras::Ops as PhoneOps;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
 use crate::sound::Ops as SoundOps;
@@ -428,6 +429,156 @@ impl JavaPictures {
     }
 }
 
+struct JavaExtras {
+    env: Env,
+    object: Object,
+    open_url: Object,
+    share_text: Object,
+    clipboard_set: Object,
+    clipboard_get: Object,
+    vibrate: Object,
+    sensors: Object,
+    release: Object,
+}
+
+impl JavaExtras {
+    // SAFETY: as `JavaSound::new`, for the methods of `Extras.java`.
+    unsafe fn new(env: Env, object: Object) -> Self {
+        unsafe {
+            type GetClass = unsafe extern "system" fn(Env, Object) -> Object;
+            type GetMethod =
+                unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> Object;
+            let class = jni!(env, 31, GetClass)(env, object);
+            let text = c"(Ljava/nio/ByteBuffer;)V";
+            let open_url = jni!(env, 33, GetMethod)(env, class, c"openUrl".as_ptr(), text.as_ptr());
+            let share_text =
+                jni!(env, 33, GetMethod)(env, class, c"shareText".as_ptr(), text.as_ptr());
+            let clipboard_set =
+                jni!(env, 33, GetMethod)(env, class, c"clipboardSet".as_ptr(), text.as_ptr());
+            let clipboard_get = jni!(env, 33, GetMethod)(
+                env,
+                class,
+                c"clipboardGet".as_ptr(),
+                c"(Ljava/nio/ByteBuffer;)I".as_ptr(),
+            );
+            let vibrate =
+                jni!(env, 33, GetMethod)(env, class, c"vibrate".as_ptr(), c"(J)V".as_ptr());
+            let sensors =
+                jni!(env, 33, GetMethod)(env, class, c"sensors".as_ptr(), c"(I)V".as_ptr());
+            let release =
+                jni!(env, 33, GetMethod)(env, class, c"release".as_ptr(), c"()V".as_ptr());
+            Self {
+                env,
+                object,
+                open_url,
+                share_text,
+                clipboard_set,
+                clipboard_get,
+                vibrate,
+                sensors,
+                release,
+            }
+        }
+    }
+
+    /// A direct buffer over `bytes`, or null (with the exception cleared)
+    /// when the phone could not make one.
+    fn direct(&self, bytes: &mut [u8]) -> Object {
+        let env = self.env;
+        // SAFETY: the buffer is used only during the call that follows.
+        unsafe {
+            type Direct = unsafe extern "system" fn(Env, Object, i64) -> Object;
+            type Check = unsafe extern "system" fn(Env) -> u8;
+            type Clear = unsafe extern "system" fn(Env);
+            let buffer = jni!(env, 229, Direct)(env, bytes.as_mut_ptr().cast(), bytes.len() as i64);
+            if buffer.is_null() && jni!(env, 228, Check)(env) != 0 {
+                jni!(env, 17, Clear)(env);
+            }
+            buffer
+        }
+    }
+
+    fn delete(&self, buffer: Object) {
+        // SAFETY: `buffer` is a local reference of this thread (or null).
+        unsafe {
+            type Delete = unsafe extern "system" fn(Env, Object);
+            jni!(self.env, 23, Delete)(self.env, buffer);
+        }
+    }
+
+    fn call_void(&self, method: Object, args: &[Argument]) {
+        let env = self.env;
+        // SAFETY: as `JavaSound::call_void`.
+        unsafe {
+            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument);
+            type Check = unsafe extern "system" fn(Env) -> u8;
+            type Clear = unsafe extern "system" fn(Env);
+            jni!(env, 63, Call)(env, self.object, method, args.as_ptr());
+            if jni!(env, 228, Check)(env) != 0 {
+                jni!(env, 17, Clear)(env);
+            }
+        }
+    }
+
+    fn call_text(&self, method: Object, text: &str) {
+        let mut bytes = text.as_bytes().to_vec();
+        let buffer = self.direct(&mut bytes);
+        if !buffer.is_null() {
+            self.call_void(method, &[Argument { object: buffer }]);
+        }
+        self.delete(buffer);
+    }
+}
+
+impl PhoneOps for JavaExtras {
+    fn open_url(&self, url: &str) {
+        self.call_text(self.open_url, url);
+    }
+
+    fn share_text(&self, text: &str) {
+        self.call_text(self.share_text, text);
+    }
+
+    fn clipboard_set(&self, text: &str) {
+        self.call_text(self.clipboard_set, text);
+    }
+
+    fn clipboard_get(&self, out: &mut [u8]) -> i32 {
+        let buffer = self.direct(out);
+        let mut answer = -1;
+        if !buffer.is_null() {
+            let env = self.env;
+            // SAFETY: `out` stays alive until the call returns, and no
+            // exception is left pending when the answer is taken.
+            unsafe {
+                type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
+                type Check = unsafe extern "system" fn(Env) -> u8;
+                type Clear = unsafe extern "system" fn(Env);
+                let args = [Argument { object: buffer }];
+                answer = jni!(env, 51, Call)(env, self.object, self.clipboard_get, args.as_ptr());
+                if jni!(env, 228, Check)(env) != 0 {
+                    jni!(env, 17, Clear)(env);
+                    answer = -1;
+                }
+            }
+        }
+        self.delete(buffer);
+        answer
+    }
+
+    fn vibrate(&self, ms: i64) {
+        self.call_void(self.vibrate, &[Argument { long: ms }]);
+    }
+
+    fn sensors(&self, on: bool) {
+        self.call_void(self.sensors, &[Argument { int: i32::from(on) }]);
+    }
+
+    fn release(&self) {
+        self.call_void(self.release, &[]);
+    }
+}
+
 /// # Safety
 /// `env` is the calling thread's JNI environment and `buffer` a live direct
 /// `ByteBuffer`.
@@ -472,6 +623,7 @@ fn play(
     store: JavaStore,
     sound: JavaSound,
     pictures: JavaPictures,
+    extras: JavaExtras,
 ) {
     let running = || {
         let sockets = Sockets::new(&SURFACE, net);
@@ -482,6 +634,7 @@ fn play(
             Some(&store as &dyn StoreOps),
             Some(&sound as &dyn SoundOps),
             Some(&pictures as &dyn Pictures),
+            Some(&extras as &dyn PhoneOps),
             std::sync::Arc::new(log),
         )
     };
@@ -530,18 +683,20 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_run(
     store: Object,
     sound: Object,
     pictures: Object,
+    extras: Object,
 ) {
     panic::set_hook(Box::new(|info| log(&info.to_string())));
     // SAFETY: as the function's contract says.
     let program = unsafe { copied(env, program, length) };
-    // SAFETY: net, store, sound and pictures are local references on this
-    // Java thread.
+    // SAFETY: net, store, sound, pictures and extras are local references
+    // on this Java thread.
     play(
         &program,
         unsafe { JavaSockets::new(env, net) },
         unsafe { JavaStore::new(env, store) },
         unsafe { JavaSound::new(env, sound) },
         unsafe { JavaPictures::new(env, pictures) },
+        unsafe { JavaExtras::new(env, extras) },
     );
 }
 
@@ -696,4 +851,18 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_text(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_agenticalang_micro_Native_keyboard(_: Env, _: Object) -> i32 {
     SURFACE.keyboard_asked().map_or(-1, i32::from)
+}
+
+/// A sensor reading from `Extras.java`: `kind` 0 is the accelerometer, 1
+/// the gyroscope, then the three axes as the phone gives them.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_sensor(
+    _: Env,
+    _: Object,
+    kind: i32,
+    x: f32,
+    y: f32,
+    z: f32,
+) {
+    SURFACE.push_sensor(kind, x, y, z);
 }
