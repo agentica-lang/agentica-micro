@@ -261,7 +261,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
         $(find "$app/java" -name '*.java')
     # The round trip of a frame: cargo test checks that Rust writes the words
     # of the .frame files, and this that Java reads them.
-    javac --release 17 -classpath "$out/build/classes" -d "$out/build/test" \
+    javac --release 17 -classpath "$out/build/classes:$platform" -d "$out/build/test" \
         $(find "$app/test" -name '*.java')
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
         < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -

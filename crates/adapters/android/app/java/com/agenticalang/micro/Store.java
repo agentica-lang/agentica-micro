@@ -17,8 +17,8 @@ import java.nio.charset.StandardCharsets;
  * {@code src/store.rs}): key-value pairs in the app's SharedPreferences, private
  * files under its filesDir and bundled assets read-only. Every size is bounded
  * here as in Rust, and a failure is a negative answer, never an exception
- * across JNI. The application context arrives from {@link StoreProvider}, so
- * the activity does not pass one.
+ * across JNI. The activity passes its application context through
+ * {@code Native.start}, where this store is made, like {@code Sockets}.
  */
 final class Store {
     // Operation numbers, as in src/store.rs.
@@ -38,9 +38,11 @@ final class Store {
     private static final int TOO_BIG = -2;
     private static final int FAILED = -3;
 
-    static volatile Context app;
+    private final Context app;
 
-    Store() {}
+    Store(Context context) {
+        app = context == null ? null : context.getApplicationContext();
+    }
 
     /**
      * {@code in} holds a little-endian name length, the name and then the
@@ -85,7 +87,7 @@ final class Store {
         }
     }
 
-    private static int get(String name, ByteBuffer out) {
+    private int get(String name, ByteBuffer out) {
         if (out == null || badKey(name)) {
             return FAILED;
         }
@@ -97,7 +99,7 @@ final class Store {
         return put(bytes, MAX_VALUE, out);
     }
 
-    private static int set(String name, byte[] value) {
+    private int set(String name, byte[] value) {
         if (badKey(name) || value.length > MAX_VALUE) {
             return TOO_BIG;
         }
@@ -105,14 +107,14 @@ final class Store {
         return preferences().edit().putString(name, text).commit() ? 0 : FAILED;
     }
 
-    private static int delete(String name) {
+    private int delete(String name) {
         if (badKey(name)) {
             return FAILED;
         }
         return preferences().edit().remove(name).commit() ? 0 : FAILED;
     }
 
-    private static int readFile(String name, ByteBuffer out) {
+    private int readFile(String name, ByteBuffer out) {
         if (out == null) {
             return FAILED;
         }
@@ -131,7 +133,7 @@ final class Store {
         }
     }
 
-    private static int writeFile(String name, byte[] value) {
+    private int writeFile(String name, byte[] value) {
         if (value.length > MAX_FILE) {
             return TOO_BIG;
         }
@@ -161,7 +163,7 @@ final class Store {
         }
     }
 
-    private static int readAsset(String name, ByteBuffer out) {
+    private int readAsset(String name, ByteBuffer out) {
         if (out == null || !goodPath(name)) {
             return FAILED;
         }
@@ -175,12 +177,12 @@ final class Store {
         }
     }
 
-    private static SharedPreferences preferences() {
+    private SharedPreferences preferences() {
         return app.getSharedPreferences("store", Context.MODE_PRIVATE);
     }
 
     /** The file of {@code name} under filesDir, or null when it escapes it. */
-    private static File confined(String name) {
+    private File confined(String name) {
         if (!goodPath(name)) {
             return null;
         }
