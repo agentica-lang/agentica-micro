@@ -248,6 +248,9 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     rm -rf "$out/build"
     mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
     cp "{{PROGRAM}}" "$out/build/assets/main.agcb"
+    if [ -d "$(dirname "{{PROGRAM}}")/assets" ]; then
+        cp -R "$(dirname "{{PROGRAM}}")/assets/." "$out/build/assets/"
+    fi
     "$ndk/llvm-strip" -o "$out/build/lib/$abi/libmicro_android.so" \
         "target/$target/release/libmicro_android.so"
     "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"

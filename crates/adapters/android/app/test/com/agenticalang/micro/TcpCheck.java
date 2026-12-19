@@ -66,7 +66,7 @@ public final class TcpCheck {
                     net.exchange(Sockets.CLOSE, Long.MAX_VALUE - 2, 30_000L << 32, ByteBuffer.wrap(tail), null);
                     if (!Arrays.equals(tail, buffered.getInputStream().readAllBytes())) throw new AssertionError("tail");
                     Native.resize(400, 800, 800);
-                    Native.run(program, bytes.length, net);
+                    Native.run(program, bytes.length, net, new Store());
                     peer.setSoTimeout(2000);
                     if (peer.getInputStream().read() != -1) throw new AssertionError("socket still open");
                 }

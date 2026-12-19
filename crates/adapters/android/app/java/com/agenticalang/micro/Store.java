@@ -1,0 +1,242 @@
+package com.agenticalang.micro;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * The Java side of the {@code Store} host module ({@code boards/android/store.agc},
+ * {@code src/store.rs}): key-value pairs in the app's SharedPreferences, private
+ * files under its filesDir and bundled assets read-only. Every size is bounded
+ * here as in Rust, and a failure is a negative answer, never an exception
+ * across JNI. The application context arrives from {@link StoreProvider}, so
+ * the activity does not pass one.
+ */
+final class Store {
+    // Operation numbers, as in src/store.rs.
+    private static final int KV_GET = 0;
+    private static final int KV_SET = 1;
+    private static final int KV_DELETE = 2;
+    private static final int READ_FILE = 3;
+    private static final int WRITE_FILE = 4;
+    private static final int READ_ASSET = 5;
+
+    // The limits of boards/android/store.agc, in bytes.
+    private static final int MAX_NAME = 256;
+    private static final int MAX_VALUE = 64 << 10;
+    private static final int MAX_FILE = 1 << 20;
+
+    private static final int NOT_THERE = -1;
+    private static final int TOO_BIG = -2;
+    private static final int FAILED = -3;
+
+    static volatile Context app;
+
+    Store() {}
+
+    /**
+     * {@code in} holds a little-endian name length, the name and then the
+     * value; the answer is how many bytes were written to {@code out}, or a
+     * negative {@link #NOT_THERE}/{@link #TOO_BIG}/{@link #FAILED}.
+     */
+    synchronized int exchange(int op, ByteBuffer in, ByteBuffer out) {
+        try {
+            if (app == null || in == null || in.remaining() < 4) {
+                return FAILED;
+            }
+            ByteBuffer view = in.duplicate();
+            int nameLength = view.getInt();
+            if (nameLength < 1
+                    || nameLength > MAX_NAME
+                    || nameLength > view.remaining() - 4) {
+                return FAILED;
+            }
+            byte[] nameBytes = new byte[nameLength];
+            view.get(nameBytes);
+            String name = new String(nameBytes, StandardCharsets.UTF_8);
+            byte[] value = new byte[view.remaining()];
+            view.get(value);
+            switch (op) {
+                case KV_GET:
+                    return get(name, out);
+                case KV_SET:
+                    return set(name, value);
+                case KV_DELETE:
+                    return delete(name);
+                case READ_FILE:
+                    return readFile(name, out);
+                case WRITE_FILE:
+                    return writeFile(name, value);
+                case READ_ASSET:
+                    return readAsset(name, out);
+                default:
+                    return FAILED;
+            }
+        } catch (Throwable failure) {
+            return FAILED;
+        }
+    }
+
+    private static int get(String name, ByteBuffer out) {
+        if (out == null || badKey(name)) {
+            return FAILED;
+        }
+        String value = preferences().getString(name, null);
+        if (value == null) {
+            return NOT_THERE;
+        }
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        return put(bytes, MAX_VALUE, out);
+    }
+
+    private static int set(String name, byte[] value) {
+        if (badKey(name) || value.length > MAX_VALUE) {
+            return TOO_BIG;
+        }
+        String text = new String(value, StandardCharsets.UTF_8);
+        return preferences().edit().putString(name, text).commit() ? 0 : FAILED;
+    }
+
+    private static int delete(String name) {
+        if (badKey(name)) {
+            return FAILED;
+        }
+        return preferences().edit().remove(name).commit() ? 0 : FAILED;
+    }
+
+    private static int readFile(String name, ByteBuffer out) {
+        if (out == null) {
+            return FAILED;
+        }
+        File file = confined(name);
+        if (file == null) {
+            return FAILED;
+        }
+        if (!file.isFile()) {
+            return NOT_THERE;
+        }
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] bytes = readUpTo(in, MAX_FILE);
+            return bytes == null ? TOO_BIG : put(bytes, MAX_FILE, out);
+        } catch (IOException failure) {
+            return FAILED;
+        }
+    }
+
+    private static int writeFile(String name, byte[] value) {
+        if (value.length > MAX_FILE) {
+            return TOO_BIG;
+        }
+        File file = confined(name);
+        if (file == null) {
+            return FAILED;
+        }
+        // Write beside the name and rename, so a failure never leaves a
+        // partial file under it.
+        File temp = new File(file.getParentFile(), ".store-tmp");
+        try {
+            if (file.getParentFile() != null) {
+                file.getParentFile().mkdirs();
+            }
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                out.write(value);
+                out.getFD().sync();
+            }
+            if (!temp.renameTo(file)) {
+                temp.delete();
+                return FAILED;
+            }
+            return 0;
+        } catch (IOException failure) {
+            temp.delete();
+            return FAILED;
+        }
+    }
+
+    private static int readAsset(String name, ByteBuffer out) {
+        if (out == null || !goodPath(name)) {
+            return FAILED;
+        }
+        try (InputStream in = app.getAssets().open(name)) {
+            byte[] bytes = readUpTo(in, MAX_FILE);
+            return bytes == null ? TOO_BIG : put(bytes, MAX_FILE, out);
+        } catch (FileNotFoundException failure) {
+            return NOT_THERE;
+        } catch (IOException failure) {
+            return FAILED;
+        }
+    }
+
+    private static SharedPreferences preferences() {
+        return app.getSharedPreferences("store", Context.MODE_PRIVATE);
+    }
+
+    /** The file of {@code name} under filesDir, or null when it escapes it. */
+    private static File confined(String name) {
+        if (!goodPath(name)) {
+            return null;
+        }
+        try {
+            File root = app.getFilesDir().getCanonicalFile();
+            File file = new File(root, name).getCanonicalFile();
+            String path = file.getPath();
+            if (!path.equals(root.getPath()) && !path.startsWith(root.getPath() + File.separator)) {
+                return null;
+            }
+            return file;
+        } catch (IOException failure) {
+            return null;
+        }
+    }
+
+    private static int put(byte[] bytes, int max, ByteBuffer out) {
+        if (bytes.length > max || bytes.length > out.remaining()) {
+            return TOO_BIG;
+        }
+        out.clear();
+        out.put(bytes);
+        return bytes.length;
+    }
+
+    /** All of {@code in}, or null when there is more than {@code max} bytes. */
+    private static byte[] readUpTo(InputStream in, int max) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(max, 8192) + 1);
+        byte[] chunk = new byte[8192];
+        int total = 0;
+        for (int n = in.read(chunk); n >= 0; n = in.read(chunk)) {
+            total += n;
+            if (total > max) {
+                return null;
+            }
+            out.write(chunk, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static boolean badKey(String name) {
+        return name == null
+                || name.isEmpty()
+                || name.length() > MAX_NAME
+                || name.indexOf('\0') >= 0;
+    }
+
+    private static boolean goodPath(String name) {
+        if (badKey(name) || name.startsWith("/") || name.indexOf('\\') >= 0) {
+            return false;
+        }
+        for (String part : name.split("/", -1)) {
+            if (part.isEmpty() || part.equals("..")) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
