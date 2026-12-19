@@ -1,0 +1,182 @@
+## Overlap tests for boxes and circles, and a plain spatial hash grid to
+## find the pairs worth testing. Touching counts as overlap everywhere.
+## Coordinates are whatever space the game keeps: boxes by their top left
+## corner, circles by their center. Pure `Float` data in, `Bool` out.
+
+struct Box
+  x: Float
+  y: Float
+  w: Float
+  h: Float
+end
+
+struct Circle
+  x: Float
+  y: Float
+  r: Float
+end
+
+## One id filed under one cell. An id may appear in several entries.
+struct Entry
+  id: Int
+  cx: Int
+  cy: Int
+end
+
+## A grid of `cell` world units. Entries are filed by the cells a shape
+## covers, so a query only reads the cells its shape covers.
+struct Grid
+  cell: Float = 64.0
+  entries: List[Entry] = []
+end
+
+## The box of this size centered on `x`, `y`.
+def box_at(x: Float, y: Float, w: Float, h: Float) -> Box = Box(x: x - w / 2.0, y: y - h / 2.0, w: w, h: h)
+
+def circle_at(x: Float, y: Float, r: Float) -> Circle = Circle(x: x, y: y, r: r)
+
+def center_x(box: Box) -> Float = box.x + box.w / 2.0
+
+def center_y(box: Box) -> Float = box.y + box.h / 2.0
+
+def point_in_box?(x: Float, y: Float, box: Box) -> Bool
+  x >= box.x and x <= box.x + box.w and y >= box.y and y <= box.y + box.h
+end
+
+def point_in_circle?(x: Float, y: Float, circle: Circle) -> Bool
+  dist2(x, y, circle.x, circle.y) <= circle.r * circle.r
+end
+
+def boxes?(a: Box, b: Box) -> Bool = a.x <= b.x + b.w and a.x + a.w >= b.x and a.y <= b.y + b.h and a.y + a.h >= b.y
+
+def circles?(a: Circle, b: Circle) -> Bool
+  reach = a.r + b.r
+  dist2(a.x, a.y, b.x, b.y) <= reach * reach
+end
+
+## The nearest point of `box` to `x`, `y` (the point itself when inside).
+def closest_in_box(x: Float, y: Float, box: Box) -> List[Float]
+  [x.clamp(box.x, box.x + box.w), y.clamp(box.y, box.y + box.h)]
+end
+
+def circle_box?(circle: Circle, box: Box) -> Bool
+  near = closest_in_box(circle.x, circle.y, box)
+  dist2(circle.x, circle.y, near[0], near[1]) <= circle.r * circle.r
+end
+
+def box_circle?(box: Box, circle: Circle) -> Bool = circle_box?(circle, box)
+
+## Squared distance, for tests that never need the root.
+def dist2(x1: Float, y1: Float, x2: Float, y2: Float) -> Float
+  dx = x2 - x1
+  dy = y2 - y1
+  dx * dx + dy * dy
+end
+
+def dist(x1: Float, y1: Float, x2: Float, y2: Float) -> Float = Math.sqrt(dist2(x1, y1, x2, y2))
+
+## The nearest point on the segment to `x`, `y`, as `[x, y]`.
+def closest_on_segment(x1: Float, y1: Float, x2: Float, y2: Float, x: Float, y: Float) -> List[Float]
+  dx = x2 - x1
+  dy = y2 - y1
+  length2 = dx * dx + dy * dy
+  return [x1, y1] if length2 <= 0.0
+  part = (((x - x1) * dx + (y - y1) * dy) / length2).clamp(0.0, 1.0)
+  [x1 + dx * part, y1 + dy * part]
+end
+
+## Does the segment touch the circle? The small raycast: a shot, a swipe.
+def segment_circle?(x1: Float, y1: Float, x2: Float, y2: Float, circle: Circle) -> Bool
+  near = closest_on_segment(x1, y1, x2, y2, circle.x, circle.y)
+  dist2(near[0], near[1], circle.x, circle.y) <= circle.r * circle.r
+end
+
+## Where a ray from `x`, `y` along the unit direction `dx`, `dy` first
+## enters the box, as a distance; `none` when it misses or starts inside.
+def ray_box(x: Float, y: Float, dx: Float, dy: Float, box: Box) -> Optional[Float]
+  hits: List[Float] = []
+  if dx != 0.0
+    hits = hits.push((box.x - x) / dx).push((box.x + box.w - x) / dx)
+  end
+  if dy != 0.0
+    hits = hits.push((box.y - y) / dy).push((box.y + box.h - y) / dy)
+  end
+  best: Optional[Float] = none
+  for t in hits
+    if t > 0.0
+      px = x + dx * t
+      py = y + dy * t
+      if px >= box.x and px <= box.x + box.w and py >= box.y and py <= box.y + box.h
+        case best
+          some(at) ->
+            if t < at
+              best = some(t)
+            end
+          none -> best = some(t)
+        end
+      end
+    end
+  end
+  best
+end
+
+# ---- spatial hash
+
+def new_grid(cell: Float = 64.0) -> Grid = Grid(cell: cell)
+
+def cell_of(grid: Grid, value: Float) -> Int
+  n = (value / grid.cell).to_i!()
+  if value < 0.0 and value != n.to_f * grid.cell
+    n - 1
+  else
+    n
+  end
+end
+
+## File `id` under every cell the box covers.
+def insert_box(grid: Grid, id: Int, box: Box) -> Grid
+  entries = grid.entries
+  for cx in cell_of(grid, box.x)...(cell_of(grid, box.x + box.w) + 1)
+    for cy in cell_of(grid, box.y)...(cell_of(grid, box.y + box.h) + 1)
+      entries = entries.push(Entry(id: id, cx: cx, cy: cy))
+    end
+  end
+  grid.with(entries: entries)
+end
+
+## File `id` under the one cell of a point (a circle files its center).
+def insert(grid: Grid, id: Int, x: Float, y: Float) -> Grid
+  grid.with(entries: grid.entries.push(Entry(id: id, cx: cell_of(grid, x), cy: cell_of(grid, y))))
+end
+
+## Drop every entry; keep the cell size.
+def clear_grid(grid: Grid) -> Grid = grid.with(entries: [])
+
+## Ids filed in the cells the circle covers, each once, in file order.
+## A candidate is not a hit: confirm with the overlap tests above.
+def near_circle(grid: Grid, circle: Circle) -> List[Int]
+  near_box(grid, box_at(circle.x, circle.y, circle.r * 2.0, circle.r * 2.0))
+end
+
+def near_box(grid: Grid, box: Box) -> List[Int]
+  ids: List[Int] = []
+  for entry in grid.entries
+    if entry.cx >= cell_of(grid, box.x) and entry.cx <= cell_of(grid, box.x + box.w)
+      if entry.cy >= cell_of(grid, box.y) and entry.cy <= cell_of(grid, box.y + box.h)
+        if not has(ids, entry.id)
+          ids = ids.push(entry.id)
+        end
+      end
+    end
+  end
+  ids
+end
+
+private
+
+def has(ids: List[Int], id: Int) -> Bool
+  for each in ids
+    return true if each == id
+  end
+  false
+end
