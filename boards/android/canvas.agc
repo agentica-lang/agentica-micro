@@ -30,6 +30,12 @@
 # tree that was on the screen, the number of the widget in it, the number of
 # the value it sends (0 for a press), the value, and the text of a field. Of
 # the values of one widget in a row, only the last unread one comes.
+#
+# Sensor is a reading of a sensor the program asked for (`Phone.sensors`):
+# the kind is 0 for the accelerometer and 1 for the gyroscope, then the
+# three axes as the phone gives them (for the accelerometer, m/s² including
+# gravity; for the gyroscope, rad/s). Of the readings of one kind, only the
+# last unread one comes.
 enum Event
   Down(Int, Float, Float)
   Move(Int, Float, Float)
@@ -40,6 +46,7 @@ enum Event
   Enter
   Resize
   Widget(Int, Int, Int, Int, String)
+  Sensor(Int, Float, Float, Float)
   Idle
 end
 

@@ -37,7 +37,8 @@ final class Native {
             Sockets net = new Sockets(++session);
             Store store = new Store(context);
             sound = new Sound(context);
-            new Thread(null, () -> run(program, length, net, store, sound), "agentica", STACK)
+            Extras extras = new Extras(context);
+            new Thread(null, () -> run(program, length, net, store, sound, extras), "agentica", STACK)
                     .start();
         }
     }
@@ -46,7 +47,8 @@ final class Native {
     static native boolean begin(long session);
 
     /** Returns when the program is over. */
-    static native void run(ByteBuffer program, int length, Sockets net, Store store, Sound sound);
+    static native void run(
+            ByteBuffer program, int length, Sockets net, Store store, Sound sound, Extras extras);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);
@@ -91,4 +93,10 @@ final class Native {
 
     /** 1 when the program asks for the keyboard, 0 to hide it, -1 for nothing new. */
     static native int keyboard();
+
+    /**
+     * A sensor reading from {@code Extras}: {@code kind} 0 is the accelerometer, 1 the
+     * gyroscope, then the three axes as the phone gives them.
+     */
+    static native void sensor(int kind, float x, float y, float z);
 }

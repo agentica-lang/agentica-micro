@@ -349,6 +349,15 @@ fn event_value(event: Option<Event>) -> Call {
             fields.push(String(used.text));
             ("Widget", fields)
         }
+        Some(Event::Sensor(kind, x, y, z)) => (
+            "Sensor",
+            vec![
+                Int(kind.into()),
+                Float(x.into()),
+                Float(y.into()),
+                Float(z.into()),
+            ],
+        ),
         None => ("Idle", vec![]),
     };
     let mut tree = HostTree::default();
@@ -382,6 +391,15 @@ const EVENT: HostType = HostType::Enum(
                 HostType::Int,
                 HostType::Int,
                 HostType::String,
+            ],
+        ),
+        (
+            "Sensor",
+            &[
+                HostType::Int,
+                HostType::Float,
+                HostType::Float,
+                HostType::Float,
             ],
         ),
         ("Idle", &[]),

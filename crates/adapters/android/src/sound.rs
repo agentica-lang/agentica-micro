@@ -665,6 +665,7 @@ mod tests {
                 None,
                 None,
                 Some(&fake),
+                None,
                 std::sync::Arc::new(move |line| out.lock().unwrap().push(line.to_string())),
             );
             surface.end();

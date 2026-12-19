@@ -16,6 +16,7 @@ use micro_ports::{
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
 use crate::canvas::{self, Canvas};
+use crate::extras::{Ops as PhoneOps, Phone};
 use crate::sound::{Ops as SoundOps, Sound};
 use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
@@ -138,6 +139,7 @@ pub fn run(
     net: Option<&dyn Net>,
     store: Option<&dyn StoreOps>,
     sound: Option<&dyn SoundOps>,
+    phone: Option<&dyn PhoneOps>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<(), String> {
     let surface = surface.into();
@@ -153,7 +155,7 @@ pub fn run(
         Some(Arc::new(move || notify_surface.notify())),
         run_child,
         |program, message| (program.log)(message),
-        |links, program, _| run_first(links, program, net, store, sound),
+        |links, program, _| run_first(links, program, net, store, sound, phone),
     )
 }
 
@@ -306,10 +308,12 @@ fn run_first(
     net: Option<&dyn Net>,
     store: Option<&dyn StoreOps>,
     sound: Option<&dyn SoundOps>,
+    phone: Option<&dyn PhoneOps>,
 ) -> Result<(), String> {
     let surface = &*program.surface;
     let canvas = Canvas::new(surface);
     let sound = sound.map(Sound::new);
+    let phone = phone.map(Phone::new);
     let result = canvas.with_functions(|canvas_registry| {
         let run_with: &dyn for<'r> Fn(HostRegistry<'r>) -> Result<(), String> = &|first_registry| {
             with_combined_registry(links, first_registry, |registry| {
@@ -354,12 +358,21 @@ fn run_first(
                 )
             })
         };
+        let with_phone: &dyn Fn(HostRegistry<'_>) -> Result<(), String> =
+            &|merged: HostRegistry<'_>| match &phone {
+                Some(phone) => phone
+                    .with_functions(|phone_registry| with_merged(merged, phone_registry, run_with)),
+                None => crate::extras::without_phone(|phone_registry| {
+                    with_merged(merged, phone_registry, run_with)
+                }),
+            };
         let with_sound: &dyn Fn(HostRegistry<'_>) -> Result<(), String> =
             &|merged: HostRegistry<'_>| match &sound {
-                Some(sound) => sound
-                    .with_functions(|sound_registry| with_merged(merged, sound_registry, run_with)),
+                Some(sound) => sound.with_functions(|sound_registry| {
+                    with_merged(merged, sound_registry, with_phone)
+                }),
                 None => crate::sound::without_sound(|sound_registry| {
-                    with_merged(merged, sound_registry, run_with)
+                    with_merged(merged, sound_registry, with_phone)
                 }),
             };
         match store {
@@ -373,6 +386,9 @@ fn run_first(
     });
     if let Some(sound) = &sound {
         sound.release_all();
+    }
+    if let Some(phone) = &phone {
+        phone.release();
     }
     result
 }
@@ -388,40 +404,46 @@ fn run_child(
         crate::store::without_store(|store_registry| {
             with_merged(canvas_registry, store_registry, |merged_registry| {
                 crate::sound::without_sound(|sound_registry| {
-                    with_merged(merged_registry, sound_registry, |first_registry| {
-                        with_combined_registry(links, first_registry, |registry| {
-                            run_vm(
-                                links,
-                                program,
-                                Launch {
-                                    args: &args,
-                                    net: None,
-                                },
-                                registry,
-                                |vm, host| {
-                                    surface.wait_visible_until(|| links.machine().stopped());
-                                    if links.machine().stopped() {
-                                        return Status::Yielded;
-                                    }
-                                    vm.run(host, TURN_STEPS)
-                                },
-                                |_| {},
-                                |host, wait| {
-                                    let now = host.now_ns();
-                                    match wait.until_ns {
-                                        Some(due) if now >= due => return,
-                                        Some(due) => {
-                                            let limit =
-                                                Duration::from_nanos(due.saturating_sub(now));
-                                            let _ = news.recv_timeout(limit);
-                                        }
-                                        None => {
-                                            let _ = news.recv();
-                                        }
-                                    }
-                                    links.machine().wake().received();
-                                },
-                            )
+                    with_merged(merged_registry, sound_registry, |merged_registry| {
+                        crate::extras::without_phone(|phone_registry| {
+                            with_merged(merged_registry, phone_registry, |first_registry| {
+                                with_combined_registry(links, first_registry, |registry| {
+                                    run_vm(
+                                        links,
+                                        program,
+                                        Launch {
+                                            args: &args,
+                                            net: None,
+                                        },
+                                        registry,
+                                        |vm, host| {
+                                            surface
+                                                .wait_visible_until(|| links.machine().stopped());
+                                            if links.machine().stopped() {
+                                                return Status::Yielded;
+                                            }
+                                            vm.run(host, TURN_STEPS)
+                                        },
+                                        |_| {},
+                                        |host, wait| {
+                                            let now = host.now_ns();
+                                            match wait.until_ns {
+                                                Some(due) if now >= due => return,
+                                                Some(due) => {
+                                                    let limit = Duration::from_nanos(
+                                                        due.saturating_sub(now),
+                                                    );
+                                                    let _ = news.recv_timeout(limit);
+                                                }
+                                                None => {
+                                                    let _ = news.recv();
+                                                }
+                                            }
+                                            links.machine().wake().received();
+                                        },
+                                    )
+                                })
+                            })
                         })
                     })
                 })
@@ -497,6 +519,7 @@ pub mod tests {
             let result = run(
                 bytes,
                 Arc::clone(&surface),
+                None,
                 None,
                 None,
                 None,
@@ -614,7 +637,11 @@ pub mod tests {
         assert_eq!(arity(new, "Event", canvas::EVENT_VARIANTS, "Nope"), None);
         assert_eq!(arity(new, "Event", 1, "Down"), None);
         let old = include_bytes!("../../../../fixtures/android/canvas-old-event.agcb");
-        assert_eq!(arity(old, "Event", canvas::EVENT_VARIANTS, "Down"), Some(2));
+        // The old Event has ten variants, 2-field touches; under the
+        // current count it is not there at all, which is how the refusal
+        // above recognizes it.
+        assert_eq!(arity(old, "Event", canvas::EVENT_VARIANTS, "Down"), None);
+        assert_eq!(arity(old, "Event", 10, "Down"), Some(2));
         assert_eq!(arity(old, "Nope", canvas::EVENT_VARIANTS, "Down"), None);
         // A program's own one-variant Event beside the Canvas one.
         let two = include_bytes!("../../../../fixtures/android/two-events.agcb");
@@ -1209,6 +1236,7 @@ pub mod tests {
                 let result = run(
                     LINK_TEST,
                     Arc::clone(&surface),
+                    None,
                     None,
                     None,
                     None,

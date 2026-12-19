@@ -1,0 +1,40 @@
+# Cheap things the phone already does, with no permission to ask for: open
+# a page or another app, share text, the clipboard, a short vibration and
+# the motion sensors. First VM only, like Canvas. The UI kit
+# (`boards/android/ui.agc`) wraps these as commands and a subscription;
+# this module is for programs that draw with Canvas.
+#
+# A text is 1 to 65,536 bytes. Polling the clipboard gives `none` when the
+# phone gives nothing, as it does for an app in the background, and a
+# longer text is cut at the limit. A vibration is 0 to 10,000 ms. Past a
+# limit the call fails with RUNTIME-HOST.
+#
+# Where the phone cannot do a thing (no app for a url, say), the call
+# quietly does nothing: asking is never an error beyond the limits above.
+# The sensors give their readings as `Event.Sensor`, the newest unread
+# one of each kind.
+
+host module Phone
+  # Opens `url` as the phone opens a link: the browser for a web page, the
+  # app for any other scheme it handles.
+  def open_url(url: String) -> Void
+
+  # Lets the user share `text` with another app, through the phone's own
+  # chooser.
+  def share_text(text: String) -> Void
+
+  # Puts `text` on the clipboard, where the user can paste it (the
+  # keyboard's paste is read with `Event.Text`).
+  def clipboard_set(text: String) -> Void
+
+  # What is on the clipboard now, or none when the phone gives nothing.
+  def clipboard_get() -> Optional[String]
+
+  # Vibrates for `ms` milliseconds; 0 does nothing.
+  def vibrate(ms: Int) -> Void
+
+  # Asks for the readings of the accelerometer and the gyroscope as
+  # `Event.Sensor`, or stops them. Asking again for what is already on
+  # does nothing.
+  def sensors(on: Bool) -> Void
+end

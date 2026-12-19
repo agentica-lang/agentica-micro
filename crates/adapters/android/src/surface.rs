@@ -37,6 +37,10 @@ pub enum Event {
     /// dropped and comes once however often the size changed.
     Resize,
     Widget(Widget),
+    /// A sensor reading: the kind is 0 for the accelerometer and 1 for
+    /// the gyroscope, then the three axes as the phone gives them. Only
+    /// the newest reading of each kind is kept (see `queue`).
+    Sensor(i32, f32, f32, f32),
 }
 
 /// The use of a widget: the version of its tree, its number there, the
@@ -148,6 +152,16 @@ impl State {
 
     /// `false` when it was the typed input that did not fit.
     fn queue(&mut self, event: Event) -> bool {
+        // A sensor reading replaces the last unread one of its kind: at
+        // the rate they come, only the newest one is worth reading, and
+        // the queue stays short however long the program does not read.
+        if let Event::Sensor(kind, ..) = &event {
+            let kind = *kind;
+            self.events.retain(|queued| match queued {
+                Event::Sensor(other, ..) => *other != kind,
+                _ => true,
+            });
+        }
         match (self.events.back_mut(), &event) {
             (Some(Event::Text(last)), Event::Text(more)) if last.len() + more.len() <= MAX_TEXT => {
                 last.push_str(more);
@@ -172,8 +186,9 @@ impl State {
             return true;
         }
         let find = |drops: fn(&Event) -> bool| self.events.iter().position(drops);
-        let oldest =
-            find(|event| matches!(event, Event::Move(..))).or(find(|event| !event.is_typed()));
+        let oldest = find(|event| matches!(event, Event::Move(..)))
+            .or(find(|event| matches!(event, Event::Sensor(..))))
+            .or(find(|event| !event.is_typed()));
         self.events.remove(oldest.unwrap_or(MAX_EVENTS));
         oldest.is_some()
     }
@@ -301,6 +316,19 @@ impl Surface {
             state.phase = Phase::Ended;
         }
         state.queue(event);
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    /// Queues a sensor reading (see `Event::Sensor`); while the program
+    /// is not running it goes nowhere, so a paused app reads the newest
+    /// one when it runs again and nothing stale in between.
+    pub fn push_sensor(&self, kind: i32, x: f32, y: f32, z: f32) {
+        let mut state = self.lock();
+        if state.phase != Phase::Running {
+            return;
+        }
+        state.queue(Event::Sensor(kind, x, y, z));
         drop(state);
         self.changed.notify_all();
     }
@@ -437,5 +465,48 @@ impl Surface {
         if let Some(wake) = link {
             wake.received();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sensor reading replaces the last unread one of its kind, and
+    /// leaves the other kind and everything else where it was.
+    #[test]
+    fn a_sensor_reading_replaces_the_last_unread_one_of_its_kind() {
+        let mut state = State {
+            size: (0.0, 0.0),
+            full: 0.0,
+            sized: false,
+            resized: false,
+            events: VecDeque::new(),
+            next: None,
+            last: None,
+            shown: None,
+            paused: false,
+            phase: Phase::Running,
+            session: 0,
+            news: BTreeSet::new(),
+            keyboard: false,
+            keyboard_asked: false,
+        };
+        for event in [
+            Event::Sensor(0, 1.0, 0.0, 0.0),
+            Event::Text("x".into()),
+            Event::Sensor(1, 2.0, 0.0, 0.0),
+            Event::Sensor(0, 3.0, 0.0, 0.0),
+        ] {
+            assert!(state.queue(event));
+        }
+        assert_eq!(
+            state.events.iter().collect::<Vec<_>>(),
+            [
+                &Event::Text("x".into()),
+                &Event::Sensor(1, 2.0, 0.0, 0.0),
+                &Event::Sensor(0, 3.0, 0.0, 0.0),
+            ]
+        );
     }
 }
