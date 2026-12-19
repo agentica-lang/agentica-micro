@@ -62,7 +62,7 @@ one target appears.
 
 | `references/` | When |
 |---|---|
-| `testing.md` | any test: fixtures, loader, opcode, memory, scheduler, conformance rows, mutants |
+| `testing.md` | a fixture, loader, opcode, memory or mutant row |
 | `host-calls.md` | a host call that parks (`Pending`, cancel, tickets), a board host module (serial, GPIO, radio) |
 | `targets.md` | an adapter, a board (flashing a physical one too), a build target |
 | `upstream-sync.md` | moving the pin to a new Agentica release |

@@ -40,21 +40,16 @@ that `micro-vm` does not use yet is added to this list with its first code.
 
 ## ESP32-S3
 
-`crates/adapters/esp32s3/` is its own workspace on `esp-hal` (pinned), built
-with espup's `esp` toolchain. `rust-toolchain.toml` can name only the channel
-(`esp`), not its version: CI and the site page pin espup and the toolchain.
-`cargo run` refuses to flash. Its panic handler is the second place `unsafe` is
-allowed: it opens the console again with `Peripherals::steal` to print where the
-panic came from. That is sound because the handler never returns, so the drivers
-made at boot never touch those peripherals again. `src/lib.rs` is the host over
-a `Serial` trait and `run`, tested on the host with `cargo test`;
-`src/firmware.rs` is the chip side. `just esp32s3` checks, tests and builds the
-badge image; `just esp32s3-qemu-check` runs goldens and
-`fixtures/esp32s3/gifs.agc` (`Screen.load_gif`) under Espressif's QEMU
-(`--features qemu`: console on UART0, stderr on UART1). `build.rs` embeds
-each `fixtures/esp32s3/gifs/NAME.gif` as `NAME` (`src/gifs.rs`). The site page
-`microcontrollers/esp32s3.md` has the tools, the backup, the flash and
-the restore.
+`crates/adapters/esp32s3/` is its own workspace on pinned `esp-hal`, built with
+espup's `esp` toolchain. `rust-toolchain.toml` can name only the channel
+(`esp`), not its version: CI and the site page pin it. `cargo run` refuses to
+flash. The panic handler is the second place `unsafe` is allowed: it opens the
+console again with `Peripherals::steal` to print where the panic came from.
+That is sound because the handler never returns, so the drivers made at boot
+never touch those peripherals again. `just esp32s3` checks, tests and builds
+the badge image; `just esp32s3-qemu-check` runs the goldens and
+`fixtures/esp32s3/gifs.agc` under Espressif's QEMU. Tools, backup, flash and
+restore: `docs/esp32s3.md` and the site page it points to.
 
 ## Android
 

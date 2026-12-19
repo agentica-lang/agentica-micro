@@ -8,23 +8,17 @@ Architecture: `docs/design.md`.
 
 ```text
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
-crates/adapters/  hosted (shared std), board (no_std: the Serial, Gpio and Screen
-                  host modules of the boards), link (no_std: pipes, the Link
-                  host module and the loop that serves it), plus one crate per target:
-                  native wasi browser esp32s3 pico qemu android
-boards/           the host module declarations (.agc) a target ships: qemu/
-                  esp32s3/ android/ (with its UI kit, ui.agc and ui/), and
-                  link/ (the Link declaration for programs to copy)
+crates/adapters/  hosted (shared std), board and link (no_std host modules and
+                  the loop that serves them), plus one crate per target under
+                  its name; list targets with `ls crates/adapters/`
+boards/           host module declarations (.agc) a target ships, incl. the
+                  Android UI kit (`android/ui.agc`, `android/ui/`) and `link/`
 checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
-fixtures/         format/ (hand-built .hex + .expect), value/ (Float text rows),
-                  builtins/ (grids from Python peers),
-                  cli/ (files of the command line tests), board/ (programs
-                  of the board modules), android/ (programs of the Canvas
-                  module), net/ (TCP programs), link/ (two VMs),
-                  conformance/ (the manifest and
-                  skip list of the goldens, and the ones that pass)
+fixtures/         test programs and rows by area: format, value, builtins, cli,
+                  board, android, net, link and conformance (the goldens,
+                  manifest and skip list)
 .agents/skills/   micro-development: recipes in references/
                   micro-release: version PR, binaries and release checks
 ```
@@ -34,13 +28,8 @@ A crate folder exists only when it has code.
 ## Commands
 
 ```sh
-just verify    # runs the commands below, in order (`just fmt` formats)
-cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace                                 # under ~30 s on runner
-cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value
-cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board -p micro-link  # no std
-RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
+just verify    # fmt-check lint test targets doc, in order (`just fmt` formats);
+               # the recipes in the justfile are the command list
 ```
 
 `MICRO_SLOW=1 just test` runs the full `--max-steps` sweep of the conformance
