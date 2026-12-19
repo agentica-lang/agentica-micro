@@ -71,6 +71,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     protected void onResume() {
         super.onResume();
         widgets.resume();
+        Native.soundPaused(false);
         Native.pause(false);
         Choreographer.getInstance().postFrameCallback(this);
     }
@@ -82,6 +83,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             screen.cancelTouches();
         }
         Native.pause(true);
+        Native.soundPaused(true);
         widgets.pause();
         super.onPause();
     }

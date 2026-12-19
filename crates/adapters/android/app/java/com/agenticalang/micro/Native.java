@@ -26,6 +26,9 @@ final class Native {
 
     private static long session;
 
+    /** The sound pool of the running program, paused with the app. */
+    private static Sound sound;
+
     private Native() {}
 
     /** Runs a program on a thread of its own, unless one runs already. */
@@ -33,7 +36,9 @@ final class Native {
         if (begin(session + 1)) {
             Sockets net = new Sockets(++session);
             Store store = new Store(context);
-            new Thread(null, () -> run(program, length, net, store), "agentica", STACK).start();
+            sound = new Sound(context);
+            new Thread(null, () -> run(program, length, net, store, sound), "agentica", STACK)
+                    .start();
         }
     }
 
@@ -41,7 +46,7 @@ final class Native {
     static native boolean begin(long session);
 
     /** Returns when the program is over. */
-    static native void run(ByteBuffer program, int length, Sockets net, Store store);
+    static native void run(ByteBuffer program, int length, Sockets net, Store store, Sound sound);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);
@@ -53,6 +58,14 @@ final class Native {
     static native void resize(float width, float height, float full);
 
     static native void pause(boolean paused);
+
+    /** Pauses or resumes every sound stream, as the activity pauses. */
+    static void soundPaused(boolean paused) {
+        Sound pool = sound;
+        if (pool != null) {
+            pool.setPaused(paused);
+        }
+    }
 
     /**
      * A touch (`DOWN`, `MOVE`, `UP`) carries the pointer id Android gives the finger; the

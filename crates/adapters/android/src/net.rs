@@ -285,6 +285,7 @@ mod tests {
                 std::sync::Arc::clone(&surface),
                 Some(&sockets),
                 None,
+                None,
                 std::sync::Arc::new(move |line| out.lock().unwrap().push(line.to_owned())),
             ),
             Ok(())

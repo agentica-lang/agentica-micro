@@ -22,6 +22,11 @@
   back button goes to the page while it can go back and has the focus
   (once tapped); otherwise it goes to the app as any back does. Recompile Android
   programs that use the UI kit.
+- Android `Sound.load(name) -> Clip`, `Sound.play(clip, volume, rate) -> Int`
+  and `Sound.stop(stream)`: short sound effects from bundled assets through
+  a SoundPool, mixed together, pausing with the app. Caps: 16 clips, a
+  1 MiB and 10 second asset, 8 tracked streams, volume 0.0 to 1.0 and
+  rate 0.5 to 2.0; past a cap the call fails with `RUNTIME-HOST`.
 
 ### Changed
 

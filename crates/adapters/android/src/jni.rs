@@ -7,6 +7,7 @@ use std::{panic, ptr, slice};
 use crate::canvas::MAX_WORDS;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
+use crate::sound::Ops as SoundOps;
 use crate::store::{Op as StoreOp, Ops as StoreOps};
 use crate::surface::{Event, Surface, Taken, Widget};
 
@@ -34,6 +35,7 @@ struct JavaSockets {
 union Argument {
     int: i32,
     long: i64,
+    float: f32,
     object: Object,
 }
 
@@ -184,6 +186,129 @@ impl StoreOps for JavaStore {
     }
 }
 
+struct JavaSound {
+    env: Env,
+    object: Object,
+    load: Object,
+    play: Object,
+    stop: Object,
+    unload: Object,
+    release: Object,
+}
+
+impl JavaSound {
+    // SAFETY: as `JavaStore::new`, for the methods of `Sound.java`.
+    unsafe fn new(env: Env, object: Object) -> Self {
+        unsafe {
+            type GetClass = unsafe extern "system" fn(Env, Object) -> Object;
+            type GetMethod =
+                unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> Object;
+            let class = jni!(env, 31, GetClass)(env, object);
+            let load = jni!(env, 33, GetMethod)(
+                env,
+                class,
+                c"load".as_ptr(),
+                c"(Ljava/nio/ByteBuffer;)I".as_ptr(),
+            );
+            let play = jni!(env, 33, GetMethod)(env, class, c"play".as_ptr(), c"(IFF)I".as_ptr());
+            let stop = jni!(env, 33, GetMethod)(env, class, c"stop".as_ptr(), c"(I)V".as_ptr());
+            let unload = jni!(env, 33, GetMethod)(env, class, c"unload".as_ptr(), c"(I)V".as_ptr());
+            let release =
+                jni!(env, 33, GetMethod)(env, class, c"release".as_ptr(), c"()V".as_ptr());
+            Self {
+                env,
+                object,
+                load,
+                play,
+                stop,
+                unload,
+                release,
+            }
+        }
+    }
+
+    fn call_int(&self, method: Object, args: &[Argument], fallback: i32) -> i32 {
+        let env = self.env;
+        // SAFETY: the arguments live until the call returns, and no
+        // exception is left pending when the answer is taken.
+        unsafe {
+            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
+            type Check = unsafe extern "system" fn(Env) -> u8;
+            type Clear = unsafe extern "system" fn(Env);
+            let answer = jni!(env, 51, Call)(env, self.object, method, args.as_ptr());
+            if jni!(env, 228, Check)(env) != 0 {
+                jni!(env, 17, Clear)(env);
+                return fallback;
+            }
+            answer
+        }
+    }
+
+    fn call_void(&self, method: Object, args: &[Argument]) {
+        let env = self.env;
+        // SAFETY: as `call_int`; a failure here only drops the call.
+        unsafe {
+            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument);
+            type Check = unsafe extern "system" fn(Env) -> u8;
+            type Clear = unsafe extern "system" fn(Env);
+            jni!(env, 63, Call)(env, self.object, method, args.as_ptr());
+            if jni!(env, 228, Check)(env) != 0 {
+                jni!(env, 17, Clear)(env);
+            }
+        }
+    }
+}
+
+impl SoundOps for JavaSound {
+    fn load(&self, name: &str) -> i32 {
+        // Java sees a little-endian name length, then the name, and
+        // uses the buffer only during the call.
+        let mut input = Vec::with_capacity(4 + name.len());
+        input.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        input.extend_from_slice(name.as_bytes());
+        let env = self.env;
+        // SAFETY: in stays alive until the call returns.
+        unsafe {
+            type Direct = unsafe extern "system" fn(Env, Object, i64) -> Object;
+            type Delete = unsafe extern "system" fn(Env, Object);
+            type Check = unsafe extern "system" fn(Env) -> u8;
+            type Clear = unsafe extern "system" fn(Env);
+            let direct = jni!(env, 229, Direct);
+            let from = direct(env, input.as_mut_ptr().cast(), input.len() as i64);
+            let mut answer = -3;
+            if !from.is_null() {
+                let args = [Argument { object: from }];
+                answer = self.call_int(self.load, &args, -3);
+            } else if jni!(env, 228, Check)(env) != 0 {
+                jni!(env, 17, Clear)(env);
+            }
+            jni!(env, 23, Delete)(env, from);
+            answer
+        }
+    }
+
+    fn play(&self, sound_id: i32, volume: f32, rate: f32) -> i32 {
+        let args = [
+            Argument { int: sound_id },
+            Argument { float: volume },
+            Argument { float: rate },
+        ];
+        self.call_int(self.play, &args, 0)
+    }
+
+    fn stop(&self, stream_id: i32) {
+        self.call_void(self.stop, &[Argument { int: stream_id }]);
+    }
+
+    fn unload(&self, sound_id: i32) {
+        self.call_void(self.unload, &[Argument { int: sound_id }]);
+    }
+
+    fn release(&self) {
+        self.call_void(self.release, &[]);
+    }
+}
+
 /// # Safety
 /// `env` is the calling thread's JNI environment and `buffer` a live direct
 /// `ByteBuffer`.
@@ -222,7 +347,7 @@ fn log(line: &str) {
     println!("{line}");
 }
 
-fn play(program: &[u8], net: JavaSockets, store: JavaStore) {
+fn play(program: &[u8], net: JavaSockets, store: JavaStore, sound: JavaSound) {
     let running = || {
         let sockets = Sockets::new(&SURFACE, net);
         run(
@@ -230,6 +355,7 @@ fn play(program: &[u8], net: JavaSockets, store: JavaStore) {
             &SURFACE,
             Some(&sockets),
             Some(&store as &dyn StoreOps),
+            Some(&sound as &dyn SoundOps),
             std::sync::Arc::new(log),
         )
     };
@@ -276,14 +402,18 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_run(
     length: i32,
     net: Object,
     store: Object,
+    sound: Object,
 ) {
     panic::set_hook(Box::new(|info| log(&info.to_string())));
     // SAFETY: as the function's contract says.
     let program = unsafe { copied(env, program, length) };
-    // SAFETY: net and store are local references on this Java thread.
-    play(&program, unsafe { JavaSockets::new(env, net) }, unsafe {
-        JavaStore::new(env, store)
-    });
+    // SAFETY: net, store and sound are local references on this Java thread.
+    play(
+        &program,
+        unsafe { JavaSockets::new(env, net) },
+        unsafe { JavaStore::new(env, store) },
+        unsafe { JavaSound::new(env, sound) },
+    );
 }
 
 /// Copies the next frame into `out` and returns its words, 0 when there is
