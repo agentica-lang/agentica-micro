@@ -1,14 +1,20 @@
 # What the Android app keeps between runs, and what it reads that
-# shipped bundled with it. Draft contract (frozen shape, no code yet):
-# the storage lane registers this module with a Rust and a Java side.
-# Programs must not import it until that lane lands.
+# shipped bundled with it. First VM only, like Canvas.
 #
 # Three separate spaces: key-value pairs, private files of the app
 # (gone when the app is uninstalled), and bundled assets (read-only,
 # shipped next to the program). Names are paths in their own space;
 # no directories, listing or sync in this shape.
 #
-# Size limits are part of the storage lane to set, not of this shape.
+# Limits (the same numbers in src/store.rs and Store.java): a key or
+# a name is 1 to 256 bytes of UTF-8; a value is at most 64 KiB; a
+# private file and a bundled asset are at most 1 MiB. A file or asset
+# name is a relative path: no leading "/", no "\" and no ".." or
+# empty segment. Past a limit the call fails before anything is
+# written (never a partial file) and, for the functions that return
+# a Result, the program sees that failure as its Err string; a
+# failure of `get` (no Result in its shape) fails the call itself.
+# Writes are synced to storage; save on transitions, not per frame.
 
 host module Store
   # The value of a key, or none when it has none.

@@ -47,7 +47,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         byte[] program = program();
         ByteBuffer buffer = ByteBuffer.allocateDirect(program.length);
         buffer.put(program);
-        Native.start(buffer, program.length);
+        Native.start(buffer, program.length, getApplicationContext());
     }
 
     private byte[] program() {

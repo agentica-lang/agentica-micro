@@ -247,7 +247,13 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
         cargo build --locked --release --target "$target" -p micro-android
     rm -rf "$out/build"
     mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
+    if [ -e "$(dirname "{{PROGRAM}}")/assets/main.agcb" ] || [ -L "$(dirname "{{PROGRAM}}")/assets/main.agcb" ]; then
+        printf 'assets/main.agcb is reserved for the program\n' >&2; exit 1
+    fi
     cp "{{PROGRAM}}" "$out/build/assets/main.agcb"
+    if [ -d "$(dirname "{{PROGRAM}}")/assets" ]; then
+        cp -R "$(dirname "{{PROGRAM}}")/assets/." "$out/build/assets/"
+    fi
     "$ndk/llvm-strip" -o "$out/build/lib/$abi/libmicro_android.so" \
         "target/$target/release/libmicro_android.so"
     "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"
@@ -258,7 +264,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
         $(find "$app/java" -name '*.java')
     # The round trip of a frame: cargo test checks that Rust writes the words
     # of the .frame files, and this that Java reads them.
-    javac --release 17 -classpath "$out/build/classes" -d "$out/build/test" \
+    javac --release 17 -classpath "$out/build/classes:$platform" -d "$out/build/test" \
         $(find "$app/test" -name '*.java')
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
         < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
@@ -272,6 +278,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PressCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PainterCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
+    java -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.StoreCheck
     cargo build --locked -p micro-android
     timeout 25 java --enable-native-access=ALL-UNNAMED -Djava.library.path=target/debug \
         -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.TcpCheck \

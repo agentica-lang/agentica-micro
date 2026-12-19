@@ -16,6 +16,7 @@ use micro_ports::{
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
 use crate::canvas::{self, Canvas};
+use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
@@ -134,6 +135,7 @@ pub fn run(
     bytes: &[u8],
     surface: impl Into<SurfaceRef>,
     net: Option<&dyn Net>,
+    store: Option<&dyn StoreOps>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<(), String> {
     let surface = surface.into();
@@ -149,8 +151,37 @@ pub fn run(
         Some(Arc::new(move || notify_surface.notify())),
         run_child,
         |program, message| (program.log)(message),
-        |links, program, _| run_first(links, program, net),
+        |links, program, _| run_first(links, program, net, store),
     )
+}
+
+/// One registry out of two, with both cancel hooks (the first hears its
+/// tickets as abandoned with no outcome, as in `with_combined_registry`).
+fn with_merged<R>(
+    first: HostRegistry<'_>,
+    second: HostRegistry<'_>,
+    body: impl FnOnce(HostRegistry<'_>) -> R,
+) -> R {
+    let functions: Vec<_> = first
+        .functions()
+        .iter()
+        .chain(second.functions())
+        .copied()
+        .collect();
+    let first_cancel = first.cancel_hook();
+    let second_cancel = second.cancel_hook();
+    let cancel = |cancel: HostCancel| {
+        if let Some(hook) = first_cancel {
+            hook(HostCancel {
+                ticket: cancel.ticket,
+                outcome: None,
+            });
+        }
+        if let Some(hook) = second_cancel {
+            hook(cancel);
+        }
+    };
+    body(first.with_functions(&functions).on_cancel(&cancel))
 }
 
 fn with_combined_registry<R>(
@@ -271,46 +302,57 @@ fn run_first(
     links: &Links<Threads<AndroidProgram>>,
     program: &AndroidProgram,
     net: Option<&dyn Net>,
+    store: Option<&dyn StoreOps>,
 ) -> Result<(), String> {
     let surface = &*program.surface;
     let canvas = Canvas::new(surface);
     canvas.with_functions(|canvas_registry| {
-        with_combined_registry(links, canvas_registry, |registry| {
-            run_vm(
-                links,
-                program,
-                Launch { args: &[], net },
-                registry,
-                |vm, host| {
-                    surface.wait_visible();
-                    while let Some(ticket) = heap::host_io(|| canvas.over()) {
-                        if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
-                            return Status::Finished(Exit::Failed(d));
+        let run_with: &dyn for<'r> Fn(HostRegistry<'r>) -> Result<(), String> = &|first_registry| {
+            with_combined_registry(links, first_registry, |registry| {
+                run_vm(
+                    links,
+                    program,
+                    Launch { args: &[], net },
+                    registry,
+                    |vm, host| {
+                        surface.wait_visible();
+                        while let Some(ticket) = heap::host_io(|| canvas.over()) {
+                            if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
+                                return Status::Finished(Exit::Failed(d));
+                            }
                         }
-                    }
-                    vm.run(host, TURN_STEPS)
-                },
-                |release| {
-                    if release.name == canvas::IMAGE_RESOURCE {
-                        canvas.release(release.id);
-                    }
-                },
-                |host, wait| {
-                    if wait.net && surface.has_news() {
-                        return;
-                    }
-                    let now = host.now_ns();
-                    if wait.until_ns.is_some_and(|due| now >= due) {
-                        return;
-                    }
-                    let wish = canvas.wish();
-                    let limit = wait
-                        .until_ns
-                        .map(|due| Duration::from_nanos(due.saturating_sub(now)));
-                    surface.wait(limit, wish, wait.net, Some(links.machine().wake()));
-                },
-            )
-        })
+                        vm.run(host, TURN_STEPS)
+                    },
+                    |release| {
+                        if release.name == canvas::IMAGE_RESOURCE {
+                            canvas.release(release.id);
+                        }
+                    },
+                    |host, wait| {
+                        if wait.net && surface.has_news() {
+                            return;
+                        }
+                        let now = host.now_ns();
+                        if wait.until_ns.is_some_and(|due| now >= due) {
+                            return;
+                        }
+                        let wish = canvas.wish();
+                        let limit = wait
+                            .until_ns
+                            .map(|due| Duration::from_nanos(due.saturating_sub(now)));
+                        surface.wait(limit, wish, wait.net, Some(links.machine().wake()));
+                    },
+                )
+            })
+        };
+        match store {
+            Some(ops) => Store::new(ops).with_functions(|store_registry| {
+                with_merged(canvas_registry, store_registry, run_with)
+            }),
+            None => crate::store::without_store(|store_registry| {
+                with_merged(canvas_registry, store_registry, run_with)
+            }),
+        }
     })
 }
 
@@ -322,38 +364,42 @@ fn run_child(
 ) -> Result<(), String> {
     let surface = &*program.surface;
     canvas::without_screen(|canvas_registry| {
-        with_combined_registry(links, canvas_registry, |registry| {
-            run_vm(
-                links,
-                program,
-                Launch {
-                    args: &args,
-                    net: None,
-                },
-                registry,
-                |vm, host| {
-                    surface.wait_visible_until(|| links.machine().stopped());
-                    if links.machine().stopped() {
-                        return Status::Yielded;
-                    }
-                    vm.run(host, TURN_STEPS)
-                },
-                |_| {},
-                |host, wait| {
-                    let now = host.now_ns();
-                    match wait.until_ns {
-                        Some(due) if now >= due => return,
-                        Some(due) => {
-                            let limit = Duration::from_nanos(due.saturating_sub(now));
-                            let _ = news.recv_timeout(limit);
-                        }
-                        None => {
-                            let _ = news.recv();
-                        }
-                    }
-                    links.machine().wake().received();
-                },
-            )
+        crate::store::without_store(|store_registry| {
+            with_merged(canvas_registry, store_registry, |first_registry| {
+                with_combined_registry(links, first_registry, |registry| {
+                    run_vm(
+                        links,
+                        program,
+                        Launch {
+                            args: &args,
+                            net: None,
+                        },
+                        registry,
+                        |vm, host| {
+                            surface.wait_visible_until(|| links.machine().stopped());
+                            if links.machine().stopped() {
+                                return Status::Yielded;
+                            }
+                            vm.run(host, TURN_STEPS)
+                        },
+                        |_| {},
+                        |host, wait| {
+                            let now = host.now_ns();
+                            match wait.until_ns {
+                                Some(due) if now >= due => return,
+                                Some(due) => {
+                                    let limit = Duration::from_nanos(due.saturating_sub(now));
+                                    let _ = news.recv_timeout(limit);
+                                }
+                                None => {
+                                    let _ = news.recv();
+                                }
+                            }
+                            links.machine().wake().received();
+                        },
+                    )
+                })
+            })
         })
     })
 }
@@ -425,6 +471,7 @@ pub mod tests {
             let result = run(
                 bytes,
                 Arc::clone(&surface),
+                None,
                 None,
                 Arc::new(move |line| {
                     log_out.lock().unwrap().push(line.to_string());
@@ -1070,7 +1117,13 @@ pub mod tests {
                 let ui_surface = Arc::clone(&surface);
                 let ui = scope.spawn(move || drain(&ui_surface, &[]));
                 let end = End(&surface);
-                let result = run(LINK_TEST, Arc::clone(&surface), None, Arc::new(|_| {}));
+                let result = run(
+                    LINK_TEST,
+                    Arc::clone(&surface),
+                    None,
+                    None,
+                    Arc::new(|_| {}),
+                );
                 drop(end);
                 assert_eq!(result, Ok(()));
                 ui.join().unwrap()
