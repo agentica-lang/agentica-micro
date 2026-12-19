@@ -32,7 +32,7 @@ impl Variant {
 
 /// The builtin records and enums that a std module re-exports print under the
 /// name a program writes (`vm/text.c`, `written_names`).
-fn written(name: &str) -> &str {
+pub(super) fn written(name: &str) -> &str {
     match name {
         "HttpWire.ClientOptions" => "HTTP.ClientOptions",
         "HttpWire.Header" => "HTTP.Header",

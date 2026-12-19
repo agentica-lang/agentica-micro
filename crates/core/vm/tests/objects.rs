@@ -53,6 +53,19 @@ fn program(code: &[[u16; 4]]) -> Vec<u8> {
     file_shapes(&SHAPES, &constants, &[main])
 }
 
+#[test]
+fn variant_arity_reads_the_parsed_enums() {
+    let bytes = program(&[]);
+    let vm = Vm::load(&bytes).unwrap();
+    assert_eq!(vm.variant_arity("Shape", "Pair"), Some(2));
+    assert_eq!(vm.variant_arity("Shape", "Empty"), Some(0));
+    // By the name a program writes, as the values print.
+    assert_eq!(vm.variant_arity("Logger.Level", "Info"), Some(0));
+    assert_eq!(vm.variant_arity("LogRegistry.Level", "Info"), None);
+    assert_eq!(vm.variant_arity("Shape", "Nope"), None);
+    assert_eq!(vm.variant_arity("Nope", "Pair"), None);
+}
+
 fn answer(code: &[[u16; 4]]) -> String {
     run(&program(code), None)
 }

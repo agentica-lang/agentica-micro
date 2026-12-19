@@ -171,6 +171,26 @@ impl<'a> Vm<'a> {
         Self::load_with_registry(bytes, micro_ports::HostRegistry::new(&[]))
     }
 
+    /// How many fields the named variant of the named enum has in this
+    /// file, or none when it has no such enum or variant. An adapter
+    /// that lends a host type to a program can tell a file compiled
+    /// against an older shape of that type from one that fits it.
+    pub fn variant_arity(&self, owner: &str, variant: &str) -> Option<usize> {
+        let owner = self
+            .program
+            .enums
+            .iter()
+            .find(|e| object::written(e.name) == owner)?;
+        let first = usize::try_from(owner.first_variant).ok()?;
+        let count = usize::try_from(owner.variant_count).ok()?;
+        self.program
+            .variants
+            .get(first..first.saturating_add(count))?
+            .iter()
+            .find(|v| v.name == variant)
+            .and_then(|v| usize::try_from(v.arity).ok())
+    }
+
     /// Whether a linked host function has a key with this prefix.
     pub fn uses_host(&self, prefix: &str) -> bool {
         self.host_links

@@ -98,10 +98,14 @@ final class Painter implements Frame.Shapes {
         source.set(srcX, srcY, srcX + srcW, srcY + srcH);
         boolean turned = rotation != 0;
         if (turned) {
+            // Around the centre of the destination: x + w/2 also when
+            // w is negative, where the drawn bounds are [x + w, x].
+            float centreX = x + w / 2;
+            float centreY = y + h / 2;
             canvas.save();
-            canvas.translate(x + w / 2, y + h / 2);
+            canvas.translate(centreX, centreY);
             canvas.rotate(rotation);
-            canvas.translate(-w / 2, -h / 2);
+            canvas.translate(-centreX, -centreY);
         }
         if (w < 0) {
             place.set(0, y, -w, y + h);

@@ -148,7 +148,7 @@ impl State {
         Ok(HostCall::Done(HostValue::Resource(id.into())))
     }
 
-    /// SPRITE v2 words (14): `SPRITE`, image id, columns, rows, the source
+    /// SPRITE v2 words (13): `SPRITE`, image id, columns, rows, the source
     /// rect in the image as `src_x, src_y, src_w, src_h` pixels, then
     /// `x, y, w, h` (each a Float's bits) and the rotation in degrees,
     /// clockwise around the centre of the destination rect. No alpha
@@ -160,7 +160,7 @@ impl State {
             return Err(ARGUMENTS);
         };
         let id = *id as u32;
-        self.reserve(10 + place.len())?;
+        self.reserve(9 + place.len())?;
         let image = self.images.get(&id).ok_or(ARGUMENTS)?;
         let sides = [image.columns as u32, image.rows() as u32];
         let source = [0, 0, image.columns as u32, image.rows() as u32];

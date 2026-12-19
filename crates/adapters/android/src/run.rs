@@ -222,6 +222,20 @@ fn run_vm<'a>(
     };
     let mut vm = Vm::load_with_registry(&program.bytes, registry)
         .map_err(|e| format!("invalid bytecode: {e}"))?;
+    // A program compiled against the older Canvas (`Event` touches with
+    // no pointer id) would load and draw, then fail with RUNTIME-HOST at
+    // its first touch, because the registry now lends it another shape.
+    // Refuse it here instead, where the fix is obvious.
+    if vm.uses_host("Canvas.event")
+        && ["Down", "Move", "Up"]
+            .iter()
+            .any(|tag| vm.variant_arity("Event", tag) != Some(3))
+    {
+        return Err("the program was compiled against an older \
+                    boards/android/canvas.agc: recompile against the current \
+                    boards/android/canvas.agc"
+            .into());
+    }
     if let Some(net) = launch.net {
         vm.set_net(net);
     }
@@ -467,6 +481,43 @@ pub mod tests {
         );
     }
 
+    /// The `canvas.agcb` of `main` before `Event` gained its pointer
+    /// id: it must be refused at the start, not at its first touch.
+    #[test]
+    fn an_old_event_program_is_refused_at_the_start() {
+        const OLD: &[u8] = include_bytes!("../../../../fixtures/android/canvas-old-event.agcb");
+        let (result, frames, log) = play(OLD, &[Event::Down(0, 1.0, 1.0)]);
+        let failure = result.unwrap_err();
+        assert!(
+            failure.contains("recompile against the current boards/android/canvas.agc"),
+            "{failure} {log:?}"
+        );
+        assert!(!failure.contains("RUNTIME-HOST"), "{failure}");
+        assert!(frames.is_empty(), "{frames:?}");
+    }
+
+    /// `Vm::variant_arity` over the parsed tables: the `canvas.agcb` of
+    /// `main` has 2-field touches, the current one has 3, and neither
+    /// has the variants or owners that are not there.
+    #[test]
+    fn variant_arity_tells_the_old_event_from_the_new() {
+        let surface = Surface::new();
+        let canvas = Canvas::new(&surface);
+        let arity = |bytes: &[u8], owner: &str, tag: &str| {
+            canvas.with_functions(|registry| {
+                let vm = Vm::load_with_registry(bytes, registry).expect("load");
+                vm.variant_arity(owner, tag)
+            })
+        };
+        let new = include_bytes!("../../../../fixtures/android/canvas.agcb");
+        assert_eq!(arity(new, "Event", "Down"), Some(3));
+        assert_eq!(arity(new, "Event", "Widget"), Some(5));
+        assert_eq!(arity(new, "Event", "Nope"), None);
+        let old = include_bytes!("../../../../fixtures/android/canvas-old-event.agcb");
+        assert_eq!(arity(old, "Event", "Down"), Some(2));
+        assert_eq!(arity(old, "Nope", "Down"), None);
+    }
+
     #[test]
     fn a_failure_names_its_code() {
         let bytes = include_bytes!("../../../../fixtures/cli/hello-043.agcb");
@@ -531,6 +582,34 @@ pub mod tests {
         );
         let lines = canvas::MAX_WORDS / 7;
         assert_eq!(frames[0].len(), lines * 7);
+    }
+
+    /// A sprite is 13 words: with 12 already spent the last one fits in
+    /// exactly the words that are left, and the frame is full.
+    #[test]
+    fn a_sprite_fits_in_exactly_the_words_left() {
+        let bytes = include_bytes!("../../../../fixtures/android/sprite-fit.agcb");
+        let (result, frames, log) = play(bytes, &[]);
+        assert_eq!(result, Ok(()));
+        assert!(
+            log.iter().any(|line| line.contains("RUNTIME-HOST")),
+            "{log:?}"
+        );
+        assert_eq!(frames[0].len(), canvas::MAX_WORDS);
+    }
+
+    /// With nothing spent first, 12 words are left over and a sprite
+    /// (13 words) is refused whole: the frame stops 12 short.
+    #[test]
+    fn a_sprite_needs_all_its_words() {
+        let bytes = include_bytes!("../../../../fixtures/android/sprite-no-fit.agcb");
+        let (result, frames, log) = play(bytes, &[]);
+        assert_eq!(result, Ok(()));
+        assert!(
+            log.iter().any(|line| line.contains("RUNTIME-HOST")),
+            "{log:?}"
+        );
+        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 12);
     }
 
     #[test]

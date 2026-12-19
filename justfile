@@ -262,6 +262,8 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
         $(find "$app/test" -name '*.java')
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
         < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
+    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
+        < fixtures/android/sprite-rot.frame | diff fixtures/android/sprite-rot.shapes -
     for tree in widgets values; do
         java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TreeCheck \
             < fixtures/android/$tree.frame | diff fixtures/android/$tree.tree -
