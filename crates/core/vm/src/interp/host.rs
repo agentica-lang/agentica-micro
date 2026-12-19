@@ -136,7 +136,11 @@ fn records(program: &Program<'_>, name: &'static str, arity: usize) -> impl Iter
         .filter_map(move |(i, s)| (s.name == name && s.fields.len() == arity).then_some(i))
 }
 
-fn enums(program: &Program<'_>, name: &'static str, arity: usize) -> impl Iterator<Item = usize> {
+pub(super) fn enums(
+    program: &Program<'_>,
+    name: &str,
+    arity: usize,
+) -> impl Iterator<Item = usize> {
     program.enums.iter().enumerate().filter_map(move |(i, e)| {
         (e.name == name && usize::try_from(e.variant_count) == Ok(arity)).then_some(i)
     })

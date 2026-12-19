@@ -92,18 +92,14 @@ final class Painter implements Frame.Shapes {
             float h,
             float rotation) {
         Bitmap bitmap = images.get(image, columns, rows);
-        if (bitmap == null || srcW <= 0 || srcH <= 0) {
+        if (bitmap == null || srcW <= 0 || srcH <= 0 || w == 0 || h < 0) {
             return;
         }
         source.set(srcX, srcY, srcX + srcW, srcY + srcH);
         boolean turned = rotation != 0;
         if (turned) {
-            float pivotX = centreX(x, w);
-            float pivotY = centreY(y, h);
             canvas.save();
-            canvas.translate(pivotX, pivotY);
-            canvas.rotate(rotation);
-            canvas.translate(-pivotX, -pivotY);
+            turned(x, y, w, h, rotation, turn);
         }
         if (w < 0) {
             place.set(0, y, -w, y + h);
@@ -121,11 +117,23 @@ final class Painter implements Frame.Shapes {
         }
     }
 
+    /** Turns what is drawn by {@code angle} degrees around the point {@code px, py}. */
+    interface Turn {
+        void rotate(float angle, float px, float py);
+    }
+
+    /** The turn `sprite` draws with: the canvas's own, about the sprite's centre. */
+    private final Turn turn = (angle, px, py) -> canvas.rotate(angle, px, py);
+
     /**
-     * The centre of the destination a sprite is drawn over, the pivot of its rotation:
-     * with a negative `w` the drawn bounds are {@code [x, x - w]}, so the centre is
-     * {@code x + |w| / 2} for both signs. Pure, so a check can hold it still.
+     * Asks {@code turn} for the rotation of a sprite: by its own angle, around the centre
+     * of the destination it is drawn over. With a negative {@code w} the drawn bounds are
+     * {@code [x, x - w]}, so the centre is {@code x + |w| / 2} for both signs.
      */
+    static void turned(float x, float y, float w, float h, float rotation, Turn turn) {
+        turn.rotate(rotation, centreX(x, w), centreY(y, h));
+    }
+
     static float centreX(float x, float w) {
         return x + Math.abs(w) / 2;
     }

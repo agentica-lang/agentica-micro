@@ -171,23 +171,18 @@ impl<'a> Vm<'a> {
         Self::load_with_registry(bytes, micro_ports::HostRegistry::new(&[]))
     }
 
-    /// How many fields the named variant of the named enum has in this
-    /// file, or none when it has no such enum or variant. An adapter
-    /// that lends a host type to a program can tell a file compiled
-    /// against an older shape of that type from one that fits it.
-    pub fn variant_arity(&self, owner: &str, variant: &str) -> Option<usize> {
-        let owner = self
-            .program
-            .enums
-            .iter()
-            .find(|e| object::written(e.name) == owner)?;
-        let first = usize::try_from(owner.first_variant).ok()?;
-        let count = usize::try_from(owner.variant_count).ok()?;
+    /// How many fields the named variant has in this file's enum of
+    /// this name and variant count, or none when it has no such enum
+    /// or variant: the same enum the host conversion would pick for a
+    /// type of that name and count. An adapter that lends a host type
+    /// to a program can tell a file compiled against an older shape of
+    /// that type from one that fits it.
+    pub fn variant_arity(&self, owner: &str, variants: usize, variant: &str) -> Option<usize> {
+        let owner = host::enums(&self.program, owner, variants).next()?;
         self.program
             .variants
-            .get(first..first.saturating_add(count))?
             .iter()
-            .find(|v| v.name == variant)
+            .find(|v| v.name == variant && usize::try_from(v.owner) == Ok(owner))
             .and_then(|v| usize::try_from(v.arity).ok())
     }
 

@@ -306,6 +306,41 @@ fn event_value(event: Option<Event>) -> Call {
 }
 
 pub const IMAGE_RESOURCE: &str = "Image";
+
+const TOUCH: &[HostType] = &[HostType::Int, HostType::Float, HostType::Float];
+const EVENT: HostType = HostType::Enum(
+    "Event",
+    &[
+        ("Down", TOUCH),
+        ("Move", TOUCH),
+        ("Up", TOUCH),
+        ("Back", &[]),
+        ("Text", &[HostType::String]),
+        ("Backspace", &[]),
+        ("Enter", &[]),
+        ("Resize", &[]),
+        (
+            "Widget",
+            &[
+                HostType::Int,
+                HostType::Int,
+                HostType::Int,
+                HostType::Int,
+                HostType::String,
+            ],
+        ),
+        ("Idle", &[]),
+    ],
+);
+
+/// How many variants `EVENT` has, counted from the descriptor: the
+/// count the compatibility check in run.rs looks a program's `Event`
+/// up by, as the VM's own conversion picks it.
+pub const EVENT_VARIANTS: usize = match EVENT {
+    HostType::Enum(_, variants) => variants.len(),
+    _ => 0,
+};
+
 const NO_SCREEN: &str = "only the first VM has the screen";
 
 type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
@@ -316,22 +351,6 @@ fn with_registry<R>(
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
     use HostType::{Bool, Bytes, Float, Int, String, Void};
-    const TOUCH: &[HostType] = &[Int, Float, Float];
-    const EVENT: HostType = HostType::Enum(
-        "Event",
-        &[
-            ("Down", TOUCH),
-            ("Move", TOUCH),
-            ("Up", TOUCH),
-            ("Back", &[]),
-            ("Text", &[String]),
-            ("Backspace", &[]),
-            ("Enter", &[]),
-            ("Resize", &[]),
-            ("Widget", &[Int, Int, Int, Int, String]),
-            ("Idle", &[]),
-        ],
-    );
     const IMAGE: HostType = HostType::Resource(IMAGE_RESOURCE);
     let function = |key, params, returns, call| HostFunction {
         key,

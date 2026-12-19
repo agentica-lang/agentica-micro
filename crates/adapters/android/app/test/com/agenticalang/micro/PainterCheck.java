@@ -1,34 +1,58 @@
 package com.agenticalang.micro;
 
-/** Checks that a sprite turns around the centre of where it is drawn, mirrored or not. */
+/** Checks the turn a sprite is drawn with: its angle, its pivot, and which way it takes a corner. */
 final class PainterCheck {
     public static void main(String[] args) {
-        // The sprite-rot rows, and the same rect without the mirror.
-        check("plain, a quarter turn", 10, 20, 30, 40, 90);
-        check("mirrored, a quarter turn the other way", 10, 20, -30, 40, -90);
-        check("plain, no turn", 1, 2, 30, 40, 0);
-        check("mirrored, a half turn", 200, 80, -140, 100, 180);
+        // (angle, pivotX, pivotY) and the top-left corner of the drawn bounds turned by it.
+        check("plain, a quarter turn", 10, 20, 30, 40, 90, 90, 25, 40, 45, 25);
+        check("mirrored, a quarter turn the other way", 10, 20, -30, 40, -90, -90, 25, 40, 5, 55);
+        check("mirrored, a half turn", 200, 80, -140, 100, 180, 180, 270, 130, 340, 180);
     }
 
     /**
-     * The pivot is the centre of the drawn bounds ({@code [x, x + w]} plain, {@code [x, x - w]}
-     * mirrored, as `sprite` draws it), so the drawn centre turned about the pivot by
-     * {@code rotation} is itself.
+     * Records the turn `Painter.turned` asks for, and turns the drawn bounds' top-left
+     * corner by the recorded triple: an ignored or sign-flipped rotation, or a pivot off
+     * the centre, moves that corner from where it is expected.
      */
-    private static void check(String name, float x, float y, float w, float h, float rotation) {
-        float pivotX = Painter.centreX(x, w);
-        float pivotY = Painter.centreY(y, h);
-        float centreX = (x + (w < 0 ? x - w : x + w)) / 2;
-        float centreY = (y + (y + h)) / 2;
-        double radians = Math.toRadians(rotation);
-        double dx = centreX - pivotX;
-        double dy = centreY - pivotY;
-        double turnedX = pivotX + dx * Math.cos(radians) - dy * Math.sin(radians);
-        double turnedY = pivotY + dx * Math.sin(radians) + dy * Math.cos(radians);
-        if (Math.abs(turnedX - centreX) > 0.001 || Math.abs(turnedY - centreY) > 0.001) {
+    private static void check(
+            String name,
+            float x,
+            float y,
+            float w,
+            float h,
+            float rotation,
+            float angle,
+            float pivotX,
+            float pivotY,
+            float cornerX,
+            float cornerY) {
+        float[] asked = new float[3];
+        Painter.turned(
+                x,
+                y,
+                w,
+                h,
+                rotation,
+                (a, px, py) -> {
+                    asked[0] = a;
+                    asked[1] = px;
+                    asked[2] = py;
+                });
+        double radians = Math.toRadians(asked[0]);
+        double dx = x - asked[1];
+        double dy = y - asked[2];
+        double turnedX = asked[1] + dx * Math.cos(radians) - dy * Math.sin(radians);
+        double turnedY = asked[2] + dx * Math.sin(radians) + dy * Math.cos(radians);
+        boolean still = asked[0] == angle
+                && asked[1] == pivotX
+                && asked[2] == pivotY
+                && Math.abs(turnedX - cornerX) < 0.001
+                && Math.abs(turnedY - cornerY) < 0.001;
+        if (!still) {
             throw new AssertionError(
-                    name + ": pivot " + pivotX + "," + pivotY + " drawn centre " + centreX + ","
-                            + centreY + " turned to " + turnedX + "," + turnedY);
+                    name + ": asked " + asked[0] + "," + asked[1] + "," + asked[2] + " corner to "
+                            + turnedX + "," + turnedY + " expected angle/pivot " + angle + ","
+                            + pivotX + "," + pivotY + " corner " + cornerX + "," + cornerY);
         }
     }
 }

@@ -57,13 +57,15 @@ fn program(code: &[[u16; 4]]) -> Vec<u8> {
 fn variant_arity_reads_the_parsed_enums() {
     let bytes = program(&[]);
     let vm = Vm::load(&bytes).unwrap();
-    assert_eq!(vm.variant_arity("Shape", "Pair"), Some(2));
-    assert_eq!(vm.variant_arity("Shape", "Empty"), Some(0));
-    // By the name a program writes, as the values print.
-    assert_eq!(vm.variant_arity("Logger.Level", "Info"), Some(0));
-    assert_eq!(vm.variant_arity("LogRegistry.Level", "Info"), None);
-    assert_eq!(vm.variant_arity("Shape", "Nope"), None);
-    assert_eq!(vm.variant_arity("Nope", "Pair"), None);
+    assert_eq!(vm.variant_arity("Shape", 3, "Pair"), Some(2));
+    assert_eq!(vm.variant_arity("Shape", 3, "Empty"), Some(0));
+    // By the name the file gives the enum, and by count: another enum
+    // of the same name is not this one.
+    assert_eq!(vm.variant_arity("LogRegistry.Level", 1, "Info"), Some(0));
+    assert_eq!(vm.variant_arity("Logger.Level", 1, "Info"), None);
+    assert_eq!(vm.variant_arity("Shape", 2, "Pair"), None);
+    assert_eq!(vm.variant_arity("Shape", 3, "Nope"), None);
+    assert_eq!(vm.variant_arity("Nope", 3, "Pair"), None);
 }
 
 fn answer(code: &[[u16; 4]]) -> String {

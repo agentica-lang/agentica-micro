@@ -12,6 +12,8 @@
   `Canvas.event` — even if it only ever reads `Back`, never a touch,
   because its touches have no pointer id. Recompile the program
   against the current `boards/android/canvas.agc` and rebuild the APK.
+  Breaking: a frame now holds about 20,164 sprites (13 words each),
+  down from 32,768.
 
 ## [0.4.0-beta.1] - 2026-12-18
 

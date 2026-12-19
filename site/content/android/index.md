@@ -586,7 +586,7 @@ and a longer typing program is
   heap of 256 MiB at most, then `RUNTIME-HEAP-LIMIT`.
 - One task draws, and one task waits in `Canvas.wait`; another one gets
   `RUNTIME-HOST`.
-- A frame holds about 37,000 lines, 52,000 circles or 32,000 sprites.
+- A frame holds about 37,000 lines, 52,000 circles or 20,000 sprites.
 - Draw many sprites from few images: on a phone of 2018, a frame with 2,000
   different small images takes some 0.12 seconds, and one with 2,000 sprites of
   3 images 0.05.

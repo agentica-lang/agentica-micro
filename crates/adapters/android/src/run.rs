@@ -229,7 +229,7 @@ fn run_vm<'a>(
     if vm.uses_host("Canvas.event")
         && ["Down", "Move", "Up"]
             .iter()
-            .any(|tag| vm.variant_arity("Event", tag) != Some(3))
+            .any(|tag| vm.variant_arity("Event", canvas::EVENT_VARIANTS, tag) != Some(3))
     {
         return Err("the program was compiled against an older \
                     boards/android/canvas.agc: recompile against the current \
@@ -496,6 +496,23 @@ pub mod tests {
         assert!(frames.is_empty(), "{frames:?}");
     }
 
+    /// A program with its own one-variant `Event` beside the current
+    /// Canvas one is not the old program: it runs, and its touches are
+    /// read as the current ones.
+    #[test]
+    fn a_program_with_its_own_event_is_not_refused() {
+        const TWO: &[u8] = include_bytes!("../../../../fixtures/android/two-events.agcb");
+        let (result, frames, log) = play(TWO, &[Event::Down(4, 5.0, 6.0)]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(frames, [vec![1, 0xff00_0000]]);
+        assert!(log.iter().any(|line| line.contains("Only(3)")), "{log:?}");
+        assert!(
+            log.iter()
+                .any(|line| line.contains("Event.Down(4, 5.0, 6.0)")),
+            "{log:?}"
+        );
+    }
+
     /// `Vm::variant_arity` over the parsed tables: the `canvas.agcb` of
     /// `main` has 2-field touches, the current one has 3, and neither
     /// has the variants or owners that are not there.
@@ -503,19 +520,27 @@ pub mod tests {
     fn variant_arity_tells_the_old_event_from_the_new() {
         let surface = Surface::new();
         let canvas = Canvas::new(&surface);
-        let arity = |bytes: &[u8], owner: &str, tag: &str| {
+        let arity = |bytes: &[u8], owner: &str, variants: usize, tag: &str| {
             canvas.with_functions(|registry| {
                 let vm = Vm::load_with_registry(bytes, registry).expect("load");
-                vm.variant_arity(owner, tag)
+                vm.variant_arity(owner, variants, tag)
             })
         };
         let new = include_bytes!("../../../../fixtures/android/canvas.agcb");
-        assert_eq!(arity(new, "Event", "Down"), Some(3));
-        assert_eq!(arity(new, "Event", "Widget"), Some(5));
-        assert_eq!(arity(new, "Event", "Nope"), None);
+        assert_eq!(arity(new, "Event", canvas::EVENT_VARIANTS, "Down"), Some(3));
+        assert_eq!(
+            arity(new, "Event", canvas::EVENT_VARIANTS, "Widget"),
+            Some(5)
+        );
+        assert_eq!(arity(new, "Event", canvas::EVENT_VARIANTS, "Nope"), None);
+        assert_eq!(arity(new, "Event", 1, "Down"), None);
         let old = include_bytes!("../../../../fixtures/android/canvas-old-event.agcb");
-        assert_eq!(arity(old, "Event", "Down"), Some(2));
-        assert_eq!(arity(old, "Nope", "Down"), None);
+        assert_eq!(arity(old, "Event", canvas::EVENT_VARIANTS, "Down"), Some(2));
+        assert_eq!(arity(old, "Nope", canvas::EVENT_VARIANTS, "Down"), None);
+        // A program's own one-variant Event beside the Canvas one.
+        let two = include_bytes!("../../../../fixtures/android/two-events.agcb");
+        assert_eq!(arity(two, "Event", 1, "Only"), Some(1));
+        assert_eq!(arity(two, "Event", canvas::EVENT_VARIANTS, "Down"), Some(3));
     }
 
     #[test]

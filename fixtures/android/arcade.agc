@@ -12,7 +12,7 @@ RED = 0xFFFB4D5C
 YELLOW = 0xFFFACC15
 SCENES = ["SHOOTER", "PIXEL FIRE", "3D FLAME", "LOAD"]
 
-# A frame holds some 32,000 sprites.
+# A frame holds some 20,000 sprites.
 MAX_FLYERS = 10000
 
 # The shooter is this many pixels wide on any screen.
