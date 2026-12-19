@@ -9,8 +9,8 @@ Upstream means the official Agentica project, which this VM follows. The pinned
 release is the one upstream version that this VM targets.
 
 The plan and the reasons are in issue #1. The rules are in `AGENTS.md`. A crate
-folder is created with its first code. So the tree in section 8 lists crates
-that may not exist yet.
+folder is created with its first code, so a listing can name a target that
+has no crate yet.
 
 ## 1. Shape
 
@@ -115,6 +115,8 @@ Net      sockets, where the target has a network (below)
 HostRegistry   board functions declared in a host module, and the
                on_cancel hook for their parked calls
 ```
+
+### Host functions
 
 An adapter can pass a `micro_ports::HostRegistry` to
 `Vm::load_with_registry(bytes, registry)`. The registry borrows a slice of
@@ -239,6 +241,8 @@ taken. So the heap limit loses no release. A drain moves the queue
 out; when the new list does not fit, it returns an empty list and the
 entries wait for the next drain.
 
+### Parked calls
+
 A parked call uses the scheduler's park path. `Pending(ticket)`
 sets the task's host wait and returns `Flow::Park`, so the call
 instruction retries when the task wakes. The adapter finishes the
@@ -289,6 +293,8 @@ that case, because its wait closure cannot complete a ticket; an
 adapter with parking calls drives `Vm::run` itself and completes
 tickets from its event loop. One parked task does not block others:
 the scheduler picks the next ready task as for any other wait.
+
+### Output, diagnostics and stdin
 
 A port can report `Gone` (the reader has gone) or `Failed` to a program write.
 The core ends the run quietly with exit 141 on `Gone`. Hosted adapters drain
@@ -358,11 +364,15 @@ replacement character) for each maximal invalid sequence. A line at the end of
 input needs no ending. An end of input that `IO.eof?` saw, or that ended a line
 at a `\r`, is seen again by the next reader.
 
+### Waiting
+
 When the host says `Pending`, a builtin returns `Outcome::Wait`. The interpreter
 keeps the instruction and parks the task. The scheduler checks for input
 between turns and puts woken readers at the back of the ready queue. It
 returns `Status::Waiting` with `stdin` set when no task is ready. A woken task
 retries the call.
+
+### Numbers and strings
 
 `Float.floor`, `ceil`, `round` and `Math.sqrt` work directly on the bit pattern
 of the number, and their results are exact. `Math.exp`, `log`, `log10`, `sin`
@@ -419,6 +429,8 @@ flags (the precision first for a Float). A Float is written by `core::fmt` into
 a fixed buffer. It rounds from the exact binary value, as C's `%.*f` does. The
 zero flag does not apply to NaN, `Inf` and `-Inf`. `String.split` and `join`
 size their result (a List or a text) first, like the other builtins.
+
+### The turn loop
 
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` runs at most one
@@ -919,23 +931,18 @@ when both versions match.
 
 ## 8. Folder tree
 
-```text
-crates/core/{diag,format,ports,value,builtins,vm}/   micro-<name>
-crates/adapters/{hosted,board,link,native,wasi,browser,esp32s3,pico,android}/
-crates/{testkit,tests}/
-boards/<board>/*.agc                             host module declarations
-fixtures/format/<area>/<case>.hex + .expect      hand built
-fixtures/board/<name>.agc + .agcb                programs of the board modules
-fixtures/link/<name>.agc + .agcb + .stdout       Link programs and output
-fixtures/net/<name>.agc + .agcb + .stdout        TCP programs and their output
-fixtures/android/<name>.agc + .agcb              programs of the Canvas module
-fixtures/android/canvas.frame + .shapes          the words of a frame of canvas.agc, and what Java reads
-fixtures/android/widgets.frame + .tree           the words of a tree of widgets.agc, and what Java reads
-fixtures/android/values.frame + .tree            the same, for the widgets with a value
-fixtures/android/storybook.agc                   each widget of the kit on a page; a test plays it to its end
-fixtures/conformance/MANIFEST, PROFILE, SKIP; <name>.agcb + .agc + .expected
-                                                 upstream goldens, per phase
-```
+Crates live under `crates/core/` (`micro-<name>`), `crates/adapters/<target>/`,
+`crates/testkit/` (dev only) and `crates/tests/`; list them with `ls` rather
+than from this page. The conventions a listing cannot show:
+
+- `boards/<board>/*.agc` are the host module declarations programs import.
+- `fixtures/format/<area>/<case>.hex` + `.expect` are hand-built loader rows.
+- Board, android, net and link programs ship as `.agc` + compiled `.agcb`
+  (net and link also `.stdout`); android also has `canvas.frame` + `.shapes`,
+  `widgets.frame` + `.tree`, `values.frame` + `.tree` (words in, Java reading
+  out) and `storybook.agc`, one page per widget, played to its end by a test.
+- `fixtures/conformance/` holds the upstream goldens per phase: MANIFEST,
+  PROFILE, SKIP and `<name>.agcb` + `.agc` + `.expected`.
 
 A board that needs a HAL crate (a hardware abstraction layer) or its own
 toolchain, such as Xtensa for the ESP32, becomes a workspace of its own. It
