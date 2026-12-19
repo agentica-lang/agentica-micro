@@ -244,6 +244,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     rustup target add "$target"
     linker="CARGO_TARGET_${target^^}_LINKER"
     env "${linker//-/_}=$ndk/${target}26-clang" \
+        RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
         cargo build --locked --release --target "$target" -p micro-android
     rm -rf "$out/build"
     mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
@@ -256,6 +257,10 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     fi
     "$ndk/llvm-strip" -o "$out/build/lib/$abi/libmicro_android.so" \
         "target/$target/release/libmicro_android.so"
+    # Every LOAD segment aligned to 16 KB (0x4000), for phones with
+    # 16 KB memory pages as well as those with 4 KB ones.
+    "$ndk/llvm-readelf" -lW "$out/build/lib/$abi/libmicro_android.so" \
+        | awk '$1 == "LOAD" && $NF != "0x4000" { bad = 1 } END { exit bad }'
     "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"
     "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" \
         --version-code 1 --version-name "$(cargo pkgid -p micro-android | sed 's/.*[#@]//')" \
@@ -292,10 +297,12 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
         keytool -genkeypair -keystore "$key" -storepass android -alias androiddebugkey \
             -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
     fi
-    "$tools/zipalign" -f -p 4 "$out/build/app.apk" "$out/build/aligned.apk"
+    "$tools/zipalign" -f -P 16 4 "$out/build/app.apk" "$out/build/aligned.apk"
     "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
         --ks-pass pass:android --key-pass pass:android \
         --out "$out/agentica-micro.apk" "$out/build/aligned.apk"
+    "$tools/zipalign" -c -P 16 4 "$out/agentica-micro.apk"
+    "$tools/apksigner" verify --verbose "$out/agentica-micro.apk"
     ls -l "$out/agentica-micro.apk"
 
 # Builds the app and opens it on the connected phone.

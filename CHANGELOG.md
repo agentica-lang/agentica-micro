@@ -25,6 +25,11 @@
 
 ### Changed
 
+- The Android app now builds its native library with 16 KB-aligned LOAD
+  segments (`-Wl,-z,max-page-size=16384` for arm64 and x86_64) and aligns
+  the APK's native libraries to 16 KB (`zipalign -P 16`), checked in the
+  build with `llvm-readelf` and `apksigner`. `targetSdkVersion` stays 34
+  until the app is verified on a 16 KB-page image as well as a 4 KB one.
 - Android `Event.Down`, `Event.Move` and `Event.Up` carry the finger's
   pointer id as a first `Int` field (`Down(id, x, y)`; a touch the system
   takes away is `Up(id, -1.0, -1.0)` for each finger still down). The
