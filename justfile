@@ -244,6 +244,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     rustup target add "$target"
     linker="CARGO_TARGET_${target^^}_LINKER"
     env "${linker//-/_}=$ndk/${target}26-clang" \
+        RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384" \
         cargo build --locked --release --target "$target" -p micro-android
     rm -rf "$out/build"
     mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
@@ -256,6 +257,31 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     fi
     "$ndk/llvm-strip" -o "$out/build/lib/$abi/libmicro_android.so" \
         "target/$target/release/libmicro_android.so"
+    # At least one LOAD segment, each aligned to a power of two of at
+    # least 16 KB, for phones with 16 KB memory pages as well as 4 KB.
+    loads=0
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        set -- $line
+        [ "$1" = LOAD ] || continue
+        loads=$((loads + 1))
+        align=
+        for word in $line; do align=$word; done
+        if [[ ! $align =~ ^0x[0-9a-fA-F]+$ ]]; then
+            printf 'LOAD alignment is not hex: %s\n' "$line" >&2
+            exit 1
+        fi
+        align=$((align))
+        if [ $((align & (align - 1))) -ne 0 ] || [ "$align" -lt 16384 ]; then
+            printf 'LOAD alignment below 16 KB or not a power of two: %s\n' \
+                "$line" >&2
+            exit 1
+        fi
+    done <<< "$("$ndk/llvm-readelf" -lW "$out/build/lib/$abi/libmicro_android.so")"
+    if [ "$loads" -lt 1 ]; then
+        printf 'no LOAD segment in libmicro_android.so\n' >&2
+        exit 1
+    fi
     "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"
     "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" \
         --version-code 1 --version-name "$(cargo pkgid -p micro-android | sed 's/.*[#@]//')" \
@@ -292,10 +318,12 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
         keytool -genkeypair -keystore "$key" -storepass android -alias androiddebugkey \
             -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
     fi
-    "$tools/zipalign" -f -p 4 "$out/build/app.apk" "$out/build/aligned.apk"
+    "$tools/zipalign" -f -P 16 4 "$out/build/app.apk" "$out/build/aligned.apk"
     "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
         --ks-pass pass:android --key-pass pass:android \
         --out "$out/agentica-micro.apk" "$out/build/aligned.apk"
+    "$tools/zipalign" -c -P 16 4 "$out/agentica-micro.apk"
+    "$tools/apksigner" verify --verbose "$out/agentica-micro.apk"
     ls -l "$out/agentica-micro.apk"
 
 # Builds the app and opens it on the connected phone.
