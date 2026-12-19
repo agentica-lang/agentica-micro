@@ -14,6 +14,14 @@
 - Every finger on the screen is followed (`Down`/`Move`/`Up` by pointer
   id), the app no longer locks to portrait (turning the phone resizes
   via `Event.Resize`, as before) and hides the system bars.
+- Android `Ui.web(key, url, on_event, javascript)`: a web page widget whose
+  events arrive as `Ui.WebEvent` (`Loaded(url)`, `Failed(url, error)`,
+  `Message(text)`, `Title(text)`). JavaScript is off unless asked for, and
+  only then can the page post a `Message` with `Agentica.postMessage`; file
+  and content access stay off and mixed content is never allowed. Android's
+  back button goes to the page while it can go back and has the focus
+  (once tapped); otherwise it goes to the app as any back does. Recompile Android
+  programs that use the UI kit.
 
 ### Changed
 

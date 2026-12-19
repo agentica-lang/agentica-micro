@@ -11,9 +11,7 @@ const MAX_LEVELS: usize = 14;
 
 /// How many children and texts a widget has, by its kind: the numbers of
 /// `boards/android/ui/wire.agc` and `Tree.java`. An option is a view too.
-/// Kind 13 (Web) is reserved in `wire.agc` but has no shape here yet: it
-/// joins this table when lane 1A ships the widget, with texts [key, url].
-const KINDS: [(Children, usize); 13] = [
+const KINDS: [(Children, usize); 14] = [
     (Children::Any, 0),        // row
     (Children::Any, 0),        // column
     (Children::One, 0),        // box
@@ -27,6 +25,7 @@ const KINDS: [(Children, usize); 13] = [
     (Children::None, 0),       // slider
     (Children::None, 0),       // progress
     (Children::None, 3),       // field
+    (Children::None, 2),       // web: key, url
 ];
 
 /// Any number of texts.
@@ -115,6 +114,7 @@ mod tests {
     const BOX: i64 = 2;
     const TEXT: i64 = 5;
     const CHOICE: i64 = 9;
+    const WEB: i64 = 13;
 
     fn add(tree: &mut Tree, kind: i64, children: i64, texts: &[&str]) -> bool {
         tree.add(kind, children, texts.iter().copied()).is_ok()
@@ -132,6 +132,9 @@ mod tests {
             (TEXT, 1, &["a"]),
             (TEXT, 0, &[]),
             (TEXT, 0, &["a", "b"]),
+            (WEB, 1, &["key", "https://example.com/"]),
+            (WEB, 0, &["key"]),
+            (WEB, 0, &["key", "https://example.com/", "one too many"]),
         ] {
             assert!(!add(&mut tree, kind, children, texts), "{kind} {children}");
         }
@@ -143,6 +146,14 @@ mod tests {
         assert!(add(&mut tree, TEXT, 0, &["a"]));
         assert!(tree.is_whole());
         assert!(!add(&mut tree, TEXT, 0, &["one too many"]));
+    }
+
+    #[test]
+    fn a_web_takes_a_key_and_a_url() {
+        let mut tree = Tree::default();
+        assert!(add(&mut tree, COL, 1, &[]));
+        assert!(add(&mut tree, WEB, 0, &["key", "https://example.com/"]));
+        assert!(tree.is_whole());
     }
 
     #[test]

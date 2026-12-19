@@ -10,6 +10,7 @@ const WIDGETS: &[u8] = include_bytes!("../../../../fixtures/android/widgets.agcb
 const ADD: i32 = 5;
 const DROP_1: i32 = 11;
 const TITLE: i32 = 3;
+const WEB: i32 = 21;
 
 const STORYBOOK: &[u8] = include_bytes!("../../../../fixtures/android/storybook.agcb");
 const VALUES: &[u8] = include_bytes!("../../../../fixtures/android/values.agcb");
@@ -167,6 +168,36 @@ fn a_tree_says_the_last_value_it_answers() {
 }
 
 #[test]
+fn web_events_are_the_news_of_the_page() {
+    let ((), log) = play(WIDGETS, |surface| {
+        tree(surface, 1);
+        // Serial 0, as a press: news, not a value. The code is in the value.
+        surface.push(value(1, WEB, 0, 0, "https://example.com/"));
+        tree(surface, 2);
+        surface.push(value(1, WEB, 0, 1, "https://example.com/\nDNS failed"));
+        tree(surface, 3);
+        surface.push(value(1, WEB, 0, 2, "ñandú 😀"));
+        tree(surface, 4);
+        surface.push(value(1, WEB, 0, 3, "Example"));
+        tree(surface, 5);
+        // A code that is not news says nothing, and the next one still comes.
+        surface.push(value(1, WEB, 0, 9, "anything"));
+        surface.push(value(1, WEB, 0, 2, "again"));
+        tree(surface, 6);
+    });
+    assert_eq!(
+        log,
+        [
+            "Msg.Web(WebEvent.Loaded(\"https://example.com/\"))",
+            "Msg.Web(WebEvent.Failed(\"https://example.com/\", \"DNS failed\"))",
+            "Msg.Web(WebEvent.Message(\"ñandú 😀\"))",
+            "Msg.Web(WebEvent.Title(\"Example\"))",
+            "Msg.Web(WebEvent.Message(\"again\"))",
+        ]
+    );
+}
+
+#[test]
 fn unread_values_of_a_widget_come_as_the_last_one() {
     let surface = Surface::new();
     let (old, new) = (value(1, NAME, 1, 0, "a"), value(1, NAME, 2, 0, "ab"));
@@ -192,21 +223,24 @@ fn a_long_drag_is_for_the_tree_it_started_in() {
     assert_eq!(log[99], "Msg.Level(1.0)");
 }
 
-/// A widget of a frame: its kind, its value and its texts.
-type Shown = (u32, u32, Vec<String>);
+/// A widget of a frame: its kind, its flags, its value and its texts.
+type Shown = (u32, u32, u32, Vec<String>);
 
 const BOX: u32 = 2;
 const CHOICE: u32 = 9;
 const PROGRESS: u32 = 11;
+const WEB_KIND: u32 = 13;
 
 /// What the user can send with it.
-fn values((kind, _, texts): &Shown) -> Vec<i32> {
+fn values((kind, _, _, texts): &Shown) -> Vec<i32> {
     match kind {
         6 if texts != &["Back"] => vec![0],
         7 | 8 => vec![1, 0],
         &CHOICE => (0..texts.len() as i32).collect(),
         10 => vec![0, 500, 1000],
         12 => vec![0],
+        // The news of a web page, by its code (see wire.agc).
+        &WEB_KIND => vec![0, 1, 2, 3],
         _ => vec![],
     }
 }
@@ -215,7 +249,7 @@ fn widgets(frame: &[u32]) -> Vec<Shown> {
     let mut words = frame[3..].iter().copied();
     let mut widgets = Vec::new();
     while let Some(kind) = words.next() {
-        let [_, value, _, count] = std::array::from_fn(|_| words.next().unwrap());
+        let [flags, value, _, count] = std::array::from_fn(|_| words.next().unwrap());
         let mut text = || {
             let length = words.next().unwrap() as usize;
             let bytes = words.by_ref().take(length.div_ceil(4));
@@ -223,7 +257,7 @@ fn widgets(frame: &[u32]) -> Vec<Shown> {
             bytes.truncate(length);
             String::from_utf8(bytes).unwrap()
         };
-        widgets.push((kind, value, (0..count).map(|_| text()).collect()));
+        widgets.push((kind, flags, value, (0..count).map(|_| text()).collect()));
     }
     widgets
 }
@@ -233,6 +267,7 @@ fn widgets(frame: &[u32]) -> Vec<Shown> {
 #[test]
 fn the_storybook_plays_to_its_end() {
     let mut kinds = std::collections::BTreeSet::new();
+    let mut scripts = std::collections::BTreeSet::new();
     let mut pages = 0;
     let mut empty_choices = 0;
     let mut texts = std::collections::BTreeSet::new();
@@ -254,13 +289,19 @@ fn the_storybook_plays_to_its_end() {
             version = frame[1] as i32;
             let shown = widgets(&frame);
             kinds.extend(shown.iter().map(|widget| widget.0));
-            texts.extend(shown.iter().flat_map(|widget| widget.2.clone()));
-            let is_empty = |widget: &&Shown| widget.0 == CHOICE && widget.2.is_empty();
+            scripts.extend(
+                shown
+                    .iter()
+                    .filter(|widget| widget.0 == WEB_KIND)
+                    .map(|widget| widget.1 & 64),
+            );
+            texts.extend(shown.iter().flat_map(|widget| widget.3.clone()));
+            let is_empty = |widget: &&Shown| widget.0 == CHOICE && widget.3.is_empty();
             empty_choices += shown.iter().filter(is_empty).count();
             shown
         };
         let opens: Vec<usize> = (0..shown.len())
-            .filter(|&number| shown[number].2 == ["Open"])
+            .filter(|&number| shown[number].3 == ["Open"])
             .collect();
         for open in opens {
             pages += 1;
@@ -280,10 +321,10 @@ fn the_storybook_plays_to_its_end() {
             let controls = shown[after..].to_vec();
             for control in controls {
                 for sent in values(&control) {
-                    let is_it = |shown: &Shown| (shown.0, &shown.2) == (control.0, &control.2);
+                    let is_it = |shown: &Shown| (shown.0, &shown.3) == (control.0, &control.3);
                     let number = shown.iter().rposition(is_it).unwrap();
                     shown = send(number, sent);
-                    if control.2 == ["Moving"] && sent == 1 {
+                    if control.3 == ["Moving"] && sent == 1 {
                         let bar =
                             |shown: &[Shown]| shown.iter().find(|it| it.0 == PROGRESS).cloned();
                         frame(surface, |frame| bar(&widgets(frame)) != bar(&shown));
@@ -294,11 +335,11 @@ fn the_storybook_plays_to_its_end() {
                     }
                 }
             }
-            let back = shown.iter().position(|widget| widget.2 == ["Back"]);
+            let back = shown.iter().position(|widget| widget.3 == ["Back"]);
             send(back.unwrap(), 0);
         }
     });
-    assert_eq!(pages, 11);
+    assert_eq!(pages, 12);
     assert!(empty_choices > 0);
     for text in [
         "Msg.Picked(11)",
@@ -308,7 +349,12 @@ fn the_storybook_plays_to_its_end() {
     ] {
         assert!(texts.contains(text), "{text}");
     }
-    assert_eq!(kinds, (0..13).collect(), "each widget has a page");
+    assert_eq!(kinds, (0..14).collect(), "each widget has a page");
+    assert_eq!(
+        scripts,
+        [0, 64].into_iter().collect(),
+        "the web page's JavaScript flag, off and on"
+    );
 }
 
 #[test]

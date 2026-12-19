@@ -17,6 +17,18 @@ enum Tone
   Quiet
 end
 
+## What a `Web` page says: it loaded, its script posted a message, the title it had when it loaded, or the page
+## itself failed (it could not load, or it lost its renderer). `Failed` is that last one: the url and what went
+## wrong, for a load failure of the page itself (no network, say); a page that loads with an error status still
+## says `Loaded` and its `Title` when it has one (a page without a title never sends one). The other three carry
+## one text.
+enum WebEvent
+  Loaded(String)
+  Failed(String, String)
+  Message(String)
+  Title(String)
+end
+
 ## `Msg` is what the app's `update` gets. The parts that hold others are written as they are here, `Node.Col([...])`,
 ## and the rest with the functions below. They are no functions because the checker passes the type of a tree down
 ## through a variant and not through a generic function, where `[Ui.text("a"), ...]` fails.
@@ -44,6 +56,8 @@ enum Node[Msg]
   Progress(Float)
   ## Key, text, hint, change, password, enabled.
   Field(String, String, String, Fn[String, Msg], Bool, Bool)
+  ## Key, url, event, javascript.
+  Web(String, String, Fn[WebEvent, Msg], Bool)
 end
 
 ## One line, cut with "…" where it does not fit.
@@ -91,4 +105,25 @@ def field[Msg](
   enabled: Bool = true,
 ) -> Node[Msg]
   Node.Field(key, text, hint, change, password, enabled)
+end
+
+## One web page at `url`; `on_event` gets each `WebEvent` it gives. Another key is another web view, the same key
+## with another url loads that url, and the same key and url never reload on a redraw. An empty url loads
+## nothing, and taking a url away discards the page with its history and scripts; another url after that starts
+## fresh. In a row or a column it fills. The phone's back button goes to the page while it can go back and has
+## the focus (it gets it when tapped); otherwise it is the app's back.
+##
+## Security by default: JavaScript is off unless `javascript` is true. Only then may the page run JavaScript, use
+## DOM storage (of no use without JavaScript) and call `Agentica.postMessage(text)` to send a `Message`. File and
+## content access stay off and mixed content is never allowed, with the flag either way. A navigation the page
+## makes by itself (a tapped link, a script) may only load http, https, data or about; any other scheme is
+## blocked. A loaded page that may call the bridge can post any text, so take a `Message` as input from the web,
+## like typed text.
+##
+## While JavaScript is on, the bridge is there for the page and its frames, across navigations the page makes by
+## itself (a tapped link included), until the view goes or the flag turns off. Turning it on does not run the
+## scripts of a page already shown; they run when a url loads. Posts wait their turn, at most 64 deep; a post
+## past a full queue is dropped, not queued.
+def web[Msg](key: String, url: String, on_event: Fn[WebEvent, Msg], javascript: Bool = false) -> Node[Msg]
+  Node.Web(key, url, on_event, javascript)
 end

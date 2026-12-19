@@ -1,7 +1,7 @@
 ## A tree as the lines that `Tree.java` reads, each part before its children.
 
 import {Canvas} from "../canvas"
-import {Align, Look, Node, Tone} from "node"
+import {Align, Look, Node, Tone, WebEvent} from "node"
 
 ## A line says all that shows: two equal lists are the same screen.
 struct Line
@@ -62,6 +62,7 @@ def message[Msg](node: Node[Msg], value: Int, text: String) -> Optional[Msg]
 
       some(change.call(low + ((high - low) * value.to_f) / STEPS))
     Node.Field(_, _, _, change, _, _) -> some(change.call(text))
+    Node.Web(_, _, change, _) -> web_event(change, value, text)
     _ -> none
   end
 end
@@ -82,9 +83,12 @@ CHOICE = 9
 SLIDER = 10
 PROGRESS = 11
 FIELD = 12
-# Reserved for the Web widget (lane 1A, not a Node yet): no children, texts
-# are [key, url], and its uses come on the Event.Widget channel like every
-# widget (serial, value, text); the key is its identity, as with Field.
+# Web: no children; texts are [key, url] and its identity is the key, as with
+# Field. Its news comes on the Event.Widget channel like every widget's, with
+# serial 0 (it is news, not a value to echo): value 0 is Loaded (text: the
+# url), 1 Failed (text: the url, a newline, and the error), 2 Message (text:
+# what the page posted), 3 Title (text: the title it had on loading). Any
+# other value says nothing.
 WEB = 13
 
 # Flags.
@@ -94,6 +98,7 @@ MIDDLE = 4
 END = 8
 FILL = 16
 PASSWORD = 32
+SCRIPT = 64
 
 # From the low end of a slider to its high one.
 STEPS = 1000.0
@@ -135,6 +140,22 @@ def line_of[Msg](node: Node[Msg]) -> Line
     Node.Progress(done) -> Line(kind: PROGRESS, value: share(done, 1.0))
     Node.Field(key, text, hint, _, password, enabled) ->
       Line(kind: FIELD, flags: flag(enabled, ENABLED) + flag(password, PASSWORD), texts: [key, text, hint])
+    Node.Web(key, url, _, javascript) -> Line(kind: WEB, flags: flag(javascript, SCRIPT), texts: [key, url])
+  end
+end
+
+# The news of a Web widget, by the code in the event's value (see WEB above).
+def web_event[Msg](change: Fn[WebEvent, Msg], code: Int, text: String) -> Optional[Msg]
+  case code
+    0 -> some(change.call(WebEvent.Loaded(text)))
+    1 ->
+      parts = text.split("\n")
+      return none if parts.empty?
+
+      some(change.call(WebEvent.Failed(parts[0], parts.drop(1).join("\n"))))
+    2 -> some(change.call(WebEvent.Message(text)))
+    3 -> some(change.call(WebEvent.Title(text)))
+    _ -> none
   end
 end
 

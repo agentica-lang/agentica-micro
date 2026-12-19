@@ -20,3 +20,4 @@ version 1 heard 0
           18: kind 5 flags 16 value 0 [Item 3, with a name that is longer than its room]
           19: kind 6 flags 1 value 0 [Drop]
   20: kind 5 flags 4 value 2 [3 items]
+  21: kind 13 flags 0 value 0 [page, https://example.com/]

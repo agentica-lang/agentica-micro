@@ -19,6 +19,7 @@ final class Tree {
     static final int SLIDER = 10;
     static final int PROGRESS = 11;
     static final int FIELD = 12;
+    static final int WEB = 13;
 
     static final int ENABLED = 1;
     static final int STRONG = 2;
@@ -30,6 +31,9 @@ final class Tree {
 
     static final int PASSWORD = 32;
 
+    /** The page of a web widget may run JavaScript (and use the bridge). */
+    static final int SCRIPT = 64;
+
     private static final int START = 8;
 
     static final class Node {
@@ -40,7 +44,7 @@ final class Tree {
         int flags;
         int value;
 
-        /** The words, or first the key of a scroll or a field; the options of a choice. */
+        /** The words, or first the key of a scroll, a field or a web widget; the options of a choice. */
         String[] texts;
 
         Node[] children;
@@ -49,11 +53,16 @@ final class Tree {
             return (flags & flag) != 0;
         }
 
-        /** Whether the view of `before` can show this one. */
+        /**
+         * Whether the view of `before` can show this one. Emptying a web page cannot: a new view takes its place,
+         * without its history or scripts.
+         */
         boolean follows(Node before) {
             return kind == before.kind
                     && has(FILL) == before.has(FILL)
-                    && (kind != SCROLL && kind != FIELD || texts[0].equals(before.texts[0]));
+                    && (kind != SCROLL && kind != FIELD && kind != WEB
+                            || texts[0].equals(before.texts[0]))
+                    && (kind != WEB || !texts[1].isEmpty() || before.texts[1].isEmpty());
         }
     }
 
