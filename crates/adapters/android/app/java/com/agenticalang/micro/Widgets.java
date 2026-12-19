@@ -22,7 +22,6 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
-import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -41,9 +40,13 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
+import java.io.UnsupportedEncodingException;
+import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /** Shows a tree as Android's own widgets. A view stays while a tree has the same kind in its place. */
@@ -169,7 +172,7 @@ final class Widgets extends FrameLayout {
         boolean touched;
 
         /** A web widget's bridge to its page; null for the other views. */
-        Bridge bridge;
+        WebBridge bridge;
     }
 
     /** Makes the child of `parent` at `index` show `node`. */
@@ -327,7 +330,8 @@ final class Widgets extends FrameLayout {
                     }
                     return false;
                 });
-                shown.bridge = new Bridge(shown, web);
+                shown.bridge =
+                        new WebBridge(text -> web.post(() -> tellWeb(shown, WEB_MESSAGE, cut(text))));
                 script(web, shown, node.has(Tree.SCRIPT));
                 return web;
             }
@@ -444,7 +448,7 @@ final class Widgets extends FrameLayout {
                 // Another key makes another view (see Tree.Node.follows); the same key
                 // with another url loads it, and the same key and url never reload.
                 if (renamed && !node.texts[1].isEmpty()) {
-                    web.loadUrl(node.texts[1]);
+                    load(web, node.texts[1], node.has(Tree.SCRIPT));
                 }
                 break;
             }
@@ -467,6 +471,32 @@ final class Widgets extends FrameLayout {
         }
         boolean half = Character.isHighSurrogate(plain.charAt(MAX_TYPED - 1));
         return plain.substring(0, half ? MAX_TYPED - 1 : MAX_TYPED);
+    }
+
+    /**
+     * Loads `url` in `web`. A data page whose JavaScript runs loads over an https base: a web view exposes its
+     * bridge only to a secure origin, and a data page has none of its own.
+     */
+    private void load(WebView web, String url, boolean script) {
+        int data = script && url.startsWith("data:") ? url.indexOf(',') : -1;
+        if (data < 0) {
+            web.loadUrl(url);
+            return;
+        }
+        String head = url.substring("data:".length(), data);
+        String mime = head.split(";")[0];
+        String payload = url.substring(data + 1);
+        String html;
+        try {
+            html = head.contains("base64")
+                    ? new String(Base64.getDecoder().decode(payload), StandardCharsets.UTF_8)
+                    : URLDecoder.decode(payload, "UTF-8");
+        } catch (IllegalArgumentException | UnsupportedEncodingException e) {
+            web.loadUrl(url);
+            return;
+        }
+        web.loadDataWithBaseURL(
+                "https://example.com/", html, mime.isEmpty() ? "text/plain" : mime, "utf-8", null);
     }
 
     /**
@@ -516,25 +546,6 @@ final class Widgets extends FrameLayout {
                 }
             }
         };
-    }
-
-    /** The page's one way to speak, there only while its JavaScript is on; it answers on this thread. */
-    private final class Bridge {
-        private final Shown shown;
-        private final WebView web;
-
-        Bridge(Shown shown, WebView web) {
-            this.shown = shown;
-            this.web = web;
-        }
-
-        @JavascriptInterface
-        public void postMessage(String text) {
-            int tree = version;
-            int number = shown.node.number;
-            String message = cut(text == null ? "" : text);
-            web.post(() -> tellWeb(tree, number, WEB_MESSAGE, message));
-        }
     }
 
     private void tellWeb(Shown shown, int code, String text) {

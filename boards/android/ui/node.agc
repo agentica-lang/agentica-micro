@@ -106,7 +106,8 @@ end
 
 ## One web page at `url`; `on_event` gets each `WebEvent` it gives. Another key is another web view, the same key
 ## with another url loads that url, and the same key and url never reload on a redraw. An empty url loads
-## nothing. In a row or a column it fills.
+## nothing. A `data:` url whose JavaScript is on loads over an https base, the origin a web view gives its bridge.
+## In a row or a column it fills.
 ##
 ## Security by default: JavaScript is off unless `javascript` is true. Only then may the page run JavaScript, use
 ## DOM storage (of no use without JavaScript) and call `Agentica.postMessage(text)` to send a `Message`. File and
