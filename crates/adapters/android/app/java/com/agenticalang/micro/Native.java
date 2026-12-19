@@ -40,8 +40,9 @@ final class Native {
             Sockets net = new Sockets(++session);
             Store store = new Store(context);
             sound = new Sound(context);
+            Pictures pictures = new Pictures(context);
             extras = new Extras(context);
-            new Thread(null, () -> run(program, length, net, store, sound, extras), "agentica", STACK)
+            new Thread(null, () -> run(program, length, net, store, sound, pictures, extras), "agentica", STACK)
                     .start();
         }
     }
@@ -51,7 +52,7 @@ final class Native {
 
     /** Returns when the program is over. */
     static native void run(
-            ByteBuffer program, int length, Sockets net, Store store, Sound sound, Extras extras);
+            ByteBuffer program, int length, Sockets net, Store store, Sound sound, Pictures pictures, Extras extras);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);
@@ -64,19 +65,19 @@ final class Native {
 
     static native void pause(boolean paused);
 
-    /** Pauses or resumes every sound stream, as the activity pauses. */
-    static void soundPaused(boolean paused) {
-        Sound pool = sound;
-        if (pool != null) {
-            pool.setPaused(paused);
-        }
-    }
-
     /** Unregisters or re-registers the motion sensors, as the activity pauses. */
     static void extrasPaused(boolean paused) {
         Extras phone = extras;
         if (phone != null) {
             phone.paused(paused);
+        }
+    }
+
+    /** Pauses or resumes every sound stream, as the activity pauses. */
+    static void soundPaused(boolean paused) {
+        Sound pool = sound;
+        if (pool != null) {
+            pool.setPaused(paused);
         }
     }
 

@@ -13,6 +13,7 @@ import Camera2D from "../../boards/games/camera2d"
 import Collision from "../../boards/games/collision"
 import Animation from "../../boards/games/animation"
 import Particles from "../../boards/games/particles"
+import TileMap from "../../boards/games/tilemap"
 
 def check(name: String, good: Bool) -> Int
   if good
@@ -52,6 +53,27 @@ def sum_sizes(pool: Particles.Pool) -> Float
   total = 0.0
   for _ in 0...Particles.alive_count(pool)
     total = total + sizes.recv(0).unwrap!
+  end
+  total
+end
+
+# Collects what `TileMap.each` visits, through a channel the callback fills.
+def placed_tiles(map: TileMap.TileMap) -> List[Int]
+  seen: Channel[Int] = Channel.new(1024)
+  TileMap.each(map, 10.0, 20.0, ->(placed) { _ = seen.send(placed.tile, 0) })
+  tiles: List[Int] = []
+  for _ in 0...map.width * map.height
+    tiles = tiles.push(seen.recv(0).unwrap_or(-99))
+  end
+  tiles.select { |tile| tile != -99 }
+end
+
+def placed_sum(map: TileMap.TileMap, visited: Int) -> Float
+  seen: Channel[Float] = Channel.new(1024)
+  TileMap.each(map, 10.0, 20.0, ->(placed) { _ = seen.send(placed.x + placed.y, 0) })
+  total = 0.0
+  for _ in 0...visited
+    total = total + seen.recv(0).unwrap_or(-99.0)
   end
   total
 end
@@ -468,6 +490,66 @@ def main() -> Void
   failed += check(
     "negative seed stays in range",
     Particles.alive_count(seeded) == 12 and speeds_in(seeded, 8100.0, 12100.0),
+  )
+
+  # ---- tilemap: grid, atlas rects, drawing through a callback
+  blank = TileMap.new_map(3, 2, 16.0, 8.0, 5)
+  failed += check(
+    "tilemap fill and reads",
+    TileMap.tile_at(blank, 2, 1) == 5 and TileMap.tile_at(blank, 0, 0) == 5,
+  )
+  failed += check(
+    "tilemap reads outside are empty",
+    TileMap.tile_at(blank, -1, 0) == -1
+      and TileMap.tile_at(blank, 3, 0) == -1
+      and TileMap.tile_at(blank, 0, 2) == -1
+      and TileMap.tile_at(blank, 0, -1) == -1,
+  )
+  one = TileMap.with_tile(blank, 1, 0, 9)
+  failed += check(
+    "tilemap set keeps the old map",
+    TileMap.tile_at(one, 1, 0) == 9 and TileMap.tile_at(blank, 1, 0) == 5,
+  )
+  failed += check(
+    "tilemap set outside changes nothing",
+    TileMap.tile_at(TileMap.with_tile(blank, 3, 0, 9), 2, 0) == 5
+      and TileMap.with_tile(blank, -1, 0, 9).tiles == blank.tiles,
+  )
+  from = TileMap.from_tiles(3, 2, 16.0, 8.0, [1, 2])
+  padded = TileMap.from_tiles(2, 1, 16.0, 8.0, [7, 8, 9])
+  failed += check(
+    "tilemap from_tiles pads and cuts",
+    TileMap.tile_at(from, 0, 0) == 1
+      and TileMap.tile_at(from, 2, 1) == -1
+      and from.tiles.size == 6
+      and padded.tiles.size == 2
+      and TileMap.tile_at(padded, 1, 0) == 8,
+  )
+  rect = TileMap.atlas_rect(5, 4, 16, 16)
+  failed += check(
+    "tilemap atlas rect reads across then down",
+    rect.x == 16 and rect.y == 16 and rect.w == 16 and rect.h == 16
+      and TileMap.atlas_rect(0, 4, 16, 16).x == 0
+      and TileMap.atlas_rect(3, 4, 16, 16).x == 48,
+  )
+  failed += check(
+    "tilemap atlas rect of no tile is empty",
+    TileMap.atlas_rect(-1, 4, 16, 16).w == 0 and TileMap.atlas_rect(5, 0, 16, 16).y == 80,
+  )
+  drawn = TileMap.from_tiles(3, 2, 16.0, 8.0, [1, -1, 3, 4, 5, -1])
+  failed += check(
+    "tilemap each visits filled cells in row order",
+    placed_tiles(drawn) == [1, 3, 4, 5],
+  )
+  failed += check(
+    "tilemap each places by cell from the origin",
+    approx(placed_sum(drawn, 4), 184.0),
+  )
+  failed += check(
+    "tilemap degenerate sizes stay empty",
+    TileMap.new_map(0, 0, 16.0, 16.0).tiles.size == 0
+      and TileMap.tile_at(TileMap.new_map(-2, 3, 16.0, 16.0, 7), 0, 0) == -1
+      and placed_tiles(TileMap.new_map(2, 2, 16.0, 16.0)).size == 0,
   )
 
   if failed > 0

@@ -94,6 +94,19 @@ host module Canvas
   # time, with 4 bytes for a pixel and 256 for an image.
   def image(columns: Int, pixels: Bytes, palette: List[Int]) -> Image
 
+  # A PNG bundled with the app, loaded as an image like `image` makes
+  # one: `name` is a path in the app's assets, such as "tiles.png" or
+  # "fx/tiles.png". The picture keeps its alpha (0x00000000 is clear;
+  # the colours of pixels with a low alpha may round a little), is
+  # not scaled, and counts toward the same 17 MiB of images. Make
+  # it once and keep it, as `image`.
+  #
+  # RUNTIME-HOST when there is no asset under `name`, when it is not a
+  # PNG or does not decode, when a side is not 1 to 2,048 pixels, or
+  # past the 17 MiB. The sides come from the header and are refused
+  # before the picture is decoded.
+  def load(name: String) -> Image
+
   # Draws the image over the rectangle, as one shape with sharp pixels. With
   # a negative `w` it is mirrored, over the one from `x` to `x - w`. With a
   # negative `h` nothing is drawn. The whole image, not turned and not

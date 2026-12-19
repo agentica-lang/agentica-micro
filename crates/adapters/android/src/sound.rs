@@ -77,7 +77,7 @@ struct State {
 /// A bundled asset path: relative, and inside the assets, as in
 /// `Store`. A part is at most 255 bytes, the most a filesystem name
 /// can hold.
-fn path(name: &str) -> Result<(), &'static str> {
+pub(crate) fn path(name: &str) -> Result<(), &'static str> {
     if name.is_empty() || name.len() > MAX_NAME || name.contains('\0') {
         return Err(BAD_NAME);
     }
@@ -665,6 +665,7 @@ mod tests {
                 None,
                 None,
                 Some(&fake),
+                None,
                 None,
                 std::sync::Arc::new(move |line| out.lock().unwrap().push(line.to_string())),
             );

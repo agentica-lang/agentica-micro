@@ -22,6 +22,11 @@
   back button goes to the page while it can go back and has the focus
   (once tapped); otherwise it goes to the app as any back does. Recompile Android
   programs that use the UI kit.
+- Android `Canvas.load(name) -> Image`: a PNG bundled in the app's
+  assets, decoded unscaled with its alpha, counting toward the same
+  17 MiB of images; path, header and sides are refused with
+  `RUNTIME-HOST` before it is decoded. And `boards/games/tilemap.agc`:
+  a pure grid and atlas helpers over `Canvas.sprite_atlas`.
 - Android `Sound.load(name) -> Clip`, `Sound.play(clip, volume, rate) -> Int`
   and `Sound.stop(stream)`: short sound effects from bundled assets through
   a SoundPool, mixed together, pausing with the app. Caps: 16 clips, a

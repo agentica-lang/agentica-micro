@@ -13,7 +13,7 @@ use micro_ports::{
     HostCall, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType, HostValue,
 };
 
-use crate::image::Image;
+use crate::image::{Image, SIZE, TOO_MANY};
 use crate::surface::{Event, Frame, Surface, Wish};
 use crate::tree::Tree;
 
@@ -46,8 +46,37 @@ const NEGATIVE: &str = "a wait cannot be negative";
 /// The longest wait; a program that gets nothing waits again.
 const MAX_WAIT_MS: u64 = 24 * 60 * 60 * 1000;
 
+const NO_PICTURES: &str = "the app has no pictures to load";
+const NOT_PNG: &str = "that asset is not a PNG picture";
+const NO_ASSET: &str = "there is no bundled asset under that name";
+const LOAD_FAILED: &str = "the picture could not be loaded";
+
+/// The bridge to Java for `Canvas.load` (`Pictures.java`). `bounds`
+/// reads only the header of the asset through `name` and gives its
+/// size packed as `width << 12 | height`, each side at most 2048, or
+/// -1 when there is no asset under `name`, -2 when it is not a PNG,
+/// -4 when a side is past 2048 and -3 for any other failure.
+/// `pixels` decodes the asset into `out`, which holds exactly the
+/// pixels of the size `bounds` gave, and gives their count, or the
+/// same refusals. Nothing is decoded before the size is known.
+pub trait Pictures {
+    fn bounds(&self, name: &str) -> i32;
+    fn pixels(&self, name: &str, out: &mut [u32]) -> i32;
+}
+
+/// The refusal a bridge answer names, for the answers both calls share.
+fn picture_refusal(code: i32) -> &'static str {
+    match code {
+        -1 => NO_ASSET,
+        -2 => NOT_PNG,
+        -4 => SIZE,
+        _ => LOAD_FAILED,
+    }
+}
+
 pub struct Canvas<'a> {
     surface: &'a Surface,
+    pictures: Option<&'a dyn Pictures>,
     state: RefCell<State>,
 }
 
@@ -142,10 +171,59 @@ impl State {
         });
         let palette: Vec<u32> = colors.collect();
         let image = Image::new(*columns, pixels, &palette, &self.image_bytes)?;
+        self.insert(image)
+    }
+
+    fn insert(&mut self, image: Image) -> Call {
         let id = self.next_image;
         self.next_image = id.wrapping_add(1);
         self.images.insert(id, Arc::new(image));
         Ok(HostCall::Done(HostValue::Resource(id.into())))
+    }
+
+    /// `Canvas.load`: a PNG bundled as an asset, decoded by Java, as an
+    /// image like `image` makes. The size is asked for and charged
+    /// before a pixel is decoded, so a picture past the caps of
+    /// `Image` is refused without being decoded.
+    fn load(&mut self, args: &[HostValue], pictures: Option<&dyn Pictures>) -> Call {
+        let [HostValue::String(name)] = args else {
+            return Err(ARGUMENTS);
+        };
+        crate::sound::path(name)?;
+        let Some(pictures) = pictures else {
+            return Err(NO_PICTURES);
+        };
+        let packed = pictures.bounds(name);
+        if packed < 0 {
+            return Err(picture_refusal(packed));
+        }
+        let columns = i64::from(packed >> 12);
+        let rows = i64::from(packed & 0xFFF);
+        let (columns, rows) = (usize::try_from(columns), usize::try_from(rows));
+        let (Ok(columns), Ok(rows)) = (columns, rows) else {
+            return Err(SIZE);
+        };
+        let sides = 1..=crate::image::MAX_SIDE;
+        if !sides.contains(&columns) || !sides.contains(&rows) {
+            return Err(SIZE);
+        }
+        if !Image::fits(columns, rows, &self.image_bytes) {
+            return Err(TOO_MANY);
+        }
+        let count = columns * rows;
+        let mut pixels = Vec::new();
+        pixels.try_reserve(count).map_err(|_| TOO_MANY)?;
+        pixels.resize(count, 0);
+        let decoded = pictures.pixels(name, &mut pixels);
+        if decoded != count as i32 {
+            return Err(if decoded < 0 {
+                picture_refusal(decoded)
+            } else {
+                LOAD_FAILED
+            });
+        }
+        let image = Image::from_argb(columns as i64, rows as i64, pixels, &self.image_bytes)?;
+        self.insert(image)
     }
 
     /// SPRITE v2 words (14): `SPRITE`, image id, columns, rows, the source
@@ -419,7 +497,7 @@ const NO_SCREEN: &str = "only the first VM has the screen";
 type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
 
 fn with_registry<R>(
-    calls: [Handler<'_>; 18],
+    calls: [Handler<'_>; 19],
     cancel: Option<&dyn Fn(micro_ports::HostCancel)>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
@@ -492,6 +570,7 @@ fn with_registry<R>(
         function("Canvas.wait", &[Int], Void, calls[15]),
         function("Canvas.event", &[], EVENT, calls[16]),
         function("Canvas.keyboard", &[Bool], Void, calls[17]),
+        function("Canvas.load", &[String], IMAGE, calls[18]),
     ];
     let registry = HostRegistry::new(&functions);
     body(match cancel {
@@ -503,15 +582,20 @@ fn with_registry<R>(
 /// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
 pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     let no_screen = |_: Vec<HostValue>| Err(NO_SCREEN);
-    with_registry([&no_screen; 18], None, body)
+    with_registry([&no_screen; 19], None, body)
 }
 
 impl<'a> Canvas<'a> {
-    pub fn new(surface: &'a Surface) -> Self {
+    pub fn new(surface: &'a Surface, pictures: Option<&'a dyn Pictures>) -> Self {
         Self {
             surface,
+            pictures,
             state: RefCell::default(),
         }
+    }
+
+    fn load(&self, args: &[HostValue]) -> Call {
+        self.state.borrow_mut().load(args, self.pictures)
     }
 
     fn present(&self) -> Call {
@@ -609,6 +693,7 @@ impl<'a> Canvas<'a> {
         let polygon = |args: Vec<HostValue>| draw(&|state| state.polygon(&args));
         let text = |args: Vec<HostValue>| draw(&|state| state.text(&args));
         let image = |args: Vec<HostValue>| draw(&|state| state.image(&args));
+        let load = |args: Vec<HostValue>| heap::host_io(|| self.load(&args));
         let sprite = |args: Vec<HostValue>| draw(&|state| state.sprite(&args));
         let sprite_atlas = |args: Vec<HostValue>| draw(&|state| state.sprite_atlas(&args));
         let present = |_: Vec<HostValue>| heap::host_io(|| self.present());
@@ -646,9 +731,320 @@ impl<'a> Canvas<'a> {
                 &wait,
                 &event,
                 &keyboard,
+                &load,
             ],
             Some(&cancel),
             body,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::surface::Taken;
+
+    /// The bridge in memory: `packed` is what `bounds` answers, and
+    /// `pixels` fills the buffer it is given, short when `short`.
+    struct Fake {
+        packed: i32,
+        fill: u32,
+        short: bool,
+        /// When set, `pixels` answers this code instead of decoding.
+        fail_pixels: i32,
+        bounds_calls: Cell<i32>,
+        pixels_calls: Cell<i32>,
+    }
+
+    impl Fake {
+        fn new(packed: i32) -> Self {
+            Self {
+                packed,
+                fill: 0xFFFF_FFFF,
+                short: false,
+                fail_pixels: 0,
+                bounds_calls: Cell::new(0),
+                pixels_calls: Cell::new(0),
+            }
+        }
+    }
+
+    impl Pictures for Fake {
+        fn bounds(&self, _name: &str) -> i32 {
+            self.bounds_calls.set(self.bounds_calls.get() + 1);
+            self.packed
+        }
+
+        fn pixels(&self, _name: &str, out: &mut [u32]) -> i32 {
+            self.pixels_calls.set(self.pixels_calls.get() + 1);
+            if self.fail_pixels != 0 {
+                return self.fail_pixels;
+            }
+            out.fill(self.fill);
+            let count = out.len() as i32;
+            if self.short { count - 1 } else { count }
+        }
+    }
+
+    /// Runs `body` with the registry over `pictures`, a caller by key,
+    /// and the surface the frames land on.
+    fn offered(
+        pictures: Option<&Fake>,
+        body: impl FnOnce(&Surface, &dyn Fn(&str, Vec<HostValue>) -> Call),
+    ) {
+        let surface = Surface::new();
+        let canvas = Canvas::new(&surface, pictures.map(|fake| fake as &dyn Pictures));
+        canvas.with_functions(|registry| {
+            let call = |key: &str, args: Vec<HostValue>| {
+                let function = registry
+                    .functions()
+                    .iter()
+                    .find(|function| function.key == key)
+                    .unwrap();
+                (function.call)(args)
+            };
+            body(&surface, &call);
+        });
+    }
+
+    fn floats(values: [f64; 4]) -> Vec<HostValue> {
+        values
+            .iter()
+            .map(|value| HostValue::Float(*value))
+            .collect()
+    }
+
+    #[test]
+    fn loads_a_png_and_draws_part_of_it_with_its_alpha() {
+        let fake = Fake::new((2 << 12) | 2);
+        offered(Some(&fake), |surface, call| {
+            let loaded = call("Canvas.load", vec![HostValue::String("tiles.png".into())]);
+            assert_eq!(loaded, Ok(HostCall::Done(HostValue::Resource(0))));
+            let mut args = vec![HostValue::Resource(0)];
+            args.extend(floats([0.0, 0.0, 32.0, 32.0]));
+            args.extend([
+                HostValue::Int(0),
+                HostValue::Int(0),
+                HostValue::Int(2),
+                HostValue::Int(2),
+                HostValue::Float(0.0),
+                HostValue::Int(0xFFFF_FFFF),
+            ]);
+            assert_eq!(
+                call("Canvas.sprite_atlas", args),
+                Ok(HostCall::Done(HostValue::Void))
+            );
+            assert!(matches!(
+                call("Canvas.present", vec![]),
+                Ok(HostCall::Pending(_))
+            ));
+            let Taken::Frame(frame) = surface.take() else {
+                panic!("the frame was not presented");
+            };
+            let image = frame.images.get(&0).unwrap();
+            assert_eq!(image.columns, 2);
+            assert_eq!(image.rows(), 2);
+            assert_eq!(fake.pixels_calls.get(), 1);
+        });
+    }
+
+    #[test]
+    fn decoded_alpha_reaches_the_frame() {
+        // A fake that answers distinct pixels, alpha included.
+        struct Distinct;
+        impl Pictures for Distinct {
+            fn bounds(&self, _name: &str) -> i32 {
+                (2 << 12) | 2
+            }
+
+            fn pixels(&self, _name: &str, out: &mut [u32]) -> i32 {
+                out.copy_from_slice(&[0x0000_0000, 0x80FF_0000, 0xFF00_FF00, 0x0102_0304]);
+                out.len() as i32
+            }
+        }
+        let surface = Surface::new();
+        let canvas = Canvas::new(&surface, Some(&Distinct as &dyn Pictures));
+        canvas.with_functions(|registry| {
+            let load = registry
+                .functions()
+                .iter()
+                .find(|function| function.key == "Canvas.load")
+                .unwrap();
+            assert_eq!(
+                (load.call)(vec![HostValue::String("tiles.png".into())]),
+                Ok(HostCall::Done(HostValue::Resource(0)))
+            );
+        });
+        let state = canvas.state.borrow_mut();
+        let image = state.images.get(&0).unwrap();
+        assert_eq!(
+            image.pixels,
+            [0x0000_0000, 0x80FF_0000, 0xFF00_FF00, 0x0102_0304]
+        );
+    }
+
+    #[test]
+    fn refusals_decode_nothing() {
+        for (packed, want) in [
+            (-1, NO_ASSET),
+            (-2, NOT_PNG),
+            (-3, LOAD_FAILED),
+            (-4, SIZE),
+            ((2049 << 12) | 1, SIZE),
+            ((1 << 12) | 2049, SIZE),
+            (1, SIZE),
+            (0, SIZE),
+        ] {
+            let fake = Fake::new(packed);
+            offered(Some(&fake), |_, call| {
+                assert_eq!(
+                    call("Canvas.load", vec![HostValue::String("tiles.png".into())]),
+                    Err(want),
+                    "packed {packed}"
+                );
+            });
+            assert_eq!(fake.pixels_calls.get(), 0, "packed {packed}");
+        }
+        let short = Fake {
+            short: true,
+            ..Fake::new((2 << 12) | 2)
+        };
+        offered(Some(&short), |_, call| {
+            assert_eq!(
+                call("Canvas.load", vec![HostValue::String("tiles.png".into())]),
+                Err(LOAD_FAILED)
+            );
+        });
+        // A refusal from `pixels` after a valid `bounds` names the same:
+        // the picture refused at the second read is refused as such.
+        for (code, want) in [(-1, NO_ASSET), (-2, NOT_PNG), (-4, SIZE), (-3, LOAD_FAILED)] {
+            let fake = Fake {
+                fail_pixels: code,
+                ..Fake::new((2 << 12) | 2)
+            };
+            offered(Some(&fake), |_, call| {
+                assert_eq!(
+                    call("Canvas.load", vec![HostValue::String("tiles.png".into())]),
+                    Err(want),
+                    "pixels code {code}"
+                );
+            });
+            assert_eq!(fake.pixels_calls.get(), 1, "pixels code {code}");
+        }
+        offered(None, |_, call| {
+            assert_eq!(
+                call("Canvas.load", vec![HostValue::String("tiles.png".into())]),
+                Err(NO_PICTURES)
+            );
+        });
+    }
+
+    #[test]
+    fn bad_names_are_refused_before_the_bridge() {
+        let fake = Fake::new((2 << 12) | 2);
+        offered(Some(&fake), |_, call| {
+            for name in [
+                "",
+                "/tiles.png",
+                "../tiles.png",
+                "a//b.png",
+                "a\\b.png",
+                "a/./b.png",
+            ] {
+                assert!(
+                    call("Canvas.load", vec![HostValue::String(name.into())]).is_err(),
+                    "{name}"
+                );
+            }
+            // 257 bytes is past the name cap, refused before the bridge.
+            let long = "a".repeat(257);
+            assert_eq!(
+                call("Canvas.load", vec![HostValue::String(long)]),
+                Err("a name is 1 to 256 bytes")
+            );
+            // 256 bytes reaches the bridge.
+            let at_cap = "a".repeat(128) + "/" + &"a".repeat(123) + ".png";
+            assert_eq!(at_cap.len(), 256);
+            assert_eq!(
+                call("Canvas.load", vec![HostValue::String(at_cap)]),
+                Ok(HostCall::Done(HostValue::Resource(0)))
+            );
+        });
+        assert_eq!(fake.bounds_calls.get(), 1);
+    }
+
+    /// The committed fixture (`fixtures/android/tiles.agc` over
+    /// `assets/tiles.png`, 64x48) runs over the bridge: the atlas is
+    /// loaded once and its ten filled cells draw as sprites.
+    #[test]
+    fn the_tiles_fixture_runs_over_the_bridge() {
+        use std::sync::{Arc, Mutex};
+
+        let fake = Fake::new((64 << 12) | 48);
+        let surface = Arc::new(Surface::new());
+        assert!(surface.begin(0));
+        surface.resize(400.0, 800.0, 800.0);
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let words = Arc::new(Mutex::new(Vec::new()));
+        let (result, _) = std::thread::scope(|scope| {
+            let ui_surface = Arc::clone(&surface);
+            let words_out = Arc::clone(&words);
+            let ui = scope.spawn(move || {
+                loop {
+                    match ui_surface.take() {
+                        Taken::Frame(frame) => {
+                            words_out
+                                .lock()
+                                .unwrap()
+                                .extend(frame.words.iter().copied());
+                        }
+                        Taken::Ended => break,
+                        Taken::Nothing => std::thread::yield_now(),
+                    }
+                }
+            });
+            let out = Arc::clone(&log);
+            let result = crate::run::run(
+                include_bytes!("../../../../fixtures/android/tiles.agcb"),
+                Arc::clone(&surface),
+                None,
+                None,
+                None,
+                Some(&fake as &dyn Pictures),
+                None,
+                Arc::new(move |line| out.lock().unwrap().push(line.to_string())),
+            );
+            surface.end();
+            (result, ui.join().unwrap())
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(*log.lock().unwrap(), ["tiles ok"]);
+        assert_eq!(fake.bounds_calls.get(), 1);
+        assert_eq!(fake.pixels_calls.get(), 1);
+        let words = words.lock().unwrap();
+        assert_eq!(words.len(), 2 + 10 * 14);
+        assert_eq!(words[0], CLEAR);
+        for cell in 0..10 {
+            assert_eq!(words[2 + cell * 14], SPRITE, "cell {cell}");
+            assert_eq!(words[2 + cell * 14 + 1], 0, "cell {cell} image");
+            assert_eq!(words[2 + cell * 14 + 2], 64, "cell {cell} columns");
+            assert_eq!(words[2 + cell * 14 + 3], 48, "cell {cell} rows");
+        }
+    }
+
+    #[test]
+    fn a_second_biggest_picture_is_refused_before_decode() {
+        let fake = Fake::new((2048 << 12) | 2048);
+        offered(Some(&fake), |_, call| {
+            let name = || vec![HostValue::String("tiles.png".into())];
+            assert_eq!(
+                call("Canvas.load", name()),
+                Ok(HostCall::Done(HostValue::Resource(0)))
+            );
+            assert_eq!(call("Canvas.load", name()), Err(TOO_MANY));
+            assert_eq!(fake.pixels_calls.get(), 1);
+        });
     }
 }

@@ -15,7 +15,7 @@ use micro_ports::{
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
-use crate::canvas::{self, Canvas};
+use crate::canvas::{self, Canvas, Pictures as PicturesOps};
 use crate::extras::{Ops as PhoneOps, Phone};
 use crate::sound::{Ops as SoundOps, Sound};
 use crate::store::{Ops as StoreOps, Store};
@@ -133,12 +133,14 @@ struct AndroidProgram {
 
 /// Runs the program to its end; `Err` has the text of its failure, or of a
 /// task crash that nobody observed. `System.exit` is an end like any other.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     bytes: &[u8],
     surface: impl Into<SurfaceRef>,
     net: Option<&dyn Net>,
     store: Option<&dyn StoreOps>,
     sound: Option<&dyn SoundOps>,
+    pictures: Option<&dyn PicturesOps>,
     phone: Option<&dyn PhoneOps>,
     log: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<(), String> {
@@ -155,7 +157,7 @@ pub fn run(
         Some(Arc::new(move || notify_surface.notify())),
         run_child,
         |program, message| (program.log)(message),
-        |links, program, _| run_first(links, program, net, store, sound, phone),
+        |links, program, _| run_first(links, program, net, store, sound, pictures, phone),
     )
 }
 
@@ -308,10 +310,11 @@ fn run_first(
     net: Option<&dyn Net>,
     store: Option<&dyn StoreOps>,
     sound: Option<&dyn SoundOps>,
+    pictures: Option<&dyn PicturesOps>,
     phone: Option<&dyn PhoneOps>,
 ) -> Result<(), String> {
     let surface = &*program.surface;
-    let canvas = Canvas::new(surface);
+    let canvas = Canvas::new(surface, pictures);
     let sound = sound.map(Sound::new);
     let phone = phone.map(Phone::new);
     let result = canvas.with_functions(|canvas_registry| {
@@ -523,6 +526,7 @@ pub mod tests {
                 None,
                 None,
                 None,
+                None,
                 Arc::new(move |line| {
                     log_out.lock().unwrap().push(line.to_string());
                     let _ = send.send(line.to_string());
@@ -621,7 +625,7 @@ pub mod tests {
     #[test]
     fn variant_arity_tells_the_old_event_from_the_new() {
         let surface = Surface::new();
-        let canvas = Canvas::new(&surface);
+        let canvas = Canvas::new(&surface, None);
         let arity = |bytes: &[u8], owner: &str, variants: usize, tag: &str| {
             canvas.with_functions(|registry| {
                 let vm = Vm::load_with_registry(bytes, registry).expect("load");
@@ -1236,6 +1240,7 @@ pub mod tests {
                 let result = run(
                     LINK_TEST,
                     Arc::clone(&surface),
+                    None,
                     None,
                     None,
                     None,

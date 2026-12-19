@@ -519,6 +519,7 @@ mod tests {
                     None,
                     None,
                     None,
+                    None,
                     Some(fake_ref),
                     Arc::new(|_| {}),
                 )
