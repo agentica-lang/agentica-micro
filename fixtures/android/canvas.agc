@@ -11,6 +11,7 @@ def main() -> Void
   image = Canvas.image(2, Bytes.from_list([0, 1, 2, 1, 0, 2]).unwrap!, [0, 0xFFFF0000, 0x8000FF00])
   Canvas.sprite(image, 1.0, 2.0, 30.0, 40.0)
   Canvas.sprite(image, 1.0, 2.0, -30.0, 40.0)
+  Canvas.sprite_atlas(image, 1.0, 2.0, -30.0, 40.0, 1, 0, 1, 3, 90.0, 0x80FF8040)
   Canvas.present()
   Canvas.clear(0xFF000000)
   Canvas.present()

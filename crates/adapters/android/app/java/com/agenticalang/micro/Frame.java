@@ -37,7 +37,8 @@ final class Frame {
                 float y,
                 float w,
                 float h,
-                float rotation);
+                float rotation,
+                int tint);
     }
 
     private Frame() {}
@@ -91,9 +92,10 @@ final class Frame {
                             Tree.text(in));
                     break;
                 case SPRITE:
-                    // v2: id, columns, rows, the source rect in pixels, x, y, w, h and
-                    // the rotation in degrees clockwise around the destination centre.
-                    // No alpha word: the image's own pixels carry it (src/canvas.rs).
+                    // v2 (14 words): id, columns, rows, the source rect in pixels, x, y, w, h,
+                    // the rotation in degrees clockwise around the destination centre, and
+                    // the tint 0xAARRGGBB multiplied into the image (0xFFFFFFFF is the image
+                    // as it is). src/canvas.rs writes the same words.
                     out.sprite(
                             in.getInt(),
                             in.getInt(),
@@ -106,7 +108,8 @@ final class Frame {
                             in.getFloat(),
                             in.getFloat(),
                             in.getFloat(),
-                            in.getFloat());
+                            in.getFloat(),
+                            in.getInt());
                     break;
                 default:
                     throw new IllegalStateException("unknown shape " + op);

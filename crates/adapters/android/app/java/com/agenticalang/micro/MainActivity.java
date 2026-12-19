@@ -12,6 +12,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -44,6 +45,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         both.addView(screen);
         both.addView(widgets);
         setContentView(both);
+        // The decor view (made by setContentView) has no insets controller until it is
+        // attached, so the bars are hidden from a post, which runs once it is.
+        getWindow().getDecorView().post(() -> immersive());
         byte[] program = program();
         ByteBuffer buffer = ByteBuffer.allocateDirect(program.length);
         buffer.put(program);
@@ -73,6 +77,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     @Override
     protected void onPause() {
         Choreographer.getInstance().removeFrameCallback(this);
+        if (screen != null) {
+            screen.cancelTouches();
+        }
         Native.pause(true);
         super.onPause();
     }
@@ -80,8 +87,40 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (!focused) {
+        if (focused) {
+            immersive();
+        } else {
             screen.keyboard.unfocused();
+        }
+    }
+
+    /** Hides the system bars; a swipe shows them for a moment, then they go again. */
+    private void immersive() {
+        View decor = getWindow() == null ? null : getWindow().getDecorView();
+        if (decor == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // A decor view that is not attached has no insets controller yet: ask again
+            // from a post, which runs once it is, rather than touching a null window.
+            WindowInsetsController bars = decor.getWindowInsetsController();
+            if (bars == null) {
+                if (!decor.isAttachedToWindow()) {
+                    decor.post(() -> immersive());
+                }
+                return;
+            }
+            bars.setSystemBarsBehavior(
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            bars.hide(WindowInsets.Type.systemBars());
+        } else {
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
     }
 
@@ -127,8 +166,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         private final Painter painter = new Painter();
         private final float density = getResources().getDisplayMetrics().density;
 
-        /** The pointer that the program follows: the first one down. */
-        private int finger = MotionEvent.INVALID_POINTER_ID;
+        /** Every finger down, by its id; each one is followed until it lifts or is taken away. */
+        private final Touch fingers =
+                new Touch((kind, pointer, x, y) -> Native.event(kind, pointer, x, y));
 
         final Keyboard keyboard = new Keyboard(this);
 
@@ -154,7 +194,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         @Override
         protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             // The system may be resizing the window for the keyboard.
-            full = keyboard.wanted() && width == oldWidth ? Math.max(full, height) : height;
+            if (width != oldWidth && typing()) {
+                // Rotating with the keyboard open: height is reduced by the keyboard, not
+                // the full height, so full is not lowered to it; settle() fixes full once
+                // the keyboard is closed at the new size.
+                full = Math.max(full, height);
+            } else {
+                full = keyboard.wanted() && width == oldWidth ? Math.max(full, height) : height;
+            }
             resize(height);
         }
 
@@ -226,34 +273,45 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             Frame.read(frame, painter);
         }
 
+        /**
+         * Ends every finger still down, as a cancel does, so no touch outlives the pause or
+         * the detach: its id cannot poison the next touch that reuses it.
+         */
+        void cancelTouches() {
+            fingers.cancel();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            fingers.cancel();
+            super.onDetachedFromWindow();
+        }
+
         @Override
         public boolean onTouchEvent(MotionEvent event) {
             int index = event.getActionIndex();
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    finger = event.getPointerId(index);
+                    // Only the first finger may move the cursor: a later one does not restart
+                    // the composition the keyboard is making.
                     keyboard.touched();
-                    send(Native.DOWN, event, index);
+                    send(Touch.DOWN, event, index);
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    send(Touch.DOWN, event, index);
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    index = event.findPointerIndex(finger);
-                    if (index >= 0) {
-                        send(Native.MOVE, event, index);
+                    // One move batch carries every finger down, each at its own index.
+                    for (int i = 0; i < event.getPointerCount(); i++) {
+                        send(Touch.MOVE, event, i);
                     }
                     break;
                 case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_UP:
-                    if (event.getPointerId(index) == finger) {
-                        finger = MotionEvent.INVALID_POINTER_ID;
-                        send(Native.UP, event, index);
-                    }
+                    send(Touch.UP, event, index);
                     break;
                 case MotionEvent.ACTION_CANCEL:
-                    if (finger != MotionEvent.INVALID_POINTER_ID) {
-                        int gone = finger;
-                        finger = MotionEvent.INVALID_POINTER_ID;
-                        Native.event(Native.UP, gone, -1, -1);
-                    }
+                    fingers.cancel();
                     break;
                 default:
                     break;
@@ -262,11 +320,16 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         }
 
         private void send(int kind, MotionEvent event, int index) {
-            Native.event(
-                    kind,
-                    event.getPointerId(index),
-                    event.getX(index) / density,
-                    event.getY(index) / density);
+            int pointer = event.getPointerId(index);
+            float x = event.getX(index) / density;
+            float y = event.getY(index) / density;
+            if (kind == Touch.DOWN) {
+                fingers.down(pointer, x, y);
+            } else if (kind == Touch.MOVE) {
+                fingers.move(pointer, x, y);
+            } else {
+                fingers.up(pointer, x, y);
+            }
         }
     }
 }

@@ -661,7 +661,7 @@ pub mod tests {
         assert_eq!(frames[0].len(), lines * 7);
     }
 
-    /// A sprite is 13 words: with 12 already spent the last one fits in
+    /// A sprite is 14 words: with 8 already spent the last one fits in
     /// exactly the words that are left, and the frame is full.
     #[test]
     fn a_sprite_fits_in_exactly_the_words_left() {
@@ -675,8 +675,8 @@ pub mod tests {
         assert_eq!(frames[0].len(), canvas::MAX_WORDS);
     }
 
-    /// With nothing spent first, 12 words are left over and a sprite
-    /// (13 words) is refused whole: the frame stops 12 short.
+    /// With nothing spent first, 8 words are left over and a sprite
+    /// (14 words) is refused whole: the frame stops 8 short.
     #[test]
     fn a_sprite_needs_all_its_words() {
         let bytes = include_bytes!("../../../../fixtures/android/sprite-no-fit.agcb");
@@ -686,7 +686,25 @@ pub mod tests {
             log.iter().any(|line| line.contains("RUNTIME-HOST")),
             "{log:?}"
         );
-        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 12);
+        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 8);
+    }
+
+    /// A source rect component past the `i32` range (4294967297, which
+    /// would wrap to 1 as a `u32`) goes out as -1 in its word: the
+    /// painter refuses a negative origin or size and draws nothing,
+    /// instead of drawing the wrapped rect.
+    #[test]
+    fn an_out_of_range_source_rect_goes_out_as_minus_one() {
+        let bytes = include_bytes!("../../../../fixtures/android/sprite-wrap.agcb");
+        let (result, frames, _) = play(bytes, &[]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(frames.len(), 1);
+        // Two sprites of 14 words: op, id, columns, rows, src_x, src_y, src_w, src_h, ...
+        assert_eq!(frames[0].len(), 28);
+        assert_eq!(frames[0][4], u32::MAX, "src_x of the first sprite");
+        assert_eq!(frames[0][6], 1, "src_w of the first sprite");
+        assert_eq!(frames[0][14 + 4], 0, "src_x of the second sprite");
+        assert_eq!(frames[0][14 + 6], u32::MAX, "src_w of the second sprite");
     }
 
     #[test]
