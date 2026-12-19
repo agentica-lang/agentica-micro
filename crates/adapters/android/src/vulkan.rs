@@ -18,7 +18,7 @@
 //! backpressure it has today because a frame is taken from the surface
 //! only here, one at a time, exactly as the UI thread took it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const SEGMENTS: usize = 24;
@@ -66,7 +66,12 @@ fn number(word: u32) -> f32 {
 /// program's size, so the same words draw the same on any density.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn disc(out: &mut Vec<Vertex>, x: f32, y: f32, radius: f32, rgba: [f32; 4], dp: [f32; 2]) {
-    if out.len() + 3 * SEGMENTS > MAX_VERTICES || radius <= 0.0 {
+    if out.len() + 3 * SEGMENTS > MAX_VERTICES
+        || radius <= 0.0
+        || !x.is_finite()
+        || !y.is_finite()
+        || !radius.is_finite()
+    {
         return;
     }
     let clip = |px: f32, py: f32| [2.0 * px / dp[0] - 1.0, 1.0 - 2.0 * py / dp[1]];
@@ -155,20 +160,71 @@ pub fn decode(words: &[u32], dp: [f32; 2]) -> Decoded {
     decoded
 }
 
+/// The run the frames belong to: bumped by `reset` before a new run
+/// begins, so a renderer of an old run can never take its frames, even
+/// if a command of theirs is still queued or timed out.
+static SESSION: AtomicU64 = AtomicU64::new(0);
+
+/// How one draw ended, classified where the result is read so the
+/// policy can be tested without a device.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) enum DrawOutcome {
+    /// Presented, and the fence settled: sync objects may be reused.
+    Presented,
+    /// Presented, but the swapchain should be rebuilt next frame.
+    PresentedRecreate,
+    /// Nothing was acquired or submitted: try again next frame.
+    Skip,
+    /// The swapchain is gone: rebuild swapchain and sync objects.
+    Recreate,
+    /// Anything else: stop here and let the Java painter take over.
+    Fallback,
+}
+
+/// `vkAcquireNextImageKHR` results: 0 ok, 1 not ready, 2 timeout,
+/// 1000001003 suboptimal (still usable), -1000001004 out of date.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn classify_acquire(result: i32) -> DrawOutcome {
+    match result {
+        0 => DrawOutcome::Presented,
+        1 | 2 => DrawOutcome::Skip,
+        1000001003 => DrawOutcome::PresentedRecreate,
+        -1000001004 => DrawOutcome::Recreate,
+        _ => DrawOutcome::Fallback,
+    }
+}
+
+/// `vkQueuePresentKHR` results, as `classify_acquire`.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn classify_present(result: i32, suboptimal_acquired: bool) -> DrawOutcome {
+    match result {
+        0 if suboptimal_acquired => DrawOutcome::PresentedRecreate,
+        0 => DrawOutcome::Presented,
+        1000001003 => DrawOutcome::PresentedRecreate,
+        -1000001004 => DrawOutcome::Recreate,
+        _ => DrawOutcome::Fallback,
+    }
+}
+
 /// Whether the GPU path is on: frames are taken here, not by Java.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Turns the GPU path on or off at the program's request (`Canvas.vulkan`).
 /// `true` is answered only once a renderer runs and its probe passed; a
-/// failure later is silent and the Java painter resumes by itself.
-pub fn set_enabled(on: bool, surface: &crate::surface::Surface) -> bool {
+/// failure later is silent and the Java painter resumes by itself. This
+/// never spawns the renderer: the window that arrives from JNI does
+/// (the only `&'static Surface` lives there), so with no window yet the
+/// answer is `false` and the caller keeps the Java painter.
+pub fn set_enabled(on: bool) -> bool {
     #[cfg(target_os = "android")]
     {
-        renderer::set_enabled(on, surface)
+        renderer::set_enabled(on)
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (on, surface);
+        let _ = on;
+        ACTIVE.store(false, Ordering::SeqCst);
         false
     }
 }
@@ -179,34 +235,49 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::SeqCst)
 }
 
-/// A surface window arrived in pixels; `jni.rs` owns releasing it after
-/// `gpu_gone` answers.
+/// The current run number, for tests.
+#[cfg(test)]
+fn current_session() -> u64 {
+    SESSION.load(Ordering::SeqCst)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) use renderer::NativeWindow;
+
+/// A surface window arrived in pixels; ownership moves to the renderer.
+/// `false` means it was never queued (the handle is then released at
+/// once, unused).
 #[cfg(target_os = "android")]
 pub(crate) fn gpu_window(
-    window: usize,
+    window: NativeWindow,
     width: u32,
     height: u32,
     surface: &'static crate::surface::Surface,
-) {
-    renderer::set_window(window, width, height, surface);
+) -> bool {
+    renderer::set_window(window, width, height, surface)
 }
 
-/// The surface window changed size in pixels.
+/// The surface window changed size in pixels. Never blocks the caller;
+/// the renderer coalesces a burst to the latest size.
 #[cfg(target_os = "android")]
 pub(crate) fn gpu_resize(width: u32, height: u32) {
     renderer::resize(width, height);
 }
 
-/// The surface window went away; blocks until the swapchain is destroyed.
+/// The surface window went away. Waits a bounded time for the ack; the
+/// window stays the renderer's either way and is released there after
+/// teardown, never here on a timeout.
 #[cfg(target_os = "android")]
 pub(crate) fn gpu_gone() {
     renderer::gone();
 }
 
-/// A new run in this process starts with the Java painter.
+/// A new run in this process starts with the Java painter. Called from
+/// `Native.begin` before the surface begins its new run, so no frame
+/// of the new run can be taken by the old renderer.
 pub(crate) fn reset() {
-    #[cfg(target_os = "android")]
-    renderer::reset();
+    SESSION.fetch_add(1, Ordering::SeqCst);
+    ACTIVE.store(false, Ordering::SeqCst);
 }
 
 /// Whether the render thread is alive to take frames.
@@ -224,12 +295,15 @@ pub(crate) fn alive() -> bool {
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod renderer {
-    use super::{ACTIVE, Decoded, MAX_VERTICES, Vertex, decode};
+    use super::{
+        ACTIVE, Decoded, DrawOutcome, MAX_VERTICES, SESSION, Vertex, classify_acquire,
+        classify_present, decode,
+    };
     use crate::surface::{Surface, Taken};
     use std::ffi::c_void;
+    use std::sync::Mutex;
     use std::sync::atomic::Ordering;
-    use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::mpsc::Receiver;
     use std::time::Duration;
 
     type Handle = *mut c_void;
@@ -238,112 +312,37 @@ mod renderer {
     const FIFO: i32 = 2;
     const FORMAT_B8G8R8A8_SRGB: i32 = 50;
     const FORMAT_R8G8B8A8_SRGB: i32 = 43;
+    const NULL: *mut c_void = std::ptr::null_mut();
 
-    enum Command {
-        /// Probe (and, with `on`, prepare): answer on the channel.
-        Set(bool, SyncSender<bool>),
-        /// A surface window arrived, of this pixel size.
-        Window(usize, u32, u32, SyncSender<()>),
-        /// The window changed size in pixels.
-        Resize(u32, u32),
-        /// The window went away: destroy the swapchain, then answer.
-        Gone(SyncSender<()>),
-    }
+    /// An owned `ANativeWindow`, released only by the renderer that holds
+    /// it, after its swapchain is destroyed. Dropping a queued command
+    /// drops the handle with it, so a window is released exactly once and
+    /// never by a caller that merely timed out waiting.
+    #[cfg(target_os = "android")]
+    pub(crate) struct NativeWindow(pub(crate) *mut std::ffi::c_void);
 
-    static SENDER: OnceLock<Mutex<Option<SyncSender<Command>>>> = OnceLock::new();
-    pub(crate) static RUNNING: std::sync::atomic::AtomicBool =
-        std::sync::atomic::AtomicBool::new(false);
-
-    fn sender() -> &'static Mutex<Option<SyncSender<Command>>> {
-        SENDER.get_or_init(|| Mutex::new(None))
-    }
-
-    /// Starts the render thread if it is not running. The surface is the
-    /// one static in `jni.rs`, so the thread may hold it forever.
-    fn ensure(surface: &'static Surface) -> Option<SyncSender<Command>> {
-        let mut slot = sender()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if slot.is_some() && RUNNING.load(Ordering::Relaxed) {
-            return slot.clone();
-        }
-        let (tx, rx) = sync_channel::<Command>(4);
-        *slot = Some(tx.clone());
-        drop(slot);
-        RUNNING.store(true, Ordering::Relaxed);
-        std::thread::Builder::new()
-            .name("agentica-vulkan".into())
-            .spawn(move || run(surface, rx))
-            .ok()?;
-        Some(tx)
-    }
-
-    fn send(command: Command) -> bool {
-        let slot = sender()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match slot.as_ref() {
-            Some(tx) => tx.send(command).is_ok(),
-            None => false,
-        }
-    }
-
-    pub(super) fn set_enabled(on: bool, surface: &Surface) -> bool {
-        if !on {
-            ACTIVE.store(false, Ordering::Relaxed);
-            let (tx, rx) = sync_channel(1);
-            if send(Command::Set(false, tx)) {
-                let _ = rx.recv_timeout(Duration::from_secs(2));
+    #[cfg(target_os = "android")]
+    impl Drop for NativeWindow {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: this handle came from ANativeWindow_fromSurface and
+                // is dropped once, here, on the thread that owns it.
+                unsafe {
+                    #[link(name = "android")]
+                    unsafe extern "C" {
+                        fn ANativeWindow_release(window: *mut std::ffi::c_void);
+                    }
+                    ANativeWindow_release(self.0);
+                }
+                self.0 = std::ptr::null_mut();
             }
-            return false;
-        }
-        // SAFETY: the only Surface is the static in jni.rs; a Canvas is
-        // made with it (run.rs). The reference never dangles.
-        let surface: &'static Surface = unsafe { std::mem::transmute(surface) };
-        let Some(tx) = ensure(surface) else {
-            return false;
-        };
-        let (reply_tx, reply_rx) = sync_channel(1);
-        if tx.send(Command::Set(true, reply_tx)).is_err() {
-            return false;
-        }
-        reply_rx
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap_or(false)
-    }
-
-    /// A window arrived. Blocks until the renderer handled it, so the
-    /// caller can release nothing early and draw nothing stale.
-    pub(crate) fn set_window(window: usize, width: u32, height: u32, surface: &'static Surface) {
-        if ensure(surface).is_none() {
-            return;
-        }
-        let (tx, rx) = sync_channel(1);
-        if send(Command::Window(window, width, height, tx)) {
-            let _ = rx.recv_timeout(Duration::from_secs(5));
         }
     }
 
-    pub(crate) fn resize(width: u32, height: u32) {
-        send(Command::Resize(width, height));
-    }
-
-    /// The window went away: the renderer waits idle and destroys the
-    /// swapchain, and only then answers, so the window may be released.
-    pub(crate) fn gone() {
-        ACTIVE.store(false, Ordering::Relaxed);
-        let (tx, rx) = sync_channel(1);
-        if send(Command::Gone(tx)) {
-            let _ = rx.recv_timeout(Duration::from_secs(5));
-        }
-    }
-
-    /// For a new run in this process: no window is held yet.
-    pub(crate) fn reset() {
-        ACTIVE.store(false, Ordering::Relaxed);
-    }
-
-    // -- FFI ------------------------------------------------------------
+    // SAFETY: ownership of the window moves exactly once, through the
+    // command channel, to the renderer thread that releases it;
+    // ANativeWindow itself is a thread-safe reference.
+    unsafe impl Send for NativeWindow {}
 
     #[repr(C)]
     struct ApplicationInfo {
@@ -402,7 +401,7 @@ mod renderer {
         flags: u32,
         queue_count: u32,
         timestamp_bits: u32,
-        granularity: [f32; 3],
+        granularity: [u32; 3],
     }
 
     #[repr(C)]
@@ -600,10 +599,11 @@ mod renderer {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    struct SimpleState {
+    struct CommandBufferBeginInfo {
         s_type: i32,
         next: *const c_void,
         flags: u32,
+        inheritance: *const c_void,
     }
 
     #[repr(C)]
@@ -760,7 +760,7 @@ mod renderer {
         type_count: u32,
         types: [MemoryType; 32],
         heap_count: u32,
-        heaps: [MemoryHeap; 32],
+        heaps: [MemoryHeap; 16],
     }
 
     #[repr(C)]
@@ -884,6 +884,7 @@ mod renderer {
         fn vkDestroyDevice(device: Handle, alloc: *const c_void);
         fn vkGetDeviceQueue(device: Handle, family: u32, index: u32, queue: *mut Handle);
         fn vkGetDeviceProcAddr(device: Handle, name: *const i8) -> *const c_void;
+        fn vkGetInstanceProcAddr(instance: Handle, name: *const i8) -> *const c_void;
         fn vkCreateImageView(
             device: Handle,
             info: *const ImageViewCreateInfo,
@@ -975,7 +976,7 @@ mod renderer {
             buffers: *mut Handle,
         ) -> Result;
         fn vkResetCommandBuffer(buffer: Handle, flags: u32) -> Result;
-        fn vkBeginCommandBuffer(buffer: Handle, info: *const c_void) -> Result;
+        fn vkBeginCommandBuffer(buffer: Handle, info: *const CommandBufferBeginInfo) -> Result;
         fn vkEndCommandBuffer(buffer: Handle) -> Result;
         fn vkCmdSetViewport(buffer: Handle, first: u32, count: u32, viewports: *const Viewport);
         fn vkCmdSetScissor(buffer: Handle, first: u32, count: u32, scissors: *const Rect2d);
@@ -1092,10 +1093,6 @@ mod renderer {
         destroy_surface: unsafe extern "C" fn(Handle, Handle, *const c_void),
     }
 
-    const NULL: *mut c_void = std::ptr::null_mut();
-    const OUT_OF_DATE: i32 = -1000001004;
-    const SUBOPTIMAL: i32 = -1000001003;
-
     fn proc<T: Sized>(table: *mut c_void, name: &[u8]) -> Option<T> {
         // SAFETY: the caller names a Vulkan entry point; a missing one is
         // a failed probe, never a call through null. Function pointers and
@@ -1116,11 +1113,39 @@ mod renderer {
         }
     }
 
+    // Layouts transcribed from the pinned NDK vulkan_core.h.
+    const _: () = {
+        assert!(std::mem::size_of::<CommandBufferBeginInfo>() == 32);
+        assert!(std::mem::offset_of!(CommandBufferBeginInfo, inheritance) == 24);
+        assert!(std::mem::size_of::<MemoryProperties>() == 520);
+        assert!(std::mem::offset_of!(MemoryProperties, heaps) == 264);
+        assert!(std::mem::size_of::<QueueFamily>() == 24);
+        assert!(std::mem::offset_of!(QueueFamily, granularity) == 12);
+    };
+
+    fn instance_proc<T: Sized>(instance: Handle, name: &[u8]) -> Option<T> {
+        // SAFETY: as `proc`, at the instance level. Surface creation and
+        // the physical-device surface queries are instance functions.
+        unsafe {
+            let found = vkGetInstanceProcAddr(instance, name.as_ptr().cast::<i8>());
+            if found.is_null() {
+                None
+            } else {
+                // SAFETY: every `T` here is a Vulkan function pointer type
+                // (one pointer wide), as the callers pass.
+                Some(std::mem::transmute_copy::<*const c_void, T>(&found))
+            }
+        }
+    }
+
     struct Swapchain {
         handle: Handle,
         surface: Handle,
         extent: Extent2d,
+        /// (image view, framebuffer) per swapchain image.
         views: Vec<(Handle, Handle)>,
+        /// One present semaphore per image, with the swapchain.
+        rendered: Vec<Handle>,
         render_pass: Handle,
         pipeline: Handle,
         layout: Handle,
@@ -1133,9 +1158,10 @@ mod renderer {
         family: u32,
         queue: Handle,
         extensions: Extensions,
-        window: usize,
+        window: Option<NativeWindow>,
         extent: Extent2d,
         wanted: bool,
+        announced: bool,
         swapchain: Option<Box<Swapchain>>,
         pool: Handle,
         commands: Handle,
@@ -1143,7 +1169,6 @@ mod renderer {
         vertex_memory: Handle,
         vertex_mapped: *mut c_void,
         image_ready: Handle,
-        rendered: Handle,
         fence: Handle,
     }
 
@@ -1224,7 +1249,7 @@ mod renderer {
                             flags: 0,
                             queue_count: 0,
                             timestamp_bits: 0,
-                            granularity: [0.0; 3],
+                            granularity: [0; 3],
                         };
                         families.max(1) as usize
                     ];
@@ -1282,25 +1307,33 @@ mod renderer {
                     vkDestroyDevice(device, std::ptr::null());
                     return None;
                 }
+                // Surface creation and queries come from the instance;
+                // swapchain calls come from the device.
                 let extensions = match (|| {
                     Some(Extensions {
-                        create_surface: proc(device, b"vkCreateAndroidSurfaceKHR\0")?,
-                        surface_support: proc(device, b"vkGetPhysicalDeviceSurfaceSupportKHR\0")?,
-                        surface_capabilities: proc(
-                            device,
+                        create_surface: instance_proc(instance, b"vkCreateAndroidSurfaceKHR\0")?,
+                        surface_support: instance_proc(
+                            instance,
+                            b"vkGetPhysicalDeviceSurfaceSupportKHR\0",
+                        )?,
+                        surface_capabilities: instance_proc(
+                            instance,
                             b"vkGetPhysicalDeviceSurfaceCapabilitiesKHR\0",
                         )?,
-                        surface_formats: proc(device, b"vkGetPhysicalDeviceSurfaceFormatsKHR\0")?,
-                        surface_present_modes: proc(
-                            device,
+                        surface_formats: instance_proc(
+                            instance,
+                            b"vkGetPhysicalDeviceSurfaceFormatsKHR\0",
+                        )?,
+                        surface_present_modes: instance_proc(
+                            instance,
                             b"vkGetPhysicalDeviceSurfacePresentModesKHR\0",
                         )?,
+                        destroy_surface: instance_proc(instance, b"vkDestroySurfaceKHR\0")?,
                         create_swapchain: proc(device, b"vkCreateSwapchainKHR\0")?,
                         destroy_swapchain: proc(device, b"vkDestroySwapchainKHR\0")?,
                         get_swapchain_images: proc(device, b"vkGetSwapchainImagesKHR\0")?,
                         acquire_next_image: proc(device, b"vkAcquireNextImageKHR\0")?,
                         queue_present: proc(device, b"vkQueuePresentKHR\0")?,
-                        destroy_surface: proc(device, b"vkDestroySurfaceKHR\0")?,
                     })
                 })() {
                     Some(extensions) => extensions,
@@ -1316,12 +1349,13 @@ mod renderer {
                     family,
                     queue,
                     extensions,
-                    window: 0,
+                    window: None,
                     extent: Extent2d {
                         width: 0,
                         height: 0,
                     },
                     wanted: false,
+                    announced: false,
                     swapchain: None,
                     pool: NULL,
                     commands: NULL,
@@ -1329,7 +1363,6 @@ mod renderer {
                     vertex_memory: NULL,
                     vertex_mapped: std::ptr::null_mut(),
                     image_ready: NULL,
-                    rendered: NULL,
                     fence: NULL,
                 })
             }
@@ -1343,14 +1376,17 @@ mod renderer {
         unsafe fn make_swapchain(&mut self) -> bool {
             // SAFETY: the window and device are checked live on this thread.
             unsafe {
-                if self.window == 0 || self.extent.width == 0 || self.extent.height == 0 {
+                let Some(window) = self.window.as_ref().map(|w| w.0) else {
+                    return false;
+                };
+                if self.extent.width == 0 || self.extent.height == 0 {
                     return false;
                 }
                 let surface_info = AndroidSurfaceCreateInfo {
                     s_type: 1000008000,
                     next: std::ptr::null(),
                     flags: 0,
-                    window: self.window as *mut c_void,
+                    window,
                 };
                 let mut surface: Handle = NULL;
                 if (self.extensions.create_surface)(
@@ -1378,6 +1414,11 @@ mod renderer {
                 // SAFETY: a zeroed capabilities struct is fully overwritten.
                 let mut caps: SurfaceCapabilities = std::mem::zeroed();
                 if (self.extensions.surface_capabilities)(self.physical, surface, &mut caps) != OK {
+                    (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
+                    return false;
+                }
+                if caps.supported_usage_flags & 0x10 == 0 {
+                    // No COLOR_ATTACHMENT usage: nothing to render into.
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
@@ -1410,12 +1451,35 @@ mod renderer {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
-                let format = formats
-                    .iter()
-                    .find(|f| f.format == FORMAT_B8G8R8A8_SRGB || f.format == FORMAT_R8G8B8A8_SRGB)
-                    .or_else(|| formats.first())
-                    .map(|f| f.format)
-                    .unwrap_or(0);
+                // Match format and color space as a pair.
+                let srgb = 0;
+                let pair = |format: i32| {
+                    formats
+                        .iter()
+                        .find(|f| f.format == format && f.color_space == srgb)
+                        .map(|f| (f.format, f.color_space))
+                };
+                let chosen = pair(FORMAT_B8G8R8A8_SRGB)
+                    .or_else(|| pair(FORMAT_R8G8B8A8_SRGB))
+                    .or_else(|| {
+                        formats
+                            .iter()
+                            .find(|f| f.color_space == srgb)
+                            .map(|f| (f.format, f.color_space))
+                    })
+                    .or_else(|| {
+                        // A lone UNDEFINED format means "pick any"; pick
+                        // the preferred pair above.
+                        if formats.len() == 1 && formats[0].format == 0 {
+                            Some((FORMAT_B8G8R8A8_SRGB, srgb))
+                        } else {
+                            formats.first().map(|f| (f.format, f.color_space))
+                        }
+                    });
+                let Some((format, color_space)) = chosen else {
+                    (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
+                    return false;
+                };
                 let mut modes = 0u32;
                 (self.extensions.surface_present_modes)(
                     self.physical,
@@ -1437,18 +1501,30 @@ mod renderer {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
-                let extent = if caps.current_extent.width != u32::MAX {
+                let extent = if caps.current_extent.width != u32::MAX
+                    && caps.current_extent.height != u32::MAX
+                {
                     caps.current_extent
                 } else {
+                    // Clamped only when the range is sane.
+                    let clamped = |value: u32, min: u32, max: u32| {
+                        if min <= max {
+                            value.clamp(min, max)
+                        } else {
+                            value
+                        }
+                    };
                     Extent2d {
-                        width: self
-                            .extent
-                            .width
-                            .clamp(caps.min_image_extent.width, caps.max_image_extent.width),
-                        height: self
-                            .extent
-                            .height
-                            .clamp(caps.min_image_extent.height, caps.max_image_extent.height),
+                        width: clamped(
+                            self.extent.width,
+                            caps.min_image_extent.width,
+                            caps.max_image_extent.width,
+                        ),
+                        height: clamped(
+                            self.extent.height,
+                            caps.min_image_extent.height,
+                            caps.max_image_extent.height,
+                        ),
                     }
                 };
                 if extent.width == 0 || extent.height == 0 {
@@ -1469,7 +1545,7 @@ mod renderer {
                     surface,
                     min_image_count: image_count,
                     image_format: format,
-                    image_color_space: 0,
+                    image_color_space: color_space,
                     image_extent: extent,
                     image_array_layers: 1,
                     image_usage: 0x10,
@@ -1515,6 +1591,15 @@ mod renderer {
                 }
                 images.truncate(image_count as usize);
                 let mut views = Vec::new();
+                let torn =
+                    |renderer: &Self, views: &mut Vec<(Handle, Handle)>, rest: &mut Vec<Handle>| {
+                        for (view, _) in views.drain(..) {
+                            vkDestroyImageView(renderer.device, view, std::ptr::null());
+                        }
+                        for done in rest.drain(..) {
+                            vkDestroyFramebuffer(renderer.device, done, std::ptr::null());
+                        }
+                    };
                 for image in &images {
                     let view_info = ImageViewCreateInfo {
                         s_type: 15,
@@ -1524,14 +1609,12 @@ mod renderer {
                         view_type: 2,
                         format,
                         components: [0, 0, 0, 0],
-                        subresource_range: [0x7, 0, 1, 0, 1],
+                        subresource_range: [0x1, 0, 1, 0, 1],
                     };
                     let mut view: Handle = NULL;
                     if vkCreateImageView(self.device, &view_info, std::ptr::null(), &mut view) != OK
                     {
-                        for (done, _) in views.drain(..) {
-                            vkDestroyImageView(self.device, done, std::ptr::null());
-                        }
+                        torn(self, &mut views, &mut Vec::new());
                         (self.extensions.destroy_swapchain)(
                             self.device,
                             swapchain,
@@ -1540,7 +1623,7 @@ mod renderer {
                         (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                         return false;
                     }
-                    views.push((view, *image));
+                    views.push((view, NULL));
                 }
                 let attachment = AttachmentDescription {
                     flags: 0,
@@ -1593,22 +1676,19 @@ mod renderer {
                 if vkCreateRenderPass(self.device, &pass_info, std::ptr::null(), &mut render_pass)
                     != OK
                 {
-                    for (view, _) in views {
-                        vkDestroyImageView(self.device, view, std::ptr::null());
-                    }
+                    torn(self, &mut views, &mut Vec::new());
                     (self.extensions.destroy_swapchain)(self.device, swapchain, std::ptr::null());
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
-                let mut framebuffers = Vec::new();
-                for (view, _) in &views {
+                for slot in views.iter_mut() {
                     let fb_info = FramebufferCreateInfo {
                         s_type: 37,
                         next: std::ptr::null(),
                         flags: 0,
                         render_pass,
                         attachment_count: 1,
-                        attachments: view,
+                        attachments: &slot.0,
                         width: extent.width,
                         height: extent.height,
                         layers: 1,
@@ -1621,13 +1701,8 @@ mod renderer {
                         &mut framebuffer,
                     ) != OK
                     {
-                        for done in framebuffers.drain(..) {
-                            vkDestroyFramebuffer(self.device, done, std::ptr::null());
-                        }
                         vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
-                        for (view, _) in views {
-                            vkDestroyImageView(self.device, view, std::ptr::null());
-                        }
+                        torn(self, &mut views, &mut Vec::new());
                         (self.extensions.destroy_swapchain)(
                             self.device,
                             swapchain,
@@ -1636,33 +1711,64 @@ mod renderer {
                         (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                         return false;
                     }
-                    framebuffers.push(framebuffer);
+                    slot.1 = framebuffer;
                 }
-                // The pipeline is made once per swapchain (its render pass
-                // and format are the swapchain's); the viewport is dynamic.
                 let Some((pipeline, layout)) = self.make_pipeline(format, render_pass) else {
-                    for done in framebuffers {
-                        vkDestroyFramebuffer(self.device, done, std::ptr::null());
-                    }
+                    let mut made: Vec<Handle> = views
+                        .iter()
+                        .map(|slot| slot.1)
+                        .filter(|h| !h.is_null())
+                        .collect();
                     vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
-                    for (view, _) in views {
-                        vkDestroyImageView(self.device, view, std::ptr::null());
-                    }
+                    torn(self, &mut views, &mut made);
                     (self.extensions.destroy_swapchain)(self.device, swapchain, std::ptr::null());
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 };
-                // Paired as (image view, framebuffer) for draw and drop.
-                let views: Vec<(Handle, Handle)> = views
-                    .into_iter()
-                    .zip(framebuffers)
-                    .map(|((view, _image), framebuffer)| (view, framebuffer))
-                    .collect();
+                let mut rendered = Vec::new();
+                let semaphore_info = SemaphoreCreateInfo {
+                    s_type: 9,
+                    next: std::ptr::null(),
+                    flags: 0,
+                };
+                for _ in &views {
+                    let mut semaphore: Handle = NULL;
+                    if vkCreateSemaphore(
+                        self.device,
+                        &semaphore_info,
+                        std::ptr::null(),
+                        &mut semaphore,
+                    ) != OK
+                        || semaphore.is_null()
+                    {
+                        for done in rendered.drain(..) {
+                            vkDestroySemaphore(self.device, done, std::ptr::null());
+                        }
+                        vkDestroyPipeline(self.device, pipeline, std::ptr::null());
+                        vkDestroyPipelineLayout(self.device, layout, std::ptr::null());
+                        let mut made: Vec<Handle> = views
+                            .iter()
+                            .map(|slot| slot.1)
+                            .filter(|h| !h.is_null())
+                            .collect();
+                        vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
+                        torn(self, &mut views, &mut made);
+                        (self.extensions.destroy_swapchain)(
+                            self.device,
+                            swapchain,
+                            std::ptr::null(),
+                        );
+                        (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
+                        return false;
+                    }
+                    rendered.push(semaphore);
+                }
                 self.swapchain = Some(Box::new(Swapchain {
                     handle: swapchain,
                     surface,
                     extent,
                     views,
+                    rendered,
                     render_pass,
                     pipeline,
                     layout,
@@ -1714,7 +1820,13 @@ mod renderer {
                 const VERT: &[u8] = include_bytes!("../shaders/ball_vert.spv");
                 const FRAG: &[u8] = include_bytes!("../shaders/ball_frag.spv");
                 let vert = shader(VERT)?;
-                let frag = shader(FRAG)?;
+                let frag = match shader(FRAG) {
+                    Some(frag) => frag,
+                    None => {
+                        vkDestroyShaderModule(self.device, vert, std::ptr::null());
+                        return None;
+                    }
+                };
                 let fail = |device: Handle, vert: Handle, frag: Handle| {
                     vkDestroyShaderModule(device, vert, std::ptr::null());
                     vkDestroyShaderModule(device, frag, std::ptr::null());
@@ -1894,170 +2006,234 @@ mod renderer {
 
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn make_frame(&mut self) -> bool {
-            // SAFETY: creates are checked; a partial frame frees its own.
+            // SAFETY: everything is built in locals first; a failure
+            // destroys what this attempt made and leaves the fields
+            // null, so draw never sees a half-made frame and the next
+            // prepare retries from nothing.
             unsafe {
-                if self.pool.is_null() {
-                    let info = CommandPoolCreateInfo {
-                        s_type: 39,
-                        next: std::ptr::null(),
-                        flags: 0x2,
-                        queue_family_index: self.family,
-                    };
-                    if vkCreateCommandPool(self.device, &info, std::ptr::null(), &mut self.pool)
-                        != OK
-                        || self.pool.is_null()
-                    {
-                        return false;
-                    }
-                    let alloc = CommandBufferAllocateInfo {
-                        s_type: 40,
-                        next: std::ptr::null(),
-                        command_pool: self.pool,
-                        level: 0,
-                        count: 1,
-                    };
-                    if vkAllocateCommandBuffers(self.device, &alloc, &mut self.commands) != OK {
-                        return false;
-                    }
+                if !self.pool.is_null() && !self.commands.is_null() && !self.vertex_buffer.is_null()
+                {
+                    return self.make_sync();
                 }
-                if self.vertex_buffer.is_null() {
-                    let info = BufferCreateInfo {
-                        s_type: 12,
-                        next: std::ptr::null(),
-                        flags: 0,
-                        size: (MAX_VERTICES * Vertex::SIZE) as u64,
-                        usage: 0x80,
-                        sharing_mode: 0,
-                        queue_family_index_count: 0,
-                        queue_family_indices: std::ptr::null(),
-                    };
-                    let mut buffer: Handle = NULL;
-                    if vkCreateBuffer(self.device, &info, std::ptr::null(), &mut buffer) != OK {
-                        return false;
-                    }
-                    let mut requirements: MemoryRequirements = std::mem::zeroed();
-                    vkGetBufferMemoryRequirements(self.device, buffer, &mut requirements);
-                    let mut properties: MemoryProperties = std::mem::zeroed();
-                    vkGetPhysicalDeviceMemoryProperties(self.physical, &mut properties);
-                    let host = (0..properties.type_count.min(32) as usize).find(|index| {
-                        requirements.memory_type_bits & (1u32 << index) != 0
-                            && properties.types[*index].property_flags & 0x6 == 0x6
-                    });
-                    let Some(index) = host else {
-                        vkDestroyBuffer(self.device, buffer, std::ptr::null());
-                        return false;
-                    };
-                    let alloc = MemoryAllocateInfo {
-                        s_type: 5,
-                        next: std::ptr::null(),
-                        allocation_size: requirements.size,
-                        memory_type_index: index as u32,
-                    };
-                    let mut memory: Handle = NULL;
-                    if vkAllocateMemory(self.device, &alloc, std::ptr::null(), &mut memory) != OK {
-                        vkDestroyBuffer(self.device, buffer, std::ptr::null());
-                        return false;
-                    }
-                    if vkBindBufferMemory(self.device, buffer, memory, 0) != OK {
-                        vkFreeMemory(self.device, memory, std::ptr::null());
-                        vkDestroyBuffer(self.device, buffer, std::ptr::null());
-                        return false;
-                    }
-                    let mut mapped: *mut c_void = std::ptr::null_mut();
-                    if vkMapMemory(self.device, memory, 0, u64::MAX, 0, &mut mapped) != OK
-                        || mapped.is_null()
-                    {
-                        vkFreeMemory(self.device, memory, std::ptr::null());
-                        vkDestroyBuffer(self.device, buffer, std::ptr::null());
-                        return false;
-                    }
-                    self.vertex_buffer = buffer;
-                    self.vertex_memory = memory;
-                    self.vertex_mapped = mapped;
+                self.drop_sync();
+                if !self.pool.is_null() {
+                    vkDestroyCommandPool(self.device, self.pool, std::ptr::null());
+                    self.pool = NULL;
+                    self.commands = NULL;
                 }
-                if self.image_ready.is_null() {
-                    let info = SemaphoreCreateInfo {
-                        s_type: 9,
-                        next: std::ptr::null(),
-                        flags: 0,
-                    };
-                    if vkCreateSemaphore(
-                        self.device,
-                        &info,
-                        std::ptr::null(),
-                        &mut self.image_ready,
-                    ) != OK
-                        || vkCreateSemaphore(
-                            self.device,
-                            &info,
-                            std::ptr::null(),
-                            &mut self.rendered,
-                        ) != OK
-                    {
-                        return false;
+                if !self.vertex_buffer.is_null() {
+                    if !self.vertex_mapped.is_null() {
+                        vkUnmapMemory(self.device, self.vertex_memory);
+                        self.vertex_mapped = std::ptr::null_mut();
                     }
-                    let fence_info = FenceCreateInfo {
-                        s_type: 8,
-                        next: std::ptr::null(),
-                        flags: 0x1,
-                    };
-                    if vkCreateFence(self.device, &fence_info, std::ptr::null(), &mut self.fence)
-                        != OK
-                    {
-                        return false;
-                    }
+                    vkDestroyBuffer(self.device, self.vertex_buffer, std::ptr::null());
+                    self.vertex_buffer = NULL;
                 }
+                if !self.vertex_memory.is_null() {
+                    vkFreeMemory(self.device, self.vertex_memory, std::ptr::null());
+                    self.vertex_memory = NULL;
+                }
+                let pool_info = CommandPoolCreateInfo {
+                    s_type: 39,
+                    next: std::ptr::null(),
+                    flags: 0x2,
+                    queue_family_index: self.family,
+                };
+                let mut pool: Handle = NULL;
+                if vkCreateCommandPool(self.device, &pool_info, std::ptr::null(), &mut pool) != OK
+                    || pool.is_null()
+                {
+                    return false;
+                }
+                let alloc = CommandBufferAllocateInfo {
+                    s_type: 40,
+                    next: std::ptr::null(),
+                    command_pool: pool,
+                    level: 0,
+                    count: 1,
+                };
+                let mut commands: Handle = NULL;
+                if vkAllocateCommandBuffers(self.device, &alloc, &mut commands) != OK
+                    || commands.is_null()
+                {
+                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
+                    return false;
+                }
+                let buffer_info = BufferCreateInfo {
+                    s_type: 12,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    size: (MAX_VERTICES * Vertex::SIZE) as u64,
+                    usage: 0x80,
+                    sharing_mode: 0,
+                    queue_family_index_count: 0,
+                    queue_family_indices: std::ptr::null(),
+                };
+                let mut buffer: Handle = NULL;
+                if vkCreateBuffer(self.device, &buffer_info, std::ptr::null(), &mut buffer) != OK
+                    || buffer.is_null()
+                {
+                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
+                    return false;
+                }
+                let mut requirements: MemoryRequirements = std::mem::zeroed();
+                vkGetBufferMemoryRequirements(self.device, buffer, &mut requirements);
+                let mut properties: MemoryProperties = std::mem::zeroed();
+                vkGetPhysicalDeviceMemoryProperties(self.physical, &mut properties);
+                let host = (0..properties.type_count.min(32) as usize).find(|index| {
+                    requirements.memory_type_bits & (1u32 << index) != 0
+                        && properties.types[*index].property_flags & 0x6 == 0x6
+                });
+                let Some(index) = host else {
+                    vkDestroyBuffer(self.device, buffer, std::ptr::null());
+                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
+                    return false;
+                };
+                let mem_info = MemoryAllocateInfo {
+                    s_type: 5,
+                    next: std::ptr::null(),
+                    allocation_size: requirements.size,
+                    memory_type_index: index as u32,
+                };
+                let mut memory: Handle = NULL;
+                if vkAllocateMemory(self.device, &mem_info, std::ptr::null(), &mut memory) != OK
+                    || memory.is_null()
+                {
+                    vkDestroyBuffer(self.device, buffer, std::ptr::null());
+                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
+                    return false;
+                }
+                if vkBindBufferMemory(self.device, buffer, memory, 0) != OK {
+                    vkFreeMemory(self.device, memory, std::ptr::null());
+                    vkDestroyBuffer(self.device, buffer, std::ptr::null());
+                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
+                    return false;
+                }
+                let mut mapped: *mut c_void = std::ptr::null_mut();
+                if vkMapMemory(self.device, memory, 0, u64::MAX, 0, &mut mapped) != OK
+                    || mapped.is_null()
+                {
+                    vkFreeMemory(self.device, memory, std::ptr::null());
+                    vkDestroyBuffer(self.device, buffer, std::ptr::null());
+                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
+                    return false;
+                }
+                self.pool = pool;
+                self.commands = commands;
+                self.vertex_buffer = buffer;
+                self.vertex_memory = memory;
+                self.vertex_mapped = mapped;
+                self.make_sync()
+            }
+        }
+
+        // SAFETY: same contract as `make_swapchain`.
+        unsafe fn make_sync(&mut self) -> bool {
+            // SAFETY: locals first, assigned only when all three exist;
+            // the fence starts signaled so the first wait passes.
+            unsafe {
+                if !self.image_ready.is_null() && !self.fence.is_null() {
+                    return true;
+                }
+                self.drop_sync();
+                let info = SemaphoreCreateInfo {
+                    s_type: 9,
+                    next: std::ptr::null(),
+                    flags: 0,
+                };
+                let mut image_ready: Handle = NULL;
+                let mut fence: Handle = NULL;
+                if vkCreateSemaphore(self.device, &info, std::ptr::null(), &mut image_ready) != OK
+                    || image_ready.is_null()
+                {
+                    return false;
+                }
+                let fence_info = FenceCreateInfo {
+                    s_type: 8,
+                    next: std::ptr::null(),
+                    flags: 0x1,
+                };
+                if vkCreateFence(self.device, &fence_info, std::ptr::null(), &mut fence) != OK
+                    || fence.is_null()
+                {
+                    vkDestroySemaphore(self.device, image_ready, std::ptr::null());
+                    return false;
+                }
+                self.image_ready = image_ready;
+                self.fence = fence;
                 true
+            }
+        }
+
+        // SAFETY: same contract as `make_swapchain`.
+        unsafe fn drop_sync(&mut self) {
+            // SAFETY: nulls are skipped; handles are nulled after use so
+            // a second call (or Drop after a failure) is a no-op.
+            unsafe {
+                if !self.image_ready.is_null() {
+                    vkDestroySemaphore(self.device, self.image_ready, std::ptr::null());
+                    self.image_ready = NULL;
+                }
+                if !self.fence.is_null() {
+                    vkDestroyFence(self.device, self.fence, std::ptr::null());
+                    self.fence = NULL;
+                }
             }
         }
 
         // SAFETY: same contract as `make_swapchain`; `decoded` fits the
         // bounded vertex buffer by construction.
-        unsafe fn draw(&mut self, decoded: &Decoded) -> bool {
-            // SAFETY: the fence guards reuse; every Vulkan result is read.
+        unsafe fn draw(&mut self, decoded: &Decoded) -> DrawOutcome {
+            // SAFETY: waits are bounded and checked; a failed command
+            // path reports Fallback so the caller rebuilds sync objects
+            // instead of reusing possibly-signaled semaphores.
             unsafe {
+                use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
+                if self.commands.is_null() || self.fence.is_null() || self.vertex_mapped.is_null() {
+                    return Fallback;
+                }
                 let Some(swapchain) = self.swapchain.as_deref() else {
-                    return false;
+                    return Fallback;
                 };
-                if vkWaitForFences(self.device, 1, &self.fence, 1, u64::MAX) != OK {
-                    return false;
+                if vkWaitForFences(self.device, 1, &self.fence, 1, WAIT_NS) != OK {
+                    return Fallback;
                 }
                 let mut image = 0u32;
-                let acquired = (self.extensions.acquire_next_image)(
+                let acquired = classify_acquire((self.extensions.acquire_next_image)(
                     self.device,
                     swapchain.handle,
-                    u64::MAX,
+                    WAIT_NS,
                     self.image_ready,
                     NULL,
                     &mut image,
-                );
-                if acquired == OUT_OF_DATE {
-                    return false;
+                ));
+                let suboptimal = acquired == PresentedRecreate;
+                match acquired {
+                    Presented | PresentedRecreate => {}
+                    Skip => return Skip,
+                    Recreate => return Recreate,
+                    Fallback => return Fallback,
                 }
-                if acquired != OK && acquired != SUBOPTIMAL {
-                    return false;
+                if image as usize >= swapchain.views.len() {
+                    return Fallback;
                 }
                 let vertices = &decoded.vertices;
-                let bytes = vertices.len() * Vertex::SIZE;
                 std::ptr::copy_nonoverlapping(
                     vertices.as_ptr().cast::<u8>(),
                     self.vertex_mapped.cast::<u8>(),
-                    bytes,
+                    vertices.len() * Vertex::SIZE,
                 );
                 if vkResetCommandBuffer(self.commands, 0) != OK {
-                    return false;
+                    return Fallback;
                 }
-                let begin = SimpleState {
+                let begin = CommandBufferBeginInfo {
                     s_type: 42,
                     next: std::ptr::null(),
                     flags: 0,
+                    inheritance: std::ptr::null(),
                 };
-                if vkBeginCommandBuffer(
-                    self.commands,
-                    &begin as *const SimpleState as *const c_void,
-                ) != OK
-                {
-                    return false;
+                if vkBeginCommandBuffer(self.commands, &begin) != OK {
+                    return Fallback;
                 }
                 let framebuffer = swapchain.views[image as usize].1;
                 let clear = ClearValue {
@@ -2094,8 +2270,9 @@ mod renderer {
                 vkCmdDraw(self.commands, vertices.len() as u32, 1, 0, 0);
                 vkCmdEndRenderPass(self.commands);
                 if vkEndCommandBuffer(self.commands) != OK {
-                    return false;
+                    return Fallback;
                 }
+                let rendered = swapchain.rendered[image as usize];
                 let stage = 0x400u32;
                 let submit = SubmitInfo {
                     s_type: 4,
@@ -2106,30 +2283,35 @@ mod renderer {
                     command_count: 1,
                     commands: &self.commands,
                     signal_count: 1,
-                    signals: &self.rendered,
+                    signals: &rendered,
                 };
-                vkResetFences(self.device, 1, &self.fence);
+                if vkResetFences(self.device, 1, &self.fence) != OK {
+                    return Fallback;
+                }
                 if vkQueueSubmit(self.queue, 1, &submit, self.fence) != OK {
-                    return false;
+                    return Fallback;
                 }
                 let present = PresentInfo {
                     s_type: 1000001001,
                     next: std::ptr::null(),
                     wait_count: 1,
-                    waits: &self.rendered,
+                    waits: &rendered,
                     swapchain_count: 1,
                     swapchains: &swapchain.handle,
                     images: &image,
                     results: std::ptr::null_mut(),
                 };
-                let presented = (self.extensions.queue_present)(self.queue, &present);
-                // One frame in flight: wait before anything is reused, so
-                // the semaphores and buffers are safe to touch again.
-                vkWaitForFences(self.device, 1, &self.fence, 1, u64::MAX);
-                if presented == OUT_OF_DATE || presented == SUBOPTIMAL {
-                    return false;
+                let outcome = classify_present(
+                    (self.extensions.queue_present)(self.queue, &present),
+                    suboptimal,
+                );
+                // One frame in flight: settle before anything is reused.
+                // A timeout here means the sync objects are in an
+                // unknown state, so they are rebuilt, never reused.
+                if vkWaitForFences(self.device, 1, &self.fence, 1, WAIT_NS) != OK {
+                    return Fallback;
                 }
-                presented == OK
+                outcome
             }
         }
 
@@ -2139,6 +2321,9 @@ mod renderer {
             unsafe {
                 vkDeviceWaitIdle(self.device);
                 if let Some(swapchain) = self.swapchain.take() {
+                    for semaphore in &swapchain.rendered {
+                        vkDestroySemaphore(self.device, *semaphore, std::ptr::null());
+                    }
                     for (view, framebuffer) in &swapchain.views {
                         vkDestroyFramebuffer(self.device, *framebuffer, std::ptr::null());
                         vkDestroyImageView(self.device, *view, std::ptr::null());
@@ -2162,172 +2347,221 @@ mod renderer {
 
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn destroy(&mut self) {
-            // SAFETY: everything was made on this thread and dropped here.
+            // SAFETY: called once from Drop (fields are nulled as they
+            // are destroyed, so a panic-time Drop after an explicit
+            // teardown would still be a no-op). Order: swapchain and
+            // its surface first, then the frame, the device, the
+            // instance, and only then the window.
             unsafe {
                 self.drop_swapchain();
+                self.drop_sync();
                 if !self.vertex_mapped.is_null() {
                     vkUnmapMemory(self.device, self.vertex_memory);
+                    self.vertex_mapped = std::ptr::null_mut();
                 }
                 if !self.vertex_buffer.is_null() {
                     vkDestroyBuffer(self.device, self.vertex_buffer, std::ptr::null());
+                    self.vertex_buffer = NULL;
                 }
                 if !self.vertex_memory.is_null() {
                     vkFreeMemory(self.device, self.vertex_memory, std::ptr::null());
-                }
-                if !self.commands.is_null() && !self.pool.is_null() {
-                    // Command buffers die with the pool.
+                    self.vertex_memory = NULL;
                 }
                 if !self.pool.is_null() {
+                    // Command buffers die with the pool.
                     vkDestroyCommandPool(self.device, self.pool, std::ptr::null());
-                }
-                if !self.rendered.is_null() {
-                    vkDestroySemaphore(self.device, self.rendered, std::ptr::null());
-                }
-                if !self.image_ready.is_null() {
-                    vkDestroySemaphore(self.device, self.image_ready, std::ptr::null());
-                }
-                if !self.fence.is_null() {
-                    vkDestroyFence(self.device, self.fence, std::ptr::null());
+                    self.pool = NULL;
+                    self.commands = NULL;
                 }
                 if !self.device.is_null() {
                     vkDestroyDevice(self.device, std::ptr::null());
+                    self.device = NULL;
                 }
                 if !self.instance.is_null() {
                     vkDestroyInstance(self.instance, std::ptr::null());
+                    self.instance = NULL;
                 }
+                self.window = None;
             }
         }
     }
 
     impl Drop for Renderer {
         fn drop(&mut self) {
-            // SAFETY: dropping happens on the render thread or not at all:
-            // the thread owns the only reference.
+            // SAFETY: dropping happens on the render thread or not at
+            // all: the thread owns the only reference. A panic on that
+            // thread unwinds through here, so cleanup still runs.
             unsafe { self.destroy() }
         }
     }
 
-    fn run(surface: &'static Surface, commands: Receiver<Command>) {
-        RUNNING.store(true, Ordering::Relaxed);
-        let mut renderer = Renderer::new();
-        if renderer.is_none() {
-            crate::jni::log_line("vulkan: no instance or device; Canvas fallback");
+    const WAIT_NS: u64 = 1_000_000_000;
+
+    enum Command {
+        Set {
+            on: bool,
+            session: u64,
+            reply: std::sync::mpsc::SyncSender<bool>,
+        },
+        Window {
+            window: NativeWindow,
+            width: u32,
+            height: u32,
+            session: u64,
+        },
+        Resize {
+            width: u32,
+            height: u32,
+            session: u64,
+        },
+        Gone {
+            session: u64,
+            ack: std::sync::mpsc::SyncSender<()>,
+        },
+    }
+
+    type SharedSender = std::sync::mpsc::Sender<Command>;
+
+    static SLOT: Mutex<Option<(u64, SharedSender)>> = Mutex::new(None);
+    static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    pub(crate) static RUNNING: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
+    fn slot() -> &'static Mutex<Option<(u64, SharedSender)>> {
+        &SLOT
+    }
+
+    fn current_sender() -> Option<SharedSender> {
+        slot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|(_, tx)| tx.clone())
+    }
+
+    /// Starts the render thread if none runs. Serialized with shutdown
+    /// by the slot lock: at most one spawn, and a dying thread clears
+    /// the slot only if it is still its own generation.
+    fn ensure(surface: &'static Surface) -> Option<SharedSender> {
+        let mut slot = slot()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, tx)) = slot.as_ref() {
+            return Some(tx.clone());
         }
-        'outer: loop {
-            // Commands first: a gone window must win over a frame.
-            match commands.try_recv() {
-                Ok(Command::Set(on, reply)) => {
-                    let ok = if on {
-                        match renderer.as_mut() {
-                            Some(renderer) => {
-                                renderer.wanted = true;
-                                // SAFETY: the render thread reads its window.
-                                let ready = unsafe { prepare(renderer) };
-                                if ready {
-                                    ACTIVE.store(true, Ordering::Relaxed);
-                                }
-                                ready
-                            }
-                            None => false,
-                        }
-                    } else if let Some(renderer) = renderer.as_mut() {
-                        renderer.wanted = false;
-                        ACTIVE.store(false, Ordering::Relaxed);
-                        true
-                    } else {
-                        ACTIVE.store(false, Ordering::Relaxed);
-                        false
-                    };
-                    let _ = reply.send(ok);
-                    continue 'outer;
-                }
-                Ok(Command::Window(window, width, height, ack)) => {
-                    if let Some(renderer) = renderer.as_mut() {
-                        renderer.window = window;
-                        renderer.extent = Extent2d { width, height };
-                        if renderer.wanted {
-                            // SAFETY: as above.
-                            let ready = unsafe { prepare(renderer) };
-                            ACTIVE.store(ready, Ordering::Relaxed);
-                        }
-                    }
-                    let _ = ack.send(());
-                    continue 'outer;
-                }
-                Ok(Command::Resize(width, height)) => {
-                    if let Some(renderer) = renderer.as_mut() {
-                        renderer.extent = Extent2d { width, height };
-                        if renderer.swapchain.is_some() {
-                            // SAFETY: as above; the swapchain is recreated
-                            // for the new size on the next prepare.
-                            unsafe {
-                                renderer.drop_swapchain();
-                                let ready = prepare(renderer);
-                                ACTIVE.store(ready && renderer.wanted, Ordering::Relaxed);
-                            }
-                        }
-                    }
-                    continue 'outer;
-                }
-                Ok(Command::Gone(ack)) => {
-                    ACTIVE.store(false, Ordering::Relaxed);
-                    if let Some(renderer) = renderer.as_mut() {
-                        renderer.window = 0;
-                        // SAFETY: waits idle before destroying.
-                        unsafe { renderer.drop_swapchain() };
-                    }
-                    let _ = ack.send(());
-                    continue 'outer;
-                }
-                Err(_) => {}
+        let generation = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, rx) = std::sync::mpsc::channel();
+        match std::thread::Builder::new()
+            .name("agentica-vulkan".into())
+            .spawn(move || run(surface, rx, generation))
+        {
+            Ok(_) => {
+                *slot = Some((generation, tx.clone()));
+                Some(tx)
             }
-            let ready = renderer
-                .as_ref()
-                .is_some_and(|r| r.wanted && r.swapchain.is_some());
-            if !ready {
-                std::thread::sleep(Duration::from_millis(1));
-                continue 'outer;
-            }
-            match surface.take() {
-                Taken::Frame(frame) => {
-                    let Some(renderer) = renderer.as_mut() else {
-                        continue 'outer;
-                    };
-                    let (w, h) = surface.size();
-                    let decoded = decode(&frame.words, [w, h]);
-                    // SAFETY: the render thread drew the last frame; the
-                    // fence inside guards reuse.
-                    let drawn = unsafe { renderer.draw(&decoded) };
-                    if !drawn {
-                        // SAFETY: recreate for the current window, or turn
-                        // off so Java resumes with the next frame.
-                        unsafe {
-                            renderer.drop_swapchain();
-                            let ready = prepare(renderer);
-                            if !ready {
-                                ACTIVE.store(false, Ordering::Relaxed);
-                                crate::jni::log_line("vulkan: frame failed; Canvas fallback");
-                                // Drain one frame so `present` unparks:
-                                // this frame was already taken, the next
-                                // one goes to Java from here on.
-                            }
-                        }
-                    }
-                }
-                Taken::Ended => {
-                    ACTIVE.store(false, Ordering::Relaxed);
-                    break 'outer;
-                }
-                Taken::Nothing => {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-            }
+            Err(_) => None,
         }
-        RUNNING.store(false, Ordering::Relaxed);
-        if let Ok(mut slot) = sender().lock() {
-            *slot = None;
+    }
+
+    /// Sends on a cloned handle; the slot lock is never held across a
+    /// send, and the channel is unbounded, so UI and VM threads cannot
+    /// block here. `false` means no renderer owns the command (a window
+    /// carried by a failed send is released with the command, unused).
+    fn send(command: Command) -> bool {
+        match current_sender() {
+            Some(tx) => tx.send(command).is_ok(),
+            None => false,
         }
-        ACTIVE.store(false, Ordering::Relaxed);
+    }
+
+    fn session_now() -> u64 {
+        SESSION.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn set_enabled(on: bool) -> bool {
+        if !on {
+            ACTIVE.store(false, Ordering::SeqCst);
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            if send(Command::Set {
+                on: false,
+                session: session_now(),
+                reply: tx,
+            }) {
+                let _ = rx.recv_timeout(Duration::from_secs(1));
+            }
+            return false;
+        }
+        let Some(tx) = current_sender() else {
+            return false;
+        };
+        let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+        if tx
+            .send(Command::Set {
+                on: true,
+                session: session_now(),
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        reply_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap_or(false)
+    }
+
+    /// Hands the window to the renderer (spawning it if needed). The
+    /// channel is unbounded and ordered, so this neither blocks the UI
+    /// thread nor needs an ack; resize and gone commands queue after it.
+    pub(crate) fn set_window(
+        window: NativeWindow,
+        width: u32,
+        height: u32,
+        surface: &'static Surface,
+    ) -> bool {
+        let Some(tx) = ensure(surface) else {
+            return false;
+        };
+        tx.send(Command::Window {
+            window,
+            width,
+            height,
+            session: session_now(),
+        })
+        .is_ok()
+    }
+
+    pub(crate) fn resize(width: u32, height: u32) {
+        send(Command::Resize {
+            width,
+            height,
+            session: session_now(),
+        });
+    }
+
+    /// Bounded wait for the teardown ack. On a timeout nothing is
+    /// released here: the window belongs to the renderer, which
+    /// releases it when its teardown finishes.
+    pub(crate) fn gone() {
+        ACTIVE.store(false, Ordering::SeqCst);
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        if send(Command::Gone {
+            session: session_now(),
+            ack: tx,
+        }) {
+            let _ = rx.recv_timeout(Duration::from_secs(2));
+        }
+    }
+
+    fn fallback(renderer: &mut Renderer) {
+        // SAFETY: the render thread owns these handles.
+        unsafe {
+            renderer.drop_sync();
+            renderer.drop_swapchain();
+        }
+        renderer.wanted = false;
+        ACTIVE.store(false, Ordering::SeqCst);
+        renderer.log("vulkan: presenting failed; Canvas fallback");
     }
 
     // SAFETY: `renderer` is owned by the render thread calling this.
@@ -2337,9 +2571,9 @@ mod renderer {
             if renderer.swapchain.is_some() {
                 return true;
             }
-            if renderer.window == 0 {
+            if renderer.window.is_none() {
                 // No window to present on yet: unready, so the caller
-                // keeps the Java painter instead of parking its presents.
+                // keeps the Java painter instead of parking presents.
                 return false;
             }
             if !renderer.make_frame() {
@@ -2350,15 +2584,260 @@ mod renderer {
                 renderer.log("vulkan: swapchain setup failed");
                 return false;
             }
-            renderer.log("vulkan: presenting balls (FIFO)");
             true
+        }
+    }
+
+    // SAFETY: `renderer` is owned by the render thread calling this.
+    unsafe fn recreate(renderer: &mut Renderer) -> bool {
+        // SAFETY: as the callers state.
+        unsafe {
+            renderer.drop_sync();
+            renderer.drop_swapchain();
+            prepare(renderer)
+        }
+    }
+
+    fn apply_resize(renderer: &mut Option<Renderer>, width: u32, height: u32) {
+        let Some(renderer) = renderer.as_mut() else {
+            return;
+        };
+        renderer.extent = Extent2d { width, height };
+        if renderer.swapchain.is_some() {
+            // SAFETY: the render thread reads its window.
+            let ready = unsafe { recreate(renderer) };
+            if !ready {
+                fallback(renderer);
+            } else {
+                ACTIVE.store(renderer.wanted, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn handle(
+        renderer: &mut Option<Renderer>,
+        command: Command,
+        session: &mut u64,
+        resize: &mut Option<(u32, u32)>,
+    ) {
+        use super::DrawOutcome;
+        let stamp = match &command {
+            Command::Set { session, .. }
+            | Command::Window { session, .. }
+            | Command::Resize { session, .. }
+            | Command::Gone { session, .. } => *session,
+        };
+        if stamp < *session {
+            // A command of a dead run: answer it, change nothing.
+            match command {
+                Command::Set { reply, .. } => {
+                    let _ = reply.send(false);
+                }
+                Command::Gone { ack, .. } => {
+                    let _ = ack.send(());
+                }
+                // Window and resize handles drop unused with the command.
+                _ => {}
+            }
+            return;
+        }
+        *session = stamp;
+        match command {
+            Command::Set { on, reply, .. } => {
+                let ok = match renderer.as_mut() {
+                    Some(renderer) => {
+                        renderer.wanted = on;
+                        if on {
+                            // SAFETY: the render thread reads its window.
+                            let ready = unsafe { prepare(renderer) };
+                            if ready {
+                                renderer.announced = false;
+                                ACTIVE.store(true, Ordering::SeqCst);
+                            } else {
+                                renderer.wanted = false;
+                                ACTIVE.store(false, Ordering::SeqCst);
+                            }
+                            ready
+                        } else {
+                            ACTIVE.store(false, Ordering::SeqCst);
+                            false
+                        }
+                    }
+                    None => {
+                        ACTIVE.store(false, Ordering::SeqCst);
+                        false
+                    }
+                };
+                let _ = reply.send(ok);
+            }
+            Command::Window {
+                window,
+                width,
+                height,
+                ..
+            } => {
+                if let Some(renderer) = renderer.as_mut() {
+                    // SAFETY: the render thread reads its window.
+                    unsafe { renderer.drop_swapchain() };
+                    let old = renderer.window.take();
+                    renderer.window = Some(window);
+                    drop(old);
+                    renderer.extent = Extent2d { width, height };
+                    renderer.announced = false;
+                    if renderer.wanted {
+                        // SAFETY: as above.
+                        let ready = unsafe { prepare(renderer) };
+                        if ready {
+                            ACTIVE.store(true, Ordering::SeqCst);
+                        } else {
+                            renderer.wanted = false;
+                            ACTIVE.store(false, Ordering::SeqCst);
+                        }
+                    }
+                }
+            }
+            Command::Resize { width, height, .. } => {
+                // Coalesced by the drain: only the latest applies.
+                *resize = Some((width, height));
+            }
+            Command::Gone { ack, .. } => {
+                ACTIVE.store(false, Ordering::SeqCst);
+                if let Some(renderer) = renderer.as_mut() {
+                    // SAFETY: waits idle before destroying.
+                    unsafe { renderer.drop_swapchain() };
+                    // Released only now, after the teardown above.
+                    drop(renderer.window.take());
+                }
+                let _ = ack.send(());
+            }
+        }
+        let _ = DrawOutcome::Presented;
+    }
+
+    fn run(surface: &'static Surface, commands: Receiver<Command>, generation: u64) {
+        RUNNING.store(true, Ordering::SeqCst);
+        let mut session = session_now();
+        let mut renderer = Renderer::new();
+        if renderer.is_none() {
+            crate::jni::log_line("vulkan: no instance or device; Canvas fallback");
+        }
+        'outer: loop {
+            if session_now() != session {
+                break 'outer;
+            }
+            let ready = renderer
+                .as_ref()
+                .is_some_and(|r| r.wanted && r.swapchain.is_some());
+            let mut resize: Option<(u32, u32)> = None;
+            let mut batch = 0usize;
+            let mut first = true;
+            loop {
+                let message: Option<Command> = if first && !ready {
+                    commands.recv_timeout(Duration::from_millis(2)).ok()
+                } else {
+                    commands.try_recv().ok()
+                };
+                first = false;
+                let Some(command) = message else { break };
+                handle(&mut renderer, command, &mut session, &mut resize);
+                batch += 1;
+                if batch >= 128 {
+                    break;
+                }
+            }
+            if let Some((width, height)) = resize {
+                apply_resize(&mut renderer, width, height);
+            }
+            if session_now() != session {
+                break 'outer;
+            }
+            let ready = renderer
+                .as_ref()
+                .is_some_and(|r| r.wanted && r.swapchain.is_some());
+            if !ready {
+                continue 'outer;
+            }
+            match surface.take() {
+                Taken::Frame(frame) => {
+                    if session_now() != session {
+                        break 'outer;
+                    }
+                    let Some(renderer) = renderer.as_mut() else {
+                        continue 'outer;
+                    };
+                    let (w, h) = surface.size();
+                    let decoded = decode(&frame.words, [w, h]);
+                    // SAFETY: the render thread drew the last frame; the
+                    // fence inside guards reuse.
+                    let outcome = unsafe { renderer.draw(&decoded) };
+                    use super::DrawOutcome::{
+                        Fallback, Presented, PresentedRecreate, Recreate, Skip,
+                    };
+                    match outcome {
+                        Presented => {
+                            if !renderer.announced {
+                                renderer.announced = true;
+                                renderer.log("vulkan: presenting balls (FIFO)");
+                            }
+                        }
+                        PresentedRecreate => {
+                            if !renderer.announced {
+                                renderer.announced = true;
+                                renderer.log("vulkan: presenting balls (FIFO)");
+                            }
+                            // SAFETY: as above; rebuilt once, a failure
+                            // here is a fallback, never a retry loop.
+                            let ready = unsafe { recreate(renderer) };
+                            if !ready {
+                                fallback(renderer);
+                            }
+                        }
+                        Skip => {}
+                        Recreate => {
+                            // SAFETY: as above.
+                            let ready = unsafe { recreate(renderer) };
+                            if !ready {
+                                fallback(renderer);
+                            }
+                        }
+                        Fallback => fallback(renderer),
+                    }
+                }
+                Taken::Ended => break 'outer,
+                Taken::Nothing => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        // Dropping the renderer destroys the swapchain, then releases
+        // the window; dropping the receiver releases any window still
+        // queued in a command. Both happen exactly once, here.
+        drop(renderer);
+        drop(commands);
+        {
+            let mut slot = slot()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot
+                .as_ref()
+                .is_some_and(|(stored, _)| *stored == generation)
+            {
+                *slot = None;
+            }
+        }
+        RUNNING.store(false, Ordering::SeqCst);
+        if session_now() == session {
+            ACTIVE.store(false, Ordering::SeqCst);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{SEGMENTS, Vertex, decode};
+    use super::{
+        DrawOutcome, SEGMENTS, Vertex, active, classify_acquire, classify_present, current_session,
+        decode, reset, set_enabled,
+    };
 
     fn word(x: f32) -> u32 {
         x.to_bits()
@@ -2402,6 +2881,46 @@ mod tests {
     }
 
     #[test]
+    fn truncated_text_keeps_what_came_before() {
+        // One ball, then a text that claims 100 bytes but stops: the
+        // decode ends there, the ball stays, nothing panics.
+        let mut words = vec![1, 0xFF000000, 3];
+        words.extend([word(50.0), word(50.0), word(5.0), 0xFF00FF00, 6]);
+        words.extend([word(0.0), word(0.0), word(1.0), word(0.0), 0xFFFFFFFF, 100]);
+        let decoded = decode(&words, [100.0, 100.0]);
+        assert_eq!(decoded.vertices.len(), SEGMENTS * 3);
+        // And a text with no length word at all.
+        let mut words = vec![6, word(0.0)];
+        words.extend([word(0.0), word(1.0), word(0.0), 0xFFFFFFFF]);
+        assert_eq!(decode(&words, [100.0, 100.0]).vertices.len(), 0);
+    }
+
+    #[test]
+    fn nonfinite_shapes_are_skipped() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let words = [3, word(bad), word(50.0), word(5.0), 0xFF00FF00];
+            assert_eq!(decode(&words, [100.0, 100.0]).vertices.len(), 0);
+            let words = [3, word(50.0), word(50.0), word(bad), 0xFF00FF00];
+            assert_eq!(decode(&words, [100.0, 100.0]).vertices.len(), 0);
+        }
+        assert_eq!(
+            decode(&[1, 0xFFFFFFFF], [f32::NAN, 100.0]).vertices.len(),
+            0
+        );
+    }
+
+    #[test]
+    fn vertices_are_capped() {
+        let mut words = vec![1, 0xFF000000];
+        for _ in 0..1000 {
+            words.extend([3, word(50.0), word(50.0), word(40.0), 0xFF00FF00]);
+        }
+        let decoded = decode(&words, [100.0, 100.0]);
+        assert!(decoded.vertices.len() <= 16_384);
+        assert_eq!(decoded.vertices.len() % (SEGMENTS * 3), 0);
+    }
+
+    #[test]
     fn truncated_and_zero_size_are_safe() {
         assert_eq!(decode(&[3, word(1.0)], [100.0, 100.0]).vertices.len(), 0);
         assert_eq!(decode(&[1, 0xFFFFFFFF], [0.0, 0.0]).vertices.len(), 0);
@@ -2426,5 +2945,55 @@ mod tests {
             position: [0.0, 0.0],
             color: [0.0; 4],
         };
+    }
+
+    #[test]
+    fn results_classify() {
+        use DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
+        // VkResult: 0 ok, 1 not ready, 2 timeout, 1000001003 suboptimal,
+        // -1000001004 out of date; anything else is a fallback.
+        assert_eq!(classify_acquire(0), Presented);
+        assert_eq!(classify_acquire(1), Skip);
+        assert_eq!(classify_acquire(2), Skip);
+        assert_eq!(classify_acquire(1000001003), PresentedRecreate);
+        assert_eq!(classify_acquire(-1000001004), Recreate);
+        assert_eq!(classify_acquire(-3), Fallback);
+        assert_eq!(classify_present(0, false), Presented);
+        assert_eq!(classify_present(0, true), PresentedRecreate);
+        assert_eq!(classify_present(1000001003, false), PresentedRecreate);
+        assert_eq!(classify_present(-1000001004, false), Recreate);
+        assert_eq!(classify_present(-1000000000, false), Fallback);
+    }
+
+    #[test]
+    fn shaders_are_spirv_of_the_right_shape() {
+        // Drift guard: what the pipeline feeds the driver must stay
+        // SPIR-V words, whatever glslc the recipe ran.
+        for bytes in [
+            include_bytes!("../shaders/ball_vert.spv") as &[u8],
+            include_bytes!("../shaders/ball_frag.spv"),
+        ] {
+            assert!(bytes.len() > 100);
+            assert_eq!(bytes.len() % 4, 0);
+            assert_eq!(
+                u32::from_le_bytes(bytes[0..4].try_into().unwrap()),
+                0x07230203
+            );
+        }
+    }
+
+    #[test]
+    fn the_host_opt_in_is_the_fallback() {
+        assert!(!set_enabled(true));
+        assert!(!set_enabled(false));
+        assert!(!active());
+    }
+
+    #[test]
+    fn a_reset_starts_a_new_run_and_deactivates() {
+        let before = current_session();
+        reset();
+        assert!(current_session() > before);
+        assert!(!active());
     }
 }

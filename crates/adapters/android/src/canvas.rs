@@ -695,7 +695,6 @@ impl<'a> Canvas<'a> {
             };
             Ok(HostCall::Done(HostValue::Bool(crate::vulkan::set_enabled(
                 on,
-                self.surface,
             ))))
         };
         let cancel = |cancel: micro_ports::HostCancel| {

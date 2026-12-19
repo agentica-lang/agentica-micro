@@ -568,7 +568,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
             return 0;
         }
         // The render thread is gone; hand the screen back to Java.
-        crate::vulkan::set_enabled(false, &SURFACE);
+        crate::vulkan::set_enabled(false);
     }
     let frame = match SURFACE.take() {
         Taken::Frame(frame) => frame,
@@ -632,13 +632,9 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_pause(_: Env, _: Objec
 }
 
 #[cfg(target_os = "android")]
-static GPU_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-#[cfg(target_os = "android")]
 #[link(name = "android")]
 unsafe extern "C" {
     fn ANativeWindow_fromSurface(env: Env, surface: Object) -> *mut c_void;
-    fn ANativeWindow_release(window: *mut c_void);
 }
 
 /// # Safety
@@ -653,17 +649,17 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
 ) {
     #[cfg(target_os = "android")]
     {
-        // SAFETY: `surface` is the live Surface the JVM just handed over;
-        // the window it gives is released in `gpuGone`, after the
-        // renderer stopped using it.
+        // SAFETY: `surface` is the live Surface the JVM just handed over.
+        // Ownership of the window moves to the renderer, which releases
+        // it after its teardown; if it is never queued, it is released
+        // unused as the handle drops.
         let window = unsafe { ANativeWindow_fromSurface(env, surface) };
         if window.is_null() {
             log("vulkan: no native window; Canvas fallback");
             return;
         }
-        GPU_WINDOW.store(window as usize, std::sync::atomic::Ordering::SeqCst);
         crate::vulkan::gpu_window(
-            window as usize,
+            crate::vulkan::NativeWindow(window),
             width.max(0) as u32,
             height.max(0) as u32,
             &SURFACE,
@@ -694,12 +690,9 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_gpuSize(
 pub extern "system" fn Java_com_agenticalang_micro_Native_gpuGone(_: Env, _: Object) {
     #[cfg(target_os = "android")]
     {
+        // The renderer owns the window and releases it after teardown,
+        // even if the bounded ack wait here times out.
         crate::vulkan::gpu_gone();
-        let window = GPU_WINDOW.swap(0, std::sync::atomic::Ordering::SeqCst);
-        if window != 0 {
-            // SAFETY: the renderer destroyed its swapchain already.
-            unsafe { ANativeWindow_release(window as *mut c_void) };
-        }
     }
 }
 
@@ -733,15 +726,14 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
 // GPU surface lifecycle (the Vulkan spike, `src/vulkan.rs`; `Native.java`
 // has the same signatures). A SurfaceView under the shapes screen and the
 // widgets gives its surface:
-//   gpuSurface(surface, w, h)  ANativeWindow_fromSurface, kept here and
-//     held by the render thread; on a null window the Java painter stays
-//     the fallback. The window is released by gpuGone once the renderer
-//     answered that its swapchain is destroyed.
+//   gpuSurface(surface, w, h)  ANativeWindow_fromSurface; ownership
+//     moves to the render thread, which releases it after teardown. On
+//     a null window the Java painter stays the fallback.
 //   gpuSize(w, h)     the SurfaceView's pixel size changed; rebuild the
 //     swapchain there.
-//   gpuGone()         wait for the device to be idle, destroy the
-//     swapchain, then release the window; calls after it draw nothing
-//     until gpuSurface.
+//   gpuGone()         bounded wait for the device to go idle and the
+//     swapchain to be destroyed; the renderer then releases the window
+//     itself, never this side on a timeout.
 //   gpuActive()       whether frames go to Vulkan instead of Java.
 
 /// # Safety
