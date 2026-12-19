@@ -5,7 +5,7 @@
 //! bridge is touched, so past a limit nothing is loaded or played.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use micro_hosted::heap;
 use micro_ports::{HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue};
@@ -21,6 +21,11 @@ pub const MAX_BYTES: usize = 1024 * 1024;
 pub const MAX_MS: i64 = 10_000;
 /// How many clips may be loaded at a time.
 pub const MAX_CLIPS: usize = 16;
+/// How many streams the pool sounds at once (`Sound.java` builds it
+/// so). Only the newest plays are tracked for a stop on drop: older
+/// ones have been pushed out of the pool already, and the record
+/// stays bounded however often a clip is played.
+pub const MAX_STREAMS: usize = 8;
 
 /// The name of the `Clip` resource, as in `boards/android/sound.agc`.
 pub const CLIP_RESOURCE: &str = "Clip";
@@ -60,9 +65,9 @@ struct State {
     /// The clips the program holds, by the id it sees them under:
     /// the pool's sound id for each.
     clips: BTreeMap<u32, i32>,
-    /// The streams still sounding by that reckoning, by the clip
-    /// each plays.
-    streams: BTreeMap<i32, u32>,
+    /// The newest `MAX_STREAMS` plays, oldest first: the stream id
+    /// and the clip it plays.
+    streams: VecDeque<(i32, u32)>,
     next_clip: u32,
 }
 
@@ -155,7 +160,10 @@ impl<'a> Sound<'a> {
             return Err(NO_STREAM);
         }
         let id = *clip as u32;
-        state.streams.insert(stream_id, id);
+        state.streams.push_back((stream_id, id));
+        while state.streams.len() > MAX_STREAMS {
+            state.streams.pop_front();
+        }
         done(HostValue::Int(stream_id.into()))
     }
 
@@ -168,7 +176,10 @@ impl<'a> Sound<'a> {
         }
         let stream_id = i32::try_from(*stream).map_err(|_| ARGUMENTS)?;
         heap::host_io(|| self.ops.stop(stream_id));
-        self.state.borrow_mut().streams.remove(&stream_id);
+        self.state
+            .borrow_mut()
+            .streams
+            .retain(|(id, _)| *id != stream_id);
         done(HostValue::Void)
     }
 
@@ -185,12 +196,12 @@ impl<'a> Sound<'a> {
         let streams: Vec<i32> = state
             .streams
             .iter()
-            .filter(|(_, clip)| **clip == id)
+            .filter(|(_, clip)| *clip == id)
             .map(|(stream, _)| *stream)
             .collect();
+        state.streams.retain(|(_, clip)| *clip != id);
         for stream_id in streams {
             heap::host_io(|| self.ops.stop(stream_id));
-            state.streams.remove(&stream_id);
         }
         heap::host_io(|| self.ops.unload(sound_id));
     }
@@ -405,8 +416,8 @@ mod tests {
     #[test]
     fn the_caps_are_the_ones_sound_agc_names() {
         assert_eq!(
-            (MAX_NAME, MAX_BYTES, MAX_MS, MAX_CLIPS),
-            (256, 1024 * 1024, 10_000, 16)
+            (MAX_NAME, MAX_BYTES, MAX_MS, MAX_CLIPS, MAX_STREAMS),
+            (256, 1024 * 1024, 10_000, 16, 8)
         );
     }
 
@@ -534,6 +545,32 @@ mod tests {
                 call("Sound.load", vec![HostValue::String("beep.wav".into())]),
                 Err(TOO_MANY_CLIPS)
             );
+        });
+    }
+
+    #[test]
+    fn only_the_newest_streams_are_tracked() {
+        offered(|sound, fake, call| {
+            assert_eq!(
+                call("Sound.load", vec![HostValue::String("beep.wav".into())]),
+                Ok(HostCall::Done(clip(0)))
+            );
+            // Twelve plays of the one clip, none stopped: the
+            // tracked set stays at the pool's eight newest streams.
+            for stream in 1..=12_i64 {
+                assert_eq!(
+                    call("Sound.play", play_args(0, 0.5, 1.0)),
+                    Ok(HostCall::Done(HostValue::Int(stream)))
+                );
+            }
+            sound.release(0);
+            let (plays, stops, unloads, _) = fake.snapshot();
+            assert_eq!(plays.len(), 12);
+            // Dropping the clip stops only the tracked newest
+            // eight; the four oldest were pushed out of the pool
+            // and are no longer remembered.
+            assert_eq!(stops, [5, 6, 7, 8, 9, 10, 11, 12]);
+            assert_eq!(unloads, [1]);
         });
     }
 

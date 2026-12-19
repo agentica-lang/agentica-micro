@@ -21,6 +21,12 @@ import java.util.concurrent.TimeUnit;
  * exception across JNI. The activity pauses the app through
  * {@link #setPaused(boolean)}: every stream pauses with it and resumes
  * when the activity does, as the web pages do.
+ *
+ * <p>The pool, the waiter and the released flag are guarded by {@code lock}.
+ * A load holds it only to start the decode and to take the answer: the
+ * wait for the decode happens outside it, so a play, a stop or the app
+ * pausing is never held up by a clip that is loading. Loads come from
+ * the VM thread one at a time, so one waiter is enough.
  */
 final class Sound {
     // The limits of boards/android/sound.agc, as in src/sound.rs.
@@ -38,14 +44,17 @@ final class Sound {
     /** How long a load waits for the pool to decode its clip. */
     private static final long LOAD_MS = 5_000;
 
+    private final Object lock = new Object();
     private final SoundPool pool;
     private final Context assets;
-    private volatile boolean released;
-    private volatile Waiter waiter;
+    private boolean released;
+    private Waiter waiter;
 
-    /** One load the pool has not answered yet; loads come one at a time. */
+    /** One load the pool has not answered yet. */
     private static final class Waiter {
         final CountDownLatch latch = new CountDownLatch(1);
+        /** The sound the pool names in its answer; -1 until it answers. */
+        volatile int callbackId = -1;
         volatile int status = -1;
     }
 
@@ -57,21 +66,24 @@ final class Sound {
                 assets == null
                         ? null
                         : new SoundPool.Builder()
-                        .setMaxStreams(MAX_STREAMS)
-                        .setAudioAttributes(
-                                new AudioAttributes.Builder()
-                                        .setUsage(AudioAttributes.USAGE_GAME)
-                                        .setContentType(
-                                                AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                        .build())
-                        .build();
+                                .setMaxStreams(MAX_STREAMS)
+                                .setAudioAttributes(
+                                        new AudioAttributes.Builder()
+                                                .setUsage(AudioAttributes.USAGE_GAME)
+                                                .setContentType(
+                                                        AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                                .build())
+                                .build();
         if (pool != null) {
             pool.setOnLoadCompleteListener(
                     (pool, soundId, status) -> {
-                        Waiter waiting = waiter;
-                        if (waiting != null) {
-                            waiting.status = status;
-                            waiting.latch.countDown();
+                        synchronized (lock) {
+                            Waiter waiting = waiter;
+                            if (waiting != null) {
+                                waiting.callbackId = soundId;
+                                waiting.status = status;
+                                waiting.latch.countDown();
+                            }
                         }
                     });
         }
@@ -83,9 +95,9 @@ final class Sound {
      * {@link #NOT_THERE}, {@link #TOO_BIG}, {@link #TOO_LONG},
      * {@link #NOT_SOUND} or {@link #FAILED}.
      */
-    synchronized int load(ByteBuffer in) {
+    int load(ByteBuffer in) {
         String name = decode(in);
-        if (name == null || assets == null || released) {
+        if (name == null || assets == null) {
             return FAILED;
         }
         AssetFileDescriptor file;
@@ -115,26 +127,43 @@ final class Sound {
                 return refuse;
             }
             Waiter waiting = new Waiter();
-            waiter = waiting;
             int id;
-            try {
-                id = pool.load(file, 1);
-            } catch (RuntimeException failure) {
-                waiter = null;
-                return NOT_SOUND;
+            synchronized (lock) {
+                if (released || pool == null) {
+                    return FAILED;
+                }
+                waiter = waiting;
+                try {
+                    id = pool.load(file, 1);
+                } catch (RuntimeException failure) {
+                    waiter = null;
+                    return NOT_SOUND;
+                }
             }
             if (id <= 0) {
+                synchronized (lock) {
+                    if (waiter == waiting) {
+                        waiter = null;
+                    }
+                }
                 return NOT_SOUND;
             }
+            // The wait is outside the lock: the pool's answer takes it
+            // only to record itself, and plays and pauses go on.
             boolean decoded;
             try {
                 decoded = waiting.latch.await(LOAD_MS, TimeUnit.MILLISECONDS);
             } catch (InterruptedException failure) {
                 Thread.currentThread().interrupt();
                 decoded = false;
+            } finally {
+                synchronized (lock) {
+                    if (waiter == waiting) {
+                        waiter = null;
+                    }
+                }
             }
-            waiter = null;
-            if (!decoded || waiting.status != 0) {
+            if (!decoded || waiting.callbackId != id || waiting.status != 0) {
                 unload(id);
                 return NOT_SOUND;
             }
@@ -156,60 +185,73 @@ final class Sound {
     }
 
     /** Plays a loaded clip once, as a stream id; 0 when it did not start. */
-    synchronized int play(int soundId, float volume, float rate) {
-        if (released) {
-            return 0;
-        }
-        try {
-            return pool.play(soundId, volume, volume, 1, 0, rate);
-        } catch (RuntimeException failure) {
-            return 0;
+    int play(int soundId, float volume, float rate) {
+        synchronized (lock) {
+            if (released || pool == null) {
+                return 0;
+            }
+            try {
+                return pool.play(soundId, volume, volume, 1, 0, rate);
+            } catch (RuntimeException failure) {
+                return 0;
+            }
         }
     }
 
     /** Stops one stream; a stream that already ended is not an error. */
-    synchronized void stop(int streamId) {
-        if (!released) {
-            try {
-                pool.stop(streamId);
-            } catch (RuntimeException failure) {
-                // Nothing was playing under that id.
+    void stop(int streamId) {
+        synchronized (lock) {
+            if (!released && pool != null) {
+                try {
+                    pool.stop(streamId);
+                } catch (RuntimeException failure) {
+                    // Nothing was playing under that id.
+                }
             }
         }
     }
 
     /** Unloads a clip the program dropped. */
-    synchronized void unload(int soundId) {
-        if (!released) {
-            try {
-                pool.unload(soundId);
-            } catch (RuntimeException failure) {
-                // The clip was already gone.
+    void unload(int soundId) {
+        synchronized (lock) {
+            if (!released && pool != null) {
+                try {
+                    pool.unload(soundId);
+                } catch (RuntimeException failure) {
+                    // The clip was already gone.
+                }
             }
         }
     }
 
     /** Releases the pool, once the program is over. */
-    synchronized void release() {
-        released = true;
-        try {
-            pool.release();
-        } catch (RuntimeException failure) {
-            // Already released.
+    void release() {
+        synchronized (lock) {
+            released = true;
+            waiter = null;
+            if (pool != null) {
+                try {
+                    pool.release();
+                } catch (RuntimeException failure) {
+                    // Already released.
+                }
+            }
         }
     }
 
     /** Pauses every stream with the app, or resumes them with it. */
-    synchronized void setPaused(boolean paused) {
-        if (!released) {
-            try {
-                if (paused) {
-                    pool.autoPause();
-                } else {
-                    pool.autoResume();
+    void setPaused(boolean paused) {
+        synchronized (lock) {
+            if (!released && pool != null) {
+                try {
+                    if (paused) {
+                        pool.autoPause();
+                    } else {
+                        pool.autoResume();
+                    }
+                } catch (RuntimeException failure) {
+                    // The pool is going away.
                 }
-            } catch (RuntimeException failure) {
-                // The pool is going away.
             }
         }
     }
