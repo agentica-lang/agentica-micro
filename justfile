@@ -275,6 +275,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PressCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PainterCheck
     java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
+    java -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.StoreCheck
     cargo build --locked -p micro-android
     timeout 25 java --enable-native-access=ALL-UNNAMED -Djava.library.path=target/debug \
         -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.TcpCheck \

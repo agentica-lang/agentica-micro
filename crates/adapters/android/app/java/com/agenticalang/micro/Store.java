@@ -10,6 +10,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -51,21 +52,15 @@ final class Store {
      */
     synchronized int exchange(int op, ByteBuffer in, ByteBuffer out) {
         try {
-            if (app == null || in == null || in.remaining() < 4) {
+            if (app == null) {
                 return FAILED;
             }
-            ByteBuffer view = in.duplicate();
-            int nameLength = view.getInt();
-            if (nameLength < 1
-                    || nameLength > MAX_NAME
-                    || nameLength > view.remaining() - 4) {
+            Object[] parts = decode(in);
+            if (parts == null) {
                 return FAILED;
             }
-            byte[] nameBytes = new byte[nameLength];
-            view.get(nameBytes);
-            String name = new String(nameBytes, StandardCharsets.UTF_8);
-            byte[] value = new byte[view.remaining()];
-            view.get(value);
+            String name = (String) parts[0];
+            byte[] value = (byte[]) parts[1];
             switch (op) {
                 case KV_GET:
                     return get(name, out);
@@ -85,6 +80,34 @@ final class Store {
         } catch (Throwable failure) {
             return FAILED;
         }
+    }
+
+    /**
+     * The name and value of {@code in}: a little-endian name length (as
+     * {@code jni.rs} writes it), the name and then the value. Null when
+     * the prefix is malformed or the name is past {@link #MAX_NAME}. A
+     * buffer reads big-endian by default, so the order is set here,
+     * never inherited from whoever filled it.
+     */
+    static Object[] decode(ByteBuffer in) {
+        if (in == null || in.remaining() < 4) {
+            return null;
+        }
+        ByteBuffer view = in.duplicate();
+        view.order(ByteOrder.LITTLE_ENDIAN);
+        int nameLength = view.getInt();
+        if (nameLength < 1
+                || nameLength > MAX_NAME
+                || nameLength > view.remaining()) {
+            return null;
+        }
+        byte[] nameBytes = new byte[nameLength];
+        view.get(nameBytes);
+        byte[] value = new byte[view.remaining()];
+        view.get(value);
+        return new Object[] {
+            new String(nameBytes, StandardCharsets.UTF_8), value
+        };
     }
 
     private int get(String name, ByteBuffer out) {
