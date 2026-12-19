@@ -154,7 +154,11 @@ impl State {
     /// clockwise around the centre of the destination rect. No alpha
     /// word: the image's own pixels carry it. `Frame.java` reads the same
     /// words. Until a program can name a rect or a rotation, the whole
-    /// image with no rotation goes out.
+    /// image with no rotation goes out. Lane 1B must validate a rect
+    /// derived from the program against the bitmap (a negative origin,
+    /// outside the bitmap, `src_x + src_w` overflowing) before it
+    /// reaches `drawBitmap`; unreachable today, as only the whole
+    /// image goes out.
     fn sprite(&mut self, args: &[HostValue]) -> Call {
         let [HostValue::Resource(id), place @ ..] = args else {
             return Err(ARGUMENTS);

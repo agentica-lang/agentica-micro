@@ -171,12 +171,15 @@ impl<'a> Vm<'a> {
         Self::load_with_registry(bytes, micro_ports::HostRegistry::new(&[]))
     }
 
-    /// How many fields the named variant has in this file's enum of
-    /// this name and variant count, or none when it has no such enum
-    /// or variant: the same enum the host conversion would pick for a
-    /// type of that name and count. An adapter that lends a host type
-    /// to a program can tell a file compiled against an older shape of
-    /// that type from one that fits it.
+    /// How many fields the named variant has in the first enum of this
+    /// file with this name and variant count, or none when it has no
+    /// such enum or variant. Whoever linked a host type of this shape
+    /// gets the only enum of that name and count the load checks
+    /// guarantee. It says nothing about the field types or the other
+    /// variants, and the loader trusts the pinned compiler: this is
+    /// no general ABI check. An adapter that lends a host type to a
+    /// program can still tell a file compiled against an older shape
+    /// of that type, by its arities, from one that fits it.
     pub fn variant_arity(&self, owner: &str, variants: usize, variant: &str) -> Option<usize> {
         let owner = host::enums(&self.program, owner, variants).next()?;
         self.program

@@ -225,7 +225,12 @@ fn run_vm<'a>(
     // A program compiled against the older Canvas (`Event` touches with
     // no pointer id) would load and draw, then fail with RUNTIME-HOST at
     // its first touch, because the registry now lends it another shape.
-    // Refuse it here instead, where the fix is obvious.
+    // Refuse it here instead, where the fix is obvious. This recognizes
+    // that previous shape specifically; it is no general ABI check (it
+    // does not look at the field types or the other variants): a
+    // hand-copied declaration with the same arities but another shape
+    // still fails late with RUNTIME-HOST, and the loader trusts the
+    // pinned compiler.
     if vm.uses_host("Canvas.event")
         && ["Down", "Move", "Up"]
             .iter()

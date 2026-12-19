@@ -1,6 +1,10 @@
 package com.agenticalang.micro;
 
-/** Checks the turn a sprite is drawn with: its angle, its pivot, and which way it takes a corner. */
+/**
+ * Checks the turn a sprite is drawn with: its angle, its pivot, and which way it takes a corner.
+ * Only the pure helper: `sprite` itself (save/restore, a non-null source, the mirror, skipping
+ * a negative height) is covered on a device, not here.
+ */
 final class PainterCheck {
     public static void main(String[] args) {
         // (angle, pivotX, pivotY) and the top-left corner of the drawn bounds turned by it.
