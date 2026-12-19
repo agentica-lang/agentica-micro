@@ -35,7 +35,8 @@
 # the kind is 0 for the accelerometer and 1 for the gyroscope, then the
 # three axes as the phone gives them (for the accelerometer, m/s² including
 # gravity; for the gyroscope, rad/s). Of the readings of one kind, only the
-# last unread one comes.
+# last unread one comes. While the app is paused none is queued, and the
+# ones queued at the pause are dropped.
 enum Event
   Down(Int, Float, Float)
   Move(Int, Float, Float)

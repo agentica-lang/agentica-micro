@@ -42,6 +42,15 @@ pub struct Phone<'a> {
     ops: &'a dyn Ops,
 }
 
+/// Dropping the phone stops the sensors too, so a VM panic unwinding
+/// through the run unregisters them as a finished program does. The
+/// Java side makes a second stop a no-op.
+impl Drop for Phone<'_> {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// A text within the limits of `phone.agc`.
 fn text(arg: &HostValue) -> Result<&str, &'static str> {
     let HostValue::String(text) = arg else {
@@ -390,6 +399,30 @@ mod tests {
     fn a_clipboard_with_nothing_on_it_reads_none() {
         offered(None, |_, _, call| {
             assert_eq!(call("Phone.clipboard_get", vec![]), optional(None));
+        });
+    }
+
+    /// An empty text on the clipboard (only another app can put it there:
+    /// `clipboard_set` refuses one) reads as `some("")`, not `none`.
+    #[test]
+    fn an_empty_clipboard_text_reads_some_empty() {
+        offered(Some(""), |_, _, call| {
+            assert_eq!(call("Phone.clipboard_get", vec![]), optional(Some("")));
+        });
+    }
+
+    /// A clipboard text cut at the cap in the middle of a multi-byte
+    /// character reads up to that character, whole.
+    #[test]
+    fn a_clipboard_text_cut_mid_character_reads_to_its_boundary() {
+        let mut text = "a".repeat(MAX_TEXT - 1);
+        text.push('ñ');
+        text.push('b');
+        offered(Some(&text), |_, _, call| {
+            assert_eq!(
+                call("Phone.clipboard_get", vec![]),
+                optional(Some(&"a".repeat(MAX_TEXT - 1)))
+            );
         });
     }
 

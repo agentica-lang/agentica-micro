@@ -35,7 +35,13 @@ final class Extras implements SensorEventListener {
     private SensorManager sensors;
     private Sensor accelerometer;
     private Sensor gyroscope;
+    // `wanted` is what the program asked for; `listening` is only set once
+    // registering succeeded, so a refusal can be retried by asking again.
+    // `paused` is the activity's: on pause the listener is unregistered
+    // and on resume it is registered again only while still wanted.
+    private boolean wanted;
     private boolean listening;
+    private boolean paused;
 
     Extras(Context context) {
         this.context = context;
@@ -79,8 +85,11 @@ final class Extras implements SensorEventListener {
             Intent intent = new Intent(Intent.ACTION_SEND);
             intent.setType("text/plain");
             intent.putExtra(Intent.EXTRA_TEXT, text(in));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(Intent.createChooser(intent, null));
+            // The chooser is what the application context starts, so the
+            // flag for a new task goes on it, not on the intent inside.
+            Intent chooser = Intent.createChooser(intent, null);
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(chooser);
         } catch (RuntimeException ignored) {
             // Nothing to share with: nothing is shared.
         }
@@ -114,10 +123,9 @@ final class Extras implements SensorEventListener {
             if (value == null) {
                 return -1;
             }
-            byte[] bytes = value.toString().getBytes(StandardCharsets.UTF_8);
-            int written = Math.min(bytes.length, out.remaining());
-            out.put(bytes, 0, written);
-            return written;
+            byte[] bytes = boundedUtf8(value, out.remaining());
+            out.put(bytes);
+            return bytes.length;
         } catch (RuntimeException ignored) {
             return -1;
         }
@@ -135,33 +143,103 @@ final class Extras implements SensorEventListener {
         }
     }
 
+    /**
+     * The UTF-8 of {@code value}, cut at {@code limit} bytes at a whole
+     * character. The bound is applied while encoding, so a long clipboard
+     * text is never turned into bytes or a string past the limit.
+     */
+    static byte[] boundedUtf8(CharSequence value, int limit) {
+        java.io.ByteArrayOutputStream out =
+                new java.io.ByteArrayOutputStream(Math.max(0, Math.min(limit, 8192)));
+        int at = 0;
+        while (at < value.length()) {
+            int point = Character.codePointAt(value, at);
+            byte[] encoded =
+                    new String(Character.toChars(point)).getBytes(StandardCharsets.UTF_8);
+            if (out.size() + encoded.length > limit) {
+                break;
+            }
+            out.write(encoded, 0, encoded.length);
+            at += Character.charCount(point);
+        }
+        return out.toByteArray();
+    }
+
     /** Asks for the accelerometer and gyroscope readings, or stops them. */
     void sensors(int on) {
-        boolean wanted = on != 0;
-        if (wanted == listening) {
+        wanted = on != 0;
+        apply();
+    }
+
+    /** The activity paused ({@code true}) or resumed ({@code false}). */
+    void paused(boolean value) {
+        paused = value;
+        apply();
+    }
+
+    /**
+     * Makes the listener match what is wanted while not paused. A failed
+     * registration unregisters whatever did register and leaves
+     * {@code listening} false, so asking again retries.
+     */
+    private void apply() {
+        if (!wanted || paused) {
+            stop();
             return;
         }
-        listening = wanted;
+        if (listening) {
+            return;
+        }
         try {
             SensorManager manager = sensors();
             if (manager == null) {
                 return;
             }
-            if (wanted) {
-                Handler main = new Handler(Looper.getMainLooper());
-                if (accelerometer != null) {
-                    manager.registerListener(
-                            this, accelerometer, SensorManager.SENSOR_DELAY_GAME, main);
+            Handler main = new Handler(Looper.getMainLooper());
+            boolean any = false;
+            if (accelerometer != null) {
+                any = true;
+                if (!manager.registerListener(
+                        this, accelerometer, SensorManager.SENSOR_DELAY_GAME, main)) {
+                    stop();
+                    return;
                 }
-                if (gyroscope != null) {
-                    manager.registerListener(
-                            this, gyroscope, SensorManager.SENSOR_DELAY_GAME, main);
+            }
+            if (gyroscope != null) {
+                any = true;
+                if (!manager.registerListener(
+                        this, gyroscope, SensorManager.SENSOR_DELAY_GAME, main)) {
+                    stop();
+                    return;
                 }
-            } else {
+            }
+            listening = any;
+        } catch (RuntimeException ignored) {
+            stop();
+        }
+    }
+
+    private void stop() {
+        if (!listening) {
+            // A half-finished registration may still hold the listener.
+            SensorManager manager = sensors;
+            if (manager != null) {
+                try {
+                    manager.unregisterListener(this);
+                } catch (RuntimeException ignored) {
+                    // Already gone, or never there: nothing to undo.
+                }
+            }
+            return;
+        }
+        listening = false;
+        try {
+            SensorManager manager = sensors();
+            if (manager != null) {
                 manager.unregisterListener(this);
             }
         } catch (RuntimeException ignored) {
-            // The sensors refused: no readings come.
+            // Already unregistered: nothing to undo.
         }
     }
 

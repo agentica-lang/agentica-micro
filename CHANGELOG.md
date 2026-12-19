@@ -32,7 +32,8 @@
   `Ui.clipboard(to_msg)` and `Ui.vibrate(ms, done)` commands, and a
   `Ui.Sub.Sensors(to_msg)` subscription giving each accelerometer and
   gyroscope reading as a typed `Ui.Reading`. All permission-free; a text
-  is at most 64 KiB and a vibration at most 10 seconds. `Canvas.Event`
+  is at most 64 KiB and a vibration at most 10 seconds. The sensors pause
+  with the app and resume only if still subscribed. `Canvas.Event`
   gains a `Sensor(kind, x, y, z)` variant, so Android programs that use
   Canvas must be recompiled.
 

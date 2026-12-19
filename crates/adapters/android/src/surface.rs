@@ -321,11 +321,11 @@ impl Surface {
     }
 
     /// Queues a sensor reading (see `Event::Sensor`); while the program
-    /// is not running it goes nowhere, so a paused app reads the newest
-    /// one when it runs again and nothing stale in between.
+    /// is not running or is paused it goes nowhere, so a paused app
+    /// reads nothing stale when it runs again.
     pub fn push_sensor(&self, kind: i32, x: f32, y: f32, z: f32) {
         let mut state = self.lock();
-        if state.phase != Phase::Running {
+        if state.phase != Phase::Running || state.paused {
             return;
         }
         state.queue(Event::Sensor(kind, x, y, z));
@@ -375,7 +375,16 @@ impl Surface {
     }
 
     pub fn pause(&self, paused: bool) {
-        self.lock().paused = paused;
+        let mut state = self.lock();
+        state.paused = paused;
+        // A paused app must not meet the readings queued before it was
+        // paused when it resumes: they are stale by then.
+        if paused {
+            state
+                .events
+                .retain(|event| !matches!(event, Event::Sensor(..)));
+        }
+        drop(state);
         self.changed.notify_all();
     }
 
@@ -507,6 +516,28 @@ mod tests {
                 &Event::Sensor(1, 2.0, 0.0, 0.0),
                 &Event::Sensor(0, 3.0, 0.0, 0.0),
             ]
+        );
+    }
+
+    /// Pausing drops the queued readings and takes no new ones; resuming
+    /// takes them again, with nothing stale in between.
+    #[test]
+    fn pausing_drops_and_refuses_sensor_readings() {
+        let surface = Surface::new();
+        assert!(surface.begin(0));
+        surface.push_sensor(0, 1.0, 2.0, 3.0);
+        surface.pause(true);
+        surface.push_sensor(0, 9.0, 9.0, 9.0);
+        surface.pause(false);
+        {
+            let state = surface.lock();
+            assert!(state.events.is_empty(), "{:?}", state.events);
+        }
+        surface.push_sensor(1, 4.0, 5.0, 6.0);
+        let state = surface.lock();
+        assert_eq!(
+            state.events.iter().collect::<Vec<_>>(),
+            [&Event::Sensor(1, 4.0, 5.0, 6.0)]
         );
     }
 }

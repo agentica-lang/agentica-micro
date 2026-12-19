@@ -6,8 +6,13 @@
 #
 # A text is 1 to 65,536 bytes. Polling the clipboard gives `none` when the
 # phone gives nothing, as it does for an app in the background, and a
-# longer text is cut at the limit. A vibration is 0 to 10,000 ms. Past a
-# limit the call fails with RUNTIME-HOST.
+# longer text is cut at the limit, at a whole character; a clipboard
+# holding an empty text (put there by another app: `clipboard_set` itself
+# refuses an empty text) reads as `some("")`. A vibration is 0 to 10,000
+# ms. Past a limit the call fails with RUNTIME-HOST. The sensors pause
+# with the app: no reading is queued while it is paused, the ones queued
+# at the pause are dropped, and they come again on resume only if still
+# asked for.
 #
 # Where the phone cannot do a thing (no app for a url, say), the call
 # quietly does nothing: asking is never an error beyond the limits above.
@@ -27,7 +32,8 @@ host module Phone
   # keyboard's paste is read with `Event.Text`).
   def clipboard_set(text: String) -> Void
 
-  # What is on the clipboard now, or none when the phone gives nothing.
+  # What is on the clipboard now (`some("")` for a clipboard holding an
+  # empty text), or none when the phone gives nothing.
   def clipboard_get() -> Optional[String]
 
   # Vibrates for `ms` milliseconds; 0 does nothing.
@@ -35,6 +41,8 @@ host module Phone
 
   # Asks for the readings of the accelerometer and the gyroscope as
   # `Event.Sensor`, or stops them. Asking again for what is already on
-  # does nothing.
+  # does nothing, and asking again after one was refused retries. While
+  # the app is paused no reading comes; on resume they come again only
+  # if this is on.
   def sensors(on: Bool) -> Void
 end

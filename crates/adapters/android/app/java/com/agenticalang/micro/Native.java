@@ -29,6 +29,9 @@ final class Native {
     /** The sound pool of the running program, paused with the app. */
     private static Sound sound;
 
+    /** The phone extras of the running program, paused with the app. */
+    private static Extras extras;
+
     private Native() {}
 
     /** Runs a program on a thread of its own, unless one runs already. */
@@ -37,7 +40,7 @@ final class Native {
             Sockets net = new Sockets(++session);
             Store store = new Store(context);
             sound = new Sound(context);
-            Extras extras = new Extras(context);
+            extras = new Extras(context);
             new Thread(null, () -> run(program, length, net, store, sound, extras), "agentica", STACK)
                     .start();
         }
@@ -66,6 +69,14 @@ final class Native {
         Sound pool = sound;
         if (pool != null) {
             pool.setPaused(paused);
+        }
+    }
+
+    /** Unregisters or re-registers the motion sensors, as the activity pauses. */
+    static void extrasPaused(boolean paused) {
+        Extras phone = extras;
+        if (phone != null) {
+            phone.paused(paused);
         }
     }
 

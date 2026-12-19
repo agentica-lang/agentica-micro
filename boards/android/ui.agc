@@ -76,8 +76,9 @@ enum Sub[Msg]
   ## 64 trees.
   Tick(Int, Msg)
   ## Each reading of the accelerometer and the gyroscope, as it comes, through the function. While the app does not
-  ## read, only the last reading of each kind is kept, and none come while the app is hidden. Each one makes a new
-  ## tree, as a tick does.
+  ## read, only the last reading of each kind is kept. None come while the app is hidden or paused — the ones queued
+  ## at the pause are dropped — and they come again on resume if this subscription is still there. Each one makes a
+  ## new tree, as a tick does.
   Sensors(Fn[Tree.Reading, Msg])
 end
 
