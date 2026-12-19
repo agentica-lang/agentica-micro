@@ -10,11 +10,12 @@ DARK_RED = 0xFF940127
 RED = 0xFFF3143E
 LOGO_WHITE = 0xFFFAFAFA
 PALETTE = [0xFF22D3EE, 0xFF4ADE80, 0xFFE879F9, 0xFFFACC15, 0xFFFB7185, 0xFF818CF8, 0xFF60A5FA, 0xFF38BDF8]
-ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Finger paint", "Widgets", "Network", "About", "Cores"]
+ITEMS = ["3D cube", "Fireworks", "Bouncing balls", "Balls (Vulkan)", "Finger paint", "Widgets", "Network", "About", "Cores"]
 HINTS = [
   "drag to turn it",
   "tap the sky",
   "tap to add more",
+  "same balls, on Vulkan",
   "draw with a finger",
   "look at each one",
   "send an HTTP request",
@@ -190,10 +191,13 @@ def icon(index: Int, x: Float, y: Float, s: Float, color: Int) -> Void
       Canvas.circle(x - 6.0 * s, y + 4.0 * s, 8.0 * s, color)
       Canvas.circle(x + 8.0 * s, y - 6.0 * s, 6.0 * s, shade(color, 0.7))
     3 ->
+      Canvas.circle(x, y, 10.0 * s, color)
+      Canvas.circle(x - 3.0 * s, y - 3.5 * s, 3.5 * s, 0x90FFFFFF)
+    4 ->
       Canvas.line(x - 11.0 * s, y + 8.0 * s, x - 3.0 * s, y - 8.0 * s, 4.0 * s, color)
       Canvas.line(x - 3.0 * s, y - 8.0 * s, x + 3.0 * s, y + 8.0 * s, 4.0 * s, color)
       Canvas.line(x + 3.0 * s, y + 8.0 * s, x + 11.0 * s, y - 8.0 * s, 4.0 * s, color)
-    4 ->
+    5 ->
       Canvas.rect(x - 13.0 * s, y - 7.0 * s, 26.0 * s, 15.0 * s, 7.5 * s, color)
       Canvas.circle(x + 5.5 * s, y + 0.5 * s, 5.0 * s, PANEL)
     _ ->
@@ -210,7 +214,7 @@ def draw_menu(pressed: Int, time: Float) -> Void
   logo(w / 2.0, 34.0 * s, 100.0 * s)
   Canvas.text(w / 2.0, 180.0 * s, 26.0 * s, 0.5, WHITE, "Agentica Micro")
   for index in 0...ITEMS.size
-    color = PALETTE[index]
+    color = PALETTE[index % PALETTE.size]
     slide = (1.0 - ((time - index.to_f * 0.08) / 0.35).clamp(0.0, 1.0)) * w
     x = 16.0 + slide
     y = row_top(index)
@@ -441,11 +445,28 @@ def bounce(ball: Ball, step: Float, w: Float, h: Float) -> Ball
 end
 
 def balls_demo() -> Void
+  balls_run(false)
+end
+
+# The spike case: the same simulation and the same words (clear, ball,
+# highlight) as balls_demo, presented by Vulkan when it answers true.
+# When it does not, the Canvas demo above is the fallback, unchanged.
+def balls_vulkan_demo() -> Void
+  return balls_demo() if not Canvas.vulkan(true)
+  balls_run(true)
+end
+
+def balls_run(gpu: Bool) -> Void
   balls = (0...8).map do |_| new_ball(between(40.0, Canvas.width() - 40.0), between(100.0, Canvas.height() / 2.0)) end
   pace = new_pace()
   while true
     event = Canvas.event()
-    return if leaves?(event)
+    if leaves?(event)
+      if gpu
+        Canvas.vulkan(false)
+      end
+      return
+    end
     case event
       Event.Down(_, x, y) -> balls = (balls + [new_ball(x, y), new_ball(x, y), new_ball(x, y)]).reverse.take(80).reverse
       Event.Idle ->
@@ -459,7 +480,11 @@ def balls_demo() -> Void
           Canvas.circle(ball.x, ball.y, ball.radius, ball.color)
           Canvas.circle(ball.x - ball.radius * 0.3, ball.y - ball.radius * 0.35, ball.radius * 0.25, 0x90FFFFFF)
         end
-        header("Bouncing balls", "#{balls.size} balls  #{pace.fps} fps")
+        title = "Bouncing balls"
+        if gpu
+          title = "Balls (Vulkan)"
+        end
+        header(title, "#{balls.size} balls  #{pace.fps} fps")
         Canvas.present()
       _ -> next
     end
@@ -647,11 +672,12 @@ def main() -> Void
       0 -> cube_demo()
       1 -> fireworks_demo()
       2 -> balls_demo()
-      3 -> paint_demo()
-      4 -> Storybook.open()
-      5 -> network_page()
-      6 -> about_page()
-      7 -> Cores.open()
+      3 -> balls_vulkan_demo()
+      4 -> paint_demo()
+      5 -> Storybook.open()
+      6 -> network_page()
+      7 -> about_page()
+      8 -> Cores.open()
       _ -> return
     end
   end

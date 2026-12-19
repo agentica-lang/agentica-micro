@@ -113,6 +113,31 @@ No test runs the views. On a phone, after a change of `Widgets.java` or
   process (`am start --activity-clear-task`): they show the last tree;
 - a program that fails with widgets on the screen: it shows the failure.
 
+The Vulkan spike (card #1946) presents the hub's "Balls (Vulkan)" case —
+the Bouncing balls simulation and words — from a SurfaceView under the
+screen, over a swapchain the Rust render thread owns. Hand FFI to the
+NDK `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
+approval and size for one swapchain); `unsafe` is allowed there and in
+`jni.rs` only. Only a clear and circles are drawn; header text stays
+Canvas-only, so a spike frame has no header. With no Vulkan (or the
+intent extra off) `Canvas.vulkan(true)` answers false and the next case
+is the untouched Canvas demo. Manual QA on the Moto, comparing
+"Bouncing balls" and "Balls (Vulkan)" (same start count, sizes, tap adds
+three, cap 80):
+
+- the case opens on Vulkan (`adb logcat -s agentica` shows
+  `vulkan: presenting balls (FIFO)`) and leaves with Back, the menu and
+  the next case drawing again;
+- tap to add balls to 80: no hitch beyond a frame, highlights blended;
+- rotate and background/foreground: no black frame sticks, no freeze;
+- forced fallback: launch with the activity extra off
+  (`adb shell am start -n com.agenticalang.micro/.MainActivity --ez vulkan false`
+  after install, or any launch with Vulkan unavailable) — "Balls
+  (Vulkan)" opens the Canvas demo instead;
+- a second SoC class (Adreno and a low-end Mali) and the emulator:
+  record device, GPU and driver next to the result; what was not run is
+  not claimed.
+
 `Canvas.keyboard` is a request that the UI thread picks up once a frame. A
 keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that
 text and turns each edit into Backspaces and new Text; `Keyboard.java` connects

@@ -401,7 +401,7 @@ const NO_SCREEN: &str = "only the first VM has the screen";
 type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
 
 fn with_registry<R>(
-    calls: [Handler<'_>; 18],
+    calls: [Handler<'_>; 19],
     cancel: Option<&dyn Fn(micro_ports::HostCancel)>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
@@ -474,6 +474,7 @@ fn with_registry<R>(
         function("Canvas.wait", &[Int], Void, calls[15]),
         function("Canvas.event", &[], EVENT, calls[16]),
         function("Canvas.keyboard", &[Bool], Void, calls[17]),
+        function("Canvas.vulkan", &[Bool], Bool, calls[18]),
     ];
     let registry = HostRegistry::new(&functions);
     body(match cancel {
@@ -485,7 +486,7 @@ fn with_registry<R>(
 /// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
 pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     let no_screen = |_: Vec<HostValue>| Err(NO_SCREEN);
-    with_registry([&no_screen; 18], None, body)
+    with_registry([&no_screen; 19], None, body)
 }
 
 impl<'a> Canvas<'a> {
@@ -603,6 +604,15 @@ impl<'a> Canvas<'a> {
             self.surface.ask_keyboard(open);
             Ok(HostCall::Done(HostValue::Void))
         };
+        let vulkan = |args: Vec<HostValue>| {
+            let [HostValue::Bool(on)] = args[..] else {
+                return Err(ARGUMENTS);
+            };
+            Ok(HostCall::Done(HostValue::Bool(crate::vulkan::set_enabled(
+                on,
+                self.surface,
+            ))))
+        };
         let cancel = |cancel: micro_ports::HostCancel| {
             let mut state = self.state.borrow_mut();
             state.parked.take_if(|ticket| *ticket == cancel.ticket);
@@ -628,6 +638,7 @@ impl<'a> Canvas<'a> {
                 &wait,
                 &event,
                 &keyboard,
+                &vulkan,
             ],
             Some(&cancel),
             body,
