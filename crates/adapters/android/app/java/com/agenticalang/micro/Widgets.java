@@ -22,6 +22,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -40,13 +41,9 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
-import java.io.UnsupportedEncodingException;
-import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Base64;
-import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /** Shows a tree as Android's own widgets. A view stays while a tree has the same kind in its place. */
@@ -172,7 +169,24 @@ final class Widgets extends FrameLayout {
         boolean touched;
 
         /** A web widget's bridge to its page; null for the other views. */
-        WebBridge bridge;
+        Bridge bridge;
+
+        /** The node and its tree's version, paired when put on the screen; a web widget's news goes to this pair. */
+        At at;
+
+        /** Its view left the screen: news from it, queued or not, goes nowhere. */
+        boolean gone;
+    }
+
+    /** A node with the version of the tree that showed it. */
+    private static final class At {
+        final Tree.Node node;
+        final int tree;
+
+        At(Tree.Node node, int tree) {
+            this.node = node;
+            this.tree = tree;
+        }
     }
 
     /** Makes the child of `parent` at `index` show `node`. */
@@ -192,6 +206,9 @@ final class Widgets extends FrameLayout {
             parent.addView(view, index, place(parent, index, node));
         }
         shown.node = node;
+        if (node.kind == Tree.WEB) {
+            shown.at = new At(node, version);
+        }
         update(view, before, shown);
         // A choice and a web view keep their own children: they are not in the tree.
         if (view instanceof ViewGroup && node.kind != Tree.CHOICE && node.kind != Tree.WEB) {
@@ -330,8 +347,7 @@ final class Widgets extends FrameLayout {
                     }
                     return false;
                 });
-                shown.bridge =
-                        new WebBridge(text -> web.post(() -> tellWeb(shown, WEB_MESSAGE, cut(text))));
+                shown.bridge = new Bridge(shown, web);
                 script(web, shown, node.has(Tree.SCRIPT));
                 return web;
             }
@@ -448,7 +464,7 @@ final class Widgets extends FrameLayout {
                 // Another key makes another view (see Tree.Node.follows); the same key
                 // with another url loads it, and the same key and url never reload.
                 if (renamed && !node.texts[1].isEmpty()) {
-                    load(web, node.texts[1], node.has(Tree.SCRIPT));
+                    web.loadUrl(node.texts[1]);
                 }
                 break;
             }
@@ -471,32 +487,6 @@ final class Widgets extends FrameLayout {
         }
         boolean half = Character.isHighSurrogate(plain.charAt(MAX_TYPED - 1));
         return plain.substring(0, half ? MAX_TYPED - 1 : MAX_TYPED);
-    }
-
-    /**
-     * Loads `url` in `web`. A data page whose JavaScript runs loads over an https base: a web view exposes its
-     * bridge only to a secure origin, and a data page has none of its own.
-     */
-    private void load(WebView web, String url, boolean script) {
-        int data = script && url.startsWith("data:") ? url.indexOf(',') : -1;
-        if (data < 0) {
-            web.loadUrl(url);
-            return;
-        }
-        String head = url.substring("data:".length(), data);
-        String mime = head.split(";")[0];
-        String payload = url.substring(data + 1);
-        String html;
-        try {
-            html = head.contains("base64")
-                    ? new String(Base64.getDecoder().decode(payload), StandardCharsets.UTF_8)
-                    : URLDecoder.decode(payload, "UTF-8");
-        } catch (IllegalArgumentException | UnsupportedEncodingException e) {
-            web.loadUrl(url);
-            return;
-        }
-        web.loadDataWithBaseURL(
-                "https://example.com/", html, mime.isEmpty() ? "text/plain" : mime, "utf-8", null);
     }
 
     /**
@@ -548,8 +538,35 @@ final class Widgets extends FrameLayout {
         };
     }
 
+    /** The page's one way to speak, there only while its JavaScript is on; it answers on this thread. */
+    private final class Bridge {
+        private final Shown shown;
+        private final WebView web;
+
+        Bridge(Shown shown, WebView web) {
+            this.shown = shown;
+            this.web = web;
+        }
+
+        @JavascriptInterface
+        public void postMessage(String text) {
+            // The pair (tree, node) is taken as the page posts it: one read, on this thread.
+            At at = shown.at;
+            String message = text == null ? "" : text;
+            web.post(() -> {
+                if (at != null && !shown.gone) {
+                    tellWeb(at.tree, at.node.number, WEB_MESSAGE, cut(message));
+                }
+            });
+        }
+    }
+
     private void tellWeb(Shown shown, int code, String text) {
-        tellWeb(version, shown.node.number, code, text);
+        At at = shown.at;
+        if (at == null || shown.gone) {
+            return;
+        }
+        tellWeb(at.tree, at.node.number, code, text);
     }
 
     /** Serial 0, as a press: the news is not a value the tree echoes, and none in a row is dropped for the last. */
@@ -562,6 +579,10 @@ final class Widgets extends FrameLayout {
 
     /** Frees a web view that is leaving the screen, and the web views under it. */
     private static void destroy(View view) {
+        Object tag = view.getTag();
+        if (tag instanceof Shown) {
+            ((Shown) tag).gone = true;
+        }
         if (view instanceof WebView) {
             ((WebView) view).destroy();
         } else if (view instanceof ViewGroup) {

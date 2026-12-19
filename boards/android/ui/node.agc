@@ -106,13 +106,17 @@ end
 
 ## One web page at `url`; `on_event` gets each `WebEvent` it gives. Another key is another web view, the same key
 ## with another url loads that url, and the same key and url never reload on a redraw. An empty url loads
-## nothing. A `data:` url whose JavaScript is on loads over an https base, the origin a web view gives its bridge.
-## In a row or a column it fills.
+## nothing, and taking a url away discards the page with its history and scripts; another url after that starts
+## fresh. In a row or a column it fills.
 ##
 ## Security by default: JavaScript is off unless `javascript` is true. Only then may the page run JavaScript, use
 ## DOM storage (of no use without JavaScript) and call `Agentica.postMessage(text)` to send a `Message`. File and
 ## content access stay off and mixed content is never allowed, with the flag either way. A loaded page that may
 ## call the bridge can post any text, so take a `Message` as input from the web, like typed text.
+##
+## While JavaScript is on, the bridge is there for the page and its frames, across navigations the page makes by
+## itself (a tapped link included), until the view goes or the flag turns off. Turning it on does not run the
+## scripts of a page already shown; they run when a url loads.
 def web[Msg](key: String, url: String, on_event: Fn[WebEvent, Msg], javascript: Bool = false) -> Node[Msg]
   Node.Web(key, url, on_event, javascript)
 end

@@ -53,12 +53,16 @@ final class Tree {
             return (flags & flag) != 0;
         }
 
-        /** Whether the view of `before` can show this one. */
+        /**
+         * Whether the view of `before` can show this one. Emptying a web page cannot: a new view takes its place,
+         * without its history or scripts.
+         */
         boolean follows(Node before) {
             return kind == before.kind
                     && has(FILL) == before.has(FILL)
                     && (kind != SCROLL && kind != FIELD && kind != WEB
-                            || texts[0].equals(before.texts[0]));
+                            || texts[0].equals(before.texts[0]))
+                    && (kind != WEB || !texts[1].isEmpty() || before.texts[1].isEmpty());
         }
     }
 
