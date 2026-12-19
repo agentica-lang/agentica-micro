@@ -430,6 +430,8 @@ a fixed buffer. It rounds from the exact binary value, as C's `%.*f` does. The
 zero flag does not apply to NaN, `Inf` and `-Inf`. `String.split` and `join`
 size their result (a List or a text) first, like the other builtins.
 
+### The turn loop
+
 `Memory` and `Files` are added with their first user. The core never waits, so
 there is no `sleep` or `poll` port. `Vm::run(host, budget)` runs at most one
 turn. The scheduler uses one FIFO. New, yielded, and woken tasks join at the
@@ -440,8 +442,6 @@ native callback boundary that spends its turn. A smaller caller budget can
 split a turn into slices. Stdout has no backpressure: C parks a task when its
 64 KiB stdout buffer fills, so a task printing over 64 KiB in one turn can
 interleave differently.
-
-### The turn loop
 
 ```text
 Status::Yielded            the turn or slice ended; call run again
