@@ -12,6 +12,16 @@ import java.util.Arrays;
  */
 final class SoundCheck {
     public static void main(String[] args) {
+        // The caps of boards/android/sound.agc, pinned to literals so a
+        // drift on either side is a failed check, not a silent change.
+        if (Sound.MAX_BYTES != 1 << 20
+                || Sound.MAX_MS != 10_000
+                || Sound.MAX_STREAMS != 8
+                || Sound.MAX_NAME != 256) {
+            throw new AssertionError("caps");
+        }
+        waiterIgnoresStaleIds();
+
         check("a name", encoded("beep.wav"), "beep.wav");
         check("a nested name", encoded("fx/jump.ogg"), "fx/jump.ogg");
 
@@ -28,6 +38,25 @@ final class SoundCheck {
         checkRefusal("a long file is too big first", Sound.MAX_BYTES + 1L, Long.MAX_VALUE, -2);
         checkRefusal("no duration", 2_444, -1, -5);
         checkRefusal("no bytes", 0, 150, -5);
+    }
+
+    /**
+     * A load answer for the wrong sound wakes nobody; the awaited
+     * sound's answer does. The pool itself needs a device, so this
+     * drives the waiter's matching directly.
+     */
+    private static void waiterIgnoresStaleIds() {
+        Sound.Waiter waiter = new Sound.Waiter();
+        if (waiter.accept(7, 0) || waiter.latch.getCount() != 1) {
+            throw new AssertionError("an answer before the id is set counts");
+        }
+        waiter.expectedId = 7;
+        if (waiter.accept(3, 0) || waiter.latch.getCount() != 1) {
+            throw new AssertionError("a stale id wakes the waiter");
+        }
+        if (!waiter.accept(7, 1) || waiter.latch.getCount() != 0 || waiter.status != 1) {
+            throw new AssertionError("the awaited id does not answer");
+        }
     }
 
     /** As {@code JavaSound::load} in jni.rs writes it. */

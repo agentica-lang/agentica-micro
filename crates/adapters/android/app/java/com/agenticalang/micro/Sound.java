@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit;
  * <p>The pool, the waiter and the released flag are guarded by {@code lock}.
  * A load holds it only to start the decode and to take the answer: the
  * wait for the decode happens outside it, so a play, a stop or the app
- * pausing is never held up by a clip that is loading. Loads come from
+ * pausing is never held up by a clip that is loading. A load answer for
+ * any sound but the one being loaded is ignored. Loads come from
  * the VM thread one at a time, so one waiter is enough.
  */
 final class Sound {
@@ -51,11 +52,30 @@ final class Sound {
     private Waiter waiter;
 
     /** One load the pool has not answered yet. */
-    private static final class Waiter {
+    static final class Waiter {
         final CountDownLatch latch = new CountDownLatch(1);
-        /** The sound the pool names in its answer; -1 until it answers. */
-        volatile int callbackId = -1;
+        /**
+         * The sound this load waits for: set under {@code lock} right
+         * after the pool takes the load, before the lock is let go, so
+         * a callback that fires at once waits for it. Guarded by
+         * {@code lock}.
+         */
+        int expectedId = -1;
         volatile int status = -1;
+
+        /**
+         * The pool's answer for {@code soundId}, called with {@code lock}
+         * held. Only the awaited sound counts: an answer for any other
+         * id (a stale load's) is ignored and wakes nobody.
+         */
+        boolean accept(int soundId, int answerStatus) {
+            if (expectedId <= 0 || soundId != expectedId) {
+                return false;
+            }
+            status = answerStatus;
+            latch.countDown();
+            return true;
+        }
     }
 
     Sound(Context context) {
@@ -80,9 +100,7 @@ final class Sound {
                         synchronized (lock) {
                             Waiter waiting = waiter;
                             if (waiting != null) {
-                                waiting.callbackId = soundId;
-                                waiting.status = status;
-                                waiting.latch.countDown();
+                                waiting.accept(soundId, status);
                             }
                         }
                     });
@@ -139,6 +157,10 @@ final class Sound {
                     waiter = null;
                     return NOT_SOUND;
                 }
+                // Still under the lock the listener takes: a callback
+                // that already fired waits for this assignment, then
+                // matches (or is ignored as stale) against it.
+                waiting.expectedId = id;
             }
             if (id <= 0) {
                 synchronized (lock) {
@@ -163,7 +185,7 @@ final class Sound {
                     }
                 }
             }
-            if (!decoded || waiting.callbackId != id || waiting.status != 0) {
+            if (!decoded || waiting.status != 0) {
                 unload(id);
                 return NOT_SOUND;
             }
