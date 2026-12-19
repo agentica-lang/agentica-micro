@@ -148,32 +148,76 @@ impl State {
         Ok(HostCall::Done(HostValue::Resource(id.into())))
     }
 
-    /// SPRITE v2 words (13): `SPRITE`, image id, columns, rows, the source
+    /// SPRITE v2 words (14): `SPRITE`, image id, columns, rows, the source
     /// rect in the image as `src_x, src_y, src_w, src_h` pixels, then
-    /// `x, y, w, h` (each a Float's bits) and the rotation in degrees,
-    /// clockwise around the centre of the destination rect. No alpha
-    /// word: the image's own pixels carry it. `Frame.java` reads the same
-    /// words. Until a program can name a rect or a rotation, the whole
-    /// image with no rotation goes out. Lane 1B must validate a rect
-    /// derived from the program against the bitmap (a negative origin,
-    /// outside the bitmap, `src_x + src_w` overflowing) before it
-    /// reaches `drawBitmap`; unreachable today, as only the whole
-    /// image goes out.
+    /// `x, y, w, h` (each a Float's bits), the rotation in degrees,
+    /// clockwise around the centre of the destination rect, and the tint
+    /// `0xAARRGGBB` (`0xFFFFFFFF` is identity). `Frame.java` reads the
+    /// same words. A source rect that is not inside the image goes out
+    /// as it is named; `Painter` refuses it (draws nothing) before it
+    /// reaches `drawBitmap`.
+    ///
+    /// `sprite` is the whole image, unrotated and untinted, so a program
+    /// compiled when it was the only sprite call still runs.
     fn sprite(&mut self, args: &[HostValue]) -> Call {
         let [HostValue::Resource(id), place @ ..] = args else {
             return Err(ARGUMENTS);
         };
         let id = *id as u32;
-        self.reserve(9 + place.len())?;
-        let image = self.images.get(&id).ok_or(ARGUMENTS)?;
-        let sides = [image.columns as u32, image.rows() as u32];
+        let place = words(place)?;
+        let Some(image) = self.images.get(&id).map(Arc::clone) else {
+            return Err(ARGUMENTS);
+        };
         let source = [0, 0, image.columns as u32, image.rows() as u32];
-        self.frame.images.entry(id).or_insert(Arc::clone(image));
+        self.draw_sprite(id, image, source, place, number(0.0), 0xFFFF_FFFF)
+    }
+
+    /// As `sprite`, with the part of the image, the turn and the tint the
+    /// program names. The destination comes first, as in `sprite`, then
+    /// the source rect, the rotation and the tint.
+    fn sprite_atlas(&mut self, args: &[HostValue]) -> Call {
+        let [
+            HostValue::Resource(id),
+            HostValue::Float(x),
+            HostValue::Float(y),
+            HostValue::Float(w),
+            HostValue::Float(h),
+            HostValue::Int(src_x),
+            HostValue::Int(src_y),
+            HostValue::Int(src_w),
+            HostValue::Int(src_h),
+            HostValue::Float(rotation),
+            HostValue::Int(tint),
+        ] = args
+        else {
+            return Err(ARGUMENTS);
+        };
+        let id = *id as u32;
+        let Some(image) = self.images.get(&id).map(Arc::clone) else {
+            return Err(ARGUMENTS);
+        };
+        let source = [*src_x as u32, *src_y as u32, *src_w as u32, *src_h as u32];
+        let place = vec![number(*x), number(*y), number(*w), number(*h)];
+        self.draw_sprite(id, image, source, place, number(*rotation), *tint as u32)
+    }
+
+    fn draw_sprite(
+        &mut self,
+        id: u32,
+        image: Arc<Image>,
+        source: [u32; 4],
+        place: Vec<u32>,
+        rotation: u32,
+        tint: u32,
+    ) -> Call {
+        self.reserve(10 + place.len())?;
+        let sides = [image.columns as u32, image.rows() as u32];
+        self.frame.images.entry(id).or_insert(image);
         self.frame.words.extend([SPRITE, id]);
         self.frame.words.extend(sides);
         self.frame.words.extend(source);
-        self.frame.words.extend(words(place)?);
-        self.frame.words.push(number(0.0));
+        self.frame.words.extend(place);
+        self.frame.words.extend([rotation, tint]);
         Ok(HostCall::Done(HostValue::Void))
     }
 
@@ -350,7 +394,7 @@ const NO_SCREEN: &str = "only the first VM has the screen";
 type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
 
 fn with_registry<R>(
-    calls: [Handler<'_>; 17],
+    calls: [Handler<'_>; 18],
     cancel: Option<&dyn Fn(micro_ports::HostCancel)>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
@@ -403,18 +447,26 @@ fn with_registry<R>(
             Void,
             calls[9],
         ),
-        function("Canvas.tree", &[Int], Int, calls[10]),
-        function("Canvas.same_tree", &[Int], Int, calls[11]),
+        function(
+            "Canvas.sprite_atlas",
+            &[
+                IMAGE, Float, Float, Float, Float, Int, Int, Int, Int, Float, Int,
+            ],
+            Void,
+            calls[10],
+        ),
+        function("Canvas.tree", &[Int], Int, calls[11]),
+        function("Canvas.same_tree", &[Int], Int, calls[12]),
         function(
             "Canvas.widget",
             &[Int, Int, Int, Int, HostType::List(&String)],
             Void,
-            calls[12],
+            calls[13],
         ),
-        function("Canvas.present", &[], Void, calls[13]),
-        function("Canvas.wait", &[Int], Void, calls[14]),
-        function("Canvas.event", &[], EVENT, calls[15]),
-        function("Canvas.keyboard", &[Bool], Void, calls[16]),
+        function("Canvas.present", &[], Void, calls[14]),
+        function("Canvas.wait", &[Int], Void, calls[15]),
+        function("Canvas.event", &[], EVENT, calls[16]),
+        function("Canvas.keyboard", &[Bool], Void, calls[17]),
     ];
     let registry = HostRegistry::new(&functions);
     body(match cancel {
@@ -426,7 +478,7 @@ fn with_registry<R>(
 /// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
 pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     let no_screen = |_: Vec<HostValue>| Err(NO_SCREEN);
-    with_registry([&no_screen; 17], None, body)
+    with_registry([&no_screen; 18], None, body)
 }
 
 impl<'a> Canvas<'a> {
@@ -533,6 +585,7 @@ impl<'a> Canvas<'a> {
         let text = |args: Vec<HostValue>| draw(&|state| state.text(&args));
         let image = |args: Vec<HostValue>| draw(&|state| state.image(&args));
         let sprite = |args: Vec<HostValue>| draw(&|state| state.sprite(&args));
+        let sprite_atlas = |args: Vec<HostValue>| draw(&|state| state.sprite_atlas(&args));
         let present = |_: Vec<HostValue>| heap::host_io(|| self.present());
         let wait = |args: Vec<HostValue>| self.wait(&args);
         let event = |_: Vec<HostValue>| heap::host_io(|| event_value(self.surface.pop()));
@@ -550,8 +603,24 @@ impl<'a> Canvas<'a> {
         };
         with_registry(
             [
-                &width, &height, &clear, &rect, &circle, &line, &polygon, &text, &image, &sprite,
-                &tree, &same_tree, &widget, &present, &wait, &event, &keyboard,
+                &width,
+                &height,
+                &clear,
+                &rect,
+                &circle,
+                &line,
+                &polygon,
+                &text,
+                &image,
+                &sprite,
+                &sprite_atlas,
+                &tree,
+                &same_tree,
+                &widget,
+                &present,
+                &wait,
+                &event,
+                &keyboard,
             ],
             Some(&cancel),
             body,

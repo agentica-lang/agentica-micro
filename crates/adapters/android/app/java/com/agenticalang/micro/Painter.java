@@ -19,6 +19,9 @@ final class Painter implements Frame.Shapes {
     /** No filter, so the pixels stay sharp. */
     private final Paint sharp = new Paint();
 
+    /** The tint `sharp` carries from one sprite to the next. */
+    private final Tint tint = new Tint(sharp);
+
     private final RectF place = new RectF();
     private final Rect source = new Rect();
     private Canvas canvas;
@@ -90,11 +93,16 @@ final class Painter implements Frame.Shapes {
             float y,
             float w,
             float h,
-            float rotation) {
+            float rotation,
+            int tintColor) {
         Bitmap bitmap = images.get(image, columns, rows);
-        if (bitmap == null || srcW <= 0 || srcH <= 0 || w == 0 || h < 0) {
+        if (bitmap == null
+                || w == 0
+                || h < 0
+                || !inside(srcX, srcY, srcW, srcH, bitmap.getWidth(), bitmap.getHeight())) {
             return;
         }
+        tint.apply(tintColor);
         source.set(srcX, srcY, srcX + srcW, srcY + srcH);
         boolean turned = rotation != 0;
         if (turned) {
@@ -115,6 +123,33 @@ final class Painter implements Frame.Shapes {
         if (turned) {
             canvas.restore();
         }
+    }
+
+    /**
+     * Whether the source rect lies in a bitmap of {@code width} by {@code height} pixels. A rect
+     * the program names is checked here, before it reaches {@code drawBitmap}: a negative origin,
+     * a size of nothing, or an end past the bitmap draws nothing. The sums are not made, so a
+     * rect whose origin plus size would overflow an {@code int} is refused, not wrapped.
+     */
+    static boolean inside(int srcX, int srcY, int srcW, int srcH, int width, int height) {
+        return srcX >= 0
+                && srcY >= 0
+                && srcW > 0
+                && srcH > 0
+                && srcW <= width
+                && srcH <= height
+                && srcX <= width - srcW
+                && srcY <= height - srcH;
+    }
+
+    /** What a tint {@code 0xAARRGGBB} multiplies red, green, blue and alpha by, each over 255. */
+    static float[] tintScale(int tint) {
+        return new float[] {
+            ((tint >> 16) & 0xFF) / 255f,
+            ((tint >> 8) & 0xFF) / 255f,
+            (tint & 0xFF) / 255f,
+            ((tint >>> 24) & 0xFF) / 255f
+        };
     }
 
     /** Turns what is drawn by {@code angle} degrees around the point {@code px, py}. */

@@ -423,6 +423,7 @@ size. The shapes:
 | `Canvas.polygon(points, color)` | A filled polygon through `x1, y1, x2, y2...`, 3 points or more. |
 | `Canvas.text(x, y, size, anchor, color, text)` | One line on the baseline `y`; `anchor` is where `x` falls in it: 0.0 start, 0.5 middle, 1.0 end. |
 | `Canvas.sprite(image, x, y, w, h)` | An image over the rectangle, with sharp pixels; a negative `w` mirrors it. |
+| `Canvas.sprite_atlas(image, x, y, w, h, src_x, src_y, src_w, src_h, rotation, tint)` | Part of the image over the rectangle, turned by `rotation` degrees and multiplied by the tint `0xAARRGGBB` (`0xFFFFFFFF` is the image as it is). |
 
 ### Pixel art
 

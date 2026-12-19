@@ -12,6 +12,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -36,6 +37,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        immersive();
         frame.limit(0);
         screen = new Screen(this);
         widgets = new Widgets(this);
@@ -80,8 +82,32 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (!focused) {
+        if (focused) {
+            immersive();
+        } else {
             screen.keyboard.unfocused();
+        }
+    }
+
+    /** Hides the system bars; a swipe shows them for a moment, then they go again. */
+    private void immersive() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            getWindow()
+                    .getDecorView()
+                    .setSystemUiVisibility(
+                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         }
     }
 
@@ -127,8 +153,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         private final Painter painter = new Painter();
         private final float density = getResources().getDisplayMetrics().density;
 
-        /** The pointer that the program follows: the first one down. */
-        private int finger = MotionEvent.INVALID_POINTER_ID;
+        /** Every finger down, by its id; each one is followed until it lifts or is taken away. */
+        private final Touch fingers =
+                new Touch((kind, pointer, x, y) -> Native.event(kind, pointer, x, y));
 
         final Keyboard keyboard = new Keyboard(this);
 
@@ -231,29 +258,22 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             int index = event.getActionIndex();
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    finger = event.getPointerId(index);
+                case MotionEvent.ACTION_POINTER_DOWN:
                     keyboard.touched();
-                    send(Native.DOWN, event, index);
+                    send(Touch.DOWN, event, index);
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    index = event.findPointerIndex(finger);
-                    if (index >= 0) {
-                        send(Native.MOVE, event, index);
+                    // One move batch carries every finger down, each at its own index.
+                    for (int i = 0; i < event.getPointerCount(); i++) {
+                        send(Touch.MOVE, event, i);
                     }
                     break;
                 case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_UP:
-                    if (event.getPointerId(index) == finger) {
-                        finger = MotionEvent.INVALID_POINTER_ID;
-                        send(Native.UP, event, index);
-                    }
+                    send(Touch.UP, event, index);
                     break;
                 case MotionEvent.ACTION_CANCEL:
-                    if (finger != MotionEvent.INVALID_POINTER_ID) {
-                        int gone = finger;
-                        finger = MotionEvent.INVALID_POINTER_ID;
-                        Native.event(Native.UP, gone, -1, -1);
-                    }
+                    fingers.cancel();
                     break;
                 default:
                     break;
@@ -262,11 +282,16 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         }
 
         private void send(int kind, MotionEvent event, int index) {
-            Native.event(
-                    kind,
-                    event.getPointerId(index),
-                    event.getX(index) / density,
-                    event.getY(index) / density);
+            int pointer = event.getPointerId(index);
+            float x = event.getX(index) / density;
+            float y = event.getY(index) / density;
+            if (kind == Touch.DOWN) {
+                fingers.down(pointer, x, y);
+            } else if (kind == Touch.MOVE) {
+                fingers.move(pointer, x, y);
+            } else {
+                fingers.up(pointer, x, y);
+            }
         }
     }
 }

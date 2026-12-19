@@ -2,17 +2,30 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Canvas.sprite_atlas(image, x, y, w, h, src_x, src_y, src_w, src_h,
+  rotation, tint)`: part of an image (an atlas cell) over the rectangle,
+  turned by `rotation` degrees clockwise around its centre and multiplied
+  by the tint `0xAARRGGBB` (RGB multiplies the image, A is the alpha;
+  `0xFFFFFFFF` is identity). A source rect outside the image draws
+  nothing. `Canvas.sprite` is unchanged: the whole image, unrotated and
+  untinted.
+- Every finger on the screen is followed (`Down`/`Move`/`Up` by pointer
+  id), the app turns to landscape and hides the system bars, and a size
+  change (such as turning the phone) comes as `Event.Resize`, as before.
+
 ### Changed
 
 - Android `Event.Down`, `Event.Move` and `Event.Up` carry the finger's
   pointer id as a first `Int` field (`Down(id, x, y)`; a touch the system
-  takes away is `Up(id, -1.0, -1.0)`). Only the first finger down is
-  followed for now. The adapter refuses at startup a program compiled
-  against the previous `boards/android/canvas.agc` when it links
-  `Canvas.event` — even if it only ever reads `Back`, never a touch,
-  because its touches have no pointer id. Recompile the program
-  against the current `boards/android/canvas.agc` and rebuild the APK.
-  Breaking: a frame now holds about 20,164 sprites (13 words each),
+  takes away is `Up(id, -1.0, -1.0)` for each finger still down). The
+  adapter refuses at startup a program compiled against the previous
+  `boards/android/canvas.agc` when it links `Canvas.event` — even if it
+  only ever reads `Back`, never a touch, because its touches have no
+  pointer id. Recompile the program against the current
+  `boards/android/canvas.agc` and rebuild the APK.
+  Breaking: a frame now holds about 18,724 sprites (14 words each),
   down from 32,768.
 
 ## [0.4.0-beta.1] - 2026-12-18

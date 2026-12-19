@@ -614,7 +614,7 @@ pub mod tests {
         assert_eq!(frames[0].len(), lines * 7);
     }
 
-    /// A sprite is 13 words: with 12 already spent the last one fits in
+    /// A sprite is 14 words: with 8 already spent the last one fits in
     /// exactly the words that are left, and the frame is full.
     #[test]
     fn a_sprite_fits_in_exactly_the_words_left() {
@@ -628,8 +628,8 @@ pub mod tests {
         assert_eq!(frames[0].len(), canvas::MAX_WORDS);
     }
 
-    /// With nothing spent first, 12 words are left over and a sprite
-    /// (13 words) is refused whole: the frame stops 12 short.
+    /// With nothing spent first, 8 words are left over and a sprite
+    /// (14 words) is refused whole: the frame stops 8 short.
     #[test]
     fn a_sprite_needs_all_its_words() {
         let bytes = include_bytes!("../../../../fixtures/android/sprite-no-fit.agcb");
@@ -639,7 +639,7 @@ pub mod tests {
             log.iter().any(|line| line.contains("RUNTIME-HOST")),
             "{log:?}"
         );
-        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 12);
+        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 8);
     }
 
     #[test]

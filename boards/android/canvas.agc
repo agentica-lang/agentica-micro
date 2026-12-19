@@ -11,9 +11,9 @@
 # A finger on the screen, the back button, or nothing new. Down, Move and
 # Up carry the id of the finger, as Android gives it: none is promised to
 # stay the same between touches, and one id is for one touch at a time.
-# Today only the first finger down is followed, so its events alone come.
-# A touch that the system takes away, such as by a gesture, ends with
-# Up(id, -1.0, -1.0).
+# Every finger down is followed: after its Down come its Moves, until
+# its Up where it lifted. A touch that the system takes away, such as
+# by a gesture, ends every finger still down with Up(id, -1.0, -1.0).
 #
 # Text is what was typed, pasted or picked on the phone's keyboard, or
 # typed on a hardware one: 1 character or more, with no line breaks or
@@ -88,8 +88,20 @@ host module Canvas
 
   # Draws the image over the rectangle, as one shape with sharp pixels. With
   # a negative `w` it is mirrored, over the one from `x` to `x - w`. With a
-  # negative `h` nothing is drawn.
+  # negative `h` nothing is drawn. The whole image, not turned and not
+  # tinted: that is `sprite_atlas` with its own rect, 0.0 and 0xFFFFFFFF.
   def sprite(image: Image, x: Float, y: Float, w: Float, h: Float) -> Void
+
+  # Draws the part of the image at `src_x, src_y`, `src_w` by `src_h`
+  # pixels (from the top left one), over the rectangle, as one shape
+  # with sharp pixels and with a negative `w` mirrored, as in `sprite`.
+  # `rotation` is in degrees clockwise around the centre of the
+  # rectangle (of the mirrored one, with a negative `w`). `tint` is
+  # 0xAARRGGBB multiplied into the pixels: its RGB multiplies the image
+  # and its A is the alpha it is drawn with, so 0xFFFFFFFF draws the
+  # image as it is. A source rect that is not inside the image (a
+  # negative origin, or past an edge) draws nothing.
+  def sprite_atlas(image: Image, x: Float, y: Float, w: Float, h: Float, src_x: Int, src_y: Int, src_w: Int, src_h: Int, rotation: Float, tint: Int) -> Void
 
   # Starts a frame that is a tree of Android's own widgets in place of
   # shapes, and gives its version. `heard` is the number of the last value

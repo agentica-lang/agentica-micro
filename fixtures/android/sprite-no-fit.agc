@@ -1,8 +1,8 @@
 import {Canvas} from "../../boards/android/canvas"
 
 def fill(image: Canvas.Image) -> Result[Int]
-  # No words before the sprites: 12 words are left over at the end, and
-  # a sprite needs 13, so the frame stops 12 short of the limit.
+  # No words before the sprites: 8 words are left over at the end, and
+  # a sprite needs 14, so the frame stops 8 short of the limit.
   while true
     Canvas.sprite(image, 0.0, 0.0, 1.0, 1.0)
   end
