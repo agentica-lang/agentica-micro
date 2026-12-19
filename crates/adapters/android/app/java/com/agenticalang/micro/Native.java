@@ -52,7 +52,18 @@ final class Native {
 
     static native void pause(boolean paused);
 
-    static native void event(int kind, float x, float y);
+    /**
+     * A touch (`DOWN`, `MOVE`, `UP`) carries the pointer id Android gives the finger; the
+     * other kinds pass 0. `x` is how many for a backspace.
+     */
+    static native void event(int kind, int pointer, float x, float y);
+
+    // GPU surface lifecycle, frozen for the lane that adds Vulkan (no such code yet;
+    // src/jni.rs has the same signatures). The activity will add a SurfaceView under
+    // the shapes screen and the widgets, and call:
+    //   static native void gpuSurface(SurfaceHolder holder);  // surfaceCreated
+    //   static native void gpuSize(int width, int height);    // surfaceChanged, pixels
+    //   static native void gpuGone();                         // surfaceDestroyed
 
     /**
      * The use of a widget, by its number in the tree of that version. `serial` is the number of the value it sends, 0

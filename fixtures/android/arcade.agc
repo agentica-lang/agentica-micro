@@ -12,7 +12,7 @@ RED = 0xFFFB4D5C
 YELLOW = 0xFFFACC15
 SCENES = ["SHOOTER", "PIXEL FIRE", "3D FLAME", "LOAD"]
 
-# A frame holds some 32,000 sprites.
+# A frame holds some 20,000 sprites.
 MAX_FLYERS = 10000
 
 # The shooter is this many pixels wide on any screen.
@@ -177,7 +177,7 @@ end
 def leaves?(event: Event) -> Bool
   case event
     Event.Back -> true
-    Event.Down(x, y) -> y < BAR and x < 96.0
+    Event.Down(_, x, y) -> y < BAR and x < 96.0
     _ -> false
   end
 end
@@ -334,14 +334,14 @@ def fire_scene() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(x, y) ->
+      Event.Down(_, x, y) ->
         held = true
         column = (x / size).to_i!()
         row = ((y - top) / size).to_i!()
-      Event.Move(x, y) ->
+      Event.Move(_, x, y) ->
         column = (x / size).to_i!()
         row = ((y - top) / size).to_i!()
-      Event.Up(_, _) -> held = false
+      Event.Up(_, _, _) -> held = false
       Event.Idle ->
         seed = seed + 97
         if held
@@ -464,14 +464,14 @@ def flame_scene() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(x, _) ->
+      Event.Down(_, x, _) ->
         held = true
         last = x
-      Event.Move(x, _) ->
+      Event.Move(_, x, _) ->
         yaw = yaw + (x - last) * 0.01
         spin = (x - last) * 0.3
         last = x
-      Event.Up(_, _) -> held = false
+      Event.Up(_, _, _) -> held = false
       Event.Idle ->
         time = time + pace.step
         if not held
@@ -540,7 +540,7 @@ def load_scene() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(_, _) -> flyers = flyers + new_flyers(flyers.size, 500)
+      Event.Down(_, _, _) -> flyers = flyers + new_flyers(flyers.size, 500)
       Event.Idle ->
         right = (Canvas.width() - 18.0).clamp(0.0, 10000.0)
         bottom = (Canvas.height() - 14.0).clamp(BAR, 10000.0)
@@ -791,13 +791,13 @@ def shooter_scene() -> Void
     event = Canvas.event()
     return if leaves?(event)
     case event
-      Event.Down(x, _) ->
+      Event.Down(_, x, _) ->
         aim = (x / size).clamp(5.0, COLUMNS.to_f - 5.0)
         if world.lives == 0 and ended > 1.0
           world = new_world(rows)
           ended = 0.0
         end
-      Event.Move(x, _) -> aim = (x / size).clamp(5.0, COLUMNS.to_f - 5.0)
+      Event.Move(_, x, _) -> aim = (x / size).clamp(5.0, COLUMNS.to_f - 5.0)
       Event.Idle ->
         if world.lives > 0
           world = advance(world, aim, pace.step)
@@ -848,7 +848,7 @@ def choose() -> Int
   while true
     case Canvas.event()
       Event.Back -> return -1
-      Event.Up(_, y) ->
+      Event.Up(_, _, y) ->
         for index in 0...SCENES.size
           return index if y >= row_top(index) and y < row_top(index) + 54.0
         end

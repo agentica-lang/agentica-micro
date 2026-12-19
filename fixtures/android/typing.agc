@@ -23,7 +23,7 @@ def main() -> Void
   open = false
   while true
     case Canvas.event()
-      Event.Up(x, _) ->
+      Event.Up(_, x, _) ->
         if x >= 0.0
           open = true
           Canvas.keyboard(true)

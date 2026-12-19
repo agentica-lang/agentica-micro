@@ -222,6 +222,25 @@ fn run_vm<'a>(
     };
     let mut vm = Vm::load_with_registry(&program.bytes, registry)
         .map_err(|e| format!("invalid bytecode: {e}"))?;
+    // A program compiled against the older Canvas (`Event` touches with
+    // no pointer id) would load and draw, then fail with RUNTIME-HOST at
+    // its first touch, because the registry now lends it another shape.
+    // Refuse it here instead, where the fix is obvious. This recognizes
+    // that previous shape specifically; it is no general ABI check (it
+    // does not look at the field types or the other variants): a
+    // hand-copied declaration with the same arities but another shape
+    // still fails late with RUNTIME-HOST, and the loader trusts the
+    // pinned compiler.
+    if vm.uses_host("Canvas.event")
+        && ["Down", "Move", "Up"]
+            .iter()
+            .any(|tag| vm.variant_arity("Event", canvas::EVENT_VARIANTS, tag) != Some(3))
+    {
+        return Err("the program was compiled against an older \
+                    boards/android/canvas.agc: recompile against the current \
+                    boards/android/canvas.agc"
+            .into());
+    }
     if let Some(net) = launch.net {
         vm.set_net(net);
     }
@@ -444,7 +463,11 @@ pub mod tests {
     fn a_program_draws_frames_and_reads_input() {
         let (result, frames, log) = play(
             PROGRAM,
-            &[Event::Down(1.5, 2.0), Event::Up(3.0, 4.0), Event::Back],
+            &[
+                Event::Down(7, 1.5, 2.0),
+                Event::Up(9, 3.0, 4.0),
+                Event::Back,
+            ],
         );
         assert_eq!(result, Ok(()));
         let words: Vec<u32> = include_str!("../../../../fixtures/android/canvas.frame")
@@ -455,12 +478,74 @@ pub mod tests {
         assert_eq!(
             log,
             [
-                "Event.Down(1.5, 2.0)",
-                "Event.Up(3.0, 4.0)",
+                "Event.Down(7, 1.5, 2.0)",
+                "Event.Up(9, 3.0, 4.0)",
                 "Event.Back",
                 "Event.Idle"
             ]
         );
+    }
+
+    /// The `canvas.agcb` of `main` before `Event` gained its pointer
+    /// id: it must be refused at the start, not at its first touch.
+    #[test]
+    fn an_old_event_program_is_refused_at_the_start() {
+        const OLD: &[u8] = include_bytes!("../../../../fixtures/android/canvas-old-event.agcb");
+        let (result, frames, log) = play(OLD, &[Event::Down(0, 1.0, 1.0)]);
+        let failure = result.unwrap_err();
+        assert!(
+            failure.contains("recompile against the current boards/android/canvas.agc"),
+            "{failure} {log:?}"
+        );
+        assert!(!failure.contains("RUNTIME-HOST"), "{failure}");
+        assert!(frames.is_empty(), "{frames:?}");
+    }
+
+    /// A program with its own one-variant `Event` beside the current
+    /// Canvas one is not the old program: it runs, and its touches are
+    /// read as the current ones.
+    #[test]
+    fn a_program_with_its_own_event_is_not_refused() {
+        const TWO: &[u8] = include_bytes!("../../../../fixtures/android/two-events.agcb");
+        let (result, frames, log) = play(TWO, &[Event::Down(4, 5.0, 6.0)]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(frames, [vec![1, 0xff00_0000]]);
+        assert!(log.iter().any(|line| line.contains("Only(3)")), "{log:?}");
+        assert!(
+            log.iter()
+                .any(|line| line.contains("Event.Down(4, 5.0, 6.0)")),
+            "{log:?}"
+        );
+    }
+
+    /// `Vm::variant_arity` over the parsed tables: the `canvas.agcb` of
+    /// `main` has 2-field touches, the current one has 3, and neither
+    /// has the variants or owners that are not there.
+    #[test]
+    fn variant_arity_tells_the_old_event_from_the_new() {
+        let surface = Surface::new();
+        let canvas = Canvas::new(&surface);
+        let arity = |bytes: &[u8], owner: &str, variants: usize, tag: &str| {
+            canvas.with_functions(|registry| {
+                let vm = Vm::load_with_registry(bytes, registry).expect("load");
+                vm.variant_arity(owner, variants, tag)
+            })
+        };
+        let new = include_bytes!("../../../../fixtures/android/canvas.agcb");
+        assert_eq!(arity(new, "Event", canvas::EVENT_VARIANTS, "Down"), Some(3));
+        assert_eq!(
+            arity(new, "Event", canvas::EVENT_VARIANTS, "Widget"),
+            Some(5)
+        );
+        assert_eq!(arity(new, "Event", canvas::EVENT_VARIANTS, "Nope"), None);
+        assert_eq!(arity(new, "Event", 1, "Down"), None);
+        let old = include_bytes!("../../../../fixtures/android/canvas-old-event.agcb");
+        assert_eq!(arity(old, "Event", canvas::EVENT_VARIANTS, "Down"), Some(2));
+        assert_eq!(arity(old, "Nope", canvas::EVENT_VARIANTS, "Down"), None);
+        // A program's own one-variant Event beside the Canvas one.
+        let two = include_bytes!("../../../../fixtures/android/two-events.agcb");
+        assert_eq!(arity(two, "Event", 1, "Only"), Some(1));
+        assert_eq!(arity(two, "Event", canvas::EVENT_VARIANTS, "Down"), Some(3));
     }
 
     #[test]
@@ -527,6 +612,34 @@ pub mod tests {
         );
         let lines = canvas::MAX_WORDS / 7;
         assert_eq!(frames[0].len(), lines * 7);
+    }
+
+    /// A sprite is 13 words: with 12 already spent the last one fits in
+    /// exactly the words that are left, and the frame is full.
+    #[test]
+    fn a_sprite_fits_in_exactly_the_words_left() {
+        let bytes = include_bytes!("../../../../fixtures/android/sprite-fit.agcb");
+        let (result, frames, log) = play(bytes, &[]);
+        assert_eq!(result, Ok(()));
+        assert!(
+            log.iter().any(|line| line.contains("RUNTIME-HOST")),
+            "{log:?}"
+        );
+        assert_eq!(frames[0].len(), canvas::MAX_WORDS);
+    }
+
+    /// With nothing spent first, 12 words are left over and a sprite
+    /// (13 words) is refused whole: the frame stops 12 short.
+    #[test]
+    fn a_sprite_needs_all_its_words() {
+        let bytes = include_bytes!("../../../../fixtures/android/sprite-no-fit.agcb");
+        let (result, frames, log) = play(bytes, &[]);
+        assert_eq!(result, Ok(()));
+        assert!(
+            log.iter().any(|line| line.contains("RUNTIME-HOST")),
+            "{log:?}"
+        );
+        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 12);
     }
 
     #[test]
@@ -650,12 +763,12 @@ pub mod tests {
                 shows(surface, "0 characters, 800 dp").is_some(),
             );
             step("no keyboard yet", surface.keyboard_asked().is_none());
-            surface.push(Event::Down(9.0, 9.0));
-            surface.push(Event::Up(-1.0, -1.0));
+            surface.push(Event::Down(0, 9.0, 9.0));
+            surface.push(Event::Up(0, -1.0, -1.0));
             surface.push(Event::Text("ñ".into()));
             step("no tap", shows(surface, "1 characters, 800 dp").is_some());
             step("still no keyboard", surface.keyboard_asked().is_none());
-            surface.push(Event::Up(9.0, 9.0));
+            surface.push(Event::Up(0, 9.0, 9.0));
             step("a tap", shows(surface, "ñ|").is_some());
             step("the keyboard", surface.keyboard_asked() == Some(true));
             step("asked once", surface.keyboard_asked().is_none());
@@ -716,31 +829,31 @@ pub mod tests {
     #[test]
     fn the_hub_opens_each_row_and_leaves() {
         const HUB: &[u8] = include_bytes!("../../../../fixtures/android/hub.agcb");
-        let down = |surface: &Surface, y| surface.push(Event::Down(200.0, y));
+        let down = |surface: &Surface, y| surface.push(Event::Down(0, 200.0, y));
         let (result, steps, _) = play_with(HUB, |surface, _| {
             let mut steps = vec![("menu", shows(surface, "Agentica Micro").is_some())];
             down(surface, 250.0);
-            surface.push(Event::Up(-1.0, -1.0));
+            surface.push(Event::Up(0, -1.0, -1.0));
             // The frame on its way may be from before the touch.
             let after = (0..4).all(|_| shows(surface, "Agentica Micro").is_some());
             steps.push(("a cancelled touch", after));
             let mut open = |title, y| {
                 down(surface, y);
-                surface.push(Event::Up(200.0, y));
+                surface.push(Event::Up(0, 200.0, y));
                 steps.push((title, shows(surface, title).is_some()));
                 if title == "Finger paint" {
                     down(surface, 300.0);
                     let mut last = None;
                     for _ in 0..40 {
                         // Half of the queue: the last batch may be unread.
-                        (0..120).for_each(|x| surface.push(Event::Move(x as f32, 300.0)));
+                        (0..120).for_each(|x| surface.push(Event::Move(0, x as f32, 300.0)));
                         last = shows(surface, title);
                     }
                     steps.push((
                         "at most 4000 strokes",
                         last.is_some_and(|frame| frame.words.len() < 4100 * 7),
                     ));
-                    surface.push(Event::Up(1.0, 300.0));
+                    surface.push(Event::Up(0, 1.0, 300.0));
                 }
                 if title == "About" {
                     surface.resize(400.0, 300.0, 800.0);
@@ -750,7 +863,7 @@ pub mod tests {
                     steps.push(("all of the about text", inside));
                 }
                 down(surface, 20.0);
-                surface.push(Event::Up(200.0, 20.0));
+                surface.push(Event::Up(0, 200.0, 20.0));
                 steps.push(("menu", shows(surface, "Agentica Micro").is_some()));
             };
             let row_y = |row: usize, height: f32| {
@@ -796,11 +909,11 @@ pub mod tests {
         let (result, played, _) = play_with(ARCADE, |surface, _| {
             let played = [0.0, 1.0, 2.0, 3.0].map(|row: f32| {
                 let y = 300.0 + 64.0 * row;
-                surface.push(Event::Down(200.0, y));
-                surface.push(Event::Up(200.0, y));
+                surface.push(Event::Down(0, 200.0, y));
+                surface.push(Event::Up(0, 200.0, y));
                 let opened = frames(surface, 10);
-                surface.push(Event::Down(120.0, 600.0));
-                surface.push(Event::Move(300.0, 500.0));
+                surface.push(Event::Down(0, 120.0, 600.0));
+                surface.push(Event::Move(0, 300.0, 500.0));
                 let played = opened && frames(surface, 60);
                 surface.push(Event::Back);
                 played && frames(surface, 3)
@@ -843,30 +956,33 @@ pub mod tests {
             assert_eq!(surface.pop(), Some(Event::Resize), "{size:?}");
         }
         surface.resize(400.0, 300.0, 800.0);
-        surface.push(Event::Down(0.0, 0.0));
-        (0..300).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
-        surface.push(Event::Up(1.0, 1.0));
+        surface.push(Event::Down(0, 0.0, 0.0));
+        (0..300).for_each(|x| surface.push(Event::Move(0, x as f32, 0.0)));
+        surface.push(Event::Up(0, 1.0, 1.0));
         surface.push(Event::Back);
         assert_eq!(surface.pop(), Some(Event::Resize));
         let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
         assert_eq!(events.len(), 256);
-        assert_eq!(events[..2], [Event::Down(0.0, 0.0), Event::Move(47.0, 0.0)]);
-        assert_eq!(events[254..], [Event::Up(1.0, 1.0), Event::Back]);
-        (0..300).for_each(|x| surface.push(Event::Up(x as f32, 0.0)));
-        assert_eq!(surface.pop(), Some(Event::Up(44.0, 0.0)));
+        assert_eq!(
+            events[..2],
+            [Event::Down(0, 0.0, 0.0), Event::Move(0, 47.0, 0.0)]
+        );
+        assert_eq!(events[254..], [Event::Up(0, 1.0, 1.0), Event::Back]);
+        (0..300).for_each(|x| surface.push(Event::Up(0, x as f32, 0.0)));
+        assert_eq!(surface.pop(), Some(Event::Up(0, 44.0, 0.0)));
     }
 
     #[test]
     fn a_full_queue_keeps_typed_input() {
         let surface = Surface::new();
         for i in 0..300 {
-            surface.push(Event::Up(i as f32, 0.0));
+            surface.push(Event::Up(0, i as f32, 0.0));
             if i % 3 == 0 {
                 surface.push_text("é");
                 surface.push(Event::Enter);
             }
         }
-        (0..999).for_each(|x| surface.push(Event::Move(x as f32, 0.0)));
+        (0..999).for_each(|x| surface.push(Event::Move(0, x as f32, 0.0)));
         let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
         let count = |event: Event| events.iter().filter(|e| **e == event).count();
         assert_eq!(events.len(), 256);
@@ -880,7 +996,7 @@ pub mod tests {
             surface.push(Event::Enter);
         }
         assert!(!surface.push_text("b"));
-        surface.push(Event::Down(1.0, 1.0));
+        surface.push(Event::Down(0, 1.0, 1.0));
         let events: Vec<Event> = std::iter::from_fn(|| surface.pop()).collect();
         assert_eq!(events.len(), 256);
         assert_eq!(events.last(), Some(&Event::Enter));

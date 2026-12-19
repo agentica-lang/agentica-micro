@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Android `Event.Down`, `Event.Move` and `Event.Up` carry the finger's
+  pointer id as a first `Int` field (`Down(id, x, y)`; a touch the system
+  takes away is `Up(id, -1.0, -1.0)`). Only the first finger down is
+  followed for now. The adapter refuses at startup a program compiled
+  against the previous `boards/android/canvas.agc` when it links
+  `Canvas.event` — even if it only ever reads `Back`, never a touch,
+  because its touches have no pointer id. Recompile the program
+  against the current `boards/android/canvas.agc` and rebuild the APK.
+  Breaking: a frame now holds about 20,164 sprites (13 words each),
+  down from 32,768.
+
 ## [0.4.0-beta.1] - 2026-12-18
 
 ### Added

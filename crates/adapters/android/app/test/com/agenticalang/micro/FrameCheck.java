@@ -56,8 +56,20 @@ final class FrameCheck implements Frame.Shapes {
     }
 
     @Override
-    public void sprite(int image, int columns, int rows, float x, float y, float w, float h) {
-        print("sprite", image, columns, rows, x, y, w, h);
+    public void sprite(
+            int image,
+            int columns,
+            int rows,
+            int srcX,
+            int srcY,
+            int srcW,
+            int srcH,
+            float x,
+            float y,
+            float w,
+            float h,
+            float rotation) {
+        print("sprite", image, columns, rows, srcX, srcY, srcW, srcH, x, y, w, h, rotation);
     }
 
 }

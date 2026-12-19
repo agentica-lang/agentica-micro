@@ -11,6 +11,8 @@ const MAX_LEVELS: usize = 14;
 
 /// How many children and texts a widget has, by its kind: the numbers of
 /// `boards/android/ui/wire.agc` and `Tree.java`. An option is a view too.
+/// Kind 13 (Web) is reserved in `wire.agc` but has no shape here yet: it
+/// joins this table when lane 1A ships the widget, with texts [key, url].
 const KINDS: [(Children, usize); 13] = [
     (Children::Any, 0),        // row
     (Children::Any, 0),        // column

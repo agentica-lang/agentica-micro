@@ -151,7 +151,7 @@ final class Keyboard implements Typed.Program {
 
     @Override
     public void erase(int count) {
-        Native.event(Native.BACKSPACE, count, 0);
+        Native.event(Native.BACKSPACE, 0, count, 0);
     }
 
     @Override
@@ -164,7 +164,7 @@ final class Keyboard implements Typed.Program {
 
     @Override
     public void enter() {
-        Native.event(Native.ENTER, 0, 0);
+        Native.event(Native.ENTER, 0, 0, 0);
     }
 
     /** Every edit goes to `typed`; the inherited reads see a copy of it. */

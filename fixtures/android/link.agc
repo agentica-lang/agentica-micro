@@ -159,8 +159,8 @@ def open() -> Void
     event = Canvas.event()
     case event
       Event.Back -> return
-      Event.Down(_, y) -> return if y < HEADER
-      Event.Up(_, y) ->
+      Event.Down(_, _, y) -> return if y < HEADER
+      Event.Up(_, _, y) ->
         if y >= HEADER and idx >= counts.size
           lines = []
           idx = 0

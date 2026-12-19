@@ -8,8 +8,12 @@
 # One task draws: they all share the frame, and `present` is refused with
 # RUNTIME-HOST while another task waits in it.
 
-# A finger on the screen, the back button, or nothing new. A touch that the
-# system takes away, such as by a gesture, ends with Up(-1.0, -1.0).
+# A finger on the screen, the back button, or nothing new. Down, Move and
+# Up carry the id of the finger, as Android gives it: none is promised to
+# stay the same between touches, and one id is for one touch at a time.
+# Today only the first finger down is followed, so its events alone come.
+# A touch that the system takes away, such as by a gesture, ends with
+# Up(id, -1.0, -1.0).
 #
 # Text is what was typed, pasted or picked on the phone's keyboard, or
 # typed on a hardware one: 1 character or more, with no line breaks or
@@ -27,9 +31,9 @@
 # the value it sends (0 for a press), the value, and the text of a field. Of
 # the values of one widget in a row, only the last unread one comes.
 enum Event
-  Down(Float, Float)
-  Move(Float, Float)
-  Up(Float, Float)
+  Down(Int, Float, Float)
+  Move(Int, Float, Float)
+  Up(Int, Float, Float)
   Back
   Text(String)
   Backspace
