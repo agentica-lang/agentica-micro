@@ -63,6 +63,11 @@ final class TouchCheck {
                 "down 7 4.0 4.0",
                 "up 7 4.0 4.0",
                 "down 7 9.0 9.0");
+        touch.down(7, 5, 5);
+        touch.move(7, 6, 5);
+        check("a second down of a finger already down is not told", "move 7 6.0 5.0");
+        touch.up(7, 6, 5);
+        check("its up is still told", "up 7 6.0 5.0");
     }
 
     private static void check(String name, String... expected) {

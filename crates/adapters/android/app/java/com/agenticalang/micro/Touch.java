@@ -28,10 +28,13 @@ final class Touch {
     }
 
     void down(int pointer, float x, float y) {
-        if (index(pointer) < 0) {
-            fingers = Arrays.copyOf(fingers, fingers.length + 1);
-            fingers[fingers.length - 1] = pointer;
+        // A second down of a finger already down is not told: a program hears one down per
+        // touch, then its moves, then its up.
+        if (index(pointer) >= 0) {
+            return;
         }
+        fingers = Arrays.copyOf(fingers, fingers.length + 1);
+        fingers[fingers.length - 1] = pointer;
         sink.event(DOWN, pointer, x, y);
     }
 

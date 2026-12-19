@@ -642,6 +642,24 @@ pub mod tests {
         assert_eq!(frames[0].len(), canvas::MAX_WORDS - 8);
     }
 
+    /// A source rect component past the `i32` range (4294967297, which
+    /// would wrap to 1 as a `u32`) goes out as -1 in its word: the
+    /// painter refuses a negative origin or size and draws nothing,
+    /// instead of drawing the wrapped rect.
+    #[test]
+    fn an_out_of_range_source_rect_goes_out_as_minus_one() {
+        let bytes = include_bytes!("../../../../fixtures/android/sprite-wrap.agcb");
+        let (result, frames, _) = play(bytes, &[]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(frames.len(), 1);
+        // Two sprites of 14 words: op, id, columns, rows, src_x, src_y, src_w, src_h, ...
+        assert_eq!(frames[0].len(), 28);
+        assert_eq!(frames[0][4], u32::MAX, "src_x of the first sprite");
+        assert_eq!(frames[0][6], 1, "src_w of the first sprite");
+        assert_eq!(frames[0][14 + 4], 0, "src_x of the second sprite");
+        assert_eq!(frames[0][14 + 6], u32::MAX, "src_w of the second sprite");
+    }
+
     #[test]
     fn only_one_task_presents_until_it_is_cancelled() {
         let bytes = include_bytes!("../../../../fixtures/android/two-tasks.agcb");

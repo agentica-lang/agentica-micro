@@ -7,7 +7,10 @@ import android.graphics.Paint;
 /**
  * The tint of a sprite on one paint: its RGB multiplies the image and its A is the alpha it is
  * drawn with ({@code 0xFFFFFFFF} is the image as it is). Kept apart from {@code Painter} so that
- * checking Painter's pure helpers on a host does not load the colour filter classes.
+ * checking Painter's pure helpers on a host does not load the colour filter classes. The filter
+ * is made new on each change of tint: a {@code ColorMatrixColorFilter} copies its matrix when
+ * made, so setting new values on a shared {@code ColorMatrix} afterwards would not retint; the
+ * same tint in a row is put on the paint once, so the allocation is only on a change.
  */
 final class Tint {
     private final Paint paint;

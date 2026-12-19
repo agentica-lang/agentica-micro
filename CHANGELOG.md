@@ -12,8 +12,8 @@
   nothing. `Canvas.sprite` is unchanged: the whole image, unrotated and
   untinted.
 - Every finger on the screen is followed (`Down`/`Move`/`Up` by pointer
-  id), the app turns to landscape and hides the system bars, and a size
-  change (such as turning the phone) comes as `Event.Resize`, as before.
+  id), the app no longer locks to portrait (turning the phone resizes
+  via `Event.Resize`, as before) and hides the system bars.
 
 ### Changed
 

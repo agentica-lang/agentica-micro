@@ -196,7 +196,14 @@ impl State {
         let Some(image) = self.images.get(&id).map(Arc::clone) else {
             return Err(ARGUMENTS);
         };
-        let source = [*src_x as u32, *src_y as u32, *src_w as u32, *src_h as u32];
+        // A component outside the `i32` range becomes -1, which `Painter` refuses: casting
+        // it straight to `u32` would wrap it to a rect inside the image (4294967297 -> 1).
+        let source = [
+            i32::try_from(*src_x).unwrap_or(-1) as u32,
+            i32::try_from(*src_y).unwrap_or(-1) as u32,
+            i32::try_from(*src_w).unwrap_or(-1) as u32,
+            i32::try_from(*src_h).unwrap_or(-1) as u32,
+        ];
         let place = vec![number(*x), number(*y), number(*w), number(*h)];
         self.draw_sprite(id, image, source, place, number(*rotation), *tint as u32)
     }

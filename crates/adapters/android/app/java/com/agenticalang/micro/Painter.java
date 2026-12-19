@@ -142,7 +142,11 @@ final class Painter implements Frame.Shapes {
                 && srcY <= height - srcH;
     }
 
-    /** What a tint {@code 0xAARRGGBB} multiplies red, green, blue and alpha by, each over 255. */
+    /**
+     * What a tint {@code 0xAARRGGBB} multiplies red, green, blue and alpha by, each over 255.
+     * Index 3 (alpha) is informational: alpha goes through {@code Paint.setAlpha} in {@code
+     * Tint}, do not apply it twice.
+     */
     static float[] tintScale(int tint) {
         return new float[] {
             ((tint >> 16) & 0xFF) / 255f,
