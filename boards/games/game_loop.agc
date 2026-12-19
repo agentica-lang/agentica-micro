@@ -16,7 +16,7 @@
 ##
 ## The loop never waits and never presents: the host glue owns both, so the
 ## same module runs over any screen. `advance(loop, now_ns)` is the pure
-## core with the clock injected; `advance(loop)` reads `Time.monotonic_ns()`.
+## core with the clock injected; `advance_now(loop)` reads the clock.
 
 ## The pace of a program: the fixed step, what is owed of it, and the frame
 ## rate measured over half-second windows, as the arcade `Pace` counted it.

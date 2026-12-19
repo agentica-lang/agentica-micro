@@ -17,6 +17,9 @@ struct Rect
   h: Float
 end
 
+## The zoom range must stay positive and ordered (0 below `min_zoom`,
+## at most `max_zoom`), and the view sizes at most 0; the transforms
+## divide by the zoom.
 struct Camera2D
   # The world point in the middle of the view.
   x: Float = 0.0
@@ -30,7 +33,18 @@ struct Camera2D
 end
 
 ## A camera centered on the origin, showing a view of the given size.
-def new_camera(view_w: Float, view_h: Float) -> Camera2D = Camera2D(view_w: view_w, view_h: view_h)
+## A negative side counts as 0.
+def new_camera(view_w: Float, view_h: Float) -> Camera2D
+  w = view_w
+  h = view_h
+  if w < 0.0
+    w = 0.0
+  end
+  if h < 0.0
+    h = 0.0
+  end
+  Camera2D(view_w: w, view_h: h)
+end
 
 ## The view changed size (a rotation, a keyboard): keep the center, take
 ## the new size. Read the screen again, then call this.
@@ -48,10 +62,11 @@ def zoomed(cam: Camera2D, zoom: Float) -> Camera2D = cam.with(zoom: zoom.clamp(c
 ## Zoom by a factor (2.0 doubles what is on screen).
 def zoom_by(cam: Camera2D, factor: Float) -> Camera2D = zoomed(cam, cam.zoom * factor)
 
-## Drift the center toward a target: `rate` is how much of the way per
-## second the gap closes, so the move is the same at any frame rate.
+## Drift the center toward a target: the gap closes exponentially at
+## `rate` per second, `1 - exp(-rate*dt)` of it per step, so one step
+## of `dt` lands where two of `dt/2` do, at any frame rate.
 def follow(cam: Camera2D, x: Float, y: Float, rate: Float, dt: Float) -> Camera2D
-  part = (rate * dt).clamp(0.0, 1.0)
+  part = (1.0 - Math.exp(0.0 - rate * dt)).clamp(0.0, 1.0)
   cam.with(x: cam.x + (x - cam.x) * part, y: cam.y + (y - cam.y) * part)
 end
 

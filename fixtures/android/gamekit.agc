@@ -6,6 +6,9 @@
 #
 # Drag to pan the camera. The tower fires when the enemy enters its
 # range. Top left leaves, top right pauses.
+#
+# Recompile with the pinned agentica:
+#   agentica compile fixtures/android/gamekit.agc -o fixtures/android/gamekit.agcb
 
 import {Canvas, Event} from "../../boards/android/canvas"
 import GameLoop from "../../boards/games/game_loop"
@@ -198,7 +201,10 @@ def draw(world: World, loop: GameLoop.Loop, frames: List[Sprite]) -> Void
   Canvas.rect(tower.x + 7.0 * cam.zoom, tower.y - 7.0 * cam.zoom, 12.0 * cam.zoom, 8.0 * cam.zoom, 2.0, 0xFF4A2A18)
 
   # The enemy draws between its last two fixed states.
-  at_x = GameLoop.between(world.px, world.ex, loop.alpha)
+  at_x = world.ex
+  if not loop.paused
+    at_x = GameLoop.between(world.px, world.ex, loop.alpha)
+  end
   enemy_box = Collision.box_at(at_x, ENEMY_Y, ENEMY_W, ENEMY_H)
   if Camera2D.visible_box?(cam, enemy_box.x, enemy_box.y, enemy_box.w, enemy_box.h)
     center = Camera2D.to_screen(cam, at_x, ENEMY_Y)

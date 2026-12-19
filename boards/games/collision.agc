@@ -24,9 +24,10 @@ struct Entry
   cy: Int
 end
 
-## A grid of `cell` world units. Entries are filed by the cells a shape
-## covers; a query is a linear scan over the entries (dedup makes it
-## cost O(n·k) for n entries over k cells), fine for small scenes.
+## A grid of `cell` world units (`cell` must be above 0; `new_grid`
+## enforces it). Entries are filed by the cells a shape covers; a
+## query is a linear scan over the entries (dedup makes it cost
+## O(n·k) for n entries over k cells), fine for small scenes.
 struct Grid
   cell: Float = 64.0
   entries: List[Entry] = []
@@ -93,8 +94,10 @@ def segment_circle?(x1: Float, y1: Float, x2: Float, y2: Float, circle: Circle) 
   dist2(near[0], near[1], circle.x, circle.y) <= circle.r * circle.r
 end
 
-## Where a ray from `x`, `y` along the unit direction `dx`, `dy` first
-## enters the box, as a distance; `none` when it misses or starts inside.
+## Where a ray from `x`, `y` along the direction `dx`, `dy` first
+## enters the box, as the parameter along that direction (with a unit
+## direction, the Euclidean distance); `none` when it misses or
+## starts inside.
 def ray_box(x: Float, y: Float, dx: Float, dy: Float, box: Box) -> Optional[Float]
   return none if point_in_box?(x, y, box)
   hits: List[Float] = []
@@ -125,7 +128,14 @@ end
 
 # ---- grid (linear candidate filter)
 
-def new_grid(cell: Float = 64.0) -> Grid = Grid(cell: cell)
+## A grid of `cell` units; a non-positive cell counts as the default.
+def new_grid(cell: Float = 64.0) -> Grid
+  if cell <= 0.0
+    Grid(cell: 64.0)
+  else
+    Grid(cell: cell)
+  end
+end
 
 def cell_of(grid: Grid, value: Float) -> Int
   n = (value / grid.cell).to_i!()
@@ -147,7 +157,15 @@ def insert_box(grid: Grid, id: Int, box: Box) -> Grid
   grid.with(entries: entries)
 end
 
-## File `id` under the one cell of a point (a circle files its center).
+## File `id` under every cell the circle covers, as `insert_box` does
+## for its box. A circle filed only by its center (with `insert`) is
+## missed by a query whose cells do not include that center cell.
+def insert_circle(grid: Grid, id: Int, circle: Circle) -> Grid
+  insert_box(grid, id, box_at(circle.x, circle.y, circle.r * 2.0, circle.r * 2.0))
+end
+
+## File `id` under the one cell of a point. Points only: a shape with
+## extent files through `insert_box` or `insert_circle`.
 def insert(grid: Grid, id: Int, x: Float, y: Float) -> Grid
   grid.with(entries: grid.entries.push(Entry(id: id, cx: cell_of(grid, x), cy: cell_of(grid, y))))
 end

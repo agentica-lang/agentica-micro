@@ -88,7 +88,11 @@ def main() -> Void
   )
 
   followed = Camera2D.follow(Camera2D.new_camera(400.0, 800.0), 100.0, -50.0, 2.0, 0.25)
-  failed += check("camera follow halfway", approx(followed.x, 50.0) and approx(followed.y, -25.0))
+  failed += check("camera follow exponential", approx(followed.x, 39.347) and approx(followed.y, -19.673))
+  whole = Camera2D.follow(Camera2D.new_camera(400.0, 800.0), 100.0, -50.0, 2.0, 0.5)
+  halves = Camera2D.follow(Camera2D.new_camera(400.0, 800.0), 100.0, -50.0, 2.0, 0.25)
+  halves = Camera2D.follow(halves, 100.0, -50.0, 2.0, 0.25)
+  failed += check("camera follow step-size independent", approx(whole.x, halves.x) and approx(whole.y, halves.y))
   clamped = Camera2D.clamp_to(Camera2D.new_camera(400.0, 800.0), 0.0, 0.0, 1000.0, 1000.0)
   failed += check("camera clamp_to edges", approx(clamped.x, 200.0) and approx(clamped.y, 400.0))
   centered = Camera2D.clamp_to(Camera2D.new_camera(400.0, 800.0), 0.0, 0.0, 100.0, 100.0)
@@ -136,7 +140,7 @@ def main() -> Void
   failed += check("ray misses", missed(Collision.ray_box(-10.0, 0.0, 1.0, 0.0, box)))
   failed += check("ray from inside is none", missed(Collision.ray_box(15.0, 15.0, 1.0, 0.0, box)))
   failed += check("ray from border is none", missed(Collision.ray_box(10.0, 20.0, 1.0, 0.0, box)))
-  failed += check("ray hits corner", hit_at(Collision.ray_box(0.0, 0.0, 1.0, 1.0, box), 10.0))
+  failed += check("ray hits corner parameter", hit_at(Collision.ray_box(0.0, 0.0, 1.0, 1.0, box), 10.0))
   failed += check("ray parallel misses", missed(Collision.ray_box(0.0, 5.0, 1.0, 0.0, box)))
 
   # ---- collision: grid filter
@@ -147,6 +151,9 @@ def main() -> Void
   neg = Collision.insert(Collision.new_grid(32.0), 3, -40.0, -50.0)
   failed += check("grid negative coords", Collision.near_circle(neg, Collision.circle_at(-40.0, -50.0, 4.0)).size == 1)
   failed += check("grid clear", Collision.clear_grid(neg).entries.size == 0)
+  circled = Collision.insert_circle(Collision.new_grid(64.0), 7, Collision.circle_at(70.0, 0.0, 30.0))
+  found = Collision.near_circle(circled, Collision.circle_at(35.0, 0.0, 10.0))
+  failed += check("grid circle found off-center", found.size == 1 and found[0] == 7)
 
   # ---- animation: clips in the three modes
   loop_player = Animation.advance(
@@ -180,6 +187,16 @@ def main() -> Void
   back0 = ping.frame == 0 and not ping.done
   failed += check("pingpong walks and returns", at1 and at2 and back1 and back0)
 
+  # ---- animation: atlas source slicing
+  cell = Animation.source(5, 2, 10.0, 20.0)
+  failed += check(
+    "source slices the atlas",
+    approx(cell.x, 10.0) and approx(cell.y, 40.0) and approx(cell.w, 10.0) and approx(cell.h, 20.0),
+  )
+
+  origin = Animation.source(-3, 2, 10.0, 20.0)
+  failed += check("source clamps a negative index", approx(origin.x, 0.0) and approx(origin.y, 0.0))
+
   # ---- animation: easing and tweens
   failed += check(
     "ease endpoints smooth",
@@ -206,6 +223,15 @@ def main() -> Void
   failed += check("tween at end", approx(Animation.value(tween), 10.0) and Animation.done?(tween))
   tween = Animation.advance_tween(tween, 5.0)
   failed += check("tween past end stays", approx(Animation.value(tween), 10.0))
+  ended = Animation.advance_tween(Animation.new_tween(0.0, 1.0, 1.0), 1.0)
+  rewound = Animation.advance_tween(ended, -5.0)
+  failed += check("tween negative step stands still", Animation.done?(rewound))
+  still = Animation.advance(
+    Animation.new_player(Animation.Clip(frames: 4, fps: 10.0, play: Animation.Play.Loop)),
+    -1.0,
+  )
+
+  failed += check("clip negative step stands still", still.frame == 0 and still.time == 0.0)
 
   # ---- particles: pool, owed, cap, reuse, drag, seeds
   failed += check(
@@ -234,12 +260,24 @@ def main() -> Void
     Particles.alive_count(capped_pool.pool) == 2 and capped_pool.emitter.owed > 900.0,
   )
 
-  crowded = Particles.burst(Particles.new_pool(2), 0.0, 0.0, 5, Particles.embers(0.0, 0.0), 3)
-  failed += check("burst reuses oldest", crowded.parts.size == 2 and Particles.alive_count(crowded) == 2)
+  crowded = Particles.burst(Particles.new_pool(2), 0.0, 0.0, 2, Particles.sparks(0.0, 0.0, 111), 3)
+  crowded = Particles.burst(crowded, 0.0, 0.0, 3, Particles.sparks(0.0, 0.0, 222), 4)
+  all_second = true
+  for part in Particles.alive(crowded)
+    if part.color != 222
+      all_second = false
+    end
+  end
+  failed += check(
+    "burst rotation replaces both slots",
+    crowded.parts.size == 2 and Particles.alive_count(crowded) == 2 and all_second,
+  )
+
   short = Particles.Emitter(x: 0.0, y: 0.0, life: 0.3, life_spread: 0.0, speed: 10.0, speed_spread: 0.0, spread: 0.0)
   fading = Particles.burst(Particles.new_pool(10), 0.0, 0.0, 3, short, 5)
   fading = Particles.update(Particles.update(fading, 0.2), 0.2)
   failed += check("pool drains past life", Particles.alive_count(fading) == 0)
+  failed += check("pool negative step resurrects none", Particles.alive_count(Particles.update(fading, -10.0)) == 0)
   straight = Particles.Emitter(
     x: 0.0,
     y: 0.0,

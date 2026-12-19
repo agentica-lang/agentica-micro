@@ -23,9 +23,12 @@ struct Particle
 end
 
 ## A fixed-size pool: `parts` never grows past the capacity it was made
-## with, and spawning into a full pool replaces the oldest free slot.
+## with. Spawning takes the first free slot; into a full pool it
+## replaces slots in rotation from `cursor`, so a burst spreads over
+## the pool instead of re-picking one slot.
 struct Pool
   parts: List[Particle] = []
+  cursor: Int = 0
 end
 
 ## Where sparks come from: a point, an aim direction, a rate, and the
@@ -80,6 +83,9 @@ end
 ## Advance every spark: age, move, and slow or pull it by `gravity`.
 ## `drag` is the share of speed kept per second (1.0 keeps all of it).
 def update(pool: Pool, dt: Float, gravity_y: Float = 0.0, drag: Float = 1.0) -> Pool
+  if dt < 0.0
+    dt = 0.0
+  end
   keep = drag.clamp(0.0, 1.0)
   decay = 1.0
   if keep <= 0.0 and dt > 0.0
@@ -87,7 +93,7 @@ def update(pool: Pool, dt: Float, gravity_y: Float = 0.0, drag: Float = 1.0) -> 
   elsif keep < 1.0
     decay = Math.exp(dt * Math.log(keep))
   end
-  Pool(
+  pool.with(
     parts: pool.parts.map do |part|
       next_part = part
       if part.age < part.life
@@ -124,7 +130,9 @@ end
 
 ## Born at once: `count` sparks from `x`, `y` at `emitter`'s spreads,
 ## aimed from `emitter`'s direction. A hit burst is this with count > 0
-## and a wide spread; ambient embers are a rate through `emit`.
+## and a wide spread; ambient embers are a rate through `emit`. The
+## caller sizes `count` (0 or more, around the pool's capacity): past
+## a full pool the later sparks replace earlier ones in rotation.
 def burst(pool: Pool, x: Float, y: Float, count: Int, emitter: Emitter, seed: Int) -> Pool
   out = pool
   for index in 0...count
@@ -197,20 +205,20 @@ end
 
 private
 
-# Put `spark` in the first free slot, or over the oldest particle when
-# the pool is full, so a burst never refuses to be born.
+# Put `spark` in the first free slot. When the pool is full, replace
+# the slot at the cursor and advance it, so consecutive spawns walk
+# the pool instead of re-picking one slot (a fresh cohort all has age
+# 0.0, which an oldest-first pick would keep returning).
 def spawn(pool: Pool, spark: Particle) -> Pool
   return pool if pool.parts.size == 0
   for index in 0...pool.parts.size
-    return Pool(parts: pool.parts.set(index, spark)) if pool.parts[index].age >= pool.parts[index].life
+    return pool.with(parts: pool.parts.set(index, spark)) if pool.parts[index].age >= pool.parts[index].life
   end
-  oldest = 0
-  for index in 0...pool.parts.size
-    if pool.parts[index].age >= pool.parts[oldest].age
-      oldest = index
-    end
+  at = pool.cursor % pool.parts.size
+  if at < 0
+    at = at + pool.parts.size
   end
-  Pool(parts: pool.parts.set(oldest, spark))
+  pool.with(parts: pool.parts.set(at, spark), cursor: (at + 1) % pool.parts.size)
 end
 
 def noise(seed: Int) -> Int

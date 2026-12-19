@@ -62,6 +62,9 @@ def new_player(clip: Clip) -> Player = Player(clip: clip, frame: 0)
 ## step; `done` belongs to `Once` alone, and holds once it rests on its
 ## last frame.
 def advance(player: Player, dt: Float) -> Player
+  if dt < 0.0
+    dt = 0.0
+  end
   clip = player.clip
   if clip.frames <= 1 or clip.fps <= 0.0
     return player.with(entered: false, frame: 0, done: player.done or clip.play == Play.Once)
@@ -142,7 +145,13 @@ def new_tween(from: Float, to: Float, duration: Float, kind: Ease = Ease.Linear)
 end
 
 ## Advance and keep the new tween; read it with `value` and `done?`.
-def advance_tween(tween: Tween, dt: Float) -> Tween = tween.with(elapsed: tween.elapsed + dt)
+## A negative step stands still: a finished tween never unfinishes.
+def advance_tween(tween: Tween, dt: Float) -> Tween
+  if dt < 0.0
+    dt = 0.0
+  end
+  tween.with(elapsed: tween.elapsed + dt)
+end
 
 def done?(tween: Tween) -> Bool = tween.duration <= 0.0 or tween.elapsed >= tween.duration
 
