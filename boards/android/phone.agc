@@ -34,8 +34,10 @@ host module Phone
   # keyboard's paste is read with `Event.Text`).
   def clipboard_set(text: String) -> Void
 
-  # What is on the clipboard now (`some("")` for a clipboard holding an
-  # empty text), or none when the phone gives nothing.
+  # What is on the clipboard now, as it is — with any NUL or control
+  # characters in it, unchanged (unlike typed input, nothing is
+  # normalized): `some("")` for a clipboard holding an empty text, or
+  # none when the phone gives no text.
   def clipboard_get() -> Optional[String]
 
   # Vibrates for `ms` milliseconds; 0 does nothing.

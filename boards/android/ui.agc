@@ -77,13 +77,15 @@ enum Sub[Msg]
   Tick(Int, Msg)
   ## Each reading of the accelerometer and the gyroscope, as it comes, through the function. While the app does not
   ## read, only the last reading of each kind is kept. None come while the app is hidden or paused — the ones queued
-  ## at the pause are dropped — and they come again on resume if this subscription is still there. Each one makes a
-  ## new tree, as a tick does.
+  ## at the pause are dropped — and they come again on resume if this subscription is still there. If the phone
+  ## refuses the sensors, no reading comes: taking the subscription away and giving it again retries. With several
+  ## `Sensors` subscriptions, the last one's function is the one used. Each one makes a new tree, as a tick does.
   Sensors(Fn[Tree.Reading, Msg])
 end
 
 ## Opens `url` as the phone opens a link (the browser for a web page, the app for any other scheme it handles) and
-## gives `done` back when the command has run. Nothing opens when no app takes it.
+## gives `done` back when the command has run. Nothing opens when no app takes it. Caps and failures are `Phone`'s
+## (see `boards/android/phone.agc`): past a cap the command fails with `RUNTIME-HOST` and ends the program.
 def open_url[Msg](url: String, done: Msg) -> Loop.Cmd[Msg]
   Loop.Cmd.Run(-> {
     Phone.open_url(url)
@@ -92,7 +94,7 @@ def open_url[Msg](url: String, done: Msg) -> Loop.Cmd[Msg]
 end
 
 ## Lets the user share `text` with another app, through the phone's own chooser, and gives `done` back when the
-## command has run.
+## command has run. Caps and failures are `Phone`'s, as in `open_url`.
 def share_text[Msg](text: String, done: Msg) -> Loop.Cmd[Msg]
   Loop.Cmd.Run(-> {
     Phone.share_text(text)
@@ -100,7 +102,8 @@ def share_text[Msg](text: String, done: Msg) -> Loop.Cmd[Msg]
   })
 end
 
-## Puts `text` on the clipboard, where the user can paste it, and gives `done` back when the command has run.
+## Puts `text` on the clipboard, where the user can paste it, and gives `done` back when the command has run. Caps
+## and failures are `Phone`'s, as in `open_url`.
 def set_clipboard[Msg](text: String, done: Msg) -> Loop.Cmd[Msg]
   Loop.Cmd.Run(-> {
     Phone.clipboard_set(text)
@@ -109,12 +112,14 @@ def set_clipboard[Msg](text: String, done: Msg) -> Loop.Cmd[Msg]
 end
 
 ## Asks what is on the clipboard now and gives it through `to_msg`: the text, or none when the phone gives nothing,
-## as it does for an app in the background.
+## as it does for an app in the background. What counts as nothing, and the caps, are `Phone`'s (see
+## `boards/android/phone.agc`).
 def clipboard[Msg](to_msg: Fn[Optional[String], Msg]) -> Loop.Cmd[Msg]
   Loop.Cmd.Run(-> { to_msg.call(Phone.clipboard_get()) })
 end
 
-## Vibrates for `ms` milliseconds (0 does nothing) and gives `done` back when the command has run.
+## Vibrates for `ms` milliseconds (0 does nothing) and gives `done` back when the command has run. Caps and
+## failures are `Phone`'s, as in `open_url`.
 def vibrate[Msg](ms: Int, done: Msg) -> Loop.Cmd[Msg]
   Loop.Cmd.Run(-> {
     Phone.vibrate(ms)

@@ -430,6 +430,18 @@ mod tests {
         });
     }
 
+    /// A clipboard text comes as it is: NUL and control characters in it
+    /// are read back unchanged, not normalized away as typed input is.
+    #[test]
+    fn a_clipboard_text_with_nul_and_controls_reads_as_it_is() {
+        offered(Some("a\0b\tc\nd"), |_, _, call| {
+            assert_eq!(
+                call("Phone.clipboard_get", vec![]),
+                optional(Some("a\0b\tc\nd"))
+            );
+        });
+    }
+
     /// An empty text on the clipboard (only another app can put it there:
     /// `clipboard_set` refuses one) reads as `some("")`, not `none`.
     #[test]

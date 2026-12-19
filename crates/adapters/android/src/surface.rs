@@ -324,6 +324,9 @@ impl Surface {
     /// is not running or is paused it goes nowhere, so a paused app
     /// reads nothing stale when it runs again.
     pub fn push_sensor(&self, kind: i32, x: f32, y: f32, z: f32) {
+        if !(0..=1).contains(&kind) {
+            return;
+        }
         let mut state = self.lock();
         if state.phase != Phase::Running || state.paused {
             return;
@@ -539,5 +542,20 @@ mod tests {
             state.events.iter().collect::<Vec<_>>(),
             [&Event::Sensor(1, 4.0, 5.0, 6.0)]
         );
+    }
+
+    /// A kind that is neither the accelerometer nor the gyroscope never
+    /// reaches the queue, whatever the bridge calls it.
+    #[test]
+    fn an_unknown_sensor_kind_is_refused() {
+        let surface = Surface::new();
+        assert!(surface.begin(0));
+        for kind in [-1, 2, i32::MAX] {
+            surface.push_sensor(kind, 1.0, 2.0, 3.0);
+        }
+        assert!(surface.lock().events.is_empty());
+        surface.push_sensor(0, 1.0, 2.0, 3.0);
+        surface.push_sensor(1, 4.0, 5.0, 6.0);
+        assert_eq!(surface.lock().events.len(), 2);
     }
 }

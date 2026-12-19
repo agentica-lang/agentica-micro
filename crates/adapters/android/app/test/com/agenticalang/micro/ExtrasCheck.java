@@ -35,5 +35,10 @@ final class ExtrasCheck {
         check("a😀", "a😀b", 5);
         check("", "😀", 3);
         check("ñandú 😀", "ñandú 😀 y más", 12);
+        // A lone surrogate (in either half, or a reversed pair) has no
+        // UTF-8: it reads '?' wherever it stands, cut or whole.
+        check("a?b?c", "a\uD800b\uDC00c", 64);
+        check("a?", "a\uD800b", 2);
+        check("a", "a\uD800b", 1);
     }
 }

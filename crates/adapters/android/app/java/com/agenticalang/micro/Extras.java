@@ -161,8 +161,13 @@ final class Extras implements SensorEventListener {
         int at = 0;
         while (at < value.length()) {
             int point = Character.codePointAt(value, at);
+            // A lone surrogate has no UTF-8: it is written as '?', here
+            // rather than by the encoder's own replacement. A valid pair
+            // comes through as one code point above them.
             byte[] encoded =
-                    new String(Character.toChars(point)).getBytes(StandardCharsets.UTF_8);
+                    point >= 0xD800 && point <= 0xDFFF
+                            ? new byte[] {'?'}
+                            : new String(Character.toChars(point)).getBytes(StandardCharsets.UTF_8);
             if (out.size() + encoded.length > limit) {
                 break;
             }
@@ -263,6 +268,9 @@ final class Extras implements SensorEventListener {
     @Override
     public void onSensorChanged(SensorEvent event) {
         float[] values = event.values;
+        if (values.length < 3) {
+            return;
+        }
         int kind = event.sensor.getType() == Sensor.TYPE_GYROSCOPE ? GYROSCOPE : ACCELEROMETER;
         Native.sensor(kind, values[0], values[1], values[2]);
     }
