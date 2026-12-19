@@ -7,8 +7,11 @@
 //!
 //! The program still writes the same `Canvas` words (clear + circles, the
 //! highlight included); this module decodes a frame's words into discs and
-//! presents them FIFO from its own thread. Words it does not know (text in
-//! the header, widgets) end the decode: what came before still presents.
+//! presents them FIFO from its own thread. Rects, lines and text are
+//! skipped (their word shapes are known); a polygon, a sprite, a tree or
+//! an unknown word ends the decode, keeping what came before. One
+//! physical device is chosen, the first with a graphics queue: there is
+//! no second-device fallback.
 //! Anything failing — no Vulkan, no graphics+present queue, no usable
 //! format, a lost surface — turns the mode off and the Java painter takes
 //! the very next frames again, so the Canvas demo is the fallback.
@@ -165,6 +168,57 @@ pub fn decode(words: &[u32], dp: [f32; 2]) -> Decoded {
 /// if a command of theirs is still queued or timed out.
 static SESSION: AtomicU64 = AtomicU64::new(0);
 
+/// Every `Canvas.vulkan` call takes the next token. A timed-out or
+/// superseded `true` request carries a stale token and must never
+/// activate later: the renderer checks the token before answering and
+/// again after preparing, and the caller bumps it (and queues an off)
+/// when its wait times out.
+static SET_TOKEN: AtomicU64 = AtomicU64::new(0);
+
+fn next_set_token() -> u64 {
+    SET_TOKEN.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn set_token_current(token: u64) -> bool {
+    token == SET_TOKEN.load(Ordering::SeqCst)
+}
+
+/// Swapchain usage and vertex-buffer usage (pinned NDK values).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const USAGE_COLOR_ATTACHMENT: u32 = 0x10;
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const USAGE_VERTEX_BUFFER: u32 = 0x80;
+
+/// Picks a surface format as (format, color space). The Canvas words
+/// already hold sRGB bytes, so UNORM with the SRGB_NONLINEAR color
+/// space wins: an SRGB format would convert them a second time. A
+/// lone UNDEFINED format is a wildcard and is answered before any
+/// search can shadow it; `None` means no usable format (fallback).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn choose_format(formats: &[(i32, i32)]) -> Option<(i32, i32)> {
+    const UNDEFINED: i32 = 0;
+    const SRGB_NONLINEAR: i32 = 0;
+    const B8_UNORM: i32 = 44;
+    if formats.len() == 1 && formats[0].0 == UNDEFINED {
+        return Some((B8_UNORM, SRGB_NONLINEAR));
+    }
+    for want in [44, 37, 50, 43] {
+        if let Some(found) = formats
+            .iter()
+            .find(|f| f.0 == want && f.1 == SRGB_NONLINEAR)
+        {
+            return Some(*found);
+        }
+    }
+    formats
+        .iter()
+        .find(|f| f.0 != UNDEFINED && f.1 == SRGB_NONLINEAR)
+        .or_else(|| formats.iter().find(|f| f.0 != UNDEFINED))
+        .copied()
+}
+
 /// How one draw ended, classified where the result is read so the
 /// policy can be tested without a device.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -224,6 +278,7 @@ pub fn set_enabled(on: bool) -> bool {
     #[cfg(not(target_os = "android"))]
     {
         let _ = on;
+        next_set_token();
         ACTIVE.store(false, Ordering::SeqCst);
         false
     }
@@ -274,7 +329,9 @@ pub(crate) fn gpu_gone() {
 
 /// A new run in this process starts with the Java painter. Called from
 /// `Native.begin` before the surface begins its new run, so no frame
-/// of the new run can be taken by the old renderer.
+/// of the new run can be taken by the old renderer. The old renderer
+/// exits and releases its window; the next run presents only when a
+/// fresh `Gpu` surface is handed over again (a new activity does).
 pub(crate) fn reset() {
     SESSION.fetch_add(1, Ordering::SeqCst);
     ACTIVE.store(false, Ordering::SeqCst);
@@ -310,8 +367,10 @@ mod renderer {
     type Result = i32;
     const OK: Result = 0;
     const FIFO: i32 = 2;
-    const FORMAT_B8G8R8A8_SRGB: i32 = 50;
-    const FORMAT_R8G8B8A8_SRGB: i32 = 43;
+    // VkShaderStageFlagBits (pinned NDK vulkan_core.h): the fragment
+    // bit is 0x10; 0x2 is tessellation control, not fragment.
+    const STAGE_VERTEX: i32 = 0x1;
+    const STAGE_FRAGMENT: i32 = 0x10;
     const NULL: *mut c_void = std::ptr::null_mut();
 
     /// An owned `ANativeWindow`, released only by the renderer that holds
@@ -1451,35 +1510,20 @@ mod renderer {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
-                // Match format and color space as a pair.
-                let srgb = 0;
-                let pair = |format: i32| {
-                    formats
-                        .iter()
-                        .find(|f| f.format == format && f.color_space == srgb)
-                        .map(|f| (f.format, f.color_space))
-                };
-                let chosen = pair(FORMAT_B8G8R8A8_SRGB)
-                    .or_else(|| pair(FORMAT_R8G8B8A8_SRGB))
-                    .or_else(|| {
-                        formats
-                            .iter()
-                            .find(|f| f.color_space == srgb)
-                            .map(|f| (f.format, f.color_space))
-                    })
-                    .or_else(|| {
-                        // A lone UNDEFINED format means "pick any"; pick
-                        // the preferred pair above.
-                        if formats.len() == 1 && formats[0].format == 0 {
-                            Some((FORMAT_B8G8R8A8_SRGB, srgb))
-                        } else {
-                            formats.first().map(|f| (f.format, f.color_space))
-                        }
-                    });
+                // UNORM first, with the SRGB_NONLINEAR color space:
+                // see `choose_format`. None means the Canvas fallback.
+                let pairs: Vec<(i32, i32)> =
+                    formats.iter().map(|f| (f.format, f.color_space)).collect();
+                let chosen = super::choose_format(&pairs);
                 let Some((format, color_space)) = chosen else {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 };
+                // VkCompositeAlphaFlagBitsKHR, first supported wins.
+                let composite_alpha = [0x1u32, 0x2, 0x4, 0x8]
+                    .into_iter()
+                    .find(|flag| caps.supported_composite_alpha & flag != 0)
+                    .unwrap_or(0x1);
                 let mut modes = 0u32;
                 (self.extensions.surface_present_modes)(
                     self.physical,
@@ -1548,12 +1592,12 @@ mod renderer {
                     image_color_space: color_space,
                     image_extent: extent,
                     image_array_layers: 1,
-                    image_usage: 0x10,
+                    image_usage: super::USAGE_COLOR_ATTACHMENT,
                     sharing_mode: 0,
                     queue_family_index_count: 0,
                     queue_family_indices: std::ptr::null(),
                     pre_transform: caps.current_transform,
-                    composite_alpha: 0x1,
+                    composite_alpha,
                     present_mode: FIFO,
                     clipped: 1,
                     old_swapchain: NULL,
@@ -1701,8 +1745,15 @@ mod renderer {
                         &mut framebuffer,
                     ) != OK
                     {
+                        // Every framebuffer made so far rides in a
+                        // slot's second half; free them all, not none.
+                        let mut made: Vec<Handle> = views
+                            .iter()
+                            .map(|slot| slot.1)
+                            .filter(|h| !h.is_null())
+                            .collect();
                         vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
-                        torn(self, &mut views, &mut Vec::new());
+                        torn(self, &mut views, &mut made);
                         (self.extensions.destroy_swapchain)(
                             self.device,
                             swapchain,
@@ -1786,7 +1837,9 @@ mod renderer {
             // SAFETY: shader bytes are the checked-in SPIR-V; every create
             // is checked and a failure destroys what was made.
             unsafe {
-                let shader = |bytes: &[u8]| -> Option<Handle> {
+                // Stage and VkResult on failure: what the driver
+                // rejected is the first thing a device report shows.
+                let shader = |bytes: &[u8], stage: &str| -> Option<Handle> {
                     if !bytes.len().is_multiple_of(4) || bytes.is_empty() {
                         return None;
                     }
@@ -1806,21 +1859,27 @@ mod renderer {
                         code: bytes.as_ptr(),
                     };
                     let mut module: Handle = NULL;
-                    if vkCreateShaderModule(
+                    let made = vkCreateShaderModule(
                         self.device,
                         &info as *const ShaderModuleCreateInfo as *const c_void,
                         std::ptr::null(),
                         &mut module,
-                    ) != OK
-                    {
+                    );
+                    if made != OK || module.is_null() {
+                        crate::jni::log_line(&format!(
+                            "vulkan: {stage} shader module failed VkResult={made}"
+                        ));
                         return None;
                     }
                     Some(module)
                 };
-                const VERT: &[u8] = include_bytes!("../shaders/ball_vert.spv");
-                const FRAG: &[u8] = include_bytes!("../shaders/ball_frag.spv");
-                let vert = shader(VERT)?;
-                let frag = match shader(FRAG) {
+                // pCode must be 4-byte aligned; a plain &[u8] is not.
+                #[repr(align(4))]
+                struct Spv<const N: usize>([u8; N]);
+                const VERT: Spv<1044> = Spv(*include_bytes!("../shaders/ball_vert.spv"));
+                const FRAG: Spv<444> = Spv(*include_bytes!("../shaders/ball_frag.spv"));
+                let vert = shader(&VERT.0, "vertex")?;
+                let frag = match shader(&FRAG.0, "fragment") {
                     Some(frag) => frag,
                     None => {
                         vkDestroyShaderModule(self.device, vert, std::ptr::null());
@@ -1836,7 +1895,7 @@ mod renderer {
                         s_type: 18,
                         next: std::ptr::null(),
                         flags: 0,
-                        stage: 0x1,
+                        stage: STAGE_VERTEX,
                         module: vert,
                         name: c"main".as_ptr().cast::<i8>(),
                         specialization: std::ptr::null(),
@@ -1845,7 +1904,7 @@ mod renderer {
                         s_type: 18,
                         next: std::ptr::null(),
                         flags: 0,
-                        stage: 0x2,
+                        stage: STAGE_FRAGMENT,
                         module: frag,
                         name: c"main".as_ptr().cast::<i8>(),
                         specialization: std::ptr::null(),
@@ -1903,7 +1962,7 @@ mod renderer {
                     discard: 0,
                     polygon_mode: 0,
                     cull_mode: 0,
-                    front_face: 1,
+                    front_face: 0,
                     depth_bias_enable: 0,
                     depth_bias_constant: 0.0,
                     depth_bias_clamp: 0.0,
@@ -1932,7 +1991,7 @@ mod renderer {
                     color_write_mask: 0xf,
                 };
                 let color_blend = ColorBlendState {
-                    s_type: 25,
+                    s_type: 26,
                     next: std::ptr::null(),
                     flags: 0,
                     logic_op_enable: 0,
@@ -1959,9 +2018,16 @@ mod renderer {
                     push_constants: std::ptr::null(),
                 };
                 let mut layout: Handle = NULL;
-                if vkCreatePipelineLayout(self.device, &layout_info, std::ptr::null(), &mut layout)
-                    != OK
-                {
+                let made = vkCreatePipelineLayout(
+                    self.device,
+                    &layout_info,
+                    std::ptr::null(),
+                    &mut layout,
+                );
+                if made != OK || layout.is_null() {
+                    crate::jni::log_line(&format!(
+                        "vulkan: pipeline layout failed VkResult={made}"
+                    ));
                     fail(self.device, vert, frag);
                     return None;
                 }
@@ -1997,6 +2063,9 @@ mod renderer {
                 );
                 fail(self.device, vert, frag);
                 if created != OK || pipeline.is_null() {
+                    crate::jni::log_line(&format!(
+                        "vulkan: graphics pipeline failed VkResult={created}"
+                    ));
                     vkDestroyPipelineLayout(self.device, layout, std::ptr::null());
                     return None;
                 }
@@ -2064,7 +2133,7 @@ mod renderer {
                     next: std::ptr::null(),
                     flags: 0,
                     size: (MAX_VERTICES * Vertex::SIZE) as u64,
-                    usage: 0x80,
+                    usage: super::USAGE_VERTEX_BUFFER,
                     sharing_mode: 0,
                     queue_family_index_count: 0,
                     queue_family_indices: std::ptr::null(),
@@ -2400,6 +2469,7 @@ mod renderer {
     enum Command {
         Set {
             on: bool,
+            token: u64,
             session: u64,
             reply: std::sync::mpsc::SyncSender<bool>,
         },
@@ -2479,11 +2549,13 @@ mod renderer {
     }
 
     pub(super) fn set_enabled(on: bool) -> bool {
+        let token = super::next_set_token();
         if !on {
             ACTIVE.store(false, Ordering::SeqCst);
             let (tx, rx) = std::sync::mpsc::sync_channel(1);
             if send(Command::Set {
                 on: false,
+                token,
                 session: session_now(),
                 reply: tx,
             }) {
@@ -2498,6 +2570,7 @@ mod renderer {
         if tx
             .send(Command::Set {
                 on: true,
+                token,
                 session: session_now(),
                 reply: reply_tx,
             })
@@ -2505,9 +2578,24 @@ mod renderer {
         {
             return false;
         }
-        reply_rx
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap_or(false)
+        match reply_rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(ok) => ok,
+            Err(_) => {
+                // Timed out: cancel. Bumping the token makes the late
+                // answer stale, and the queued off turns a renderer
+                // that is still initializing back off.
+                super::next_set_token();
+                ACTIVE.store(false, Ordering::SeqCst);
+                let (discard, _) = std::sync::mpsc::sync_channel(1);
+                send(Command::Set {
+                    on: false,
+                    token: super::next_set_token(),
+                    session: session_now(),
+                    reply: discard,
+                });
+                false
+            }
+        }
     }
 
     /// Hands the window to the renderer (spawning it if needed). The
@@ -2556,8 +2644,11 @@ mod renderer {
     fn fallback(renderer: &mut Renderer) {
         // SAFETY: the render thread owns these handles.
         unsafe {
-            renderer.drop_sync();
+            // The swapchain goes first: its teardown waits for the
+            // device, so no fence or semaphore can still be pending
+            // when the sync objects are destroyed below.
             renderer.drop_swapchain();
+            renderer.drop_sync();
         }
         renderer.wanted = false;
         ACTIVE.store(false, Ordering::SeqCst);
@@ -2592,8 +2683,10 @@ mod renderer {
     unsafe fn recreate(renderer: &mut Renderer) -> bool {
         // SAFETY: as the callers state.
         unsafe {
-            renderer.drop_sync();
+            // As in `fallback`: idle and drop the swapchain before the
+            // sync objects, so nothing pending is destroyed under it.
             renderer.drop_swapchain();
+            renderer.drop_sync();
             prepare(renderer)
         }
     }
@@ -2620,7 +2713,6 @@ mod renderer {
         session: &mut u64,
         resize: &mut Option<(u32, u32)>,
     ) {
-        use super::DrawOutcome;
         let stamp = match &command {
             Command::Set { session, .. }
             | Command::Window { session, .. }
@@ -2643,30 +2735,33 @@ mod renderer {
         }
         *session = stamp;
         match command {
-            Command::Set { on, reply, .. } => {
+            Command::Set {
+                on, token, reply, ..
+            } => {
+                // A stale token (timed out or superseded) never
+                // activates, whenever its answer would have come.
                 let ok = match renderer.as_mut() {
-                    Some(renderer) => {
-                        renderer.wanted = on;
+                    Some(renderer) if super::set_token_current(token) => {
                         if on {
                             // SAFETY: the render thread reads its window.
                             let ready = unsafe { prepare(renderer) };
-                            if ready {
+                            if ready && super::set_token_current(token) {
+                                renderer.wanted = true;
                                 renderer.announced = false;
                                 ACTIVE.store(true, Ordering::SeqCst);
+                                true
                             } else {
                                 renderer.wanted = false;
                                 ACTIVE.store(false, Ordering::SeqCst);
+                                false
                             }
-                            ready
                         } else {
+                            renderer.wanted = false;
                             ACTIVE.store(false, Ordering::SeqCst);
                             false
                         }
                     }
-                    None => {
-                        ACTIVE.store(false, Ordering::SeqCst);
-                        false
-                    }
+                    _ => false,
                 };
                 let _ = reply.send(ok);
             }
@@ -2711,7 +2806,6 @@ mod renderer {
                 let _ = ack.send(());
             }
         }
-        let _ = DrawOutcome::Presented;
     }
 
     fn run(surface: &'static Surface, commands: Receiver<Command>, generation: u64) {
@@ -2980,6 +3074,34 @@ mod tests {
                 0x07230203
             );
         }
+    }
+
+    #[test]
+    fn format_choice_prefers_unorm_srgb() {
+        use super::{USAGE_COLOR_ATTACHMENT, USAGE_VERTEX_BUFFER, choose_format};
+        // (format, color space); color space 0 is SRGB_NONLINEAR.
+        assert_eq!(choose_format(&[(50, 0), (44, 0)]), Some((44, 0)));
+        assert_eq!(choose_format(&[(43, 0), (37, 0)]), Some((37, 0)));
+        assert_eq!(choose_format(&[(50, 0)]), Some((50, 0)));
+        // The pair must match: 44 in another color space is not the pick
+        // while 50 with SRGB_NONLINEAR is offered.
+        assert_eq!(choose_format(&[(44, 1), (50, 0)]), Some((50, 0)));
+        // A lone UNDEFINED is a wildcard, never shadowed by a search.
+        assert_eq!(choose_format(&[(0, 0)]), Some((44, 0)));
+        assert_eq!(choose_format(&[]), None);
+        assert_eq!(USAGE_COLOR_ATTACHMENT, 0x10);
+        assert_eq!(USAGE_VERTEX_BUFFER, 0x80);
+    }
+
+    #[test]
+    fn a_stale_set_token_never_activates() {
+        use super::{next_set_token, set_token_current};
+        let issued = next_set_token();
+        assert!(set_token_current(issued));
+        // A timeout (or a later call) bumps the token: the late
+        // completion of the issued request is stale and dropped.
+        let _cancel = next_set_token();
+        assert!(!set_token_current(issued));
     }
 
     #[test]

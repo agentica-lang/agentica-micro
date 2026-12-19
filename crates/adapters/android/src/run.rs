@@ -990,7 +990,9 @@ pub mod tests {
                 steps.push(("menu", shows(surface, "Agentica Micro").is_some()));
             };
             let row_y = |row: usize, height: f32| {
-                (220.0 + 78.0 * row as f32 + 33.0) * (height / 854.0).min(1.0)
+                // The hub pitch for its 9 rows: (854 - 220) / 9, capped at 78.
+                let pitch = ((854.0f32 - 220.0) / 9.0).min(78.0);
+                (220.0 + pitch * row as f32 + (pitch - 12.0) / 2.0) * (height / 854.0).min(1.0)
             };
             // The Vulkan row shows the Canvas balls title here: the host
             // has no Vulkan, so Canvas.vulkan answers false and the case

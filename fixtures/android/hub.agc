@@ -163,9 +163,14 @@ def logo_part(pixels: List[Float], left: Float, above: Float, s: Float, color: I
 end
 
 # The menu is 854 high; a lower screen shrinks it, so the last row is there.
+# With 9 rows the pitch shrinks (at most 78) so every row stays inside it.
 def menu_scale() -> Float = (Canvas.height() / 854.0).clamp(0.0, 1.0)
 
-def row_top(index: Int) -> Float = (220.0 + index.to_f * 78.0) * menu_scale()
+def row_pitch() -> Float = ((854.0 - 220.0) / ITEMS.size.to_f).clamp(1.0, 78.0)
+
+def row_height() -> Float = (row_pitch() - 12.0) * menu_scale()
+
+def row_top(index: Int) -> Float = (220.0 + index.to_f * row_pitch()) * menu_scale()
 
 def icon(index: Int, x: Float, y: Float, s: Float, color: Int) -> Void
   case index
@@ -209,6 +214,7 @@ end
 def draw_menu(pressed: Int, time: Float) -> Void
   w = Canvas.width()
   s = menu_scale()
+  k = s * row_pitch() / 78.0
   Canvas.clear(BACKGROUND)
   Canvas.circle(w / 2.0, 84.0 * s, (74.0 + Math.sin(time * 2.0) * 5.0) * s, 0x30F01538)
   logo(w / 2.0, 34.0 * s, 100.0 * s)
@@ -218,11 +224,11 @@ def draw_menu(pressed: Int, time: Float) -> Void
     slide = (1.0 - ((time - index.to_f * 0.08) / 0.35).clamp(0.0, 1.0)) * w
     x = 16.0 + slide
     y = row_top(index)
-    Canvas.rect(x, y, w - 32.0, 66.0 * s, 14.0 * s, row_color(index == pressed))
-    Canvas.rect(x, y + 14.0 * s, 4.0, 38.0 * s, 2.0, color)
-    icon(index, x + 36.0, y + 32.0 * s, s, color)
-    Canvas.text(x + 68.0, y + 29.0 * s, 18.0 * s, 0.0, WHITE, ITEMS[index])
-    Canvas.text(x + 68.0, y + 49.0 * s, 13.0 * s, 0.0, GREY, HINTS[index])
+    Canvas.rect(x, y, w - 32.0, row_height(), 14.0 * s, row_color(index == pressed))
+    Canvas.rect(x, y + 14.0 * k, 4.0, 38.0 * k, 2.0, color)
+    icon(index, x + 36.0, y + 32.0 * k, s, color)
+    Canvas.text(x + 68.0, y + 29.0 * k, 18.0 * s, 0.0, WHITE, ITEMS[index])
+    Canvas.text(x + 68.0, y + 49.0 * k, 13.0 * s, 0.0, GREY, HINTS[index])
   end
   Canvas.present()
 end
@@ -235,7 +241,7 @@ end
 def row_at(y: Float) -> Int
   for index in 0...ITEMS.size
     top = row_top(index)
-    return index if y >= top and y < top + 66.0 * menu_scale()
+    return index if y >= top and y < top + row_height()
   end
   -1
 end
