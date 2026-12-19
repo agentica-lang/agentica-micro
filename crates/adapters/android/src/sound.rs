@@ -22,9 +22,12 @@ pub const MAX_MS: i64 = 10_000;
 /// How many clips may be loaded at a time.
 pub const MAX_CLIPS: usize = 16;
 /// How many streams the pool sounds at once (`Sound.java` builds it
-/// so). Only the newest plays are tracked for a stop on drop: older
-/// ones have been pushed out of the pool already, and the record
-/// stays bounded however often a clip is played.
+/// so), and how many plays are tracked here. A successful play past
+/// the cap stops the oldest tracked stream to make room — short
+/// plays that ended on their own free a place in the pool but not
+/// in this record, so the record stays bounded however often a clip
+/// is played. If the pool hands the new play the evicted stream's
+/// id, that id is not stopped.
 pub const MAX_STREAMS: usize = 8;
 
 /// The name of the `Clip` resource, as in `boards/android/sound.agc`.
@@ -162,7 +165,12 @@ impl<'a> Sound<'a> {
         let id = *clip as u32;
         state.streams.push_back((stream_id, id));
         while state.streams.len() > MAX_STREAMS {
-            state.streams.pop_front();
+            let Some((oldest, _)) = state.streams.pop_front() else {
+                break;
+            };
+            if oldest != stream_id {
+                heap::host_io(|| self.ops.stop(oldest));
+            }
         }
         done(HostValue::Int(stream_id.into()))
     }
@@ -563,14 +571,55 @@ mod tests {
                     Ok(HostCall::Done(HostValue::Int(stream)))
                 );
             }
+            // Each play past the cap stopped the oldest tracked
+            // stream (1 to 4) to make room.
+            let (_, stops, _, _) = fake.snapshot();
+            assert_eq!(stops, [1, 2, 3, 4]);
             sound.release(0);
             let (plays, stops, unloads, _) = fake.snapshot();
             assert_eq!(plays.len(), 12);
-            // Dropping the clip stops only the tracked newest
-            // eight; the four oldest were pushed out of the pool
-            // and are no longer remembered.
-            assert_eq!(stops, [5, 6, 7, 8, 9, 10, 11, 12]);
+            // Dropping the clip then stops only the tracked newest
+            // eight: each stream was stopped exactly once.
+            assert_eq!(stops, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
             assert_eq!(unloads, [1]);
+        });
+    }
+
+    #[test]
+    fn a_long_stream_is_stopped_when_short_plays_evict_it() {
+        offered(|sound, fake, call| {
+            for id in [0_u64, 1] {
+                assert_eq!(
+                    call("Sound.load", vec![HostValue::String("beep.wav".into())]),
+                    Ok(HostCall::Done(clip(id)))
+                );
+            }
+            // One long play of the first clip, then eight short
+            // plays of the second. The short ones end between the
+            // calls, with no stop from the program: they free their
+            // places in the pool but not in the tracked record.
+            assert_eq!(
+                call("Sound.play", play_args(0, 1.0, 1.0)),
+                Ok(HostCall::Done(HostValue::Int(1)))
+            );
+            for stream in 2..=9_i64 {
+                assert_eq!(
+                    call("Sound.play", play_args(1, 0.5, 1.0)),
+                    Ok(HostCall::Done(HostValue::Int(stream)))
+                );
+            }
+            // The eighth short play is the ninth tracked stream:
+            // making room for it stopped the long one, once.
+            let (_, stops, unloads, _) = fake.snapshot();
+            assert_eq!(stops, [1]);
+            assert_eq!(unloads, Vec::<i32>::new());
+            // Dropping the short clip stops its eight tracked
+            // plays; dropping the long clip stops nothing more.
+            sound.release(1);
+            sound.release(0);
+            let (_, stops, unloads, _) = fake.snapshot();
+            assert_eq!(stops, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+            assert_eq!(unloads, [2, 1]);
         });
     }
 

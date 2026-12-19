@@ -9,7 +9,10 @@
 #
 # Limits (the same numbers in src/sound.rs and Sound.java): at most
 # 16 clips loaded at a time, a bundled asset of at most 1 MiB and
-# 10 seconds, and 8 streams sounding at once. A name is a relative
+# 10 seconds, and 8 streams sounding at once. At most the newest
+# 8 plays are kept track of: a play past those stops the oldest
+# play still tracked, even if it is a long sound whose shorter
+# company has already ended on its own. A name is a relative
 # path of 1 to 256 bytes: no leading "/", no "\" and no ".." or
 # empty segment, as in Store. Past a limit, or with a name that has
 # no asset, an asset that is not a sound, a volume outside 0.0 to
@@ -33,7 +36,9 @@ host module Sound
   # touching the others, even of the same clip.
   def play(clip: Clip, volume: Float, rate: Float) -> Int
 
-  # Stops one play. A stream that already ended, or never was one
-  # above 0, is not an error.
+  # Stops one play. `stream` must be a positive Int that fits in
+  # 32 bits: any other value fails with RUNTIME-HOST. A positive
+  # stream that already ended, or never was one, is harmless:
+  # stopping it does nothing and is not an error.
   def stop(stream: Int) -> Void
 end
