@@ -33,24 +33,41 @@ struct Grid
   entries: List[Entry] = []
 end
 
-## The box of this size centered on `x`, `y`.
-def box_at(x: Float, y: Float, w: Float, h: Float) -> Box = Box(x: x - w / 2.0, y: y - h / 2.0, w: w, h: h)
+## The box of this size centered on `x`, `y`. A negative side counts
+## as 0, as in every helper below.
+def box_at(x: Float, y: Float, w: Float, h: Float) -> Box
+  wide = w
+  tall = h
+  if wide < 0.0
+    wide = 0.0
+  end
+  if tall < 0.0
+    tall = 0.0
+  end
+  Box(x: x - wide / 2.0, y: y - tall / 2.0, w: wide, h: tall)
+end
 
 def circle_at(x: Float, y: Float, r: Float) -> Circle = Circle(x: x, y: y, r: r)
 
-def center_x(box: Box) -> Float = box.x + box.w / 2.0
+# Every helper here reads a box through `width`/`height` below, so a
+# negative side counts as 0 instead of inverting the edges (a clamp
+# with min above max would fail). `box_at` centers by the same sides.
 
-def center_y(box: Box) -> Float = box.y + box.h / 2.0
+def center_x(box: Box) -> Float = box.x + width(box) / 2.0
+
+def center_y(box: Box) -> Float = box.y + height(box) / 2.0
 
 def point_in_box?(x: Float, y: Float, box: Box) -> Bool
-  x >= box.x and x <= box.x + box.w and y >= box.y and y <= box.y + box.h
+  x >= box.x and x <= box.x + width(box) and y >= box.y and y <= box.y + height(box)
 end
 
 def point_in_circle?(x: Float, y: Float, circle: Circle) -> Bool
   dist2(x, y, circle.x, circle.y) <= circle.r * circle.r
 end
 
-def boxes?(a: Box, b: Box) -> Bool = a.x <= b.x + b.w and a.x + a.w >= b.x and a.y <= b.y + b.h and a.y + a.h >= b.y
+def boxes?(a: Box, b: Box) -> Bool
+  a.x <= b.x + width(b) and a.x + width(a) >= b.x and a.y <= b.y + height(b) and a.y + height(a) >= b.y
+end
 
 def circles?(a: Circle, b: Circle) -> Bool
   reach = a.r + b.r
@@ -59,7 +76,7 @@ end
 
 ## The nearest point of `box` to `x`, `y` (the point itself when inside).
 def closest_in_box(x: Float, y: Float, box: Box) -> List[Float]
-  [x.clamp(box.x, box.x + box.w), y.clamp(box.y, box.y + box.h)]
+  [x.clamp(box.x, box.x + width(box)), y.clamp(box.y, box.y + height(box))]
 end
 
 def circle_box?(circle: Circle, box: Box) -> Bool
@@ -102,17 +119,17 @@ def ray_box(x: Float, y: Float, dx: Float, dy: Float, box: Box) -> Optional[Floa
   return none if point_in_box?(x, y, box)
   hits: List[Float] = []
   if dx != 0.0
-    hits = hits.push((box.x - x) / dx).push((box.x + box.w - x) / dx)
+    hits = hits.push((box.x - x) / dx).push((box.x + width(box) - x) / dx)
   end
   if dy != 0.0
-    hits = hits.push((box.y - y) / dy).push((box.y + box.h - y) / dy)
+    hits = hits.push((box.y - y) / dy).push((box.y + height(box) - y) / dy)
   end
   best: Optional[Float] = none
   for t in hits
     if t > 0.0
       px = x + dx * t
       py = y + dy * t
-      if px >= box.x and px <= box.x + box.w and py >= box.y and py <= box.y + box.h
+      if px >= box.x and px <= box.x + width(box) and py >= box.y and py <= box.y + height(box)
         case best
           some(at) ->
             if t < at
@@ -148,9 +165,11 @@ end
 
 ## File `id` under every cell the box covers.
 def insert_box(grid: Grid, id: Int, box: Box) -> Grid
+  min_cy = cell_of(grid, box.y)
+  max_cy = cell_of(grid, box.y + height(box))
   entries = grid.entries
-  for cx in cell_of(grid, box.x)...(cell_of(grid, box.x + box.w) + 1)
-    for cy in cell_of(grid, box.y)...(cell_of(grid, box.y + box.h) + 1)
+  for cx in cell_of(grid, box.x)...(cell_of(grid, box.x + width(box)) + 1)
+    for cy in min_cy...(max_cy + 1)
       entries = entries.push(Entry(id: id, cx: cx, cy: cy))
     end
   end
@@ -181,9 +200,9 @@ end
 
 def near_box(grid: Grid, box: Box) -> List[Int]
   min_cx = cell_of(grid, box.x)
-  max_cx = cell_of(grid, box.x + box.w)
+  max_cx = cell_of(grid, box.x + width(box))
   min_cy = cell_of(grid, box.y)
-  max_cy = cell_of(grid, box.y + box.h)
+  max_cy = cell_of(grid, box.y + height(box))
   ids: List[Int] = []
   for entry in grid.entries
     if entry.cx >= min_cx and entry.cx <= max_cx
@@ -198,6 +217,23 @@ def near_box(grid: Grid, box: Box) -> List[Int]
 end
 
 private
+
+# A box side, clamped to 0 or more.
+def width(box: Box) -> Float
+  if box.w > 0.0
+    box.w
+  else
+    0.0
+  end
+end
+
+def height(box: Box) -> Float
+  if box.h > 0.0
+    box.h
+  else
+    0.0
+  end
+end
 
 def has(ids: List[Int], id: Int) -> Bool
   for each in ids

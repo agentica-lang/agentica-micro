@@ -41,10 +41,25 @@ struct Loop
   fps: Int = 0
 end
 
-## A loop at 60 steps a second, started now.
+## A loop at 60 steps a second, started now. Out-of-range settings are
+## clamped here instead of failing later: a non-positive `fixed` takes
+## the default step, `max_steps` under 1 takes 1, and a negative
+## `max_frame` takes 0.
 def new_loop(fixed: Float = 0.016, max_steps: Int = 5, max_frame: Float = 0.25) -> Loop
+  step = fixed
+  if step <= 0.0
+    step = 0.016
+  end
+  steps = max_steps
+  if steps < 1
+    steps = 1
+  end
+  frame = max_frame
+  if frame < 0.0
+    frame = 0.0
+  end
   now = Time.monotonic_ns()
-  Loop(fixed: fixed, max_steps: max_steps, max_frame: max_frame, last_ns: now, since_ns: now)
+  Loop(fixed: step, max_steps: steps, max_frame: frame, last_ns: now, since_ns: now)
 end
 
 ## The loop for a clock that reads `now_ns`. While paused the clock still

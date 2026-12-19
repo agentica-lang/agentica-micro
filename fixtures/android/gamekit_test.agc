@@ -45,6 +45,17 @@ def missed(got: Optional[Float]) -> Bool
   end
 end
 
+# Sums what `each` visits, through a channel the callback fills.
+def sum_sizes(pool: Particles.Pool) -> Float
+  sizes: Channel[Float] = Channel.new(1024)
+  Particles.each(pool, ->(part) { _ = sizes.send(part.size, 0) })
+  total = 0.0
+  for _ in 0...Particles.alive_count(pool)
+    total = total + sizes.recv(0).unwrap!
+  end
+  total
+end
+
 def speeds_in(pool: Particles.Pool, low: Float, high: Float) -> Bool
   for part in Particles.alive(pool)
     speed2 = part.vx * part.vx + part.vy * part.vy
@@ -74,6 +85,14 @@ def main() -> Void
   resumed = GameLoop.resume_at(paused, 1000000000)
   failed += check("loop resume_at one step", GameLoop.steps_ready(GameLoop.advance(resumed, 1016000000)) == 1)
   failed += check("between clamps", approx(GameLoop.between(2.0, 4.0, 2.0), 4.0))
+  clamped_loop = GameLoop.new_loop(fixed: 0.0, max_steps: 0, max_frame: -1.0)
+  failed += check(
+    "new_loop clamps its settings",
+    approx(clamped_loop.fixed, 0.016) and
+    clamped_loop.max_steps == 1 and
+    clamped_loop.max_frame == 0.0 and
+    GameLoop.steps_ready(clamped_loop) >= 0,
+  )
 
   # ---- camera2d
   cam = Camera2D.pan_to(Camera2D.new_camera(400.0, 800.0), 10.0, 20.0)
@@ -100,6 +119,17 @@ def main() -> Void
   small = Camera2D.new_camera(100.0, 100.0)
   failed += check("camera circle past corner misses", not Camera2D.visible_circle?(small, 70.0, 70.0, 25.0))
   failed += check("camera circle past corner reaches", Camera2D.visible_circle?(small, 70.0, 70.0, 30.0))
+  shrunk = Camera2D.resized(cam, -400.0, 800.0)
+  failed += check(
+    "camera resized clamps a negative side",
+    shrunk.view_w == 0.0 and shrunk.view_h == 800.0 and not Camera2D.visible_circle?(shrunk, 30.0, 20.0, 5.0),
+  )
+
+  inverted = Camera2D.Camera2D(min_zoom: 4.0, max_zoom: 2.0, view_w: 100.0, view_h: 100.0)
+  failed += check(
+    "camera zoomed reads an inverted range swapped",
+    approx(Camera2D.zoomed(inverted, 3.0).zoom, 3.0) and approx(Camera2D.zoomed(inverted, 100.0).zoom, 4.0),
+  )
 
   # ---- collision: overlaps, segment, raycast
   box = Collision.Box(x: 10.0, y: 10.0, w: 20.0, h: 20.0)
@@ -142,6 +172,14 @@ def main() -> Void
   failed += check("ray from border is none", missed(Collision.ray_box(10.0, 20.0, 1.0, 0.0, box)))
   failed += check("ray hits corner parameter", hit_at(Collision.ray_box(0.0, 0.0, 1.0, 1.0, box), 10.0))
   failed += check("ray parallel misses", missed(Collision.ray_box(0.0, 5.0, 1.0, 0.0, box)))
+  flat = Collision.Box(x: 10.0, y: 10.0, w: -20.0, h: -5.0)
+  near_flat = Collision.closest_in_box(0.0, 0.0, flat)
+  failed += check(
+    "negative sides read as zero",
+    approx(near_flat[0], 10.0) and
+    approx(near_flat[1], 10.0) and
+    hit_at(Collision.ray_box(0.0, 10.0, 1.0, 0.0, flat), 10.0),
+  )
 
   # ---- collision: grid filter
   grid = Collision.insert_box(Collision.new_grid(32.0), 7, Collision.box_at(0.0, 0.0, 10.0, 10.0))
@@ -169,13 +207,48 @@ def main() -> Void
   once = Animation.advance(Animation.new_player(Animation.Clip(frames: 4, fps: 10.0, play: Animation.Play.Once)), 0.35)
   failed += check("once clip not done yet", once.frame == 3 and not once.done)
   once = Animation.advance(once, 0.1)
-  failed += check("once clip rests done", once.frame == 3 and once.done and not once.entered)
+  failed += check("once clip rests done", once.frame == 3 and once.done and once.entered)
+  once = Animation.advance(once, 0.1)
+  failed += check("once clip stays entered only once", once.frame == 3 and once.done and not once.entered)
   single = Animation.advance(
     Animation.new_player(Animation.Clip(frames: 1, fps: 10.0, play: Animation.Play.Once)),
     0.1,
   )
 
   failed += check("once single frame done", single.frame == 0 and single.done)
+  loop_single = Animation.advance(
+    Animation.new_player(Animation.Clip(frames: 1, fps: 10.0, play: Animation.Play.Loop)),
+    0.5,
+  )
+
+  ping_single = Animation.advance(
+    Animation.new_player(Animation.Clip(frames: 1, fps: 10.0, play: Animation.Play.PingPong)),
+    0.5,
+  )
+
+  failed += check(
+    "single frame loop and pingpong never done",
+    loop_single.frame == 0 and not loop_single.done and ping_single.frame == 0 and not ping_single.done,
+  )
+
+  stalled = Animation.advance(
+    Animation.new_player(Animation.Clip(frames: 4, fps: 0.0, play: Animation.Play.Once)),
+    1.0,
+  )
+
+  failed += check(
+    "once at zero fps never advances or finishes",
+    stalled.frame == 0 and not stalled.done and stalled.time == 0.0,
+  )
+
+  played_once = Animation.new_player(Animation.Clip(frames: 4, fps: 10.0, play: Animation.Play.Once))
+  restored = Animation.restart(Animation.advance(played_once, 0.5))
+
+  failed += check(
+    "restart returns to the first frame",
+    restored.frame == 0 and restored.time == 0.0 and not restored.entered and not restored.done,
+  )
+
   ping = Animation.new_player(Animation.Clip(frames: 3, fps: 10.0, play: Animation.Play.PingPong))
   ping = Animation.advance(ping, 0.15)
   at1 = ping.frame == 1
@@ -186,6 +259,12 @@ def main() -> Void
   ping = Animation.advance(ping, 0.1)
   back0 = ping.frame == 0 and not ping.done
   failed += check("pingpong walks and returns", at1 and at2 and back1 and back0)
+  span_cycle = Animation.advance(
+    Animation.new_player(Animation.Clip(frames: 3, fps: 10.0, play: Animation.Play.PingPong)),
+    0.4,
+  )
+
+  failed += check("pingpong exact span enters", span_cycle.frame == 0 and span_cycle.entered)
 
   # ---- animation: atlas source slicing
   cell = Animation.source(5, 2, 10.0, 20.0)
@@ -213,6 +292,20 @@ def main() -> Void
   failed += check(
     "ease endpoints inout",
     approx(Animation.ease(Animation.Ease.InOut, 0.0), 0.0) and approx(Animation.ease(Animation.Ease.InOut, 1.0), 1.0),
+  )
+
+  failed += check(
+    "ease midpoints",
+    approx(Animation.ease(Animation.Ease.Smooth, 0.5), 0.5) and
+    approx(Animation.ease(Animation.Ease.OutCubic, 0.5), 0.875) and
+    approx(Animation.ease(Animation.Ease.InOut, 0.5), 0.5) and
+    approx(Animation.ease(Animation.Ease.InOut, 0.25), 0.0625),
+  )
+
+  instant = Animation.new_tween(2.0, 9.0, 0.0)
+  failed += check(
+    "tween of no duration is at its end",
+    approx(Animation.value(instant), 9.0) and Animation.done?(instant),
   )
 
   tween = Animation.new_tween(2.0, 10.0, 2.0, Animation.Ease.Linear)
@@ -254,6 +347,18 @@ def main() -> Void
   failed += check("emit spawns whole sparks", Particles.alive_count(made.pool) == 2 and approx(made.emitter.owed, 0.5))
   made = Particles.emit(made.pool, made.emitter, 0.25, 8)
   failed += check("emit spends the owed", Particles.alive_count(made.pool) == 5 and approx(made.emitter.owed, 0.0))
+  undone = Particles.emit(Particles.new_pool(10), steady, -1.0, 12)
+  failed += check(
+    "emit negative dt spawns nothing",
+    Particles.alive_count(undone.pool) == 0 and undone.emitter.owed == 0.0,
+  )
+
+  backwards = Particles.emit(Particles.new_pool(10), steady.with(rate: -5.0), 1.0, 13)
+  failed += check(
+    "emit negative rate spawns nothing",
+    Particles.alive_count(backwards.pool) == 0 and backwards.emitter.owed == 0.0,
+  )
+
   capped_pool = Particles.emit(Particles.new_pool(2), steady.with(rate: 1000.0), 1.0, 9)
   failed += check(
     "emit caps at free slots",
@@ -292,6 +397,27 @@ def main() -> Void
   burst_one = Particles.burst(Particles.new_pool(5), 0.0, 0.0, 1, straight, 11)
   dragged = Particles.update(burst_one, 1.0, 0.0, 0.25)
   failed += check("drag keeps a quarter per second", approx(Particles.alive(dragged)[0].vx, 25.0))
+  burst_pull = Particles.burst(Particles.new_pool(5), 0.0, 0.0, 1, straight, 14)
+  pulled = Particles.update(burst_pull, 1.0, 30.0, 1.0)
+  failed += check("gravity grows vy", approx(Particles.alive(pulled)[0].vy, 30.0))
+  sized = Particles.Emitter(
+    x: 0.0,
+    y: 0.0,
+    life: 5.0,
+    life_spread: 0.0,
+    speed: 10.0,
+    speed_spread: 0.0,
+    spread: 0.0,
+    size: 10.0,
+    size_spread: 0.0,
+  )
+
+  visited = Particles.burst(Particles.new_pool(10), 0.0, 0.0, 4, sized, 15)
+  failed += check(
+    "each visits every live spark",
+    Particles.alive_count(visited) == 4 and approx(sum_sizes(visited), 40.0),
+  )
+
   aimed = Particles.Emitter(
     x: 0.0,
     y: 0.0,

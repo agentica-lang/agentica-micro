@@ -112,10 +112,19 @@ end
 
 ## Spawn from an emitter for `dt` seconds, at `rate` a second, and give
 ## the emitter back with its leftover sparks owed. The count is capped
-## at the pool's free slots; what does not fit stays owed. Deterministic in
-## `seed`; the caller advances it however it likes between calls.
+## at the pool's free slots; what does not fit stays owed, without
+## bound and by design: pacing owed sparks is the caller's job. A
+## negative `dt` or `rate` counts as 0. Deterministic in `seed`; the
+## caller advances it however it likes between calls.
 def emit(pool: Pool, emitter: Emitter, dt: Float, seed: Int) -> Emitted
-  owed = emitter.owed + emitter.rate * dt
+  if dt < 0.0
+    dt = 0.0
+  end
+  rate = emitter.rate
+  if rate < 0.0
+    rate = 0.0
+  end
+  owed = emitter.owed + rate * dt
   count = owed.to_i!()
   if count < 0
     count = 0

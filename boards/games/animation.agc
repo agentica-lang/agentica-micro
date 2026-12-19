@@ -58,36 +58,40 @@ end
 
 def new_player(clip: Clip) -> Player = Player(clip: clip, frame: 0)
 
-## Advance by `dt` seconds. `entered` says the frame changed on this
-## step; `done` belongs to `Once` alone, and holds once it rests on its
-## last frame.
+## Advance by `dt` seconds. `entered` says the raw frame index moved
+## on this step, compared old against new: crossing a whole cycle and
+## landing back on the same frame still counts as entered. `done`
+## belongs to `Once` alone, and holds once it rests on its last frame.
+## Degenerate clips never advance: at most one frame, or no frames per
+## second, stays at frame 0 — and only a one-frame `Once` counts as
+## done there, resting on its only frame, which is its last.
 def advance(player: Player, dt: Float) -> Player
   if dt < 0.0
     dt = 0.0
   end
   clip = player.clip
   if clip.frames <= 1 or clip.fps <= 0.0
-    return player.with(entered: false, frame: 0, done: player.done or clip.play == Play.Once)
+    return player.with(entered: false, frame: 0, done: player.done or (clip.play == Play.Once and clip.frames <= 1))
   end
   time = player.time + dt
   if time < 0.0
     time = 0.0
   end
   frame = (time * clip.fps).to_i!()
-  entered = false
+  before = (player.time * clip.fps).to_i!()
+  entered = frame != before
   done = player.done
   count = clip.frames
   case clip.play
-    Play.Loop ->
-      wrapped = frame % count
-      entered = frame != (player.time * clip.fps).to_i!()
-      frame = wrapped
+    Play.Loop -> frame = frame % count
     Play.Once ->
       if frame >= count
         frame = count - 1
         done = true
       end
-      entered = frame != player.frame
+      if before >= count
+        entered = false
+      end
     Play.PingPong ->
       span = (count - 1) * 2
       if span <= 0
@@ -99,7 +103,6 @@ def advance(player: Player, dt: Float) -> Player
           frame = span - at
         end
       end
-      entered = frame != player.frame
   end
   player.with(time: time, frame: frame, entered: entered, done: done)
 end

@@ -17,9 +17,9 @@ struct Rect
   h: Float
 end
 
-## The zoom range must stay positive and ordered (0 below `min_zoom`,
-## at most `max_zoom`), and the view sizes at most 0; the transforms
-## divide by the zoom.
+## `min_zoom` must be positive and no more than `max_zoom`, and view
+## sizes are clamped to 0 or more by `new_camera`/`resized`; the
+## transforms divide by the zoom, so it must stay above 0.
 struct Camera2D
   # The world point in the middle of the view.
   x: Float = 0.0
@@ -34,21 +34,14 @@ end
 
 ## A camera centered on the origin, showing a view of the given size.
 ## A negative side counts as 0.
-def new_camera(view_w: Float, view_h: Float) -> Camera2D
-  w = view_w
-  h = view_h
-  if w < 0.0
-    w = 0.0
-  end
-  if h < 0.0
-    h = 0.0
-  end
-  Camera2D(view_w: w, view_h: h)
-end
+def new_camera(view_w: Float, view_h: Float) -> Camera2D = Camera2D(view_w: side(view_w), view_h: side(view_h))
 
 ## The view changed size (a rotation, a keyboard): keep the center, take
-## the new size. Read the screen again, then call this.
-def resized(cam: Camera2D, view_w: Float, view_h: Float) -> Camera2D = cam.with(view_w: view_w, view_h: view_h)
+## the new size, with a negative side counting as 0 as in `new_camera`.
+## Read the screen again, then call this.
+def resized(cam: Camera2D, view_w: Float, view_h: Float) -> Camera2D
+  cam.with(view_w: side(view_w), view_h: side(view_h))
+end
 
 ## Pan so the world point `x`, `y` is in the middle of the view.
 def pan_to(cam: Camera2D, x: Float, y: Float) -> Camera2D = cam.with(x: x, y: y)
@@ -56,8 +49,22 @@ def pan_to(cam: Camera2D, x: Float, y: Float) -> Camera2D = cam.with(x: x, y: y)
 ## Pan by a world delta.
 def pan_by(cam: Camera2D, dx: Float, dy: Float) -> Camera2D = cam.with(x: cam.x + dx, y: cam.y + dy)
 
-## Set the zoom, clamped to the camera's range. 1.0 is one to one.
-def zoomed(cam: Camera2D, zoom: Float) -> Camera2D = cam.with(zoom: zoom.clamp(cam.min_zoom, cam.max_zoom))
+## Set the zoom, clamped to the camera's range. 1.0 is one to one. An
+## inverted range (above) is read swapped, and a range that starts at
+## or below 0 clamps from its top, so the clamp never sees min above
+## max.
+def zoomed(cam: Camera2D, zoom: Float) -> Camera2D
+  lo = cam.min_zoom
+  hi = cam.max_zoom
+  if lo > hi
+    lo = cam.max_zoom
+    hi = cam.min_zoom
+  end
+  if lo <= 0.0
+    lo = hi
+  end
+  cam.with(zoom: zoom.clamp(lo, hi))
+end
 
 ## Zoom by a factor (2.0 doubles what is on screen).
 def zoom_by(cam: Camera2D, factor: Float) -> Camera2D = zoomed(cam, cam.zoom * factor)
@@ -126,4 +133,15 @@ def visible_circle?(cam: Camera2D, x: Float, y: Float, r: Float) -> Bool
   dx = x - nx
   dy = y - ny
   dx * dx + dy * dy <= r * r
+end
+
+private
+
+# A view side, clamped to 0 or more.
+def side(value: Float) -> Float
+  if value < 0.0
+    0.0
+  else
+    value
+  end
 end

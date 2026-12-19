@@ -14,6 +14,7 @@ crates/adapters/  hosted (shared std), board and link (no_std host modules and
 boards/           host module declarations (.agc) a target ships, incl. the
                   Android UI kit (`android/ui.agc`, `android/ui/`) and `link/`;
                   `games/` is not one: pure shared GameKit libraries, no host
+                  modules.
 checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
