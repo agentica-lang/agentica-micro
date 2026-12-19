@@ -81,6 +81,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         super.onResume();
         widgets.resume();
         Native.soundPaused(false);
+        Native.extrasPaused(false);
         Native.pause(false);
         Choreographer.getInstance().postFrameCallback(this);
     }
@@ -93,6 +94,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         }
         Native.pause(true);
         Native.soundPaused(true);
+        Native.extrasPaused(true);
         widgets.pause();
         super.onPause();
     }

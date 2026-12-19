@@ -30,6 +30,9 @@ final class Native {
     /** The sound pool of the running program, paused with the app. */
     private static Sound sound;
 
+    /** The phone extras of the running program, paused with the app. */
+    private static Extras extras;
+
     private Native() {}
 
     /** Runs a program on a thread of its own, unless one runs already. */
@@ -39,7 +42,8 @@ final class Native {
             Store store = new Store(context);
             sound = new Sound(context);
             Pictures pictures = new Pictures(context);
-            new Thread(null, () -> run(program, length, net, store, sound, pictures), "agentica", STACK)
+            extras = new Extras(context);
+            new Thread(null, () -> run(program, length, net, store, sound, pictures, extras), "agentica", STACK)
                     .start();
         }
     }
@@ -49,7 +53,7 @@ final class Native {
 
     /** Returns when the program is over. */
     static native void run(
-            ByteBuffer program, int length, Sockets net, Store store, Sound sound, Pictures pictures);
+            ByteBuffer program, int length, Sockets net, Store store, Sound sound, Pictures pictures, Extras extras);
 
     /** The words of the next frame, 0 for none, -1 when the program is over. */
     static native int frame(ByteBuffer out);
@@ -73,6 +77,13 @@ final class Native {
     static native void gpuGone();
 
     static native boolean gpuActive();
+    /** Unregisters or re-registers the motion sensors, as the activity pauses. */
+    static void extrasPaused(boolean paused) {
+        Extras phone = extras;
+        if (phone != null) {
+            phone.paused(paused);
+        }
+    }
 
     /** Pauses or resumes every sound stream, as the activity pauses. */
     static void soundPaused(boolean paused) {
@@ -102,4 +113,10 @@ final class Native {
 
     /** 1 when the program asks for the keyboard, 0 to hide it, -1 for nothing new. */
     static native int keyboard();
+
+    /**
+     * A sensor reading from {@code Extras}: {@code kind} 0 is the accelerometer, 1 the
+     * gyroscope, then the three axes as the phone gives them.
+     */
+    static native void sensor(int kind, float x, float y, float z);
 }

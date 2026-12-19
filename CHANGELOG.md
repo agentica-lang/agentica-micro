@@ -32,6 +32,15 @@
   a SoundPool, mixed together, pausing with the app. Caps: 16 clips, a
   1 MiB and 10 second asset, 8 tracked streams, volume 0.0 to 1.0 and
   rate 0.5 to 2.0; past a cap the call fails with `RUNTIME-HOST`.
+- Android `Phone` extras and their UI-kit form: `Ui.open_url(url, done)`,
+  `Ui.share_text(text, done)`, `Ui.set_clipboard(text, done)`,
+  `Ui.clipboard(to_msg)` and `Ui.vibrate(ms, done)` commands, and a
+  `Ui.Sub.Sensors(to_msg)` subscription giving each accelerometer and
+  gyroscope reading as a typed `Ui.Reading`. All permission-free; a text
+  is at most 64 KiB and a vibration at most 10 seconds. The sensors pause
+  with the app and resume only if still subscribed. `Canvas.Event`
+  gains a `Sensor(kind, x, y, z)` variant, so Android programs that use
+  Canvas must be recompiled.
 
 ### Changed
 

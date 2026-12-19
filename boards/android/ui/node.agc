@@ -29,6 +29,14 @@ enum WebEvent
   Title(String)
 end
 
+## What a motion sensor says (`Sub.Sensors`): the accelerometer, in m/s²
+## including gravity, or the gyroscope, in rad/s. The three numbers are
+## the phone's x, y and z axes.
+enum Reading
+  Accel(Float, Float, Float)
+  Gyro(Float, Float, Float)
+end
+
 ## `Msg` is what the app's `update` gets. The parts that hold others are written as they are here, `Node.Col([...])`,
 ## and the rest with the functions below. They are no functions because the checker passes the type of a tree down
 ## through a variant and not through a generic function, where `[Ui.text("a"), ...]` fails.

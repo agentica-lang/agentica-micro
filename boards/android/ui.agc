@@ -35,6 +35,7 @@
 ## A tree has 2,000 widgets, 256 KiB of text and 14 levels at most: past that the program ends with RUNTIME-HOST.
 
 import {Canvas, Event} from "canvas"
+import {Phone} from "phone"
 import Loop from "pkg/tui/loop"
 import Tree from "ui/node"
 import Wire from "ui/wire"
@@ -44,6 +45,7 @@ export Loop.Step
 export Tree.Align
 export Tree.Look
 export Tree.Node
+export Tree.Reading
 export Tree.Tone
 export Tree.WebEvent
 export Tree.button
@@ -73,6 +75,56 @@ enum Sub[Msg]
   ## and does not count them. Each one makes a new tree: with a short period a long press says nothing, as it is past
   ## 64 trees.
   Tick(Int, Msg)
+  ## Each reading of the accelerometer and the gyroscope, as it comes, through the function. While the app does not
+  ## read, only the last reading of each kind is kept. None come while the app is hidden or paused — the ones queued
+  ## at the pause are dropped — and they come again on resume if this subscription is still there. If the phone
+  ## refuses the sensors, no reading comes: taking the subscription away and giving it again retries. With several
+  ## `Sensors` subscriptions, the last one's function is the one used. Each one makes a new tree, as a tick does.
+  Sensors(Fn[Tree.Reading, Msg])
+end
+
+## Opens `url` as the phone opens a link (the browser for a web page, the app for any other scheme it handles) and
+## gives `done` back when the command has run. Nothing opens when no app takes it. Caps and failures are `Phone`'s
+## (see `boards/android/phone.agc`): past a cap the command fails with `RUNTIME-HOST` and ends the program.
+def open_url[Msg](url: String, done: Msg) -> Loop.Cmd[Msg]
+  Loop.Cmd.Run(-> {
+    Phone.open_url(url)
+    done
+  })
+end
+
+## Lets the user share `text` with another app, through the phone's own chooser, and gives `done` back when the
+## command has run. Caps and failures are `Phone`'s, as in `open_url`.
+def share_text[Msg](text: String, done: Msg) -> Loop.Cmd[Msg]
+  Loop.Cmd.Run(-> {
+    Phone.share_text(text)
+    done
+  })
+end
+
+## Puts `text` on the clipboard, where the user can paste it, and gives `done` back when the command has run. Caps
+## and failures are `Phone`'s, as in `open_url`.
+def set_clipboard[Msg](text: String, done: Msg) -> Loop.Cmd[Msg]
+  Loop.Cmd.Run(-> {
+    Phone.clipboard_set(text)
+    done
+  })
+end
+
+## Asks what is on the clipboard now and gives it through `to_msg`: the text, or none when the phone gives nothing,
+## as it does for an app in the background. What counts as nothing, and the caps, are `Phone`'s (see
+## `boards/android/phone.agc`).
+def clipboard[Msg](to_msg: Fn[Optional[String], Msg]) -> Loop.Cmd[Msg]
+  Loop.Cmd.Run(-> { to_msg.call(Phone.clipboard_get()) })
+end
+
+## Vibrates for `ms` milliseconds (0 does nothing) and gives `done` back when the command has run. Caps and
+## failures are `Phone`'s, as in `open_url`.
+def vibrate[Msg](ms: Int, done: Msg) -> Loop.Cmd[Msg]
+  Loop.Cmd.Run(-> {
+    Phone.vibrate(ms)
+    done
+  })
 end
 
 ## Runs `app` until a command is `Cmd.Quit`, and gives the last model, or an error when one of its functions stops
@@ -81,13 +133,16 @@ def run[M, Msg](app: App[M, Msg]) -> Result[M]
   # A cell of one value that only the loop's task uses: `draw` puts there the trees it sent, for `update`.
   trees: Channel[List[Sent[Msg]]] = Channel.new(1)
   _ = trees.send([], 0)
+  # The function the sensor readings go through, as `subscriptions` last saw it. None when no `Sub.Sensors` is wanted.
+  sensors: Channel[Optional[Fn[Tree.Reading, Msg]]] = Channel.new(1)
+  _ = sensors.send(none, 0)
   inner: Loop.App[Kit[M], Signal[Msg], Picture[Msg], Event] = Loop.App(
     model: Kit(model: app.model),
-    update: ->(kit: Kit[M], signal: Signal[Msg]) { update(app, trees, kit, signal) },
+    update: ->(kit: Kit[M], signal: Signal[Msg]) { update(app, trees, sensors, kit, signal) },
     view: ->(kit: Kit[M]) {
       Picture(flat: Wire.flat(app.view.call(kit.model), Wire.Flat()), count: kit.count, heard: kit.heard)
     },
-    subscriptions: ->(kit: Kit[M]) { subscriptions(app, kit.model) },
+    subscriptions: ->(kit: Kit[M]) { subscriptions(app, kit.model, sensors) },
     cmds: app.cmds.map { |cmd| lifted(cmd) },
   )
 
@@ -144,23 +199,59 @@ def lifted[Msg](cmd: Loop.Cmd[Msg]) -> Loop.Cmd[Signal[Msg]]
   end
 end
 
-def subscriptions[M, Msg](app: App[M, Msg], model: M) -> List[Loop.Sub[Signal[Msg], Event]]
+def subscriptions[M, Msg](
+  app: App[M, Msg],
+  model: M,
+  sensors: Channel[Optional[Fn[Tree.Reading, Msg]]],
+) -> List[Loop.Sub[Signal[Msg], Event]]
   events: List[Loop.Sub[Signal[Msg], Event]] = [Loop.Sub.Events(->(event: Event) { Signal.Phone(event) })]
   case app.subscriptions
-    some(wanted) -> events + wanted.call(model).map { |sub| tick(sub) }
+    some(wanted) ->
+      ticks: List[Loop.Sub[Signal[Msg], Event]] = []
+      to_msg: Optional[Fn[Tree.Reading, Msg]] = none
+      for sub in wanted.call(model)
+        case sub
+          Sub.Tick(ms, msg) -> ticks = ticks.push(Loop.Sub.Tick(ms, Signal.App(msg)))
+          Sub.Sensors(map) -> to_msg = some(map)
+        end
+      end
+
+      was = sensors.recv(0).unwrap!
+      _ = sensors.send(to_msg, 0)
+      on = false
+      case to_msg
+        some(_) -> on = true
+        none -> nil
+      end
+
+      had = false
+      case was
+        some(_) -> had = true
+        none -> nil
+      end
+
+      # Only a change asks the phone: it starts with the sensors off, and
+      # asking for what already is would fail where there is no Phone.
+      if on != had
+        Phone.sensors(on)
+      end
+      events + ticks
     none -> events
   end
 end
 
-def tick[Msg](sub: Sub[Msg]) -> Loop.Sub[Signal[Msg], Event]
-  case sub
-    Sub.Tick(ms, msg) -> Loop.Sub.Tick(ms, Signal.App(msg))
+# The reading of a `Sensor` event, by its kind: 1 is the gyroscope, anything else the accelerometer.
+def reading(kind: Int, x: Float, y: Float, z: Float) -> Tree.Reading
+  case kind
+    1 -> Tree.Reading.Gyro(x, y, z)
+    _ -> Tree.Reading.Accel(x, y, z)
   end
 end
 
 def update[M, Msg](
   app: App[M, Msg],
   trees: Channel[List[Sent[Msg]]],
+  sensors: Channel[Optional[Fn[Tree.Reading, Msg]]],
   kit: Kit[M],
   signal: Signal[Msg],
 ) -> Loop.Step[Kit[M], Signal[Msg]]
@@ -171,6 +262,13 @@ def update[M, Msg](
       said = message(trees, version, number, value, text)
       if serial > 0
         kit = kit.with(count: kit.count + 1, heard: serial)
+      end
+    Signal.Phone(Event.Sensor(kind, x, y, z)) ->
+      to_msg = sensors.recv(0).unwrap!
+      _ = sensors.send(to_msg, 0)
+      case to_msg
+        some(map) -> said = some(map.call(reading(kind, x, y, z)))
+        none -> nil
       end
     Signal.Phone(Event.Back) ->
       return Loop.Step(model: kit, cmds: [Loop.Cmd.Quit]) if app.back.none?
