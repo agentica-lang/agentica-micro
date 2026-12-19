@@ -36,7 +36,8 @@ pub trait Ops {
 }
 
 const ARGUMENTS: &str = "unexpected arguments";
-const BAD_NAME: &str = "a key or name is 1 to 256 bytes, with no empty, \"..\" or backslash part";
+const BAD_KEY: &str = "a key or name is 1 to 256 bytes";
+const BAD_PATH: &str = "a name is a relative path: no empty, \".\" or \"..\" part and no backslash";
 const TOO_BIG: &str = "past the store limit";
 const NOT_THERE: &str = "there is nothing under that name";
 const FAILED: &str = "the store could not do that";
@@ -49,10 +50,11 @@ pub struct Store<'a> {
     ops: &'a dyn Ops,
 }
 
-/// A key: bounded, but otherwise any text.
+/// A key: bounded, but otherwise any text (a ".." or a backslash is a
+/// legal key, only the size is not).
 fn key(name: &str) -> Result<(), &'static str> {
     if name.is_empty() || name.len() > MAX_NAME || name.contains('\0') {
-        return Err(BAD_NAME);
+        return Err(BAD_KEY);
     }
     Ok(())
 }
@@ -62,9 +64,11 @@ fn path(name: &str) -> Result<(), &'static str> {
     key(name)?;
     if name.starts_with('/')
         || name.contains('\\')
-        || name.split('/').any(|part| part.is_empty() || part == "..")
+        || name
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
     {
-        return Err(BAD_NAME);
+        return Err(BAD_PATH);
     }
     Ok(())
 }
@@ -458,7 +462,9 @@ mod tests {
                 Err(NOT_THERE)
             );
             for name in [
-                "",
+                ".",
+                "./a.txt",
+                "a/./b.txt",
                 "../up.txt",
                 "/rooted.txt",
                 "a//b.txt",
@@ -467,12 +473,32 @@ mod tests {
             ] {
                 assert_eq!(
                     call("Store.write_text", values(&[name, "x"])),
-                    Err(BAD_NAME),
+                    Err(BAD_PATH),
                     "{name:?}"
                 );
             }
+            assert_eq!(call("Store.write_text", values(&["", "x"])), Err(BAD_KEY));
+            // A ".." or a backslash is a legal key: only paths refuse them.
+            assert_eq!(
+                call("Store.set", values(&["..\\key", "v"])),
+                Ok(HostCall::Done(HostValue::Void))
+            );
             let long = "n".repeat(MAX_NAME + 1);
-            assert_eq!(call("Store.get", values(&[&long])), Err(BAD_NAME));
+            assert_eq!(call("Store.get", values(&[&long])), Err(BAD_KEY));
+        });
+    }
+
+    #[test]
+    fn child_vms_have_no_store() {
+        without_store(|registry| {
+            for function in registry.functions() {
+                let args: Vec<HostValue> = function
+                    .params
+                    .iter()
+                    .map(|_| HostValue::String(String::new()))
+                    .collect();
+                assert_eq!((function.call)(args), Err(NO_STORE), "{}", function.key);
+            }
         });
     }
 

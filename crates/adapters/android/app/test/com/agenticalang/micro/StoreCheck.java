@@ -1,9 +1,13 @@
 package com.agenticalang.micro;
 
+import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Checks the prefix {@code Store.exchange} reads, encoded the way
@@ -16,6 +20,19 @@ final class StoreCheck {
         check("name and value", encoded("name", "Ada"), "name", "Ada");
         check("empty value", encoded("name", ""), "name", "");
         check("a path", encoded("sub/notes.txt", "hi"), "sub/notes.txt", "hi");
+
+        for (String bad : new String[] {".", "./a.txt", "a/./b.txt", "../up.txt", "/root.txt"}) {
+            if (Store.goodPath(bad)) {
+                throw new AssertionError("path " + bad);
+            }
+        }
+        for (String good : new String[] {".store-tmp", "a.txt", "sub/notes.txt"}) {
+            if (!Store.goodPath(good)) {
+                throw new AssertionError("path " + good);
+            }
+        }
+
+        writes();
 
         refuse("nothing", ByteBuffer.allocate(0));
         refuse("no length", ByteBuffer.wrap(new byte[] {4, 0}));
@@ -55,6 +72,37 @@ final class StoreCheck {
                 || !name.equals(parts[0])
                 || !value.equals(new String((byte[]) parts[1], StandardCharsets.UTF_8))) {
             throw new AssertionError(what);
+        }
+    }
+
+    /**
+     * A file the program names {@code .store-tmp} survives a later
+     * write, and no temporary is left behind in the directory.
+     */
+    private static void writes() {
+        try {
+            File dir = Files.createTempDirectory("store-check").toFile();
+            File kept = new File(dir, ".store-tmp");
+            File other = new File(dir, "other.txt");
+            File nested = new File(dir, "sub/inner.txt");
+            byte[] keep = "keep".getBytes(StandardCharsets.UTF_8);
+            if (!Store.writeAtomically(kept, keep)
+                    || !Store.writeAtomically(other, new byte[] {7})
+                    || !Store.writeAtomically(nested, new byte[] {8, 9})) {
+                throw new AssertionError("write");
+            }
+            if (!Arrays.equals(keep, Files.readAllBytes(kept.toPath()))) {
+                throw new AssertionError("kept");
+            }
+            Set<String> names = new TreeSet<>();
+            for (File file : dir.listFiles()) {
+                names.add(file.getName());
+            }
+            if (!names.equals(Set.of(".store-tmp", "other.txt", "sub"))) {
+                throw new AssertionError("leftovers " + names);
+            }
+        } catch (java.io.IOException failure) {
+            throw new AssertionError("write", failure);
         }
     }
 

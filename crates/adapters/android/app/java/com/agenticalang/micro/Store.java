@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.StandardOpenOption;
 
 /**
  * The Java side of the {@code Store} host module ({@code boards/android/store.agc},
@@ -164,30 +166,69 @@ final class Store {
         if (file == null) {
             return FAILED;
         }
-        // Write beside the name and rename, so a failure never leaves a
-        // partial file under it.
-        File temp = new File(file.getParentFile(), ".store-tmp");
+        return writeAtomically(file, value) ? 0 : FAILED;
+    }
+
+    /**
+     * Writes {@code value} to a fresh temporary beside {@code file} and
+     * renames it over, so a failure never leaves a partial file under
+     * the name. The temporary is unique per write (never a name the
+     * program can hold) and is cleaned up when the rename does not
+     * happen.
+     */
+    static boolean writeAtomically(File file, byte[] value) {
+        File parent = file.getParentFile();
+        File temp = null;
         try {
-            if (file.getParentFile() != null) {
-                file.getParentFile().mkdirs();
+            if (parent != null) {
+                parent.mkdirs();
             }
+            temp = File.createTempFile(".store-", ".tmp", parent);
             try (FileOutputStream out = new FileOutputStream(temp)) {
                 out.write(value);
                 out.getFD().sync();
             }
             if (!temp.renameTo(file)) {
-                temp.delete();
-                return FAILED;
+                return false;
             }
-            return 0;
+            temp = null;
+            syncDir(parent);
+            return true;
         } catch (IOException failure) {
-            temp.delete();
-            return FAILED;
+            return false;
+        } finally {
+            if (temp != null) {
+                temp.delete();
+            }
+        }
+    }
+
+    /** Syncs a directory after a rename in it, best effort. */
+    private static void syncDir(File parent) {
+        if (parent == null) {
+            return;
+        }
+        try (FileChannel channel =
+                FileChannel.open(parent.toPath(), StandardOpenOption.READ)) {
+            channel.force(true);
+        } catch (Throwable ignored) {
+            // Some filesystems refuse to sync a directory; the rename
+            // already happened, so this only hardens against power loss.
         }
     }
 
     private int readAsset(String name, ByteBuffer out) {
         if (out == null || !goodPath(name)) {
+            return FAILED;
+        }
+        try {
+            // A directory lists its members; like readFile, that is
+            // "not there", not a failure to open.
+            String[] listed = app.getAssets().list(name);
+            if (listed != null && listed.length > 0) {
+                return NOT_THERE;
+            }
+        } catch (IOException failure) {
             return FAILED;
         }
         try (InputStream in = app.getAssets().open(name)) {
@@ -213,7 +254,7 @@ final class Store {
             File root = app.getFilesDir().getCanonicalFile();
             File file = new File(root, name).getCanonicalFile();
             String path = file.getPath();
-            if (!path.equals(root.getPath()) && !path.startsWith(root.getPath() + File.separator)) {
+            if (!path.startsWith(root.getPath() + File.separator)) {
                 return null;
             }
             return file;
@@ -247,18 +288,19 @@ final class Store {
     }
 
     private static boolean badKey(String name) {
+        // The limit is in UTF-8 bytes, as decode() measures the name.
         return name == null
                 || name.isEmpty()
-                || name.length() > MAX_NAME
+                || name.getBytes(StandardCharsets.UTF_8).length > MAX_NAME
                 || name.indexOf('\0') >= 0;
     }
 
-    private static boolean goodPath(String name) {
+    static boolean goodPath(String name) {
         if (badKey(name) || name.startsWith("/") || name.indexOf('\\') >= 0) {
             return false;
         }
         for (String part : name.split("/", -1)) {
-            if (part.isEmpty() || part.equals("..")) {
+            if (part.isEmpty() || part.equals(".") || part.equals("..")) {
                 return false;
             }
         }

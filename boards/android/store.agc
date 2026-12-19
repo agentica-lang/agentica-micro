@@ -14,6 +14,7 @@
 # written (never a partial file) and, for the functions that return
 # a Result, the program sees that failure as its Err string; a
 # failure of `get` (no Result in its shape) fails the call itself.
+# Writes are synced to storage; save on transitions, not per frame.
 
 host module Store
   # The value of a key, or none when it has none.

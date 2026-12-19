@@ -247,6 +247,9 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
         cargo build --locked --release --target "$target" -p micro-android
     rm -rf "$out/build"
     mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
+    if [ -e "$(dirname "{{PROGRAM}}")/assets/main.agcb" ]; then
+        printf 'assets/main.agcb is reserved for the program\n' >&2; exit 1
+    fi
     cp "{{PROGRAM}}" "$out/build/assets/main.agcb"
     if [ -d "$(dirname "{{PROGRAM}}")/assets" ]; then
         cp -R "$(dirname "{{PROGRAM}}")/assets/." "$out/build/assets/"
