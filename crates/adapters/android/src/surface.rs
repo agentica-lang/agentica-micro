@@ -429,8 +429,7 @@ impl Surface {
         Some(frame)
     }
 
-    pub fn take(&self) -> Taken {
-        let mut state = self.lock();
+    fn take_from(state: &mut State, events: &[Event]) -> Taken {
         let Some(frame) = state.next.take() else {
             if state.phase != Phase::Ended {
                 return Taken::Nothing;
@@ -440,12 +439,41 @@ impl Surface {
             state.shown = None;
             return Taken::Ended;
         };
+        for event in events {
+            let event = event.clone();
+            if state.phase == Phase::Failed && event == Event::Back {
+                state.phase = Phase::Ended;
+            }
+            state.queue(event);
+        }
         // Java draws the last one again when there are no words.
         if !frame.words.is_empty() {
             state.shown = Some(Arc::clone(&frame));
         }
-        self.changed.notify_all();
         Taken::Frame(frame)
+    }
+
+    pub fn take(&self) -> Taken {
+        let mut state = self.lock();
+        let taken = Self::take_from(&mut state, &[]);
+        if matches!(taken, Taken::Frame(_)) {
+            self.changed.notify_all();
+        }
+        taken
+    }
+
+    /// Takes the waiting frame and queues `events` with it, in one
+    /// lock. Taking the frame is what releases a program parked in
+    /// `present`; queueing apart from the take races its next read.
+    /// With no frame waiting, nothing is queued.
+    #[cfg(test)]
+    pub fn take_answering(&self, events: &[Event]) -> Taken {
+        let mut state = self.lock();
+        let taken = Self::take_from(&mut state, events);
+        if matches!(taken, Taken::Frame(_)) {
+            self.changed.notify_all();
+        }
+        taken
     }
 
     /// An image of the frame on the screen.
@@ -592,6 +620,26 @@ mod tests {
         assert!(Arc::ptr_eq(&taken, &current));
         assert!(surface.frame_taken());
         assert_eq!(surface.take_matching(&current), None);
+    }
+
+    /// Answering a frame queues its events with the take, and a take
+    /// with no frame queues nothing: the caller offers them again.
+    #[test]
+    fn answering_a_take_queues_only_with_a_frame() {
+        let surface = Surface::new();
+        assert!(surface.begin(0));
+        assert_eq!(
+            surface.take_answering(&[Event::Down(4, 5.0, 6.0)]),
+            Taken::Nothing
+        );
+        assert_eq!(surface.pop(), None);
+        surface.present(Frame::from(vec![1, 2]));
+        assert!(matches!(
+            surface.take_answering(&[Event::Down(4, 5.0, 6.0)]),
+            Taken::Frame(_)
+        ));
+        assert_eq!(surface.pop(), Some(Event::Down(4, 5.0, 6.0)));
+        assert_eq!(surface.pop(), None);
     }
 
     #[test]
