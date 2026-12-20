@@ -64,7 +64,7 @@ list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
 on the screen.
-`unsafe` is allowed in `src/jni.rs` and, for the Vulkan spike,
+`unsafe` is allowed in `src/jni.rs` and, for the Vulkan backend,
 `src/vulkan.rs` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
@@ -134,11 +134,19 @@ size; the program still sees dp.
 `Canvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
-an image the frame does not hold, or one past the 65,536-vertex
-cap — is never taken from the surface: the mode turns off and the
-untouched Java painter draws that very frame. The same happens on
-any runtime failure (no Vulkan, no usable format, a texture that
-will not upload), so unsupported devices and shapes always run.
+an image the frame does not hold, one past the 65,536-vertex
+cap, one sampling more textures than the cache holds, or a
+translucent clear after shapes — is never taken from the surface:
+the mode turns off *for the session* (it is not a per-frame skip;
+later frames go to Java too, until the program asks again or a
+new run begins) and the untouched Java painter draws that very
+frame. The same happens on any runtime failure (no Vulkan, no
+usable format, a texture that will not upload), so unsupported
+devices and shapes always run. Polygon work is bounded too: past
+2,048 points a polygon is refused whole, and the segment-crossing
+check that catches crossed polygons runs only up to 512 points —
+a crossed polygon larger than that may fill differently here
+than in Java (an ear clip over a self-crossing outline).
 There is no glyph rendering in Vulkan: a frame's texts are
 captured instead and, after a frame is successfully presented,
 the transparent screen view over the surface redraws the header

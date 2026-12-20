@@ -2,7 +2,7 @@
 //! frames that show them, and gone with the last of these.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// The most bytes of all the images of a run: the biggest one is 16 MiB and
 /// its fixed part.
@@ -19,12 +19,23 @@ pub(crate) const SIZE: &str = "an image needs whole rows, of 1 to 2048 pixels a 
 const NO_COLOR: &str = "a pixel is past the end of the palette";
 pub(crate) const TOO_MANY: &str = "the images take more than 17 MiB";
 
+/// The next image token. Starts at 1 (0 is the GPU white
+/// texture's key) and only ever climbs, so a token is never
+/// reused by a later image — unlike a pointer, which a freed
+/// image's successor can reuse at the same address.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+fn next_token() -> u64 {
+    NEXT_TOKEN.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Colors are 0xAARRGGBB.
 #[derive(Debug)]
 pub struct Image {
     pub columns: usize,
     pub pixels: Vec<u32>,
     used: Arc<AtomicUsize>,
+    token: u64,
 }
 
 impl Image {
@@ -55,6 +66,7 @@ impl Image {
             columns,
             pixels,
             used: Arc::clone(used),
+            token: next_token(),
         })
     }
 
@@ -83,7 +95,16 @@ impl Image {
             columns,
             pixels,
             used: Arc::clone(used),
+            token: next_token(),
         })
+    }
+
+    /// This image's unique token, minted when it was built. The
+    /// Vulkan texture cache keys on it: two images built at
+    /// different times never share one, whatever their ids,
+    /// sides or addresses.
+    pub fn token(&self) -> u64 {
+        self.token
     }
 
     /// Whether an image of `columns` by `rows` pixels fits the charge

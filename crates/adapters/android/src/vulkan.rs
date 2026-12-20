@@ -1456,7 +1456,7 @@ mod renderer {
                 let app = ApplicationInfo {
                     s_type: 0,
                     next: std::ptr::null(),
-                    name: c"agentica-balls".as_ptr().cast::<i8>(),
+                    name: c"agentica-canvas".as_ptr().cast::<i8>(),
                     version: 0x00400000,
                     engine_name: c"agentica-micro".as_ptr().cast::<i8>(),
                     engine_version: 0x00400000,
@@ -2624,7 +2624,10 @@ mod renderer {
         // texture and the descriptor objects behind them.
         unsafe fn drop_descriptors(&mut self) {
             // SAFETY: the device is idle first, so no set is freed
-            // under a pending draw; null fields are skipped.
+            // under a pending draw; null fields are skipped. The
+            // idle's result goes unchecked on purpose: teardown
+            // proceeds regardless (on a lost device the destroys
+            // are driver-tolerated no-ops), with no retry loop.
             unsafe {
                 if self.device.is_null() {
                     return;
@@ -2676,7 +2679,8 @@ mod renderer {
         // the frame naming it has not been recorded), then its
         // handles die and the pure cache forgets it.
         unsafe fn destroy_texture(&mut self, key: TextureKey) {
-            // SAFETY: as above.
+            // SAFETY: as above. The idle's result is unchecked as
+            // in the drop paths: eviction proceeds either way.
             unsafe {
                 vkDeviceWaitIdle(self.device);
                 if let Some(at) = self.textures.iter().position(|entry| entry.key == key) {
@@ -3025,9 +3029,7 @@ mod renderer {
                     signal_count: 0,
                     signals: std::ptr::null(),
                 };
-                if vkQueueSubmit(self.queue, 1, &submit, NULL) != OK
-                    || vkDeviceWaitIdle(device) != OK
-                {
+                if vkQueueSubmit(self.queue, 1, &submit, NULL) != OK {
                     fail(
                         image,
                         memory,
@@ -3037,6 +3039,15 @@ mod renderer {
                         staging_memory,
                         self.desc_pool,
                     );
+                    return None;
+                }
+                if vkDeviceWaitIdle(device) != OK {
+                    // The copy may still be in flight on a lost
+                    // device: destroying the staging buffer, the
+                    // image or its memory underneath it is unsafe,
+                    // so the handles are leaked (refs dropped,
+                    // nothing freed) and the upload simply fails,
+                    // which falls back to the Java painter.
                     return None;
                 }
                 let view_info = ImageViewCreateInfo {
@@ -3116,7 +3127,11 @@ mod renderer {
         // samples resident, evicting by the pure cache's plan.
         // `false` leaves the cache consistent (evictions already
         // destroyed and forgotten, inserts only on success) and
-        // the caller falls back without taking the frame.
+        // the caller falls back without taking the frame: the
+        // run loop's `fallback` turns Vulkan off for the rest of
+        // the session, it does not skip this frame alone — later
+        // frames the cache could hold also go to Java until the
+        // program asks again or a new run begins.
         unsafe fn ensure_textures(
             &mut self,
             batch: &Batch,
@@ -3125,14 +3140,21 @@ mod renderer {
             // SAFETY: uploads and evictions are the checked steps
             // above; the image map is the frame's own.
             unsafe {
+                let protected = batch.texture_keys();
+                // Count first, before any eviction (each idles
+                // the device) or upload: a frame sampling more
+                // textures than the cache holds is refused whole.
+                if protected.len() > MAX_TEXTURES {
+                    return false;
+                }
                 if self.white.is_none() && !self.make_textures() {
                     return false;
                 }
-                let protected = batch.texture_keys();
                 for key in &protected {
-                    let held = self.cache.contains(*key)
-                        && self.textures.iter().any(|entry| entry.key == *key);
-                    if held {
+                    // Defensive dedupe: a resident entry is used
+                    // as it stands, never uploaded a second time
+                    // beside (and orphaning) the first.
+                    if self.textures.iter().any(|entry| entry.key == *key) {
                         self.cache.touch(*key);
                         continue;
                     }
@@ -3142,7 +3164,7 @@ mod renderer {
                     let Some(image) = images.get(&key.id) else {
                         return false;
                     };
-                    let token = std::ptr::from_ref(image.as_ref()) as usize as u64;
+                    let token = image.token();
                     if token != key.token
                         || key.columns != image.columns as u32
                         || key.rows != image.rows() as u32
@@ -3185,6 +3207,26 @@ mod renderer {
                 if vkWaitForFences(self.device, 1, &self.fence, 1, WAIT_NS) != OK {
                     return Fallback;
                 }
+                // Every run's set must be resident before acquiring an
+                // image: pure bookkeeping, and a miss here has spent
+                // nothing yet. The caller ensured them pre-take; a
+                // miss is a bookkeeping slip, so fall back rather
+                // than draw with a stale handle.
+                let white = match self.white.as_deref() {
+                    Some(white) => white.set,
+                    None => return Fallback,
+                };
+                let mut run_sets: Vec<Handle> = Vec::with_capacity(batch.runs.len());
+                for run in &batch.runs {
+                    let set = match run.texture {
+                        None => white,
+                        Some(key) => match self.textures.iter().find(|e| e.key == key) {
+                            Some(entry) => entry.set,
+                            None => return Fallback,
+                        },
+                    };
+                    run_sets.push(set);
+                }
                 let mut image = 0u32;
                 let acquired = classify_acquire((self.extensions.acquire_next_image)(
                     self.device,
@@ -3203,25 +3245,6 @@ mod renderer {
                 }
                 if image as usize >= swapchain.views.len() {
                     return Fallback;
-                }
-                // Every run's set must be resident before anything
-                // is recorded (the caller ensured them pre-take;
-                // a miss here is a bookkeeping slip, so fall back
-                // rather than draw with a stale handle).
-                let white = match self.white.as_deref() {
-                    Some(white) => white.set,
-                    None => return Fallback,
-                };
-                let mut run_sets: Vec<Handle> = Vec::with_capacity(batch.runs.len());
-                for run in &batch.runs {
-                    let set = match run.texture {
-                        None => white,
-                        Some(key) => match self.textures.iter().find(|e| e.key == key) {
-                            Some(entry) => entry.set,
-                            None => return Fallback,
-                        },
-                    };
-                    run_sets.push(set);
                 }
                 let vertices = &batch.vertices;
                 std::ptr::copy_nonoverlapping(
@@ -3324,6 +3347,11 @@ mod renderer {
                 // One frame in flight: settle before anything is reused.
                 // A timeout here means the sync objects are in an
                 // unknown state, so they are rebuilt, never reused.
+                // The outcome is discarded with it: the frame was
+                // presented, but reporting Fallback turns Vulkan
+                // off, this superseded frame is the one lost to
+                // the timeout, and the next frame Java draws
+                // replaces it on the screen.
                 if vkWaitForFences(self.device, 1, &self.fence, 1, WAIT_NS) != OK {
                     return Fallback;
                 }
@@ -3334,6 +3362,9 @@ mod renderer {
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn drop_swapchain(&mut self) {
             // SAFETY: the device is idle first; handles are dropped once.
+            // The idle checks nothing: a lost device still tears
+            // down here, the destroys are no-ops for it, and no
+            // retry waits on a device that may never answer.
             unsafe {
                 vkDeviceWaitIdle(self.device);
                 if let Some(swapchain) = self.swapchain.take() {

@@ -9,7 +9,8 @@
 //! The vertex is one shape for geometry and for sprites: geometry
 //! carries uv (0, 0) and samples the renderer's 1x1 white texture,
 //! so its color comes through alone; a sprite carries its tint as
-//! the color and its atlas rect as the uv.
+//! the color and its atlas rect as the uv. Index arithmetic here
+//! assumes a 64-bit `usize`: the justfile builds arm64 and x86_64 only.
 
 use std::sync::Arc;
 
@@ -26,6 +27,22 @@ const CORNER_SEGMENTS: usize = 6;
 /// drawn partly: it falls back to the Java painter whole.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const MAX_VERTICES: usize = 65_536;
+
+/// The most points one polygon may take to the ear clip. The clip
+/// scans the remaining points for every candidate ear, so its
+/// work grows with the cube of the point count: past this bound
+/// the frame is the Java painter's, whole and at once, instead
+/// of a render thread kept busy triangulating. The clip also
+/// carries a work budget (see `triangulate`), so no legal-sized
+/// polygon can wedge it either.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const MAX_POLYGON_POINTS: usize = 2048;
+
+/// Polygons up to this many points also get an O(n²)
+/// segment-crossing check before the clip. Past it the check is
+/// skipped to bound the work, and a crossed polygon may fill
+/// differently here than in Java (see `targets.md`).
+const CROSS_CHECK_MAX: usize = 512;
 
 /// How many textures the GPU cache holds at most, and their bytes.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -78,9 +95,11 @@ pub struct HudText {
 }
 
 /// Which image a sprite samples: the id the program holds it by,
-/// the identity of the `Arc<Image>` behind that id (so an id reused
-/// by a later run can never hit an earlier run's texture), and the
-/// image's sides. The renderer's cache is keyed by this.
+/// the token minted when that `Image` was built (monotonic and
+/// never reused, so an id reused by a later run — or a new image
+/// at a freed image's address — can never hit an earlier run's
+/// texture), and the image's sides. The renderer's cache is
+/// keyed by this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct TextureKey {
@@ -95,7 +114,7 @@ impl TextureKey {
     fn of(id: u32, image: &Image) -> Self {
         Self {
             id,
-            token: std::ptr::from_ref(image) as usize as u64,
+            token: image.token(),
             columns: image.columns as u32,
             rows: image.rows() as u32,
         }
@@ -135,6 +154,12 @@ pub enum Unsupported {
     TooManyVertices,
     /// A sprite names an image the frame does not hold.
     ImageMissing,
+    /// A clear with alpha below `0xFF` after shapes were emitted.
+    /// The Java painter blends a translucent clear over what is
+    /// on the screen; a render pass clear replaces it, so such a
+    /// frame is the Java painter's whole. A translucent clear
+    /// that opens a frame, and any opaque clear, draw here.
+    TranslucentClear,
 }
 
 /// A run of vertices sampling one texture (`None`: the white one).
@@ -160,6 +185,9 @@ pub struct Batch {
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Batch {
     /// The textures the runs sample, each once, in first use order.
+    /// Stops as soon as the count passes `MAX_TEXTURES`: the caller
+    /// refuses such a frame before evicting anything, so counting
+    /// further would only lengthen the list it then throws away.
     pub(crate) fn texture_keys(&self) -> Vec<TextureKey> {
         let mut keys = Vec::new();
         for run in &self.runs {
@@ -167,6 +195,9 @@ impl Batch {
                 && !keys.contains(&key)
             {
                 keys.push(key);
+                if keys.len() > MAX_TEXTURES {
+                    break;
+                }
             }
         }
         keys
@@ -413,13 +444,45 @@ fn in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
     cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0
 }
 
+/// Whether two non-adjacent edges of the polygon cross properly
+/// (touching at a shared endpoint does not count).
+fn crossed(points: &[[f32; 2]]) -> bool {
+    let n = points.len();
+    let straddles = |a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]| {
+        let (s1, s2) = (cross(a, b, c), cross(a, b, d));
+        s1 != 0.0 && s2 != 0.0 && (s1 > 0.0) != (s2 > 0.0)
+    };
+    for i in 0..n {
+        let (a, b) = (points[i], points[(i + 1) % n]);
+        for j in i + 1..n {
+            if j == i + 1 || (i == 0 && j == n - 1) {
+                continue;
+            }
+            let (c, d) = (points[j], points[(j + 1) % n]);
+            if straddles(a, b, c, d) && straddles(c, d, a, b) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Ear-clips a simple polygon into triangles over its points.
-/// `None` when no ear is ever found (the polygon crosses itself);
-/// `Some` empty for a polygon of no area. Consecutive duplicates
-/// and points collinear between their neighbours go first, since
-/// neither can be an ear's vertex and both can stall the clip.
+/// `None` when no ear is ever found (the polygon crosses itself),
+/// when its edges cross (checked up to `CROSS_CHECK_MAX` points),
+/// when it has more than `MAX_POLYGON_POINTS` points, or when the
+/// work budget runs out; `Some` empty for a polygon of no area.
+/// Consecutive duplicates and points collinear between their
+/// neighbours go first, since neither can be an ear's vertex and
+/// both can stall the clip. The budget is spent one unit per
+/// point tested against a candidate ear, on top of the point
+/// cap, so no legal-sized polygon keeps the render thread busy:
+/// past the budget this answers `None` and the frame is Java's.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
+    if points_in.len() > MAX_POLYGON_POINTS {
+        return None;
+    }
     let mut points: Vec<[f32; 2]> = Vec::new();
     for point in points_in {
         if points.last() != Some(point) {
@@ -459,6 +522,9 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
     if points.len() < 3 {
         return Some(Vec::new());
     }
+    if points.len() <= CROSS_CHECK_MAX && crossed(&points) {
+        return None;
+    }
     let mut area2 = 0.0;
     for i in 0..points.len() {
         let a = points[i];
@@ -479,12 +545,16 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
     }
     let mut order: Vec<usize> = (0..points.len()).collect();
     let mut triangles = Vec::with_capacity(points.len() - 2);
-    let mut guard = points.len() * points.len() + 4;
+    // Spent inside the blocked scan below, not once per ear: a
+    // convex polygon needs ~n²/2 tests (one scan per removal),
+    // so 8n² leaves ample room for honest work while a hostile
+    // concave one runs out and falls back instead of wedging.
+    let mut work = points
+        .len()
+        .saturating_mul(points.len())
+        .saturating_mul(8)
+        .saturating_add(64);
     while order.len() > 3 {
-        guard -= 1;
-        if guard == 0 {
-            return None;
-        }
         let mut ear = None;
         for i in 0..order.len() {
             let (ia, ib, ic) = (
@@ -496,9 +566,20 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
             if cross(a, b, c) <= 0.0 {
                 continue;
             }
-            let blocked = order
-                .iter()
-                .any(|&j| j != ia && j != ib && j != ic && in_triangle(points[j], a, b, c));
+            let mut blocked = false;
+            for &j in &order {
+                if j == ia || j == ib || j == ic {
+                    continue;
+                }
+                if work == 0 {
+                    return None;
+                }
+                work -= 1;
+                if in_triangle(points[j], a, b, c) {
+                    blocked = true;
+                    break;
+                }
+            }
             if !blocked {
                 ear = Some((i, [ia, ib, ic]));
                 break;
@@ -538,6 +619,10 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                     batch.unsupported = Some(Unsupported::Truncated);
                     break 'words;
                 };
+                if !out.vertices.is_empty() && c >> 24 != 0xFF {
+                    batch.unsupported = Some(Unsupported::TranslucentClear);
+                    break 'words;
+                }
                 batch.clear = color(c);
                 out = Builder::new();
                 batch.texts.clear();
@@ -633,6 +718,10 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                     batch.unsupported = Some(Unsupported::Truncated);
                     break 'words;
                 };
+                if count / 2 > MAX_POLYGON_POINTS {
+                    batch.unsupported = Some(Unsupported::Polygon);
+                    break 'words;
+                }
                 let points: Vec<[f32; 2]> = raw
                     .as_chunks::<2>()
                     .0
@@ -846,6 +935,9 @@ impl TextureCache {
         bytes: usize,
         protected: &[TextureKey],
     ) -> Option<Vec<TextureKey>> {
+        if protected.len() > MAX_TEXTURES {
+            return None;
+        }
         if bytes == 0 || bytes > MAX_TEXTURE_BYTES {
             return None;
         }
@@ -920,8 +1012,8 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Batch, DrawRun, MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, Unsupported, decode,
-        triangulate,
+        Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey,
+        Unsupported, decode, triangulate,
     };
     use crate::image::Image;
     use crate::surface::Frame;
@@ -1145,6 +1237,93 @@ mod tests {
         assert_eq!(poly(&[0.0, 0.0, 5.0, 0.0, 10.0, 0.0]).vertices.len(), 0);
     }
 
+    fn convex_points(count: usize) -> Vec<[f32; 2]> {
+        (0..count)
+            .map(|i| {
+                let angle =
+                    -std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU * i as f64 / count as f64;
+                [
+                    (50.0 + 40.0 * angle.cos()) as f32,
+                    (50.0 + 40.0 * angle.sin()) as f32,
+                ]
+            })
+            .collect()
+    }
+
+    fn polygon_words(points: &[[f32; 2]]) -> Vec<u32> {
+        let mut words = vec![5, RED, (2 * points.len()) as u32];
+        for point in points {
+            words.extend([word(point[0]), word(point[1])]);
+        }
+        words
+    }
+
+    #[test]
+    fn a_polygon_past_the_point_cap_is_javas_at_once() {
+        let points = convex_points(10_000);
+        assert_eq!(triangulate(&points), None);
+        let batch = decode(&frame(polygon_words(&points)), DP);
+        assert_eq!(batch.unsupported, Some(Unsupported::Polygon));
+        assert!(batch.vertices.is_empty());
+    }
+
+    #[test]
+    fn a_polygon_at_the_point_cap_triangulates_fully() {
+        let points = convex_points(MAX_POLYGON_POINTS);
+        let batch = decode(&frame(polygon_words(&points)), DP);
+        assert_eq!(batch.unsupported, None);
+        assert_eq!(
+            batch.vertices.len(),
+            (MAX_POLYGON_POINTS - 2) * 3,
+            "every ear but the last triangle"
+        );
+    }
+
+    #[test]
+    fn a_pentagram_crosses_itself_so_it_is_javas() {
+        let ring = convex_points(5);
+        let star: Vec<[f32; 2]> = [0, 2, 4, 1, 3].map(|i| ring[i]).to_vec();
+        let batch = decode(&frame(polygon_words(&star)), DP);
+        assert_eq!(batch.unsupported, Some(Unsupported::Polygon));
+    }
+
+    #[test]
+    fn a_translucent_clear_after_shapes_is_javas_an_opaque_one_anywhere_is_not() {
+        let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
+        words.extend([1, 0x80FF_0000]);
+        let batch = decode(&frame(words), DP);
+        assert_eq!(batch.unsupported, Some(Unsupported::TranslucentClear));
+        // The same clear opening the frame draws (over black).
+        let mut words = vec![1, 0x80FF_0000];
+        words.extend(rect_words(10.0, 10.0, 20.0, 20.0, 0.0));
+        let batch = decode(&frame(words), DP);
+        assert_eq!(batch.unsupported, None);
+        assert_eq!(batch.vertices.len(), 6);
+        // An opaque clear mid-frame still restarts the frame.
+        let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
+        words.extend([1, 0xFF00_00FF]);
+        let batch = decode(&frame(words), DP);
+        assert_eq!(batch.unsupported, None);
+        assert!(batch.vertices.is_empty());
+        assert_eq!(batch.clear, [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn texture_keys_stop_one_past_the_cache_cap() {
+        let runs: Vec<DrawRun> = (0..30)
+            .map(|i| DrawRun {
+                first: 0,
+                count: 6,
+                texture: Some(key(i, i as u64, 10, 10)),
+            })
+            .collect();
+        let batch = Batch {
+            runs,
+            ..Batch::default()
+        };
+        assert_eq!(batch.texture_keys().len(), MAX_TEXTURES + 1);
+    }
+
     #[test]
     fn text_is_captured_for_the_hud_not_drawn() {
         let mut words = vec![6, word(1.0), word(2.0), word(3.0), word(0.5), RED, 2];
@@ -1188,7 +1367,7 @@ mod tests {
     #[test]
     fn sprites_mirror_skip_and_batch_by_texture() {
         let image = image(4, &[0xFFFF_FFFF; 8]);
-        let token = Arc::as_ptr(&image) as u64;
+        let token = image.token();
         let mut words = sprite_words(
             7,
             4,
@@ -1220,6 +1399,18 @@ mod tests {
         assert_eq!(batch.vertices[0].uv, [0.0, 0.0]);
         assert!((batch.vertices[1].position[0] + 0.8).abs() < 1e-6);
         assert_eq!(batch.vertices[1].uv, [1.0, 0.0]);
+    }
+
+    #[test]
+    fn two_images_same_id_and_sides_never_share_a_key() {
+        let a = image(4, &[0xFFFF_FFFF; 8]);
+        let b = image(4, &[0xFFFF_FFFF; 8]);
+        assert_ne!(a.token(), 0);
+        assert_ne!(a.token(), b.token());
+        assert_ne!(TextureKey::of(7, &a), TextureKey::of(7, &b));
+        // The same image, asked twice, is the same key.
+        assert_eq!(TextureKey::of(7, &a), TextureKey::of(7, &a));
+        assert_eq!(TextureKey::of(7, &b), TextureKey::of(7, &b));
     }
 
     #[test]
@@ -1317,6 +1508,22 @@ mod tests {
         cache.clear();
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.total_bytes(), 0);
+    }
+
+    #[test]
+    fn a_protected_set_past_the_cap_refuses_any_insert() {
+        let mut cache = TextureCache::new();
+        cache.insert(key(0, 0, 10, 10), 400);
+        let protected: Vec<_> = (0..=MAX_TEXTURES as u32)
+            .map(|id| key(id, id as u64, 10, 10))
+            .collect();
+        assert_eq!(protected.len(), MAX_TEXTURES + 1);
+        assert_eq!(
+            cache.plan_insert(key(99, 99, 10, 10), 400, &protected),
+            None
+        );
+        // Nothing was planned away: the held entry stays.
+        assert!(cache.contains(key(0, 0, 10, 10)));
     }
 
     #[test]
