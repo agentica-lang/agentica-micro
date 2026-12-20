@@ -316,7 +316,7 @@ pub(crate) fn classify_present(result: i32, suboptimal_acquired: bool) -> DrawOu
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Bytes of HUD text the Java overlay buffer holds (`MainActivity`
-/// allocates the same count); a longer HUD is cut at a char boundary.
+/// allocates the same count); only whole lines within it are kept.
 pub(crate) const HUD_BYTES: usize = 2048;
 
 /// The last successfully presented frame's texts, one line each as
@@ -327,15 +327,25 @@ pub(crate) const HUD_BYTES: usize = 2048;
 /// Set only on a presented outcome; cleared on fallback, on
 /// `Canvas.vulkan(false)`, on a new run, and when the render
 /// thread ends, so no stale HUD survives leaving the case.
-static HUD: Mutex<String> = Mutex::new(String::new());
+/// The run number travels with it: `reset` bumps it under this
+/// lock, and a render thread that drew across the reset finds
+/// its session stale under the same lock and writes nothing.
+static HUD: Mutex<(u64, String)> = Mutex::new((0, String::new()));
 
-fn lock_hud() -> std::sync::MutexGuard<'static, String> {
+fn lock_hud() -> std::sync::MutexGuard<'static, (u64, String)> {
     HUD.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Adopts `session` (the run `reset` just numbered) with no text.
+fn reset_hud(session: u64) {
+    *lock_hud() = (session, String::new());
+}
+
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn set_hud(texts: &[HudText]) {
+fn set_hud(texts: &[HudText], session: u64) {
+    // Only complete lines: a text that would pass the budget, and
+    // every one after it, is left out whole, never cut mid-line.
     let mut hud = String::new();
     for text in texts {
         let clean: String = text
@@ -343,25 +353,29 @@ fn set_hud(texts: &[HudText]) {
             .chars()
             .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
             .collect();
-        hud.push_str(&format!(
+        let line = format!(
             "{} {} {} {} {} {}\n",
             text.x, text.y, text.size, text.anchor, text.color as i32, clean
-        ));
+        );
+        if hud.len() + line.len() > HUD_BYTES {
+            break;
+        }
+        hud.push_str(&line);
     }
-    while hud.len() > HUD_BYTES {
-        hud.pop();
+    let mut guard = lock_hud();
+    if guard.0 == session {
+        guard.1 = hud;
     }
-    *lock_hud() = hud;
 }
 
 fn clear_hud() {
-    lock_hud().clear();
+    lock_hud().1.clear();
 }
 
 /// The HUD text for Java, or empty when the GPU path is off.
 pub(crate) fn hud() -> String {
     if active() {
-        lock_hud().clone()
+        lock_hud().1.clone()
     } else {
         String::new()
     }
@@ -430,6 +444,7 @@ pub(crate) fn gpu_resize(width: u32, height: u32) {
 /// teardown, never here on a timeout.
 #[cfg(target_os = "android")]
 pub(crate) fn gpu_gone() {
+    clear_hud();
     renderer::gone();
 }
 
@@ -439,9 +454,9 @@ pub(crate) fn gpu_gone() {
 /// exits and releases its window; the next run presents only when a
 /// fresh `Gpu` surface is handed over again (a new activity does).
 pub(crate) fn reset() {
-    SESSION.fetch_add(1, Ordering::SeqCst);
+    let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
     ACTIVE.store(false, Ordering::SeqCst);
-    clear_hud();
+    reset_hud(session);
 }
 
 /// Whether the render thread is alive to take frames.
@@ -2739,6 +2754,7 @@ mod renderer {
     /// released here: the window belongs to the renderer, which
     /// releases it when its teardown finishes.
     pub(crate) fn gone() {
+        clear_hud();
         ACTIVE.store(false, Ordering::SeqCst);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         if send(Command::Gone {
@@ -2811,6 +2827,9 @@ mod renderer {
             if !ready {
                 fallback(renderer);
             } else {
+                if renderer.wanted {
+                    clear_hud();
+                }
                 ACTIVE.store(renderer.wanted, Ordering::SeqCst);
             }
         }
@@ -2857,6 +2876,7 @@ mod renderer {
                             if ready && super::set_token_current(token) {
                                 renderer.wanted = true;
                                 renderer.announced = false;
+                                clear_hud();
                                 ACTIVE.store(true, Ordering::SeqCst);
                                 true
                             } else {
@@ -2892,6 +2912,7 @@ mod renderer {
                         // SAFETY: as above.
                         let ready = unsafe { prepare(renderer) };
                         if ready {
+                            clear_hud();
                             ACTIVE.store(true, Ordering::SeqCst);
                         } else {
                             renderer.wanted = false;
@@ -2905,6 +2926,7 @@ mod renderer {
                 *resize = Some((width, height));
             }
             Command::Gone { ack, .. } => {
+                clear_hud();
                 ACTIVE.store(false, Ordering::SeqCst);
                 if let Some(renderer) = renderer.as_mut() {
                     // SAFETY: waits idle before destroying.
@@ -2978,14 +3000,13 @@ mod renderer {
                     };
                     match outcome {
                         Presented => {
-                            set_hud(&decoded.texts);
+                            set_hud(&decoded.texts, session);
                             if !renderer.announced {
                                 renderer.announced = true;
                                 renderer.log("vulkan: presenting balls (FIFO)");
                             }
                         }
                         PresentedRecreate => {
-                            set_hud(&decoded.texts);
                             if !renderer.announced {
                                 renderer.announced = true;
                                 renderer.log("vulkan: presenting balls (FIFO)");
@@ -2995,6 +3016,11 @@ mod renderer {
                             let ready = unsafe { recreate(renderer) };
                             if !ready {
                                 fallback(renderer);
+                            } else {
+                                // Activation again: no text of the old
+                                // swapchain, then this frame's own.
+                                clear_hud();
+                                set_hud(&decoded.texts, session);
                             }
                         }
                         Skip => {}
@@ -3003,6 +3029,8 @@ mod renderer {
                             let ready = unsafe { recreate(renderer) };
                             if !ready {
                                 fallback(renderer);
+                            } else if renderer.wanted {
+                                clear_hud();
                             }
                         }
                         Fallback => fallback(renderer),
@@ -3160,19 +3188,88 @@ mod tests {
     }
 
     #[test]
-    fn hud_payload_is_one_line_per_text() {
-        let texts = [super::HudText {
+    fn hud_payload_rows() {
+        use super::HudText;
+        let text = |body: &str| HudText {
             x: 44.0,
             y: 39.0,
             size: 20.0,
             anchor: 0.0,
             color: 0xFFFFFFFF,
-            text: "Balls (Vulkan)".to_string(),
-        }];
-        super::set_hud(&texts);
-        assert_eq!(super::lock_hud().as_str(), "44 39 20 0 -1 Balls (Vulkan)\n");
+            text: body.to_string(),
+        };
+        let big = "b".repeat(super::HUD_BYTES);
+        let rows: Vec<(&str, Vec<HudText>, String)> = vec![
+            (
+                "one line per text",
+                vec![text("Balls (Vulkan)")],
+                "44 39 20 0 -1 Balls (Vulkan)\n".to_string(),
+            ),
+            (
+                "newline and CR become spaces",
+                vec![text("a\nb\rc")],
+                "44 39 20 0 -1 a b c\n".to_string(),
+            ),
+            (
+                "over-budget line dropped whole, and all after it",
+                vec![text("hi"), text(&big), text("later")],
+                "44 39 20 0 -1 hi\n".to_string(),
+            ),
+            (
+                "first line over budget: empty",
+                vec![text(&big)],
+                String::new(),
+            ),
+        ];
+        let session = current_session();
+        for (name, texts, want) in rows {
+            super::reset_hud(session);
+            super::set_hud(&texts, session);
+            assert_eq!(super::lock_hud().1, want, "{name}");
+        }
+        // A draw that finished across a reset (stale session) writes nothing.
+        super::reset_hud(session);
+        super::set_hud(&[text("stale")], session + 1);
+        assert!(super::lock_hud().1.is_empty());
         super::clear_hud();
-        assert!(super::lock_hud().is_empty());
+        assert!(super::lock_hud().1.is_empty());
+    }
+
+    #[test]
+    fn text_rows_cap_and_nonfinite() {
+        fn text_words(x: f32, body: &[u8]) -> Vec<u32> {
+            let mut words = vec![
+                6,
+                word(x),
+                word(2.0),
+                word(3.0),
+                word(0.0),
+                0xFFFFFFFF,
+                body.len() as u32,
+            ];
+            for chunk in body.chunks(4) {
+                let mut packed = [0u8; 4];
+                packed[..chunk.len()].copy_from_slice(chunk);
+                words.push(u32::from_le_bytes(packed));
+            }
+            words
+        }
+        // At most eight texts are captured; the ninth is skipped over.
+        let mut words = Vec::new();
+        for i in 0..10 {
+            words.extend(text_words(1.0, format!("t{i}").as_bytes()));
+        }
+        let decoded = decode(&words, [100.0, 100.0]);
+        assert_eq!(decoded.texts.len(), 8);
+        assert_eq!(decoded.texts[7].text, "t7");
+        // A nonfinite coordinate drops its text only; the next one stays.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut words = text_words(bad, b"bad");
+            words.extend(text_words(1.0, b"ok"));
+            let decoded = decode(&words, [100.0, 100.0]);
+            assert_eq!(decoded.texts.len(), 1);
+            assert_eq!(decoded.texts[0].text, "ok");
+        }
     }
 
     #[test]

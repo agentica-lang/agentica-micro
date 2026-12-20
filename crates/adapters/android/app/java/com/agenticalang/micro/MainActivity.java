@@ -355,6 +355,11 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
          * The hub header over the Vulkan surface: its panel and back
          * chevron, then its own texts at their places and colors, so the
          * ball count and the hub's fps read as they do on Canvas.
+         * The panel height and chevron mirror `HEADER` and `header()` in
+         * fixtures/android/hub.agc (64 high; chevron 28,24 to 20,32 to
+         * 28,40); the texts' x, y, size, anchor and color arrive in the
+         * hud lines from those same `header()` calls, title and
+         * "N balls  X fps" note alike.
          */
         private void drawHud(Canvas canvas) {
             canvas.scale(density, density);
