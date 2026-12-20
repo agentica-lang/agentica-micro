@@ -130,24 +130,26 @@ intent extra off) `Canvas.vulkan(true)` answers false and the next case
 is the untouched Canvas demo. Two known limits: an acquire timeout
 drops that frame silently (the program has already presented), and
 after a relaunch the spike needs the fresh `Gpu` surface of the new
-activity — until it arrives, the Canvas demo is what runs. Manual QA
-on the Moto, comparing
-"Bouncing balls" and "Balls (Vulkan)" (same start count, sizes, tap adds
-three, cap 80):
+activity — until it arrives, the Canvas demo is what runs. Recorded
+manual QA:
 
-- the case opens on Vulkan (`adb logcat -s agentica` shows
-  `vulkan: presenting balls (FIFO)`), the header bar shows the title,
-  the ball count and an fps that moves, and leaves with Back, the menu and
-  the next case drawing again, with no bar left over;
-- tap to add balls to 80: no hitch beyond a frame, highlights blended;
-- rotate and background/foreground: no black frame sticks, no freeze;
-- forced fallback: launch with the activity extra off
-  (`adb shell am start -n com.agenticalang.micro/.MainActivity --ez vulkan false`
-  after install, or any launch with Vulkan unavailable) — "Balls
-  (Vulkan)" opens the Canvas demo instead;
-- a second SoC class (Adreno and a low-end Mali) and the emulator:
-  record device, GPU and driver next to the result; what was not run is
-  not claimed.
+- Moto G6 Plus (Snapdragon 660, Adreno 508, Vulkan 1.1): "Balls
+  (Vulkan)" presents (`vulkan: presenting balls (FIFO)` in
+  `adb logcat -s agentica`), 27 taps add balls to the cap of 80,
+  SurfaceFlinger counts 126 frames at 59.86 fps. The Canvas case at
+  the same load counts 120 frames at 59.85 fps by
+  DisplayPresentTime: different counters, both at the display
+  limit, so no speedup is claimed. Rotate and HOME/resume
+  re-present, Back returns to the menu, and a forced fallback
+  (`--ez vulkan false`) runs the Canvas demo with no GPU surface.
+- Emulator `agentica35` (API 35, x86_64, SwiftShader Vulkan on
+  ranchu): presents FIFO with a stable pid, Back tears down
+  `VkDevice`/`VkInstance` cleanly, and a forced-fallback launch
+  works. The first attempt hit emulator ColorBuffer/input
+  instability; a rerun with 4 GiB was clean.
+- Mali: not yet run. Deferred as the remaining QA: the owner has a
+  Poco X6 Pro (Mali-G615 MC6) to try another moment. Not claimed
+  until run.
 
 `Canvas.keyboard` is a request that the UI thread picks up once a frame. A
 keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that
