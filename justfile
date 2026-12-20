@@ -241,6 +241,11 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
         *) printf 'Unsupported Android architecture: %s\n' "{{ARCH}}" >&2; exit 1 ;;
     esac
     target={{ARCH}}-linux-android
+    # The spike's shaders: rebuilt with the pinned NDK glslc (the checked-in
+    # SPIR-V is what a plain cargo build of the android target includes).
+    glslc=$sdk/ndk/{{android_ndk}}/shader-tools/linux-x86_64/glslc
+    "$glslc" -fshader-stage=vert "${app}/../shaders/ball.vert" -o "${app}/../shaders/ball_vert.spv"
+    "$glslc" -fshader-stage=frag "${app}/../shaders/ball.frag" -o "${app}/../shaders/ball_frag.spv"
     rustup target add "$target"
     linker="CARGO_TARGET_${target^^}_LINKER"
     env "${linker//-/_}=$ndk/${target}26-clang" \

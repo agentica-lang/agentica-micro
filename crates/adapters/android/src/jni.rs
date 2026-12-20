@@ -617,6 +617,12 @@ fn log(line: &str) {
     println!("{line}");
 }
 
+/// `log`, for the Vulkan renderer thread.
+#[cfg(target_os = "android")]
+pub(crate) fn log_line(line: &str) {
+    log(line);
+}
+
 fn play(
     program: &[u8],
     net: JavaSockets,
@@ -657,6 +663,7 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_begin(
     _: Object,
     session: i64,
 ) -> u8 {
+    crate::vulkan::reset();
     SURFACE.begin(session as u64).into()
 }
 
@@ -711,6 +718,13 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
     _: Object,
     out: Object,
 ) -> i32 {
+    if crate::vulkan::active() {
+        if crate::vulkan::alive() {
+            return 0;
+        }
+        // The render thread is gone; hand the screen back to Java.
+        crate::vulkan::set_enabled(false);
+    }
     let frame = match SURFACE.take() {
         Taken::Frame(frame) => frame,
         Taken::Nothing => return 0,
@@ -772,6 +786,76 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_pause(_: Env, _: Objec
     SURFACE.pause(paused != 0);
 }
 
+#[cfg(target_os = "android")]
+#[link(name = "android")]
+unsafe extern "C" {
+    fn ANativeWindow_fromSurface(env: Env, surface: Object) -> *mut c_void;
+}
+
+/// # Safety
+/// Called by the JVM with the SurfaceView's surface and its pixel size.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
+    env: Env,
+    _: Object,
+    surface: Object,
+    width: i32,
+    height: i32,
+) {
+    #[cfg(target_os = "android")]
+    {
+        // SAFETY: `surface` is the live Surface the JVM just handed over.
+        // Ownership of the window moves to the renderer, which releases
+        // it after its teardown; if it is never queued, it is released
+        // unused as the handle drops.
+        let window = unsafe { ANativeWindow_fromSurface(env, surface) };
+        if window.is_null() {
+            log("vulkan: no native window; Canvas fallback");
+            return;
+        }
+        crate::vulkan::gpu_window(
+            crate::vulkan::NativeWindow(window),
+            width.max(0) as u32,
+            height.max(0) as u32,
+            &SURFACE,
+        );
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (env, surface, width, height);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_gpuSize(
+    _: Env,
+    _: Object,
+    width: i32,
+    height: i32,
+) {
+    #[cfg(target_os = "android")]
+    crate::vulkan::gpu_resize(width.max(0) as u32, height.max(0) as u32);
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (width, height);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_gpuGone(_: Env, _: Object) {
+    #[cfg(target_os = "android")]
+    {
+        // The renderer owns the window and releases it after teardown,
+        // even if the bounded ack wait here times out.
+        crate::vulkan::gpu_gone();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_gpuActive(_: Env, _: Object) -> u8 {
+    crate::vulkan::active().into()
+}
+
 /// `kind` is one of the constants of `Native.java`. For a touch, `pointer`
 /// is the id Android gives the finger; for the other kinds it is unused
 /// and `x` is how many for a backspace.
@@ -794,17 +878,18 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
     });
 }
 
-// GPU surface lifecycle, frozen for the lane that adds Vulkan (no such
-// code yet; `Native.java` has the same signatures). A SurfaceView under
-// the shapes screen and the widgets gives its holder:
-//   gpuSurface(holder)  Java: static native void gpuSurface(SurfaceHolder)
-//     Rust: ANativeWindow_fromSurface(env, holder_surface), keep the
-//     window; a null window means the Java painter stays the fallback.
-//   gpuSize(w, h)       Java: static native void gpuSize(int, int)
-//     Rust: the SurfaceView's pixel size changed; rebuild the swapchain.
-//   gpuGone()           Java: static native void gpuGone()
-//     Rust: wait for the device to be idle, destroy the swapchain and
-//     release the window; calls after it draw nothing until gpuSurface.
+// GPU surface lifecycle (the Vulkan spike, `src/vulkan.rs`; `Native.java`
+// has the same signatures). A SurfaceView under the shapes screen and the
+// widgets gives its surface:
+//   gpuSurface(surface, w, h)  ANativeWindow_fromSurface; ownership
+//     moves to the render thread, which releases it after teardown. On
+//     a null window the Java painter stays the fallback.
+//   gpuSize(w, h)     the SurfaceView's pixel size changed; rebuild the
+//     swapchain there.
+//   gpuGone()         bounded wait for the device to go idle and the
+//     swapchain to be destroyed; the renderer then releases the window
+//     itself, never this side on a timeout.
+//   gpuActive()       whether frames go to Vulkan instead of Java.
 
 /// # Safety
 /// Called by the JVM; `text` is a direct buffer of at least `length` bytes.

@@ -990,18 +990,29 @@ pub mod tests {
                 steps.push(("menu", shows(surface, "Agentica Micro").is_some()));
             };
             let row_y = |row: usize, height: f32| {
-                (220.0 + 78.0 * row as f32 + 33.0) * (height / 854.0).min(1.0)
+                // The hub pitch for its 9 rows: (854 - 220) / 9, capped at 78.
+                let pitch = ((854.0f32 - 220.0) / 9.0).min(78.0);
+                (220.0 + pitch * row as f32 + (pitch - 12.0) / 2.0) * (height / 854.0).min(1.0)
             };
-            for (row, title) in ["3D cube", "Fireworks", "Bouncing balls", "Finger paint"]
-                .into_iter()
-                .enumerate()
+            // The Vulkan row shows the Canvas balls title here: the host
+            // has no Vulkan, so Canvas.vulkan answers false and the case
+            // is the fallback demo (on a phone it presents on Vulkan).
+            for (row, title) in [
+                "3D cube",
+                "Fireworks",
+                "Bouncing balls",
+                "Bouncing balls",
+                "Finger paint",
+            ]
+            .into_iter()
+            .enumerate()
             {
                 open(title, row_y(row, 800.0));
             }
-            open("Network", row_y(5, 800.0));
-            open("Cores", row_y(7, 800.0));
+            open("Network", row_y(6, 800.0));
+            open("Cores", row_y(8, 800.0));
             surface.resize(400.0, 310.0, 800.0);
-            open("About", row_y(6, 310.0));
+            open("About", row_y(7, 310.0));
             while surface.take() != Taken::Ended {
                 surface.push(Event::Back);
                 std::thread::yield_now();

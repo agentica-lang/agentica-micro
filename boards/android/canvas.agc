@@ -158,4 +158,12 @@ host module Canvas
   # starts there. The user may close it with the back button, which is then
   # not a Back.
   def keyboard(open: Bool) -> Void
+
+  # The Vulkan spike, opt-in per case: `vulkan(true)` asks whether this
+  # frame's clear and circles may go to Vulkan instead of the Java painter,
+  # and answers `false` (nothing changes) when they may not. `vulkan(false)`
+  # hands the screen back. Only a clear and circles are drawn there;
+  # rects, lines and text are skipped by that decode, and a polygon, a
+  # sprite or a tree ends it, so header text is not on that screen.
+  def vulkan(on: Bool) -> Bool
 end

@@ -1,6 +1,7 @@
 package com.agenticalang.micro;
 
 import android.content.Context;
+import android.view.Surface;
 import java.nio.ByteBuffer;
 
 /** The VM library (src/jni.rs). Buffers are direct. */
@@ -65,6 +66,17 @@ final class Native {
 
     static native void pause(boolean paused);
 
+    // The Vulkan spike (src/vulkan.rs). gpuGone blocks until the renderer
+    // destroyed its swapchain. The intent extra "vulkan" (default true) is
+    // read by MainActivity: with it false, no surface is ever handed over
+    // and Canvas.vulkan keeps answering false (the forced-failure QA path).
+    static native void gpuSurface(Surface surface, int width, int height);
+
+    static native void gpuSize(int width, int height);
+
+    static native void gpuGone();
+
+    static native boolean gpuActive();
     /** Unregisters or re-registers the motion sensors, as the activity pauses. */
     static void extrasPaused(boolean paused) {
         Extras phone = extras;
@@ -87,12 +99,8 @@ final class Native {
      */
     static native void event(int kind, int pointer, float x, float y);
 
-    // GPU surface lifecycle, frozen for the lane that adds Vulkan (no such code yet;
-    // src/jni.rs has the same signatures). The activity will add a SurfaceView under
-    // the shapes screen and the widgets, and call:
-    //   static native void gpuSurface(SurfaceHolder holder);  // surfaceCreated
-    //   static native void gpuSize(int width, int height);    // surfaceChanged, pixels
-    //   static native void gpuGone();                         // surfaceDestroyed
+    // The GPU surface lifecycle above is implemented by the spike
+    // (src/vulkan.rs); src/jni.rs has the same contract.
 
     /**
      * The use of a widget, by its number in the tree of that version. `serial` is the number of the value it sends, 0

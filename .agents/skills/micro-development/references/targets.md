@@ -64,7 +64,8 @@ list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
 on the screen.
-`unsafe` is allowed in `src/jni.rs` only. `just android PROGRAM.agcb` builds
+`unsafe` is allowed in `src/jni.rs` and, for the Vulkan spike,
+`src/vulkan.rs` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
 `fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
@@ -112,6 +113,35 @@ No test runs the views. On a phone, after a change of `Widgets.java` or
 - the app hidden and opened again, and an activity made again in the same
   process (`am start --activity-clear-task`): they show the last tree;
 - a program that fails with widgets on the screen: it shows the failure.
+
+The Vulkan spike (card #1946) presents the hub's "Balls (Vulkan)" case —
+the Bouncing balls simulation and words — from a SurfaceView under the
+screen, over a swapchain the Rust render thread owns. Hand FFI to the
+NDK `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
+approval and size for one swapchain); `unsafe` is allowed there and in
+`jni.rs` only. Only a clear and circles are drawn; header text stays
+Canvas-only, so a spike frame has no header. With no Vulkan (or the
+intent extra off) `Canvas.vulkan(true)` answers false and the next case
+is the untouched Canvas demo. Two known limits: an acquire timeout
+drops that frame silently (the program has already presented), and
+after a relaunch the spike needs the fresh `Gpu` surface of the new
+activity — until it arrives, the Canvas demo is what runs. Manual QA
+on the Moto, comparing
+"Bouncing balls" and "Balls (Vulkan)" (same start count, sizes, tap adds
+three, cap 80):
+
+- the case opens on Vulkan (`adb logcat -s agentica` shows
+  `vulkan: presenting balls (FIFO)`) and leaves with Back, the menu and
+  the next case drawing again;
+- tap to add balls to 80: no hitch beyond a frame, highlights blended;
+- rotate and background/foreground: no black frame sticks, no freeze;
+- forced fallback: launch with the activity extra off
+  (`adb shell am start -n com.agenticalang.micro/.MainActivity --ez vulkan false`
+  after install, or any launch with Vulkan unavailable) — "Balls
+  (Vulkan)" opens the Canvas demo instead;
+- a second SoC class (Adreno and a low-end Mali) and the emulator:
+  record device, GPU and driver next to the result; what was not run is
+  not claimed.
 
 `Canvas.keyboard` is a request that the UI thread picks up once a frame. A
 keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that

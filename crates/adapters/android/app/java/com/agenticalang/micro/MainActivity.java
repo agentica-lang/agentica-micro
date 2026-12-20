@@ -10,6 +10,9 @@ import android.os.Bundle;
 import android.view.Choreographer;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -41,7 +44,13 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         screen = new Screen(this);
         widgets = new Widgets(this);
         FrameLayout both = new FrameLayout(this);
-        // The GPU lane puts its SurfaceView first, under screen and widgets.
+        // The spike's SurfaceView goes first, under screen and widgets.
+        // Skipping the extra hands over no window, so Canvas.vulkan keeps
+        // answering false: the forced-failure path of the QA notes.
+        boolean vulkan = getIntent() == null || getIntent().getBooleanExtra("vulkan", true);
+        if (vulkan) {
+            both.addView(new Gpu(this));
+        }
         both.addView(screen);
         both.addView(widgets);
         setContentView(both);
@@ -151,6 +160,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 screen.invalidate();
             }
         }
+        screen.setGpu(Native.gpuActive());
         int asked = Native.keyboard();
         if (asked >= 0) {
             screen.keyboard.ask(asked == 1);
@@ -168,7 +178,33 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         Native.event(Native.BACK, 0, 0, 0);
     }
 
+    /** The spike's surface: under the screen, handed to Vulkan in pixels. */
+    private final class Gpu extends SurfaceView implements SurfaceHolder.Callback {
+        Gpu(Context context) {
+            super(context);
+            getHolder().addCallback(this);
+        }
+
+        @Override
+        public void surfaceCreated(SurfaceHolder holder) {
+            Native.gpuSurface(holder.getSurface(), getWidth(), getHeight());
+        }
+
+        @Override
+        public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+            Native.gpuSize(width, height);
+        }
+
+        @Override
+        public void surfaceDestroyed(SurfaceHolder holder) {
+            Native.gpuGone();
+        }
+    }
+
     private final class Screen extends View {
+        /** Vulkan is presenting: draw nothing over its surface. */
+        private boolean gpu;
+
         private final Painter painter = new Painter();
         private final float density = getResources().getDisplayMetrics().density;
 
@@ -271,8 +307,20 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             return keyboard.key(code, event) || super.onKeyDown(code, event);
         }
 
+        /** Whether Vulkan (under this view) is presenting the frames. */
+        void setGpu(boolean on) {
+            if (gpu != on) {
+                gpu = on;
+                invalidate();
+            }
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
+            if (gpu) {
+                // Transparent: the SurfaceView under this view shows through.
+                return;
+            }
             canvas.scale(density, density);
             canvas.drawColor(Color.BLACK);
             painter.on(canvas);
