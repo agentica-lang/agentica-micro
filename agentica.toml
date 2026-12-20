@@ -10,6 +10,4 @@ particles-2d = { git = "https://github.com/agentica-lang/packages", tag = "parti
 tilemap = { git = "https://github.com/agentica-lang/packages", tag = "tilemap-0.1.0", subdir = "tilemap" }
 sha1 = { git = "https://github.com/agentica-lang/packages", tag = "sha1-0.1.0", subdir = "sha1" }
 base64 = { git = "https://github.com/agentica-lang/packages", tag = "base64-0.1.0", subdir = "base64" }
-# TEMPORARY (phase B socket proof, card #1953): websocket-client-micro by path until its 0.1.0 tag is cut at the
-# packages merge; then switch to the git/tag form and regenerate agentica.lock.
-websocket-client-micro = { path = "../packages-ws/websocket-client-micro" }
+websocket-client-micro = { git = "https://github.com/agentica-lang/packages", tag = "websocket-client-micro-0.1.0", subdir = "websocket-client-micro" }

@@ -73,4 +73,8 @@ hash = "sha256:29d229d6db6b7ef06a4a9daadb00a51710baadbb85ad3d440e0b204f21557808"
 
 [[package]]
 name = "websocket-client-micro"
-path = "../packages-ws/websocket-client-micro"
+git = "https://github.com/agentica-lang/packages"
+subdir = "websocket-client-micro"
+tag = "websocket-client-micro-0.1.0"
+commit = "cd12e57678fc88f708c00b60787d534ea1f3039a"
+hash = "sha256:f37f0a0903db87c039736ceb700a1c97499b5aed0d0471b12870423c2b328e9b"
