@@ -1,4 +1,5 @@
-# Committed host test of the pure GameKit libraries (`boards/games/`):
+# Committed host test of the pure GameKit packages
+# (agentica-lang/packages, `pkg/game-loop/game_loop` and friends):
 # every check prints nothing when it passes and one `FAIL <name>` line
 # when it does not, and `main` ends with `gamekit ok` only when all of
 # them passed. `crates/tests/tests/gamekit.rs` runs this program on the
@@ -8,12 +9,12 @@
 # Recompile with the pinned agentica:
 #   agentica compile fixtures/android/gamekit_test.agc -o fixtures/android/gamekit_test.agcb
 
-import GameLoop from "../../boards/games/game_loop"
-import Camera2D from "../../boards/games/camera2d"
-import Collision from "../../boards/games/collision"
-import Animation from "../../boards/games/animation"
-import Particles from "../../boards/games/particles"
-import TileMap from "../../boards/games/tilemap"
+import GameLoop from "pkg/game-loop/game_loop"
+import Camera2D from "pkg/camera-2d/camera2d"
+import Collision from "pkg/collision-2d/collision"
+import Animation from "pkg/animation/animation"
+import Particles from "pkg/particles-2d/particles"
+import TileMap from "pkg/tilemap/tilemap"
 
 def check(name: String, good: Bool) -> Int
   if good

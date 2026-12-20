@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! The committed host test of the pure GameKit libraries
-//! (`boards/games/`, exercised by `fixtures/android/gamekit_test.agc`):
+//! (`pkg/game-loop/*` and friends from agentica-lang/packages,
+//! exercised by `fixtures/android/gamekit_test.agc`):
 //! the program prints one `FAIL <name>` line per failed check and
 //! `gamekit ok` when every check passed, so stdout is the verdict.
 

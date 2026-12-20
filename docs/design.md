@@ -936,9 +936,12 @@ Crates live under `crates/core/` (`micro-<name>`), `crates/adapters/<target>/`,
 than from this page. The conventions a listing cannot show:
 
 - `boards/<board>/*.agc` are the host module declarations programs import.
-- `boards/games/*.agc` are pure shared GameKit libraries (loop, camera,
-  collision, animation, particles, tilemap): they import no host module
-  and no board type, so any target's glue can sit under them.
+- The GameKit libraries (game-loop, camera-2d, collision-2d, animation,
+  particles-2d, tilemap, pathfinding-2d) are external packages of
+  agentica-lang/packages, pinned by tag in the root `agentica.toml` and
+  imported as `pkg/<domain>/<module>`: they import no host module and no
+  board type, so any target's glue can sit under them. `boards/` keeps
+  only the Canvas glue fixtures.
 - `fixtures/format/<area>/<case>.hex` + `.expect` are hand-built loader rows.
 - Board, android, net and link programs ship as `.agc` + compiled `.agcb`
   (net and link also `.stdout`); android also has `canvas.frame` + `.shapes`,

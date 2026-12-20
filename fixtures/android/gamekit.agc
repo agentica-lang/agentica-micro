@@ -1,4 +1,5 @@
-# A tower-defense slice on the pure GameKit libraries of `boards/games/`:
+# A tower-defense slice on the pure GameKit packages of
+# agentica-lang/packages (`pkg/game-loop/game_loop` and friends):
 # a fixed-step loop with render interpolation, a pan/zoom camera, an
 # animated enemy sprite, a particle pool fed by an ember emitter, and
 # collision between the tower's range circle and the enemy box. All the
@@ -11,11 +12,11 @@
 #   agentica compile fixtures/android/gamekit.agc -o fixtures/android/gamekit.agcb
 
 import {Canvas, Event} from "../../boards/android/canvas"
-import GameLoop from "../../boards/games/game_loop"
-import Camera2D from "../../boards/games/camera2d"
-import Collision from "../../boards/games/collision"
-import Animation from "../../boards/games/animation"
-import Particles from "../../boards/games/particles"
+import GameLoop from "pkg/game-loop/game_loop"
+import Camera2D from "pkg/camera-2d/camera2d"
+import Collision from "pkg/collision-2d/collision"
+import Animation from "pkg/animation/animation"
+import Particles from "pkg/particles-2d/particles"
 
 BAR = 56.0
 BLACK = 0xFF0B0F14
