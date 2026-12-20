@@ -60,6 +60,13 @@ pub(crate) const USAGE_COLOR_ATTACHMENT: u32 = 0x10;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const USAGE_VERTEX_BUFFER: u32 = 0x80;
 
+/// Component mapping for texture image views: `IDENTITY` (0) for
+/// every channel. The swizzle enum is IDENTITY=0, ZERO=1, ONE=2,
+/// R=3, G=4, B=5, A=6 — writing [0, 1, 2, 3] thinking R, G, B, A
+/// zeroes G and forces B to 1.0 on every sampled texel.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const TEXTURE_COMPONENTS: [i32; 4] = [0, 0, 0, 0];
+
 /// Picks a surface format as (format, color space). The Canvas words
 /// already hold sRGB bytes, so UNORM with the SRGB_NONLINEAR color
 /// space wins: an SRGB format would convert them a second time. A
@@ -3057,7 +3064,7 @@ mod renderer {
                     image,
                     view_type: 1,
                     format: 44,
-                    components: [0, 1, 2, 3],
+                    components: super::TEXTURE_COMPONENTS,
                     subresource_range: [0x1, 0, 1, 0, 1],
                 };
                 if vkCreateImageView(device, &view_info, std::ptr::null(), &mut view) != OK
@@ -4020,6 +4027,15 @@ mod tests {
         assert_eq!(classify_present(1000001003, false), PresentedRecreate);
         assert_eq!(classify_present(-1000001004, false), Recreate);
         assert_eq!(classify_present(-1000000000, false), Fallback);
+    }
+
+    #[test]
+    fn texture_components_are_identity_per_channel() {
+        // VkComponentSwizzle: IDENTITY=0, ZERO=1, ONE=2, R=3, G=4,
+        // B=5, A=6. [0, 1, 2, 3] would sample G as 0 and B as 1.0
+        // (found on the emulator: every sampled texel magenta-
+        // shifted while vertex colors and the clear were exact).
+        assert_eq!(super::TEXTURE_COMPONENTS, [0, 0, 0, 0]);
     }
 
     #[test]
