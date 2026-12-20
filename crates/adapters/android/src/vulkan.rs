@@ -7,8 +7,10 @@
 //!
 //! The program still writes the same `Canvas` words (clear + circles, the
 //! highlight included); this module decodes a frame's words into discs and
-//! presents them FIFO from its own thread. Rects, lines and text are
-//! skipped (their word shapes are known); a polygon, a sprite, a tree or
+//! presents them FIFO from its own thread. Rects and lines are
+//! skipped (their word shapes are known); text is captured for the
+//! Java HUD overlay (see `HUD` below), never drawn here. A polygon, a
+//! sprite, a tree or
 //! an unknown word ends the decode, keeping what came before. One
 //! physical device is chosen, the first with a graphics queue, and its
 //! first graphics queue family (present support is rechecked against
@@ -22,6 +24,7 @@
 //! backpressure it has today because a frame is taken from the surface
 //! only here, one at a time, exactly as the UI thread took it.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -46,13 +49,28 @@ impl Vertex {
     const SIZE: usize = std::mem::size_of::<Self>();
 }
 
+/// One `Canvas.text` of a frame, in dp, for the Java HUD overlay: the
+/// spike draws no glyphs, so the hub's header words travel this way.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub struct HudText {
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub anchor: f32,
+    pub color: u32,
+    pub text: String,
+}
+
 /// What a frame decodes to: the clear color (red, green, blue, alpha, each
-/// 0.0 to 1.0) and the discs to draw over it, in dp mapped to clip space.
+/// 0.0 to 1.0), the discs to draw over it, in dp mapped to clip space,
+/// and its texts for the HUD overlay.
 #[derive(Debug, Default, PartialEq)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct Decoded {
     pub clear: [f32; 4],
     pub vertices: Vec<Vertex>,
+    pub texts: Vec<HudText>,
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -118,6 +136,7 @@ pub fn decode(words: &[u32], dp: [f32; 2]) -> Decoded {
     let mut decoded = Decoded {
         clear: [0.0, 0.0, 0.0, 1.0],
         vertices: Vec::new(),
+        texts: Vec::new(),
     };
     if dp[0] <= 0.0 || dp[1] <= 0.0 || !dp[0].is_finite() || !dp[1].is_finite() {
         return decoded;
@@ -130,6 +149,7 @@ pub fn decode(words: &[u32], dp: [f32; 2]) -> Decoded {
                 let Some(c) = word(at + 1) else { break };
                 decoded.clear = color(c);
                 decoded.vertices.clear();
+                decoded.texts.clear();
                 at += 2;
             }
             CIRCLE => {
@@ -151,10 +171,40 @@ pub fn decode(words: &[u32], dp: [f32; 2]) -> Decoded {
             RECT | LINE => at += 7,
             TEXT => {
                 // x, y, size, anchor, color, then a length and its bytes.
-                let Some(len) = word(at + 6).map(|len| len as usize) else {
+                let (Some(x), Some(y), Some(size), Some(anchor), Some(c), Some(len)) = (
+                    word(at + 1),
+                    word(at + 2),
+                    word(at + 3),
+                    word(at + 4),
+                    word(at + 5),
+                    word(at + 6),
+                ) else {
                     break;
                 };
-                at += 7 + len.div_ceil(4);
+                let len = len as usize;
+                let end = at + 7 + len.div_ceil(4);
+                if end > words.len() {
+                    break;
+                }
+                let (x, y, size, anchor) = (number(x), number(y), number(size), number(anchor));
+                if x.is_finite() && y.is_finite() && size.is_finite() && anchor.is_finite() {
+                    let mut bytes = Vec::with_capacity(len);
+                    for chunk in words[at + 7..end].iter() {
+                        bytes.extend_from_slice(&chunk.to_le_bytes());
+                    }
+                    bytes.truncate(len);
+                    if decoded.texts.len() < 8 {
+                        decoded.texts.push(HudText {
+                            x,
+                            y,
+                            size,
+                            anchor,
+                            color: c,
+                            text: String::from_utf8_lossy(&bytes).into_owned(),
+                        });
+                    }
+                }
+                at = end;
             }
             // Polygon, sprite, tree, or junk: not this spike's.
             _ => break,
@@ -265,6 +315,58 @@ pub(crate) fn classify_present(result: i32, suboptimal_acquired: bool) -> DrawOu
 /// Whether the GPU path is on: frames are taken here, not by Java.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
+/// Bytes of HUD text the Java overlay buffer holds (`MainActivity`
+/// allocates the same count); a longer HUD is cut at a char boundary.
+pub(crate) const HUD_BYTES: usize = 2048;
+
+/// The last successfully presented frame's texts, one line each as
+/// `x y size anchor color text` (dp, color `0xAARRGGBB`):
+/// `gpuHud` hands it to the transparent Java view over the surface,
+/// which redraws the hub header there (title, and its
+/// `N balls  X fps` note reuse the hub's own words and pace).
+/// Set only on a presented outcome; cleared on fallback, on
+/// `Canvas.vulkan(false)`, on a new run, and when the render
+/// thread ends, so no stale HUD survives leaving the case.
+static HUD: Mutex<String> = Mutex::new(String::new());
+
+fn lock_hud() -> std::sync::MutexGuard<'static, String> {
+    HUD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn set_hud(texts: &[HudText]) {
+    let mut hud = String::new();
+    for text in texts {
+        let clean: String = text
+            .text
+            .chars()
+            .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
+            .collect();
+        hud.push_str(&format!(
+            "{} {} {} {} {} {}\n",
+            text.x, text.y, text.size, text.anchor, text.color as i32, clean
+        ));
+    }
+    while hud.len() > HUD_BYTES {
+        hud.pop();
+    }
+    *lock_hud() = hud;
+}
+
+fn clear_hud() {
+    lock_hud().clear();
+}
+
+/// The HUD text for Java, or empty when the GPU path is off.
+pub(crate) fn hud() -> String {
+    if active() {
+        lock_hud().clone()
+    } else {
+        String::new()
+    }
+}
+
 /// Turns the GPU path on or off at the program's request (`Canvas.vulkan`).
 /// `true` is answered only once a renderer runs and its probe passed; a
 /// failure later is silent and the Java painter resumes by itself. This
@@ -272,6 +374,9 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// (the only `&'static Surface` lives there), so with no window yet the
 /// answer is `false` and the caller keeps the Java painter.
 pub fn set_enabled(on: bool) -> bool {
+    if !on {
+        clear_hud();
+    }
     #[cfg(target_os = "android")]
     {
         renderer::set_enabled(on)
@@ -336,6 +441,7 @@ pub(crate) fn gpu_gone() {
 pub(crate) fn reset() {
     SESSION.fetch_add(1, Ordering::SeqCst);
     ACTIVE.store(false, Ordering::SeqCst);
+    clear_hud();
 }
 
 /// Whether the render thread is alive to take frames.
@@ -355,7 +461,7 @@ pub(crate) fn alive() -> bool {
 mod renderer {
     use super::{
         ACTIVE, Decoded, DrawOutcome, MAX_VERTICES, SESSION, Vertex, classify_acquire,
-        classify_present, decode,
+        classify_present, clear_hud, decode, set_hud,
     };
     use crate::surface::{Surface, Taken};
     use std::ffi::c_void;
@@ -2654,6 +2760,7 @@ mod renderer {
         }
         renderer.wanted = false;
         ACTIVE.store(false, Ordering::SeqCst);
+        clear_hud();
         renderer.log("vulkan: presenting failed; Canvas fallback");
     }
 
@@ -2871,12 +2978,14 @@ mod renderer {
                     };
                     match outcome {
                         Presented => {
+                            set_hud(&decoded.texts);
                             if !renderer.announced {
                                 renderer.announced = true;
                                 renderer.log("vulkan: presenting balls (FIFO)");
                             }
                         }
                         PresentedRecreate => {
+                            set_hud(&decoded.texts);
                             if !renderer.announced {
                                 renderer.announced = true;
                                 renderer.log("vulkan: presenting balls (FIFO)");
@@ -2924,6 +3033,7 @@ mod renderer {
         RUNNING.store(false, Ordering::SeqCst);
         if session_now() == session {
             ACTIVE.store(false, Ordering::SeqCst);
+            clear_hud();
         }
     }
 }
@@ -2976,7 +3086,7 @@ mod tests {
 
     #[test]
     fn text_and_unknown_end_the_decode() {
-        // Clear, a header text (skipped), one ball, then junk.
+        // Clear, a header text (captured for the HUD, not drawn), one ball, then junk.
         let mut words = vec![1, 0xFF000000, 6];
         words.extend([word(0.0), word(0.0), word(1.0), word(0.0), 0xFFFFFFFF, 3]);
         words.extend([0x41424344]);
@@ -3000,6 +3110,69 @@ mod tests {
         let mut words = vec![6, word(0.0)];
         words.extend([word(0.0), word(1.0), word(0.0), 0xFFFFFFFF]);
         assert_eq!(decode(&words, [100.0, 100.0]).vertices.len(), 0);
+    }
+
+    #[test]
+    fn texts_are_captured_for_the_hud() {
+        // The hub header: title left, "N balls  X fps" note right.
+        let mut words = vec![1, 0xFF0E0E14, 6];
+        words.extend([
+            word(44.0),
+            word(39.0),
+            word(20.0),
+            word(0.0),
+            0xFFFFFFFF,
+            14,
+        ]);
+        // "Balls (Vulkan)" packed four bytes a word, little-endian.
+        words.extend([0x6C6C6142, 0x56282073, 0x616B6C75, 0x296E]);
+        let decoded = decode(&words, [100.0, 100.0]);
+        assert_eq!(decoded.texts.len(), 1);
+        let text = &decoded.texts[0];
+        assert_eq!(
+            (text.x, text.y, text.size, text.anchor),
+            (44.0, 39.0, 20.0, 0.0)
+        );
+        assert_eq!(text.color, 0xFFFFFFFF);
+        assert_eq!(text.text, "Balls (Vulkan)");
+        // A clear starts a new frame: its texts go with the old discs.
+        let mut words = vec![6];
+        words.extend([word(1.0), word(2.0), word(3.0), word(0.0), 0xFFFFFFFF, 2]);
+        words.push(0x006968);
+        words.extend([1, 0xFF000000]);
+        assert_eq!(decode(&words, [100.0, 100.0]).texts.len(), 0);
+        // A truncated text is not captured; what came before stays.
+        let mut words = vec![6];
+        words.extend([word(1.0), word(2.0), word(3.0), word(0.0), 0xFFFFFFFF, 2]);
+        words.push(0x006968);
+        words.extend([
+            6,
+            word(1.0),
+            word(2.0),
+            word(3.0),
+            word(0.0),
+            0xFFFFFFFF,
+            40,
+        ]);
+        let decoded = decode(&words, [100.0, 100.0]);
+        assert_eq!(decoded.texts.len(), 1);
+        assert_eq!(decoded.texts[0].text, "hi");
+    }
+
+    #[test]
+    fn hud_payload_is_one_line_per_text() {
+        let texts = [super::HudText {
+            x: 44.0,
+            y: 39.0,
+            size: 20.0,
+            anchor: 0.0,
+            color: 0xFFFFFFFF,
+            text: "Balls (Vulkan)".to_string(),
+        }];
+        super::set_hud(&texts);
+        assert_eq!(super::lock_hud().as_str(), "44 39 20 0 -1 Balls (Vulkan)\n");
+        super::clear_hud();
+        assert!(super::lock_hud().is_empty());
     }
 
     #[test]
