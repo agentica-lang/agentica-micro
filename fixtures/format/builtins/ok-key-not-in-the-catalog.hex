@@ -1,0 +1,10 @@
+# the reader keeps a pair outside the C catalog; `Vm::load` refuses it when it links: puts has no arity 7
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+01 00 00 00
+04 00 00 00 70 75 74 73 07 00 00 00
+@main

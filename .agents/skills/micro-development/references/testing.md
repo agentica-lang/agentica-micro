@@ -119,8 +119,7 @@ Under `fixtures/`, found from the workspace root.
   is a refusal or a bad command line, 1 a failure, 141 a reader that left (an
   explicit exit of 1 to 255 wins; the raw code decides, so `System.exit(-1)`
   stays 0). A `--json` line is compared byte for byte with what the pinned
-  `agentica run --json` printed, with that run named in the row; this holds for
-  a failure in one frame only until the `stack` member (phase 5); a row that
+  `agentica run --json` printed, with that run named in the row; a row that
   compares more than one frame cuts the line after the range. The plain form
   is pinned by its first line only. `fixtures/cli/flood.agc`,
   `lists-text.agc`, `lists-lib.agc`, `ranges-lib.agc`, `maps-lib.agc`, the
@@ -136,7 +135,7 @@ Under `fixtures/`, found from the workspace root.
 (`name`, a status, a reason). The status is computed from the compiled file by
 the rule of §18.7: `core` (every `(key, arity)` is in `PROFILE`, no narrow
 integer type), `outside` (the first pair or type that is not) or `refused` (the
-loader refuses Float32 or Lazy). A phase adds, in its own PR, the
+loader refuses Float32 or Lazy). A PR adds the
 `<name>.agcb` (compiled by the pinned `agentica`), `<name>.agc` and
 `<name>.expected` (the C VM's golden: `exit`, `code`, `steps`, `stdout`,
 `stderr`) of the goldens it makes pass, with the sidecars, and no others. The
