@@ -85,8 +85,8 @@
   uncompressed native libraries; the libraries are stored compressed
   and extracted on install, so the segment alignment is what a 16 KB
   page phone loads. Both are checked in the build with `llvm-readelf`
-  and `apksigner`. `targetSdkVersion` stays 34 until the app is
-  verified on a 16 KB-page image as well as a 4 KB one.
+  and `apksigner`. `targetSdkVersion` is now 35, verified on a
+  16 KB-page emulator image.
 - Android `Event.Down`, `Event.Move` and `Event.Up` carry the finger's
   pointer id as a first `Int` field (`Down(id, x, y)`; a touch the system
   takes away is `Up(id, -1.0, -1.0)` for each finger still down). The
