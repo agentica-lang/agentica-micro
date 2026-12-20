@@ -50,6 +50,15 @@ pub(crate) const MAX_TEXTURES: usize = 24;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
 
+/// Bytes of HUD text the Java overlay buffer holds (the same count
+/// `MainActivity` allocates and `vulkan.rs` re-exports). A frame
+/// whose captured text lines would pass it is refused whole.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const HUD_BYTES: usize = 2048;
+
+/// The most texts one frame may carry to the HUD overlay.
+const MAX_TEXTS: usize = 8;
+
 const CLEAR: u32 = 1;
 const RECT: u32 = 2;
 const CIRCLE: u32 = 3;
@@ -154,12 +163,17 @@ pub enum Unsupported {
     TooManyVertices,
     /// A sprite names an image the frame does not hold.
     ImageMissing,
-    /// A clear with alpha below `0xFF` after shapes were emitted.
-    /// The Java painter blends a translucent clear over what is
-    /// on the screen; a render pass clear replaces it, so such a
-    /// frame is the Java painter's whole. A translucent clear
-    /// that opens a frame, and any opaque clear, draw here.
+    /// Any clear whose alpha is not `0xFF`. The Java painter
+    /// blends a translucent clear over what is already on the
+    /// screen (the previous frame, for an opening clear); a
+    /// render pass clear replaces it, so such a frame is the
+    /// Java painter's whole. Opaque clears draw here.
     TranslucentClear,
+    /// More than `MAX_TEXTS` texts in one frame, or captured
+    /// text lines past the `HUD_BYTES` overlay budget. The
+    /// overlay path would silently drop the excess; refusing
+    /// keeps the frame whole in Java instead.
+    TooManyTexts,
 }
 
 /// A run of vertices sampling one texture (`None`: the white one).
@@ -440,8 +454,12 @@ fn cross(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
 
-fn in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
-    cross(a, b, p) >= 0.0 && cross(b, c, p) >= 0.0 && cross(c, a, p) >= 0.0
+fn in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> Option<bool> {
+    let (s1, s2, s3) = (cross(a, b, p), cross(b, c, p), cross(c, a, p));
+    if !s1.is_finite() || !s2.is_finite() || !s3.is_finite() {
+        return None;
+    }
+    Some(s1 >= 0.0 && s2 >= 0.0 && s3 >= 0.0)
 }
 
 /// Whether two non-adjacent edges of the polygon cross properly
@@ -504,10 +522,15 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
                 points[(i + 1) % points.len()],
             );
             // Collinear and between its neighbours: it adds no area.
-            let between = (cur[0] - prev[0]) * (cur[0] - next[0])
-                + (cur[1] - prev[1]) * (cur[1] - next[1])
-                <= 0.0;
-            if cross(prev, cur, next) == 0.0 && between {
+            // A cross or dot that overflowed to infinity proves
+            // nothing about either: the clip gives up (Java's).
+            let turn = cross(prev, cur, next);
+            let between =
+                (cur[0] - prev[0]) * (cur[0] - next[0]) + (cur[1] - prev[1]) * (cur[1] - next[1]);
+            if !turn.is_finite() || !between.is_finite() {
+                return None;
+            }
+            if turn == 0.0 && between <= 0.0 {
                 dropped = Some(i);
                 break;
             }
@@ -530,6 +553,9 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
         let a = points[i];
         let b = points[(i + 1) % points.len()];
         area2 += a[0] * b[1] - b[0] * a[1];
+    }
+    if !area2.is_finite() {
+        return None;
     }
     if area2 == 0.0 {
         // Four or more points of no area cross themselves (the
@@ -563,7 +589,11 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
                 order[(i + 1) % order.len()],
             );
             let (a, b, c) = (points[ia], points[ib], points[ic]);
-            if cross(a, b, c) <= 0.0 {
+            let turn = cross(a, b, c);
+            if !turn.is_finite() {
+                return None;
+            }
+            if turn <= 0.0 {
                 continue;
             }
             let mut blocked = false;
@@ -575,7 +605,7 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
                     return None;
                 }
                 work -= 1;
-                if in_triangle(points[j], a, b, c) {
+                if in_triangle(points[j], a, b, c)? {
                     blocked = true;
                     break;
                 }
@@ -610,6 +640,7 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
         return batch;
     }
     let mut out = Builder::new();
+    let mut hud_bytes = 0usize;
     let word = |at: usize| words.get(at).copied();
     let mut at = 0;
     'words: while let Some(op) = word(at) {
@@ -619,13 +650,14 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                     batch.unsupported = Some(Unsupported::Truncated);
                     break 'words;
                 };
-                if !out.vertices.is_empty() && c >> 24 != 0xFF {
+                if c >> 24 != 0xFF {
                     batch.unsupported = Some(Unsupported::TranslucentClear);
                     break 'words;
                 }
                 batch.clear = color(c);
                 out = Builder::new();
                 batch.texts.clear();
+                hud_bytes = 0;
                 at += 2;
             }
             RECT => {
@@ -774,21 +806,38 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                 }
                 let (x, y, size, anchor) = (number(x), number(y), number(size), number(anchor));
                 if finite(&[x, y, size, anchor]) {
+                    if batch.texts.len() >= MAX_TEXTS {
+                        batch.unsupported = Some(Unsupported::TooManyTexts);
+                        break 'words;
+                    }
                     let mut bytes = Vec::with_capacity(len);
                     for chunk in words[at + 7..end].iter() {
                         bytes.extend_from_slice(&chunk.to_le_bytes());
                     }
                     bytes.truncate(len);
-                    if batch.texts.len() < 8 {
-                        batch.texts.push(HudText {
-                            x,
-                            y,
-                            size,
-                            anchor,
-                            color: c,
-                            text: String::from_utf8_lossy(&bytes).into_owned(),
-                        });
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    // The overlay payload line for this text, as
+                    // `vulkan.rs` formats it (newlines become
+                    // spaces, same length): past the budget the
+                    // whole frame is Java's, not a cut-off HUD.
+                    let clean: String = text
+                        .chars()
+                        .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
+                        .collect();
+                    let line = format!("{} {} {} {} {} {}\n", x, y, size, anchor, c as i32, clean);
+                    if hud_bytes + line.len() > HUD_BYTES {
+                        batch.unsupported = Some(Unsupported::TooManyTexts);
+                        break 'words;
                     }
+                    hud_bytes += line.len();
+                    batch.texts.push(HudText {
+                        x,
+                        y,
+                        size,
+                        anchor,
+                        color: c,
+                        text,
+                    });
                 }
                 at = end;
             }
@@ -869,6 +918,40 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
     batch.vertices = out.vertices;
     batch.runs = out.runs;
     batch
+}
+
+/// Consecutive churned frames allowed before the GPU path gives
+/// up for the session. A frame churns when it evicts a texture
+/// and uploads a new one; a run of churned frames means the
+/// working set does not fit the cache, and re-uploading every
+/// frame would thrash the device instead of drawing.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) const THRASH_LIMIT: u32 = 8;
+
+/// Counts consecutive churned frames (see `THRASH_LIMIT`).
+/// `note` answers whether the limit was reached with this frame;
+/// a clean frame resets the count.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[derive(Default)]
+pub struct ThrashGuard {
+    consecutive: u32,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl ThrashGuard {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn note(&mut self, churned: bool) -> bool {
+        if churned {
+            self.consecutive += 1;
+            self.consecutive >= THRASH_LIMIT
+        } else {
+            self.consecutive = 0;
+            false
+        }
+    }
 }
 
 /// The renderer's texture bookkeeping, pure: which keys are held,
@@ -1012,8 +1095,8 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey,
-        Unsupported, decode, triangulate,
+        Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, MAX_VERTICES, THRASH_LIMIT, TextureCache,
+        TextureKey, ThrashGuard, Unsupported, decode, triangulate,
     };
     use crate::image::Image;
     use crate::surface::Frame;
@@ -1288,17 +1371,19 @@ mod tests {
     }
 
     #[test]
-    fn a_translucent_clear_after_shapes_is_javas_an_opaque_one_anywhere_is_not() {
+    fn any_translucent_clear_is_javas_an_opaque_one_anywhere_is_not() {
+        // After shapes, and opening the frame alike: Java blends
+        // a translucent clear over what is on the screen (the
+        // previous frame for an opening one), a render-pass
+        // clear replaces it.
         let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
         words.extend([1, 0x80FF_0000]);
         let batch = decode(&frame(words), DP);
         assert_eq!(batch.unsupported, Some(Unsupported::TranslucentClear));
-        // The same clear opening the frame draws (over black).
         let mut words = vec![1, 0x80FF_0000];
         words.extend(rect_words(10.0, 10.0, 20.0, 20.0, 0.0));
         let batch = decode(&frame(words), DP);
-        assert_eq!(batch.unsupported, None);
-        assert_eq!(batch.vertices.len(), 6);
+        assert_eq!(batch.unsupported, Some(Unsupported::TranslucentClear));
         // An opaque clear mid-frame still restarts the frame.
         let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
         words.extend([1, 0xFF00_00FF]);
@@ -1322,6 +1407,146 @@ mod tests {
             ..Batch::default()
         };
         assert_eq!(batch.texture_keys().len(), MAX_TEXTURES + 1);
+    }
+
+    #[test]
+    fn nine_texts_is_javas_whole_eight_are_the_huds() {
+        let mut words = Vec::new();
+        for i in 0..9 {
+            crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &format!("t{i}"));
+        }
+        let batch = decode(&frame(words), DP);
+        assert_eq!(batch.unsupported, Some(Unsupported::TooManyTexts));
+        // Eight fit the overlay exactly as before.
+        let mut words = Vec::new();
+        for i in 0..8 {
+            crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &format!("t{i}"));
+        }
+        let batch = decode(&frame(words), DP);
+        assert_eq!(batch.unsupported, None);
+        assert_eq!(batch.texts.len(), 8);
+    }
+
+    #[test]
+    fn a_text_past_the_hud_payload_budget_is_javas_whole() {
+        let mut words = Vec::new();
+        crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &"x".repeat(2100));
+        let batch = decode(&frame(words), DP);
+        assert_eq!(batch.unsupported, Some(Unsupported::TooManyTexts));
+        // Two lines that pass it only together are refused too.
+        let mut words = Vec::new();
+        for _ in 0..2 {
+            crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &"x".repeat(1100));
+        }
+        let batch = decode(&frame(words), DP);
+        assert_eq!(batch.unsupported, Some(Unsupported::TooManyTexts));
+    }
+
+    #[test]
+    fn a_crossed_polygon_past_the_cross_check_still_clips() {
+        // 600 points: past CROSS_CHECK_MAX the crossing check is
+        // skipped (documented divergence), so this one's single
+        // crossing (chords 0-2 and 1-3) reaches the ear clip,
+        // which triangulates it anyway — the fill can differ
+        // from Java's, pinned here so the limit is a choice
+        // on record, not a surprise.
+        let ring = convex_points(600);
+        let mut points = vec![ring[0], ring[2], ring[1]];
+        points.extend_from_slice(&ring[3..]);
+        assert_eq!(triangulate(&points).map(|t| t.len()), Some(598));
+    }
+
+    #[test]
+    fn a_triangle_huge_enough_to_overflow_a_cross_is_javas() {
+        let huge = 3e38f32;
+        let points = [[0.0, 0.0], [huge, 0.0], [0.0, huge]];
+        assert_eq!(triangulate(&points), None);
+        let batch = decode(&frame(polygon_words(&points)), DP);
+        assert_eq!(batch.unsupported, Some(Unsupported::Polygon));
+    }
+
+    #[test]
+    fn the_thrash_guard_trips_on_consecutive_churn_and_resets_clean() {
+        let mut guard = ThrashGuard::new();
+        for _ in 0..THRASH_LIMIT - 1 {
+            assert!(!guard.note(true));
+        }
+        assert!(
+            guard.note(true),
+            "the {THRASH_LIMIT}th churned frame in a row"
+        );
+        let mut guard = ThrashGuard::new();
+        for _ in 0..3 {
+            assert!(!guard.note(true));
+        }
+        assert!(!guard.note(false), "a clean frame resets the count");
+        for _ in 0..THRASH_LIMIT - 1 {
+            assert!(!guard.note(true));
+        }
+    }
+
+    #[test]
+    fn a_sprite_turned_and_mirrored_at_once() {
+        let image = image(4, &[0xFFFF_FFFF; 8]);
+        // Negative width mirrors; a quarter turn then rotates the
+        // mirrored quad about its centre (40, 20): corner (30,10)
+        // lands at (50,10), carrying its uv (0,0) with it.
+        let words = sprite_words(
+            7,
+            4,
+            2,
+            [0, 0, 4, 2],
+            [30.0, 10.0, -20.0, 20.0],
+            90.0,
+            0xFFFF_FFFF,
+        );
+        let batch = decode(&frame_with(words, &[(7, image)]), DP);
+        assert_eq!(batch.unsupported, None);
+        let near = |vertex: &super::Vertex, want: [f32; 2]| {
+            (vertex.position[0] - want[0]).abs() < 1e-5
+                && (vertex.position[1] - want[1]).abs() < 1e-5
+        };
+        assert!(
+            near(&batch.vertices[0], [0.0, -0.8]),
+            "{:?}",
+            batch.vertices[0]
+        );
+        assert_eq!(batch.vertices[0].uv, [0.0, 0.0]);
+        assert!(
+            near(&batch.vertices[1], [0.0, -1.2]),
+            "{:?}",
+            batch.vertices[1]
+        );
+        assert_eq!(batch.vertices[1].uv, [1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_sprite_with_a_negative_height_or_nan_turn_draws_nothing() {
+        let image = image(4, &[0xFFFF_FFFF; 8]);
+        for words in [
+            sprite_words(
+                7,
+                4,
+                2,
+                [0, 0, 4, 2],
+                [10.0, 10.0, 20.0, -5.0],
+                0.0,
+                0xFFFF_FFFF,
+            ),
+            sprite_words(
+                7,
+                4,
+                2,
+                [0, 0, 4, 2],
+                [10.0, 10.0, 20.0, 20.0],
+                f32::NAN,
+                0xFFFF_FFFF,
+            ),
+        ] {
+            let batch = decode(&frame_with(words, &[(7, image.clone())]), DP);
+            assert_eq!(batch.unsupported, None);
+            assert!(batch.vertices.is_empty());
+        }
     }
 
     #[test]

@@ -352,27 +352,18 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         }
 
         /**
-         * The hub header over the Vulkan surface: its panel and back
-         * chevron, then its own texts at their places and colors, so the
-         * ball count and the hub's fps read as they do on Canvas.
-         * The panel height and chevron mirror `HEADER` and `header()` in
-         * fixtures/android/hub.agc (64 high; chevron 28,24 to 20,32 to
-         * 28,40); the texts' x, y, size, anchor and color arrive in the
-         * hud lines from those same `header()` calls, title and
-         * "N balls  X fps" note alike.
+         * The captured texts over the Vulkan surface, at their places
+         * and colors, so the ball count and the hub's fps read as
+         * they do on Canvas. Only the texts: the header's panel and
+         * back chevron are shapes in the frame itself (`header()` in
+         * fixtures/android/hub.agc draws them), drawn by Vulkan
+         * geometry like everything else. The texts' x, y, size,
+         * anchor and color arrive in the hud lines from those same
+         * `header()` calls, title and "N balls  X fps" note alike.
          */
         private void drawHud(Canvas canvas) {
             canvas.scale(density, density);
             Paint paint = hudPaint;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF1C1C26);
-            canvas.drawRect(0, 0, getWidth() / density, 64, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(3);
-            paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setColor(Color.WHITE);
-            canvas.drawLine(28, 24, 20, 32, paint);
-            canvas.drawLine(20, 32, 28, 40, paint);
             paint.setStyle(Paint.Style.FILL);
             for (String line : hud.split("\n")) {
                 String[] words = line.split(" ", 6);

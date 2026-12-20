@@ -30,7 +30,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]
-pub(crate) use crate::gpu::{Batch, HudText, Vertex};
+pub(crate) use crate::gpu::{Batch, HUD_BYTES, HudText, Vertex};
 
 /// The run the frames belong to: bumped by `reset` before a new run
 /// begins, so a renderer of an old run can never take its frames, even
@@ -138,15 +138,12 @@ pub(crate) fn classify_present(result: i32, suboptimal_acquired: bool) -> DrawOu
 /// Whether the GPU path is on: frames are taken here, not by Java.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// Bytes of HUD text the Java overlay buffer holds (`MainActivity`
-/// allocates the same count); only whole lines within it are kept.
-pub(crate) const HUD_BYTES: usize = 2048;
-
 /// The last successfully presented frame's texts, one line each as
 /// `x y size anchor color text` (dp, color `0xAARRGGBB`):
 /// `gpuHud` hands it to the transparent Java view over the surface,
-/// which redraws the hub header there (title, and its
-/// `N balls  X fps` note reuse the hub's own words and pace).
+/// which draws only these texts there, at their places and colors:
+/// the header's panel and chevron are shapes in the frame itself
+/// now, drawn by Vulkan geometry like everything else.
 /// Set only on a presented outcome; cleared on fallback, on
 /// `Canvas.vulkan(false)`, on a new run, and when the render
 /// thread ends, so no stale HUD survives leaving the case.
@@ -301,7 +298,7 @@ mod renderer {
         ACTIVE, Batch, DrawOutcome, SESSION, Vertex, classify_acquire, classify_present, clear_hud,
         set_hud,
     };
-    use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey};
+    use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, ThrashGuard};
     use crate::image::Image;
     use crate::surface::{Surface, Taken};
     use std::collections::BTreeMap;
@@ -741,6 +738,14 @@ mod renderer {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct FormatProperties {
+        linear_tiling_features: u32,
+        optimal_tiling_features: u32,
+        buffer_features: u32,
+    }
+
+    #[repr(C)]
     struct MemoryAllocateInfo {
         s_type: i32,
         next: *const c_void,
@@ -1043,6 +1048,11 @@ mod renderer {
             properties: *mut QueueFamily,
         );
         fn vkGetPhysicalDeviceMemoryProperties(device: Handle, properties: *mut MemoryProperties);
+        fn vkGetPhysicalDeviceFormatProperties(
+            device: Handle,
+            format: i32,
+            properties: *mut FormatProperties,
+        );
         fn vkCreateDevice(
             device: Handle,
             info: *const DeviceCreateInfo,
@@ -1386,6 +1396,7 @@ mod renderer {
         assert!(std::mem::offset_of!(WriteDescriptorSet, image_info) == 40);
         assert!(std::mem::size_of::<DescriptorImageInfo>() == 24);
         assert!(std::mem::size_of::<SubresourceRange>() == 20);
+        assert!(std::mem::size_of::<FormatProperties>() == 12);
     };
 
     fn instance_proc<T: Sized>(instance: Handle, name: &[u8]) -> Option<T> {
@@ -1452,6 +1463,7 @@ mod renderer {
         sampler: Handle,
         textures: Vec<TextureEntry>,
         cache: TextureCache,
+        thrash: ThrashGuard,
         white: Option<Box<TextureEntry>>,
     }
 
@@ -1549,6 +1561,19 @@ mod renderer {
                     else {
                         continue;
                     };
+                    // Textures are B8G8R8A8_UNORM (44) sampled with
+                    // optimal tiling; a device without that feature
+                    // cannot run this backend at all. SAMPLED_IMAGE
+                    // is 0x1 in VkFormatFeatureFlags (pinned header).
+                    let mut format_properties = FormatProperties {
+                        linear_tiling_features: 0,
+                        optimal_tiling_features: 0,
+                        buffer_features: 0,
+                    };
+                    vkGetPhysicalDeviceFormatProperties(physical, 44, &mut format_properties);
+                    if format_properties.optimal_tiling_features & 0x1 == 0 {
+                        continue;
+                    }
                     // A present-capable family needs a surface; without a
                     // window the graphics family is the probe's answer, and
                     // the window step re-checks present support.
@@ -1653,6 +1678,7 @@ mod renderer {
                     sampler: NULL,
                     textures: Vec::new(),
                     cache: TextureCache::new(),
+                    thrash: ThrashGuard::new(),
                     white: None,
                 })
             }
@@ -2533,7 +2559,7 @@ mod renderer {
             // SAFETY: checked creates; handles destroyed once, here
             // or in `drop_descriptors`.
             unsafe {
-                if !self.desc_pool.is_null() && !self.sampler.is_null() {
+                if !self.desc_pool.is_null() && !self.sampler.is_null() && self.white.is_some() {
                     return true;
                 }
                 self.drop_descriptors();
@@ -3157,6 +3183,7 @@ mod renderer {
                 if self.white.is_none() && !self.make_textures() {
                     return false;
                 }
+                let mut churns = 0u32;
                 for key in &protected {
                     // Defensive dedupe: a resident entry is used
                     // as it stands, never uploaded a second time
@@ -3184,14 +3211,20 @@ mod renderer {
                     };
                     for old in evict {
                         self.destroy_texture(old);
+                        churns += 1;
                     }
                     match self.make_texture_entry(*key, &image.pixels) {
                         Some(entry) => {
                             self.textures.push(entry);
                             self.cache.insert(*key, bytes);
+                            churns += 1;
                         }
                         None => return false,
                     }
+                }
+                if self.thrash.note(churns > 0) {
+                    self.log("vulkan: texture cache thrashing; Canvas fallback");
+                    return false;
                 }
                 true
             }
