@@ -453,13 +453,17 @@ impl Surface {
         Taken::Frame(frame)
     }
 
-    pub fn take(&self) -> Taken {
+    fn take_with(&self, events: &[Event]) -> Taken {
         let mut state = self.lock();
-        let taken = Self::take_from(&mut state, &[]);
+        let taken = Self::take_from(&mut state, events);
         if matches!(taken, Taken::Frame(_)) {
             self.changed.notify_all();
         }
         taken
+    }
+
+    pub fn take(&self) -> Taken {
+        self.take_with(&[])
     }
 
     /// Takes the waiting frame and queues `events` with it, in one
@@ -468,12 +472,7 @@ impl Surface {
     /// With no frame waiting, nothing is queued.
     #[cfg(test)]
     pub fn take_answering(&self, events: &[Event]) -> Taken {
-        let mut state = self.lock();
-        let taken = Self::take_from(&mut state, events);
-        if matches!(taken, Taken::Frame(_)) {
-            self.changed.notify_all();
-        }
-        taken
+        self.take_with(events)
     }
 
     /// An image of the frame on the screen.
