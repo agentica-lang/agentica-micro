@@ -64,7 +64,8 @@ list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
 on the screen.
-`unsafe` is allowed in `src/jni.rs` only. `just android PROGRAM.agcb` builds
+`unsafe` is allowed in `src/jni.rs` and, for the Vulkan spike,
+`src/vulkan.rs` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
 `fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
@@ -121,7 +122,11 @@ approval and size for one swapchain); `unsafe` is allowed there and in
 `jni.rs` only. Only a clear and circles are drawn; header text stays
 Canvas-only, so a spike frame has no header. With no Vulkan (or the
 intent extra off) `Canvas.vulkan(true)` answers false and the next case
-is the untouched Canvas demo. Manual QA on the Moto, comparing
+is the untouched Canvas demo. Two known limits: an acquire timeout
+drops that frame silently (the program has already presented), and
+after a relaunch the spike needs the fresh `Gpu` surface of the new
+activity — until it arrives, the Canvas demo is what runs. Manual QA
+on the Moto, comparing
 "Bouncing balls" and "Balls (Vulkan)" (same start count, sizes, tap adds
 three, cap 80):
 

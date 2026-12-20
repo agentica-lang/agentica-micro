@@ -10,8 +10,9 @@
 //! presents them FIFO from its own thread. Rects, lines and text are
 //! skipped (their word shapes are known); a polygon, a sprite, a tree or
 //! an unknown word ends the decode, keeping what came before. One
-//! physical device is chosen, the first with a graphics queue: there is
-//! no second-device fallback.
+//! physical device is chosen, the first with a graphics queue, and its
+//! first graphics queue family (present support is rechecked against
+//! the surface): there is no other-device or other-family fallback.
 //! Anything failing — no Vulkan, no graphics+present queue, no usable
 //! format, a lost surface — turns the mode off and the Java painter takes
 //! the very next frames again, so the Canvas demo is the fallback.
@@ -77,7 +78,9 @@ fn disc(out: &mut Vec<Vertex>, x: f32, y: f32, radius: f32, rgba: [f32; 4], dp: 
     {
         return;
     }
-    let clip = |px: f32, py: f32| [2.0 * px / dp[0] - 1.0, 1.0 - 2.0 * py / dp[1]];
+    // The viewport height is positive, so clip y grows downward
+    // with dp y: -1 at the top, +1 at the bottom.
+    let clip = |px: f32, py: f32| [2.0 * px / dp[0] - 1.0, 2.0 * py / dp[1] - 1.0];
     let center = Vertex {
         position: clip(x, y),
         color: rgba,
@@ -116,7 +119,7 @@ pub fn decode(words: &[u32], dp: [f32; 2]) -> Decoded {
         clear: [0.0, 0.0, 0.0, 1.0],
         vertices: Vec::new(),
     };
-    if dp[0] <= 0.0 || dp[1] <= 0.0 {
+    if dp[0] <= 0.0 || dp[1] <= 0.0 || !dp[0].is_finite() || !dp[1].is_finite() {
         return decoded;
     }
     let mut at = 0;
@@ -204,7 +207,9 @@ pub(crate) fn choose_format(formats: &[(i32, i32)]) -> Option<(i32, i32)> {
     if formats.len() == 1 && formats[0].0 == UNDEFINED {
         return Some((B8_UNORM, SRGB_NONLINEAR));
     }
-    for want in [44, 37, 50, 43] {
+    // Only UNORM with SRGB_NONLINEAR: an *_SRGB format is never a
+    // silent last resort; it would convert the bytes a second time.
+    for want in [44, 37] {
         if let Some(found) = formats
             .iter()
             .find(|f| f.0 == want && f.1 == SRGB_NONLINEAR)
@@ -212,11 +217,7 @@ pub(crate) fn choose_format(formats: &[(i32, i32)]) -> Option<(i32, i32)> {
             return Some(*found);
         }
     }
-    formats
-        .iter()
-        .find(|f| f.0 != UNDEFINED && f.1 == SRGB_NONLINEAR)
-        .or_else(|| formats.iter().find(|f| f.0 != UNDEFINED))
-        .copied()
+    None
 }
 
 /// How one draw ended, classified where the result is read so the
@@ -1637,11 +1638,12 @@ mod renderer {
                 let mut views = Vec::new();
                 let torn =
                     |renderer: &Self, views: &mut Vec<(Handle, Handle)>, rest: &mut Vec<Handle>| {
-                        for (view, _) in views.drain(..) {
-                            vkDestroyImageView(renderer.device, view, std::ptr::null());
-                        }
+                        // Framebuffers first: they depend on the views.
                         for done in rest.drain(..) {
                             vkDestroyFramebuffer(renderer.device, done, std::ptr::null());
+                        }
+                        for (view, _) in views.drain(..) {
+                            vkDestroyImageView(renderer.device, view, std::ptr::null());
                         }
                     };
                 for image in &images {
@@ -1752,8 +1754,8 @@ mod renderer {
                             .map(|slot| slot.1)
                             .filter(|h| !h.is_null())
                             .collect();
-                        vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
                         torn(self, &mut views, &mut made);
+                        vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
                         (self.extensions.destroy_swapchain)(
                             self.device,
                             swapchain,
@@ -1770,8 +1772,8 @@ mod renderer {
                         .map(|slot| slot.1)
                         .filter(|h| !h.is_null())
                         .collect();
-                    vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
                     torn(self, &mut views, &mut made);
+                    vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
                     (self.extensions.destroy_swapchain)(self.device, swapchain, std::ptr::null());
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
@@ -1802,8 +1804,8 @@ mod renderer {
                             .map(|slot| slot.1)
                             .filter(|h| !h.is_null())
                             .collect();
-                        vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
                         torn(self, &mut views, &mut made);
+                        vkDestroyRenderPass(self.device, render_pass, std::ptr::null());
                         (self.extensions.destroy_swapchain)(
                             self.device,
                             swapchain,
@@ -2938,6 +2940,17 @@ mod tests {
     }
 
     #[test]
+    fn ball_near_the_top_maps_to_negative_y() {
+        // With a positive viewport height, clip y -1 is the top of the
+        // surface: a ball at y=10 of 100 is near the top, at -0.8.
+        let words = [3, word(50.0), word(10.0), word(5.0), 0xFFFF0000];
+        let decoded = decode(&words, [100.0, 100.0]);
+        assert_eq!(decoded.vertices.len(), SEGMENTS * 3);
+        assert!((decoded.vertices[0].position[1] + 0.8).abs() < 1e-6);
+        assert!((decoded.vertices[0].position[0]).abs() < 1e-6);
+    }
+
+    #[test]
     fn clear_only() {
         let decoded = decode(&[1, 0xFF0E0E14], [100.0, 200.0]);
         assert_eq!(decoded.vertices.len(), 0);
@@ -3001,6 +3014,10 @@ mod tests {
             decode(&[1, 0xFFFFFFFF], [f32::NAN, 100.0]).vertices.len(),
             0
         );
+        // A nonfinite dp size rejects the whole frame, circles included.
+        let words = [3, word(50.0), word(50.0), word(5.0), 0xFF00FF00];
+        assert_eq!(decode(&words, [f32::NAN, 100.0]).vertices.len(), 0);
+        assert_eq!(decode(&words, [100.0, f32::INFINITY]).vertices.len(), 0);
     }
 
     #[test]
@@ -3082,10 +3099,12 @@ mod tests {
         // (format, color space); color space 0 is SRGB_NONLINEAR.
         assert_eq!(choose_format(&[(50, 0), (44, 0)]), Some((44, 0)));
         assert_eq!(choose_format(&[(43, 0), (37, 0)]), Some((37, 0)));
-        assert_eq!(choose_format(&[(50, 0)]), Some((50, 0)));
-        // The pair must match: 44 in another color space is not the pick
-        // while 50 with SRGB_NONLINEAR is offered.
-        assert_eq!(choose_format(&[(44, 1), (50, 0)]), Some((50, 0)));
+        // *_SRGB formats are never chosen: alone or together they
+        // return None, and the caller keeps the Canvas painter.
+        assert_eq!(choose_format(&[(50, 0)]), None);
+        assert_eq!(choose_format(&[(43, 0), (50, 0)]), None);
+        // The pair must match: 44 in another color space is not a pick.
+        assert_eq!(choose_format(&[(44, 1), (50, 0)]), None);
         // A lone UNDEFINED is a wildcard, never shadowed by a search.
         assert_eq!(choose_format(&[(0, 0)]), Some((44, 0)));
         assert_eq!(choose_format(&[]), None);
