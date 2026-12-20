@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
 ### Added
 
 - The `NetRandom` host module (`boards/net/random.agc`): `bytes(count)` gives
@@ -269,7 +271,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.4.0-beta.1...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.4.0...HEAD
+[0.4.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.4.0-beta.1...0.4.0
 [0.4.0-beta.1]:
   https://github.com/agentica-lang/agentica-micro/compare/0.3.0...0.4.0-beta.1
 [0.3.0]:
