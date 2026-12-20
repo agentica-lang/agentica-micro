@@ -159,11 +159,13 @@ host module Canvas
   # not a Back.
   def keyboard(open: Bool) -> Void
 
-  # The Vulkan spike, opt-in per case: `vulkan(true)` asks whether this
-  # frame's clear and circles may go to Vulkan instead of the Java painter,
-  # and answers `false` (nothing changes) when they may not. `vulkan(false)`
-  # hands the screen back. Only a clear and circles are drawn there;
-  # rects, lines and text are skipped by that decode, and a polygon, a
-  # sprite or a tree ends it, so header text is not on that screen.
+  # The Vulkan backend, opt-in per case: `vulkan(true)` asks whether this
+  # device may draw the frame's shapes and sprites on Vulkan instead of
+  # the Java painter, and answers `false` (nothing changes) when it may
+  # not. `vulkan(false)` hands the screen back. Clears, rects, circles,
+  # lines, polygons and sprites draw there; text does not — a frame's
+  # texts go to the HUD overlay instead. A tree, or a frame the backend
+  # refuses, turns Vulkan off for the session and the Java painter
+  # draws that frame whole.
   def vulkan(on: Bool) -> Bool
 end

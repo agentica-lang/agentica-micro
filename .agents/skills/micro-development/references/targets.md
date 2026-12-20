@@ -64,7 +64,7 @@ list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
 on the screen.
-`unsafe` is allowed in `src/jni.rs` and, for the Vulkan spike,
+`unsafe` is allowed in `src/jni.rs` and, for the Vulkan backend,
 `src/vulkan.rs` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
@@ -114,28 +114,63 @@ No test runs the views. On a phone, after a change of `Widgets.java` or
   process (`am start --activity-clear-task`): they show the last tree;
 - a program that fails with widgets on the screen: it shows the failure.
 
-The Vulkan spike (card #1946) presents the hub's "Balls (Vulkan)" case —
-the Bouncing balls simulation and words — from a SurfaceView under the
-screen, over a swapchain the Rust render thread owns. Hand FFI to the
-NDK `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
-approval and size for one swapchain); `unsafe` is allowed there and in
-`jni.rs` only. Only a clear and circles are drawn by Vulkan; the
-frame's header texts are captured instead and, after a frame is
-successfully presented, the transparent screen view over the surface
-redraws the header bar with them (title, ball count, hub fps) — there
-is no glyph rendering in Vulkan and no other HUD. Leaving the case,
-a fallback, a pause or a new run clears it, so none outlasts its
-frame. With no Vulkan (or the
-intent extra off) `Canvas.vulkan(true)` answers false and the next case
-is the untouched Canvas demo. Two known limits: an acquire timeout
-drops that frame silently (the program has already presented), and
-after a relaunch the spike needs the fresh `Gpu` surface of the new
-activity — until it arrives, the Canvas demo is what runs. Recorded
-manual QA:
+The Vulkan backend (spike card #1946, Canvas backend card #1947)
+presents `Canvas` frames from a SurfaceView under the screen, over
+a swapchain the Rust render thread owns. Hand FFI to the NDK
+`libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
+approval and size for one swapchain); `unsafe` is allowed there and
+in `jni.rs` only. `src/gpu.rs` is the pure half: it decodes the
+frame's words into one triangle batch — clear, rects (rounded ones
+fanned about their centre), circles, lines (shaft plus round caps),
+polygons by ear-clipping, and textured sprite quads (atlas source
+rect, rotation about the destination centre, tint) — grouped into
+runs by texture, with the texture cache's bookkeeping (bounded:
+24 textures, 24 MiB, least-recently-used eviction that never names
+a texture the frame being drawn samples). One pipeline serves
+both: geometry samples a 1x1 white texture at uv (0, 0), sprites
+sample their uploaded image, and the fragment multiplies color by
+texel either way. A resize recreates the swapchain at the pixel
+size; the program still sees dp.
+`Canvas.vulkan(true)` answers true only once that renderer is
+presenting. A frame the backend refuses — a widget tree, an unknown
+or truncated word, a polygon that crosses itself, a sprite naming
+an image the frame does not hold, one past the 65,536-vertex
+cap, one sampling more textures than the cache holds, or any
+clear whose alpha is not `0xFF` — is never taken from the surface:
+the mode turns off *for the session* (it is not a per-frame skip;
+later frames go to Java too, until the program asks again or a
+new run begins) and the untouched Java painter draws that very
+frame. The same happens on any runtime failure (no Vulkan, no
+usable format, a texture that will not upload), so unsupported
+devices and shapes always run. Polygon work is bounded too: past
+2,048 points a polygon is refused whole, and the segment-crossing
+check that catches crossed polygons runs only up to 512 points —
+a crossed polygon larger than that may fill differently here
+than in Java (an ear clip over a self-crossing outline).
+There is no glyph rendering in Vulkan: a frame's texts are
+captured instead and, after a frame is successfully presented,
+the transparent screen view over the surface draws only those
+texts, at their places and colors (title, ball count, hub fps) —
+the header bar itself, panel and chevron, is frame geometry the
+backend draws; no other HUD. A frame with more than 8 texts, or
+whose captured lines pass the 2,048-byte HUD payload, is refused
+whole instead of dropping texts. Leaving
+the case, a fallback, a pause or a new run clears it, so none
+outlasts its frame. With no Vulkan (or the intent extra off)
+`Canvas.vulkan(true)` answers false and the next case is the
+untouched Canvas demo. Two known limits: an acquire timeout drops
+that frame silently (the program has already presented), and after
+a relaunch the backend needs the fresh `Gpu` surface of the new
+activity — until it arrives, the Canvas demo is what runs. The
+shapes program below is the geometry-and-sprite evidence; the
+arcade fixture never calls `vulkan(true)`, so it is no evidence
+for this backend either way. The spike's circles QA follows.
+Recorded manual QA:
 
 - Moto G6 Plus (Snapdragon 660, Adreno 508, AdrenoVK, Vulkan
-  1.1): "Balls (Vulkan)" presents (`vulkan: presenting balls
-  (FIFO)` in `adb logcat -s agentica`); taps add balls to the
+  1.1): "Balls (Vulkan)" presents (`vulkan: presenting Canvas
+  (FIFO)` in `adb logcat -s agentica` now; then "presenting
+  balls"); taps add balls to the
   cap of 80 — 27 taps sent, cap reached at 24 (8 at start, +3 a
   tap), the rest no-ops, still at the cap. The header bar
   (title, ball count, moving fps) was observed on the Moto and
@@ -155,6 +190,18 @@ manual QA:
   VkInstance` log lines on Back, and a forced-fallback launch
   works. The first attempt hit emulator ColorBuffer/input
   instability; a rerun with 4 GiB was clean.
+- Moto G6 Plus (Snapdragon 660, Adreno 508), shapes program,
+  after `ff0dd22` (the texture-view swizzle fix): tap enables
+  Vulkan (`qa enable vulkan=true`, `vulkan: presenting Canvas
+  (FIFO)`, same pid). Pixel counts match the Canvas shot of the
+  same scene exactly: red rect (243,20,62), green rounded rect
+  (74,222,128), circles (56,189,248) and (232,121,249), line
+  (250,204,21), polygon (251,146,60), background (16,16,24). The
+  sprite atlas matches too — the rotated tile, the tinted tile
+  and the whole-sprite tile grid, pixel for pixel.
+- Emulator `agentica35` (API 35, x86_64, SwiftShader Vulkan
+  1.3), same shapes program: the same pixel-exact result against
+  the Canvas shot, all 12 atlas tiles included.
 - Mali: not yet run. Deferred as the remaining QA: the owner has a
   Poco X6 Pro (Mali-G615 MC6) to try another moment. Not claimed
   until run.

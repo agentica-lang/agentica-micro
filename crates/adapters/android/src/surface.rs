@@ -400,6 +400,35 @@ impl Surface {
         self.lock().last.clone()
     }
 
+    /// The frame waiting to be taken, without taking it. The
+    /// Vulkan renderer looks before it takes: a frame it cannot
+    /// draw stays here for the Java painter, whose `take` below
+    /// is the only other taker and runs only while the GPU path
+    /// is off.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn peek(&self) -> Option<Arc<Frame>> {
+        self.lock().next.clone()
+    }
+
+    /// Takes the frame `peek` showed, if it is still waiting.
+    /// `None` when a newer frame replaced it (the run restarted,
+    /// or this run presented again): the caller looks again
+    /// instead of drawing a frame it did not decode.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn take_matching(&self, frame: &Arc<Frame>) -> Option<Arc<Frame>> {
+        let mut state = self.lock();
+        let waiting = state.next.as_ref()?;
+        if !Arc::ptr_eq(waiting, frame) {
+            return None;
+        }
+        let frame = state.next.take()?;
+        if !frame.words.is_empty() {
+            state.shown = Some(Arc::clone(&frame));
+        }
+        self.changed.notify_all();
+        Some(frame)
+    }
+
     pub fn take(&self) -> Taken {
         let mut state = self.lock();
         let Some(frame) = state.next.take() else {
@@ -546,6 +575,25 @@ mod tests {
 
     /// A kind that is neither the accelerometer nor the gyroscope never
     /// reaches the queue, whatever the bridge calls it.
+    #[test]
+    fn peek_shows_without_taking_and_matching_takes_only_that_frame() {
+        let surface = Surface::new();
+        assert!(surface.begin(0));
+        surface.present(Frame::from(vec![1, 2]));
+        let seen = surface.peek().unwrap();
+        assert!(Arc::ptr_eq(&surface.peek().unwrap(), &seen));
+        assert!(!surface.frame_taken());
+        // A newer present replaces the waiting frame; the old one
+        // can no longer be taken by matcher.
+        surface.present(Frame::from(vec![1, 3]));
+        assert_eq!(surface.take_matching(&seen), None);
+        let current = surface.peek().unwrap();
+        let taken = surface.take_matching(&current).unwrap();
+        assert!(Arc::ptr_eq(&taken, &current));
+        assert!(surface.frame_taken());
+        assert_eq!(surface.take_matching(&current), None);
+    }
+
     #[test]
     fn an_unknown_sensor_kind_is_refused() {
         let surface = Surface::new();

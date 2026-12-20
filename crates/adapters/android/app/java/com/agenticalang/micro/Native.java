@@ -66,7 +66,7 @@ final class Native {
 
     static native void pause(boolean paused);
 
-    // The Vulkan spike (src/vulkan.rs). gpuGone blocks until the renderer
+    // The Vulkan renderer (src/vulkan.rs, batching in src/gpu.rs). gpuGone blocks until the renderer
     // destroyed its swapchain. The intent extra "vulkan" (default true) is
     // read by MainActivity: with it false, no surface is ever handed over
     // and Canvas.vulkan keeps answering false (the forced-failure QA path).
@@ -103,7 +103,7 @@ final class Native {
      */
     static native void event(int kind, int pointer, float x, float y);
 
-    // The GPU surface lifecycle above is implemented by the spike
+    // The GPU surface lifecycle above is implemented by the renderer
     // (src/vulkan.rs); src/jni.rs has the same contract.
 
     /**

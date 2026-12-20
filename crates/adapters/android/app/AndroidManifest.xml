@@ -6,7 +6,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- The Vulkan spike is a probe, not a requirement: devices without it
+    <!-- Vulkan is optional, not a requirement: devices without it
          run the Java painter. -->
     <uses-feature android:name="android.hardware.vulkan.version" android:required="false" />
     <application
