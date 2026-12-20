@@ -378,14 +378,20 @@ fn run_first(
                     with_merged(merged, sound_registry, with_phone)
                 }),
             };
-        match store {
+        // `NetRandom` is stateless, so the first VM and every child get
+        // the real source: `/dev/urandom` read from this process.
+        micro_hosted::random::with_functions(|random| match store {
             Some(ops) => Store::new(ops).with_functions(|store_registry| {
-                with_merged(canvas_registry, store_registry, with_sound)
+                with_merged(canvas_registry, store_registry, |merged| {
+                    with_merged(merged, HostRegistry::new(random), with_sound)
+                })
             }),
             None => crate::store::without_store(|store_registry| {
-                with_merged(canvas_registry, store_registry, with_sound)
+                with_merged(canvas_registry, store_registry, |merged| {
+                    with_merged(merged, HostRegistry::new(random), with_sound)
+                })
             }),
-        }
+        })
     });
     if let Some(sound) = &sound {
         sound.release_all();
@@ -403,52 +409,75 @@ fn run_child(
     news: Receiver<News>,
 ) -> Result<(), String> {
     let surface = &*program.surface;
-    canvas::without_screen(|canvas_registry| {
-        crate::store::without_store(|store_registry| {
-            with_merged(canvas_registry, store_registry, |merged_registry| {
-                crate::sound::without_sound(|sound_registry| {
-                    with_merged(merged_registry, sound_registry, |merged_registry| {
-                        crate::extras::without_phone(|phone_registry| {
-                            with_merged(merged_registry, phone_registry, |first_registry| {
-                                with_combined_registry(links, first_registry, |registry| {
-                                    run_vm(
-                                        links,
-                                        program,
-                                        Launch {
-                                            args: &args,
-                                            net: None,
-                                        },
-                                        registry,
-                                        |vm, host| {
-                                            surface
-                                                .wait_visible_until(|| links.machine().stopped());
-                                            if links.machine().stopped() {
-                                                return Status::Yielded;
-                                            }
-                                            vm.run(host, TURN_STEPS)
-                                        },
-                                        |_| {},
-                                        |host, wait| {
-                                            let now = host.now_ns();
-                                            match wait.until_ns {
-                                                Some(due) if now >= due => return,
-                                                Some(due) => {
-                                                    let limit = Duration::from_nanos(
-                                                        due.saturating_sub(now),
-                                                    );
-                                                    let _ = news.recv_timeout(limit);
-                                                }
-                                                None => {
-                                                    let _ = news.recv();
-                                                }
-                                            }
-                                            links.machine().wake().received();
-                                        },
-                                    )
+    micro_hosted::random::with_functions(|random| {
+        canvas::without_screen(|canvas_registry| {
+            crate::store::without_store(|store_registry| {
+                with_merged(canvas_registry, store_registry, |merged_registry| {
+                    with_merged(
+                        merged_registry,
+                        HostRegistry::new(random),
+                        |merged_registry| {
+                            crate::sound::without_sound(|sound_registry| {
+                                with_merged(merged_registry, sound_registry, |merged_registry| {
+                                    crate::extras::without_phone(|phone_registry| {
+                                        with_merged(
+                                            merged_registry,
+                                            phone_registry,
+                                            |first_registry| {
+                                                with_combined_registry(
+                                                    links,
+                                                    first_registry,
+                                                    |registry| {
+                                                        run_vm(
+                                                            links,
+                                                            program,
+                                                            Launch {
+                                                                args: &args,
+                                                                net: None,
+                                                            },
+                                                            registry,
+                                                            |vm, host| {
+                                                                surface.wait_visible_until(|| {
+                                                                    links.machine().stopped()
+                                                                });
+                                                                if links.machine().stopped() {
+                                                                    return Status::Yielded;
+                                                                }
+                                                                vm.run(host, TURN_STEPS)
+                                                            },
+                                                            |_| {},
+                                                            |host, wait| {
+                                                                let now = host.now_ns();
+                                                                match wait.until_ns {
+                                                                    Some(due) if now >= due => {
+                                                                        return;
+                                                                    }
+                                                                    Some(due) => {
+                                                                        let limit =
+                                                                            Duration::from_nanos(
+                                                                                due.saturating_sub(
+                                                                                    now,
+                                                                                ),
+                                                                            );
+                                                                        let _ = news
+                                                                            .recv_timeout(limit);
+                                                                    }
+                                                                    None => {
+                                                                        let _ = news.recv();
+                                                                    }
+                                                                }
+                                                                links.machine().wake().received();
+                                                            },
+                                                        )
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    })
                                 })
                             })
-                        })
-                    })
+                        },
+                    )
                 })
             })
         })
