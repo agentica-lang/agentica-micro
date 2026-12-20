@@ -5,7 +5,7 @@
 //! bytes than asked.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read};
 
 use micro_ports::{HostCall, HostFunction, HostReturn, HostType, HostValue};
 
@@ -20,17 +20,34 @@ fn bytes(args: Vec<HostValue>) -> Result<HostCall, &'static str> {
     let [HostValue::Int(count)] = args.as_slice() else {
         return Err(ARGUMENTS);
     };
-    if *count > MAX_BYTES {
+    entropy(*count, &urandom)
+}
+
+/// The entropy of `count` bytes from whatever `open` opens, read in full:
+/// the seam the tests inject a failing opener and a short reader through.
+/// A count past the cap (or no count at all) is refused before anything is
+/// opened, and a source that ends early gives no partial result.
+fn entropy(
+    count: i64,
+    open: &dyn Fn() -> io::Result<Box<dyn Read + Send>>,
+) -> Result<HostCall, &'static str> {
+    if count > MAX_BYTES {
         return Err(TOO_MANY);
     }
-    if *count < 1 {
+    if count < 1 {
         return Err(BAD_COUNT);
     }
-    let asked = *count as usize;
+    let asked = usize::try_from(count).map_err(|_| BAD_COUNT)?;
     let mut got = vec![0_u8; asked];
-    let read = File::open("/dev/urandom").and_then(|mut file| file.read_exact(&mut got));
+    let read = open().and_then(|mut source| source.read_exact(&mut got));
     read.map_err(|_| REFUSED)?;
     Ok(HostCall::Done(HostValue::Bytes(got)))
+}
+
+/// The production opener: `/dev/urandom` of the serving process — a POSIX source, so a host without it
+/// refuses the call (fail-closed) instead of falling back to anything weaker.
+fn urandom() -> io::Result<Box<dyn Read + Send>> {
+    Ok(Box::new(File::open("/dev/urandom")?))
 }
 
 /// The function table of the module: one entry, `NetRandom.bytes`.
@@ -61,6 +78,8 @@ mod tests {
         }
     }
 
+    // The happy asks read the real source, so they stand only where it exists.
+    #[cfg(unix)]
     #[test]
     fn asks_give_exactly_the_count() {
         for count in [1, 4, 16, 64] {
@@ -68,6 +87,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn two_asks_differ() {
         let first = ask(16).unwrap();
@@ -85,5 +105,48 @@ mod tests {
     fn a_non_positive_count_is_refused() {
         assert_eq!(ask(0), Err(BAD_COUNT));
         assert_eq!(ask(-1), Err(BAD_COUNT));
+    }
+
+    fn failing() -> io::Result<Box<dyn Read + Send>> {
+        Err(io::Error::new(io::ErrorKind::NotFound, "no source"))
+    }
+
+    /// A reader that gives two bytes and then ends, however much is asked.
+    struct ShortReader {
+        left: usize,
+    }
+
+    impl Read for ShortReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.left.min(buf.len());
+            self.left -= n;
+            buf[..n].fill(7);
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_source_that_cannot_open_is_refused() {
+        assert_eq!(entropy(16, &failing), Err(REFUSED));
+    }
+
+    #[test]
+    fn a_short_source_is_refused_with_nothing_partial() {
+        let short =
+            || -> io::Result<Box<dyn Read + Send>> { Ok(Box::new(ShortReader { left: 2 })) };
+        assert_eq!(entropy(16, &short), Err(REFUSED));
+    }
+
+    #[test]
+    fn an_injected_source_gives_exactly_the_count() {
+        let short =
+            || -> io::Result<Box<dyn Read + Send>> { Ok(Box::new(ShortReader { left: 4 })) };
+        assert_eq!(size(&entropy(4, &short).unwrap()), 4);
+    }
+
+    #[test]
+    fn the_cap_is_checked_before_any_source_opens() {
+        // The failing opener is never reached past the cap.
+        assert_eq!(entropy(65, &failing), Err(TOO_MANY));
     }
 }

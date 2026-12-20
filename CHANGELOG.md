@@ -5,10 +5,10 @@
 ### Added
 
 - The `NetRandom` host module (`boards/net/random.agc`): `bytes(count)` gives
-  exactly `count` unpredictable bytes (at most 64) from `/dev/urandom` in the
-  serving process, served by the hosted adapters (native, WASI and Android)
-  and refusing with `RUNTIME-HOST` past the cap or where no such source can
-  be read. The `websocket-client-micro` fixture (`fixtures/net/ws_client.agc`)
+  exactly `count` unpredictable bytes (at most 64), registered by the hosted
+  adapters (native, WASI and Android) and served where the target exposes
+  `/dev/urandom`, refusing with `RUNTIME-HOST` past the cap or where no such
+  source can be read in full. The `websocket-client-micro` fixture (`fixtures/net/ws_client.agc`)
   talks to the raw scripted peer (`fixtures/net/raw_peer.agc`) on the micro
   VM: handshake, masked sends echoed, close.
 
