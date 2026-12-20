@@ -119,8 +119,13 @@ the Bouncing balls simulation and words — from a SurfaceView under the
 screen, over a swapchain the Rust render thread owns. Hand FFI to the
 NDK `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
 approval and size for one swapchain); `unsafe` is allowed there and in
-`jni.rs` only. Only a clear and circles are drawn; header text stays
-Canvas-only, so a spike frame has no header. With no Vulkan (or the
+`jni.rs` only. Only a clear and circles are drawn by Vulkan; the
+frame's header texts are captured instead and, after a frame is
+successfully presented, the transparent screen view over the surface
+redraws the header bar with them (title, ball count, hub fps) — there
+is no glyph rendering in Vulkan and no other HUD. Leaving the case,
+a fallback, a pause or a new run clears it, so none outlasts its
+frame. With no Vulkan (or the
 intent extra off) `Canvas.vulkan(true)` answers false and the next case
 is the untouched Canvas demo. Two known limits: an acquire timeout
 drops that frame silently (the program has already presented), and
@@ -131,8 +136,9 @@ on the Moto, comparing
 three, cap 80):
 
 - the case opens on Vulkan (`adb logcat -s agentica` shows
-  `vulkan: presenting balls (FIFO)`) and leaves with Back, the menu and
-  the next case drawing again;
+  `vulkan: presenting balls (FIFO)`), the header bar shows the title,
+  the ball count and an fps that moves, and leaves with Back, the menu and
+  the next case drawing again, with no bar left over;
 - tap to add balls to 80: no hitch beyond a frame, highlights blended;
 - rotate and background/foreground: no black frame sticks, no freeze;
 - forced fallback: launch with the activity extra off

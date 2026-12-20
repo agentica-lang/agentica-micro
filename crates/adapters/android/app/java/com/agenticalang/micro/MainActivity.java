@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 
 /** Runs assets/main.agcb and shows its frames: shapes on a screen, or a tree of widgets over it. */
 public final class MainActivity extends Activity implements Choreographer.FrameCallback {
@@ -33,6 +35,8 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
     private final ByteBuffer frame =
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
+    /** The HUD buffer of `gpuHud`: 2048 bytes, as in vulkan.rs HUD_BYTES. */
+    private final ByteBuffer hud = ByteBuffer.allocateDirect(2048);
     private Screen screen;
     private Widgets widgets;
 
@@ -91,6 +95,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         Choreographer.getInstance().removeFrameCallback(this);
         if (screen != null) {
             screen.cancelTouches();
+            screen.setHud("");
         }
         Native.pause(true);
         Native.soundPaused(true);
@@ -160,7 +165,12 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 screen.invalidate();
             }
         }
-        screen.setGpu(Native.gpuActive());
+        boolean gpu = Native.gpuActive();
+        screen.setGpu(gpu);
+        // The overlay shows the last presented frame's own header words
+        // (title, ball count, hub fps); off goes empty, so none outlasts
+        // leaving the Vulkan case or a fallback.
+        screen.setHud(gpu ? hudText() : "");
         int asked = Native.keyboard();
         if (asked >= 0) {
             screen.keyboard.ask(asked == 1);
@@ -171,6 +181,18 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         screen.settle(typing);
         widgets.fit();
         Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    /** The presented frame's HUD lines (`x y size anchor color text` each), or empty. */
+    private String hudText() {
+        hud.clear();
+        int n = Native.gpuHud(hud);
+        if (n <= 0) {
+            return "";
+        }
+        byte[] bytes = new byte[n];
+        hud.get(bytes);
+        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     @Override
@@ -202,8 +224,14 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     }
 
     private final class Screen extends View {
-        /** Vulkan is presenting: draw nothing over its surface. */
+        /** Vulkan is presenting: this view is transparent but for the HUD. */
         private boolean gpu;
+
+        /** The header words of the last presented Vulkan frame; empty draws none. */
+        private String hud = "";
+
+        private final Paint hudPaint =
+                new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
 
         private final Painter painter = new Painter();
         private final float density = getResources().getDisplayMetrics().density;
@@ -315,10 +343,63 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             }
         }
 
+        /** The HUD lines to draw over the surface; empty clears the last ones. */
+        void setHud(String next) {
+            if (!hud.equals(next)) {
+                hud = next;
+                invalidate();
+            }
+        }
+
+        /**
+         * The hub header over the Vulkan surface: its panel and back
+         * chevron, then its own texts at their places and colors, so the
+         * ball count and the hub's fps read as they do on Canvas.
+         * The panel height and chevron mirror `HEADER` and `header()` in
+         * fixtures/android/hub.agc (64 high; chevron 28,24 to 20,32 to
+         * 28,40); the texts' x, y, size, anchor and color arrive in the
+         * hud lines from those same `header()` calls, title and
+         * "N balls  X fps" note alike.
+         */
+        private void drawHud(Canvas canvas) {
+            canvas.scale(density, density);
+            Paint paint = hudPaint;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFF1C1C26);
+            canvas.drawRect(0, 0, getWidth() / density, 64, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(3);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(Color.WHITE);
+            canvas.drawLine(28, 24, 20, 32, paint);
+            canvas.drawLine(20, 32, 28, 40, paint);
+            paint.setStyle(Paint.Style.FILL);
+            for (String line : hud.split("\n")) {
+                String[] words = line.split(" ", 6);
+                if (words.length < 6) {
+                    continue;
+                }
+                try {
+                    float x = Float.parseFloat(words[0]);
+                    float y = Float.parseFloat(words[1]);
+                    paint.setTextSize(Float.parseFloat(words[2]));
+                    float anchor = Float.parseFloat(words[3]);
+                    paint.setColor((int) Long.parseLong(words[4]));
+                    canvas.drawText(words[5], x - paint.measureText(words[5]) * anchor, y, paint);
+                } catch (NumberFormatException bad) {
+                    // A line that does not parse draws nothing.
+                }
+            }
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             if (gpu) {
-                // Transparent: the SurfaceView under this view shows through.
+                // Transparent but for the HUD: the SurfaceView under this
+                // view shows through everywhere else.
+                if (!hud.isEmpty()) {
+                    drawHud(canvas);
+                }
                 return;
             }
             canvas.scale(density, density);

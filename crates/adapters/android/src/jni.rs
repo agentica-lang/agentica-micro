@@ -856,6 +856,28 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_gpuActive(_: Env, _: O
     crate::vulkan::active().into()
 }
 
+/// Copies the HUD text of the last presented Vulkan frame into `out`
+/// and returns its bytes (0 when the GPU path is off: no stale HUD).
+/// `out` holds `vulkan::HUD_BYTES` bytes, the cap the text is cut to.
+///
+/// # Safety
+/// Called by the JVM; `out` is a direct buffer of that many bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuHud(
+    env: Env,
+    _: Object,
+    out: Object,
+) -> i32 {
+    let hud = crate::vulkan::hud();
+    let bytes = hud.as_bytes();
+    let n = bytes.len().min(crate::vulkan::HUD_BYTES);
+    // SAFETY: both sides hold `n` bytes, and bytes need no alignment.
+    unsafe {
+        ptr::copy_nonoverlapping(bytes.as_ptr(), address(env, out), n);
+    }
+    n as i32
+}
+
 /// `kind` is one of the constants of `Native.java`. For a touch, `pointer`
 /// is the id Android gives the finger; for the other kinds it is unused
 /// and `x` is how many for a backspace.
@@ -890,6 +912,8 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
 //     swapchain to be destroyed; the renderer then releases the window
 //     itself, never this side on a timeout.
 //   gpuActive()       whether frames go to Vulkan instead of Java.
+//   gpuHud(out)       the presented frame's texts for the Java HUD
+//                     overlay over the surface (0 when off).
 
 /// # Safety
 /// Called by the JVM; `text` is a direct buffer of at least `length` bytes.
