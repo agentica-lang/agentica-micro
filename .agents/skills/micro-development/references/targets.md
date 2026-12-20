@@ -206,6 +206,20 @@ Recorded manual QA:
   Poco X6 Pro (Mali-G615 MC6) to try another moment. Not claimed
   until run.
 
+Integration record (card #1950, docs slice): the paper side is
+checked — Canvas protocol, UI tree, the host registry and the
+Android build recipe, and the GPU surface all build into one APK
+(`just android-check`, `just android fixtures/android/arcade.agcb`
+and `fixtures/android/hub.agcb`). Of the manual list above, only
+the Vulkan items are recorded in this file (the Moto G6 Plus and
+emulator runs above, lane by lane). The rest — the storybook and
+widget pages, fields and values, the hub and arcade programs,
+back/keyboard/rotation, the app hidden and opened again, and a
+program that fails on screen — has no run recorded here yet. The
+coordinator's final pass on the Moto, over this whole list in one
+integrated build, is still pending; do not read the paper check
+above as that pass.
+
 `Canvas.keyboard` is a request that the UI thread picks up once a frame. A
 keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that
 text and turns each edit into Backspaces and new Text; `Keyboard.java` connects

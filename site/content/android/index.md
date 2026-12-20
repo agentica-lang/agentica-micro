@@ -574,6 +574,36 @@ space bar do nothing. The calls are described in
 and a longer typing program is
 [`fixtures/android/typing.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/typing.agc).
 
+## One app, one surface
+
+One program can use the whole surface at once, in one APK. A screen
+is a frame drawn with `Canvas`, or a tree of widgets drawn with
+`Ui`; the same program may do both, and it chooses per screen, not
+per build. The web page widget `Ui.web` sits in a tree like the
+other widgets. Beside the screen, for the first VM only, the same
+app carries:
+
+- `Store` (`boards/android/store.agc`): values kept between runs,
+  private files of the app, and bundled assets read as bytes.
+- `Sound` (`boards/android/sound.agc`): short effects loaded from
+  bundled assets, mixed together and paused with the app.
+
+A Canvas image can also come from a bundled PNG, with
+`Canvas.load(name)`. The helpers for a tile map over such an image
+live in the packages, not in this repo: import
+`pkg/tilemap/tilemap` for the grid and atlas helpers.
+
+Drawing a Canvas frame on the GPU is a choice the program makes at
+run time, not a build choice. `Canvas.vulkan(true)` asks for the
+Vulkan backend and answers whether this device can present the
+frame's shapes and sprites that way. Clears, rects, circles, lines,
+polygons and sprites draw there; text does not, and goes to a small
+overlay over the surface instead. When a device has no Vulkan, or
+a frame holds something the backend refuses, the backend turns off
+for that run and the Java painter draws the frame as before; a
+widget tree frame turns it off for the run in the same way. The
+same program runs either way.
+
 ## Limits
 
 - One program per app, for arm64 only.
