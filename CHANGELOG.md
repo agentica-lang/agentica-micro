@@ -42,6 +42,19 @@
   with the app and resume only if still subscribed. `Canvas.Event`
   gains a `Sensor(kind, x, y, z)` variant, so Android programs that use
   Canvas must be recompiled.
+- Android `Store` (`boards/android/store.agc`): values kept between
+  runs (`Store.get`/`set`/`delete`), private files of the app as
+  text or bytes, and bundled assets read as bytes. A name is a
+  relative path of 1 to 256 bytes and a value at most 64 KiB; a
+  file or asset is at most 1 MiB. Past a limit the call fails
+  before anything is written.
+- Android `Canvas.vulkan(on) -> Bool`: an opt-in Vulkan backend for
+  Canvas frames, asked for per run. Clears, rects, circles, lines,
+  polygons and sprites (including atlas cells) present from a
+  SurfaceView; a frame's texts go to a small overlay instead. A
+  device with no Vulkan, or a frame the backend refuses, turns it
+  off for the session and the Java painter draws the frame whole,
+  so the same program runs either way.
 
 ### Changed
 
