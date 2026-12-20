@@ -44,9 +44,11 @@
   Canvas must be recompiled.
 - Android `Store` (`boards/android/store.agc`): values kept between
   runs (`Store.get`/`set`/`delete`), private files of the app as
-  text or bytes, and bundled assets read as bytes. A name is a
-  relative path of 1 to 256 bytes and a value at most 64 KiB; a
-  file or asset is at most 1 MiB. Past a limit the call fails
+  text or bytes, and bundled assets read as bytes. A key is 1 to
+  256 bytes of any text (a `..` or a `\` in it is legal) and a
+  value at most 64 KiB. A file or asset name is a relative path of
+  1 to 256 bytes (no leading `/`, no `\`, no `..` or empty part),
+  and a file or asset is at most 1 MiB. Past a limit the call fails
   before anything is written.
 - Android `Canvas.vulkan(on) -> Bool`: an opt-in Vulkan backend for
   Canvas frames, asked for per run. Clears, rects, circles, lines,

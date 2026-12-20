@@ -600,7 +600,8 @@ frame's shapes and sprites that way. Clears, rects, circles, lines,
 polygons and sprites draw there; text does not, and goes to a small
 overlay over the surface instead. When a device has no Vulkan, or
 a frame holds something the backend refuses, the backend turns off
-for that run and the Java painter draws the frame as before: the
+for that run and the Java painter draws the frame as before; a
+widget tree frame turns it off for the run in the same way. The
 same program runs either way.
 
 ## Limits
