@@ -1,0 +1,10 @@
+# the reader keeps a pair outside the C catalog; `Vm::load` refuses it when it links: the key is empty
+@through-constants
+@no-structs
+@no-types
+@no-enums
+@no-updates
+@no-globals
+01 00 00 00
+00 00 00 00 00 00 00 00
+@main

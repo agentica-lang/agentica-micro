@@ -739,7 +739,7 @@ skips the sort. The sort charges `n * rounds` turn units even when it skips
 the merge.
 
 Nothing recurses. So a block that maps again uses the frame stack. A task can
-wait inside a block (phase 7).
+wait inside a block.
 
 A `Result` is a value of its own. The related names are `ok`, `error`,
 `Result.*`, and the instructions `IS_OK`, `RESULT_VALUE` and `TRY`. `TRY a b`
@@ -961,7 +961,7 @@ than from this page. The conventions a listing cannot show:
   (net and link also `.stdout`); android also has `canvas.frame` + `.shapes`,
   `widgets.frame` + `.tree`, `values.frame` + `.tree` (words in, Java reading
   out) and `storybook.agc`, one page per widget, played to its end by a test.
-- `fixtures/conformance/` holds the upstream goldens per phase: MANIFEST,
+- `fixtures/conformance/` holds the upstream goldens: MANIFEST,
   PROFILE, SKIP and `<name>.agcb` + `.agc` + `.expected`.
 
 A board that needs a HAL crate (a hardware abstraction layer) or its own

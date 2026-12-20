@@ -1,5 +1,4 @@
 //! `Int.*` of the profile (§18.5.1), with the errors of `vm/numbers.c`.
-//! `Int.times`, `upto` and `downto` call a block and wait for phase 5.
 
 use micro_diag::Code;
 use micro_value::Value;
