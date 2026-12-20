@@ -48,7 +48,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         screen = new Screen(this);
         widgets = new Widgets(this);
         FrameLayout both = new FrameLayout(this);
-        // The spike's SurfaceView goes first, under screen and widgets.
+        // The GPU SurfaceView goes first, under screen and widgets.
         // Skipping the extra hands over no window, so Canvas.vulkan keeps
         // answering false: the forced-failure path of the QA notes.
         boolean vulkan = getIntent() == null || getIntent().getBooleanExtra("vulkan", true);
@@ -200,7 +200,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         Native.event(Native.BACK, 0, 0, 0);
     }
 
-    /** The spike's surface: under the screen, handed to Vulkan in pixels. */
+    /** The GPU surface: under the screen, handed to Vulkan in pixels. */
     private final class Gpu extends SurfaceView implements SurfaceHolder.Callback {
         Gpu(Context context) {
             super(context);

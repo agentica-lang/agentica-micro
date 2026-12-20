@@ -1,220 +1,36 @@
-//! Vulkan spike: Bouncing balls on a `SurfaceView`, behind an opt-in.
+//! Vulkan Canvas backend: the program's `Canvas` words on a
+//! `SurfaceView`, behind the `Canvas.vulkan(true)` opt-in.
 //!
-//! Decision (card #1946): hand FFI to the NDK `libvulkan.so`, no new
-//! dependency. `ash` was rejected for a spike: it needs an approved exact
-//! version, a workspace entry and an `EXTERNAL` row, for one swapchain.
+//! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`,
+//! no new dependency (`ash` was rejected for one swapchain).
 //! `unsafe` lives only here and in `jni.rs`.
 //!
-//! The program still writes the same `Canvas` words (clear + circles, the
-//! highlight included); this module decodes a frame's words into discs and
-//! presents them FIFO from its own thread. Rects and lines are
-//! skipped (their word shapes are known); text is captured for the
-//! Java HUD overlay (see `HUD` below), never drawn here. A polygon, a
-//! sprite, a tree or
-//! an unknown word ends the decode, keeping what came before. One
-//! physical device is chosen, the first with a graphics queue, and its
-//! first graphics queue family (present support is rechecked against
-//! the surface): there is no other-device or other-family fallback.
-//! Anything failing — no Vulkan, no graphics+present queue, no usable
-//! format, a lost surface — turns the mode off and the Java painter takes
-//! the very next frames again, so the Canvas demo is the fallback.
+//! `gpu.rs` decodes a frame's words into one batch of triangles —
+//! rects (rounded ones fanned), circles, lines with round caps,
+//! polygons by ear-clipping, and textured sprite quads with their
+//! atlas rect, rotation and tint — plus the frame's texts for the
+//! Java HUD overlay. No glyphs are drawn here; text keeps the
+//! spike's HUD path. A frame this backend refuses (a tree, an
+//! unknown or truncated word, a crossed polygon, a sprite whose
+//! image is not held, or one past the vertex cap) is never taken:
+//! the mode turns off and the untouched Java painter draws it.
+//! Anything failing at runtime — no Vulkan, no graphics+present
+//! queue family, no usable format, a lost surface, a texture that
+//! will not upload — does the same, so the Canvas demo is always
+//! the fallback.
 //!
-//! A frame in flight at most: the fence is waited before the command
-//! buffer and the vertex buffer are reused, and `present` keeps the
-//! backpressure it has today because a frame is taken from the surface
-//! only here, one at a time, exactly as the UI thread took it.
+//! One physical device, its first graphics queue family (present
+//! support rechecked against the surface). One frame in flight:
+//! the fence is waited before the command and vertex buffers or a
+//! cached texture are reused or evicted, and `present` keeps its
+//! backpressure because the renderer takes a frame only after it
+//! decoded and textured it, one at a time, as the UI thread did.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const SEGMENTS: usize = 24;
-
-/// The most vertices one frame may take: the hub caps balls at 80, each a
-/// ball and a highlight of `SEGMENTS` triangles.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-const MAX_VERTICES: usize = 16_384;
-
-/// One vertex: a clip position, then the color as `0xAARRGGBB` floats.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub struct Vertex {
-    pub position: [f32; 2],
-    pub color: [f32; 4],
-}
-
-impl Vertex {
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    const SIZE: usize = std::mem::size_of::<Self>();
-}
-
-/// One `Canvas.text` of a frame, in dp, for the Java HUD overlay: the
-/// spike draws no glyphs, so the hub's header words travel this way.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub struct HudText {
-    pub x: f32,
-    pub y: f32,
-    pub size: f32,
-    pub anchor: f32,
-    pub color: u32,
-    pub text: String,
-}
-
-/// What a frame decodes to: the clear color (red, green, blue, alpha, each
-/// 0.0 to 1.0), the discs to draw over it, in dp mapped to clip space,
-/// and its texts for the HUD overlay.
-#[derive(Debug, Default, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub struct Decoded {
-    pub clear: [f32; 4],
-    pub vertices: Vec<Vertex>,
-    pub texts: Vec<HudText>,
-}
-
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn color(word: u32) -> [f32; 4] {
-    let channel = |shift: u32| ((word >> shift) & 0xff) as f32 / 255.0;
-    [channel(16), channel(8), channel(0), channel(24)]
-}
-
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn number(word: u32) -> f32 {
-    f32::from_bits(word)
-}
-
-/// Adds one filled disc as a triangle fan, in clip space. `dp` is the
-/// program's size, so the same words draw the same on any density.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn disc(out: &mut Vec<Vertex>, x: f32, y: f32, radius: f32, rgba: [f32; 4], dp: [f32; 2]) {
-    if out.len() + 3 * SEGMENTS > MAX_VERTICES
-        || radius <= 0.0
-        || !x.is_finite()
-        || !y.is_finite()
-        || !radius.is_finite()
-    {
-        return;
-    }
-    // The viewport height is positive, so clip y grows downward
-    // with dp y: -1 at the top, +1 at the bottom.
-    let clip = |px: f32, py: f32| [2.0 * px / dp[0] - 1.0, 2.0 * py / dp[1] - 1.0];
-    let center = Vertex {
-        position: clip(x, y),
-        color: rgba,
-    };
-    let rim = |i: usize| {
-        let angle = std::f32::consts::TAU * i as f32 / SEGMENTS as f32;
-        Vertex {
-            position: clip(x + radius * angle.cos(), y + radius * angle.sin()),
-            color: rgba,
-        }
-    };
-    for i in 0..SEGMENTS {
-        out.push(center);
-        out.push(rim(i));
-        out.push(rim(i + 1));
-    }
-}
-
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-const CLEAR: u32 = 1;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-const RECT: u32 = 2;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-const CIRCLE: u32 = 3;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-const LINE: u32 = 4;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-const TEXT: u32 = 6;
-
-/// Decodes the words of one `Canvas` frame (`canvas.rs`) into a clear and
-/// discs. Shapes the spike does not draw end the decode, keeping what was
-/// decoded; the vertex count is bounded by `MAX_VERTICES`.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub fn decode(words: &[u32], dp: [f32; 2]) -> Decoded {
-    let mut decoded = Decoded {
-        clear: [0.0, 0.0, 0.0, 1.0],
-        vertices: Vec::new(),
-        texts: Vec::new(),
-    };
-    if dp[0] <= 0.0 || dp[1] <= 0.0 || !dp[0].is_finite() || !dp[1].is_finite() {
-        return decoded;
-    }
-    let mut at = 0;
-    let word = |at: usize| words.get(at).copied();
-    while let Some(op) = word(at) {
-        match op {
-            CLEAR => {
-                let Some(c) = word(at + 1) else { break };
-                decoded.clear = color(c);
-                decoded.vertices.clear();
-                decoded.texts.clear();
-                at += 2;
-            }
-            CIRCLE => {
-                let (Some(x), Some(y), Some(r), Some(c)) =
-                    (word(at + 1), word(at + 2), word(at + 3), word(at + 4))
-                else {
-                    break;
-                };
-                disc(
-                    &mut decoded.vertices,
-                    number(x),
-                    number(y),
-                    number(r),
-                    color(c),
-                    dp,
-                );
-                at += 5;
-            }
-            RECT | LINE => at += 7,
-            TEXT => {
-                // x, y, size, anchor, color, then a length and its bytes.
-                let (Some(x), Some(y), Some(size), Some(anchor), Some(c), Some(len)) = (
-                    word(at + 1),
-                    word(at + 2),
-                    word(at + 3),
-                    word(at + 4),
-                    word(at + 5),
-                    word(at + 6),
-                ) else {
-                    break;
-                };
-                let len = len as usize;
-                let end = at + 7 + len.div_ceil(4);
-                if end > words.len() {
-                    break;
-                }
-                let (x, y, size, anchor) = (number(x), number(y), number(size), number(anchor));
-                if x.is_finite() && y.is_finite() && size.is_finite() && anchor.is_finite() {
-                    let mut bytes = Vec::with_capacity(len);
-                    for chunk in words[at + 7..end].iter() {
-                        bytes.extend_from_slice(&chunk.to_le_bytes());
-                    }
-                    bytes.truncate(len);
-                    if decoded.texts.len() < 8 {
-                        decoded.texts.push(HudText {
-                            x,
-                            y,
-                            size,
-                            anchor,
-                            color: c,
-                            text: String::from_utf8_lossy(&bytes).into_owned(),
-                        });
-                    }
-                }
-                at = end;
-            }
-            // Polygon, sprite, tree, or junk: not this spike's.
-            _ => break,
-        }
-        if at > words.len() {
-            break;
-        }
-    }
-    decoded
-}
+#[cfg_attr(not(target_os = "android"), allow(unused_imports))]
+pub(crate) use crate::gpu::{Batch, HudText, Vertex};
 
 /// The run the frames belong to: bumped by `reset` before a new run
 /// begins, so a renderer of an old run can never take its frames, even
@@ -475,10 +291,13 @@ pub(crate) fn alive() -> bool {
 #[allow(unsafe_code)]
 mod renderer {
     use super::{
-        ACTIVE, Decoded, DrawOutcome, MAX_VERTICES, SESSION, Vertex, classify_acquire,
-        classify_present, clear_hud, decode, set_hud,
+        ACTIVE, Batch, DrawOutcome, SESSION, Vertex, classify_acquire, classify_present, clear_hud,
+        set_hud,
     };
+    use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey};
+    use crate::image::Image;
     use crate::surface::{Surface, Taken};
+    use std::collections::BTreeMap;
     use std::ffi::c_void;
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
@@ -1037,6 +856,167 @@ mod renderer {
         flags: u32,
     }
 
+    #[repr(C)]
+    struct Extent3d {
+        width: u32,
+        height: u32,
+        depth: u32,
+    }
+
+    #[repr(C)]
+    struct Offset3d {
+        x: i32,
+        y: i32,
+        z: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct SubresourceRange {
+        aspect_mask: u32,
+        base_mip_level: u32,
+        level_count: u32,
+        base_array_layer: u32,
+        layer_count: u32,
+    }
+
+    #[repr(C)]
+    struct SubresourceLayers {
+        aspect_mask: u32,
+        mip_level: u32,
+        base_array_layer: u32,
+        layer_count: u32,
+    }
+
+    #[repr(C)]
+    struct ImageCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        image_type: i32,
+        format: i32,
+        extent: Extent3d,
+        mip_levels: u32,
+        array_layers: u32,
+        samples: i32,
+        tiling: i32,
+        usage: u32,
+        sharing_mode: i32,
+        queue_family_index_count: u32,
+        queue_family_indices: *const u32,
+        initial_layout: i32,
+    }
+
+    #[repr(C)]
+    struct ImageMemoryBarrier {
+        s_type: i32,
+        next: *const c_void,
+        src_access_mask: u32,
+        dst_access_mask: u32,
+        old_layout: i32,
+        new_layout: i32,
+        src_queue_family_index: u32,
+        dst_queue_family_index: u32,
+        image: Handle,
+        subresource_range: SubresourceRange,
+    }
+
+    #[repr(C)]
+    struct BufferImageCopy {
+        buffer_offset: u64,
+        buffer_row_length: u32,
+        buffer_image_height: u32,
+        image_subresource: SubresourceLayers,
+        image_offset: Offset3d,
+        image_extent: Extent3d,
+    }
+
+    #[repr(C)]
+    struct DescriptorSetLayoutBinding {
+        binding: u32,
+        descriptor_type: i32,
+        descriptor_count: u32,
+        stage_flags: u32,
+        immutable_samplers: *const c_void,
+    }
+
+    #[repr(C)]
+    struct DescriptorSetLayoutCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        binding_count: u32,
+        bindings: *const DescriptorSetLayoutBinding,
+    }
+
+    #[repr(C)]
+    struct DescriptorPoolSize {
+        descriptor_type: i32,
+        descriptor_count: u32,
+    }
+
+    #[repr(C)]
+    struct DescriptorPoolCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        max_sets: u32,
+        pool_size_count: u32,
+        pool_sizes: *const DescriptorPoolSize,
+    }
+
+    #[repr(C)]
+    struct DescriptorSetAllocateInfo {
+        s_type: i32,
+        next: *const c_void,
+        descriptor_pool: Handle,
+        descriptor_set_count: u32,
+        set_layouts: *const Handle,
+    }
+
+    #[repr(C)]
+    struct DescriptorImageInfo {
+        sampler: Handle,
+        image_view: Handle,
+        image_layout: i32,
+    }
+
+    #[repr(C)]
+    struct WriteDescriptorSet {
+        s_type: i32,
+        next: *const c_void,
+        dst_set: Handle,
+        dst_binding: u32,
+        dst_array_element: u32,
+        descriptor_count: u32,
+        descriptor_type: i32,
+        image_info: *const DescriptorImageInfo,
+        buffer_info: *const c_void,
+        texel_buffer_view: *const c_void,
+    }
+
+    #[repr(C)]
+    struct SamplerCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        mag_filter: i32,
+        min_filter: i32,
+        mipmap_mode: i32,
+        address_mode_u: i32,
+        address_mode_v: i32,
+        address_mode_w: i32,
+        mip_lod_bias: f32,
+        anisotropy_enable: u32,
+        max_anisotropy: f32,
+        compare_enable: u32,
+        compare_op: i32,
+        min_lod: f32,
+        max_lod: f32,
+        border_color: i32,
+        unnormalized_coordinates: u32,
+    }
+
     #[link(name = "vulkan")]
     unsafe extern "C" {
         fn vkCreateInstance(
@@ -1207,6 +1187,88 @@ mod renderer {
             timeout: u64,
         ) -> Result;
         fn vkResetFences(device: Handle, count: u32, fences: *const Handle) -> Result;
+        fn vkCreateImage(
+            device: Handle,
+            info: *const ImageCreateInfo,
+            alloc: *const c_void,
+            image: *mut Handle,
+        ) -> Result;
+        fn vkDestroyImage(device: Handle, image: Handle, alloc: *const c_void);
+        fn vkGetImageMemoryRequirements(
+            device: Handle,
+            image: Handle,
+            requirements: *mut MemoryRequirements,
+        );
+        fn vkBindImageMemory(device: Handle, image: Handle, memory: Handle, offset: u64) -> Result;
+        fn vkCreateSampler(
+            device: Handle,
+            info: *const SamplerCreateInfo,
+            alloc: *const c_void,
+            sampler: *mut Handle,
+        ) -> Result;
+        fn vkDestroySampler(device: Handle, sampler: Handle, alloc: *const c_void);
+        fn vkCreateDescriptorSetLayout(
+            device: Handle,
+            info: *const DescriptorSetLayoutCreateInfo,
+            alloc: *const c_void,
+            layout: *mut Handle,
+        ) -> Result;
+        fn vkDestroyDescriptorSetLayout(device: Handle, layout: Handle, alloc: *const c_void);
+        fn vkCreateDescriptorPool(
+            device: Handle,
+            info: *const DescriptorPoolCreateInfo,
+            alloc: *const c_void,
+            pool: *mut Handle,
+        ) -> Result;
+        fn vkDestroyDescriptorPool(device: Handle, pool: Handle, alloc: *const c_void);
+        fn vkAllocateDescriptorSets(
+            device: Handle,
+            info: *const DescriptorSetAllocateInfo,
+            sets: *mut Handle,
+        ) -> Result;
+        fn vkFreeDescriptorSets(
+            device: Handle,
+            pool: Handle,
+            count: u32,
+            sets: *const Handle,
+        ) -> Result;
+        fn vkUpdateDescriptorSets(
+            device: Handle,
+            write_count: u32,
+            writes: *const WriteDescriptorSet,
+            copy_count: u32,
+            copies: *const c_void,
+        );
+        fn vkCmdCopyBufferToImage(
+            buffer: Handle,
+            src: Handle,
+            dst: Handle,
+            layout: i32,
+            region_count: u32,
+            regions: *const BufferImageCopy,
+        );
+        fn vkCmdPipelineBarrier(
+            buffer: Handle,
+            src_stage: u32,
+            dst_stage: u32,
+            dependency_flags: u32,
+            memory_barrier_count: u32,
+            memory_barriers: *const c_void,
+            buffer_barrier_count: u32,
+            buffer_barriers: *const c_void,
+            image_barrier_count: u32,
+            image_barriers: *const ImageMemoryBarrier,
+        );
+        fn vkCmdBindDescriptorSets(
+            buffer: Handle,
+            bind_point: i32,
+            layout: Handle,
+            first_set: u32,
+            set_count: u32,
+            sets: *const Handle,
+            dynamic_count: u32,
+            dynamics: *const u32,
+        );
     }
 
     type CreateAndroidSurface = unsafe extern "C" fn(
@@ -1302,6 +1364,21 @@ mod renderer {
         assert!(std::mem::offset_of!(MemoryProperties, heaps) == 264);
         assert!(std::mem::size_of::<QueueFamily>() == 24);
         assert!(std::mem::offset_of!(QueueFamily, granularity) == 12);
+        assert!(std::mem::size_of::<ImageCreateInfo>() == 88);
+        assert!(std::mem::offset_of!(ImageCreateInfo, extent) == 28);
+        assert!(std::mem::offset_of!(ImageCreateInfo, initial_layout) == 80);
+        assert!(std::mem::size_of::<ImageMemoryBarrier>() == 72);
+        assert!(std::mem::offset_of!(ImageMemoryBarrier, image) == 40);
+        assert!(std::mem::size_of::<BufferImageCopy>() == 56);
+        assert!(std::mem::offset_of!(BufferImageCopy, image_offset) == 32);
+        assert!(std::mem::size_of::<SamplerCreateInfo>() == 80);
+        assert!(std::mem::size_of::<DescriptorSetLayoutCreateInfo>() == 32);
+        assert!(std::mem::size_of::<DescriptorPoolCreateInfo>() == 40);
+        assert!(std::mem::size_of::<DescriptorSetAllocateInfo>() == 40);
+        assert!(std::mem::size_of::<WriteDescriptorSet>() == 64);
+        assert!(std::mem::offset_of!(WriteDescriptorSet, image_info) == 40);
+        assert!(std::mem::size_of::<DescriptorImageInfo>() == 24);
+        assert!(std::mem::size_of::<SubresourceRange>() == 20);
     };
 
     fn instance_proc<T: Sized>(instance: Handle, name: &[u8]) -> Option<T> {
@@ -1332,6 +1409,17 @@ mod renderer {
         layout: Handle,
     }
 
+    /// One uploaded texture: its image, memory, view and the
+    /// descriptor set that samples it. Lives in the cache until
+    /// `gpu::TextureCache` names it for eviction.
+    struct TextureEntry {
+        key: TextureKey,
+        image: Handle,
+        memory: Handle,
+        view: Handle,
+        set: Handle,
+    }
+
     struct Renderer {
         instance: Handle,
         device: Handle,
@@ -1351,6 +1439,13 @@ mod renderer {
         vertex_mapped: *mut c_void,
         image_ready: Handle,
         fence: Handle,
+        upload_commands: Handle,
+        desc_layout: Handle,
+        desc_pool: Handle,
+        sampler: Handle,
+        textures: Vec<TextureEntry>,
+        cache: TextureCache,
+        white: Option<Box<TextureEntry>>,
     }
 
     impl Renderer {
@@ -1545,6 +1640,13 @@ mod renderer {
                     vertex_mapped: std::ptr::null_mut(),
                     image_ready: NULL,
                     fence: NULL,
+                    upload_commands: NULL,
+                    desc_layout: NULL,
+                    desc_pool: NULL,
+                    sampler: NULL,
+                    textures: Vec::new(),
+                    cache: TextureCache::new(),
+                    white: None,
                 })
             }
         }
@@ -1999,8 +2101,8 @@ mod renderer {
                 // pCode must be 4-byte aligned; a plain &[u8] is not.
                 #[repr(align(4))]
                 struct Spv<const N: usize>([u8; N]);
-                const VERT: Spv<1044> = Spv(*include_bytes!("../shaders/ball_vert.spv"));
-                const FRAG: Spv<444> = Spv(*include_bytes!("../shaders/ball_frag.spv"));
+                const VERT: Spv<1188> = Spv(*include_bytes!("../shaders/canvas_vert.spv"));
+                const FRAG: Spv<724> = Spv(*include_bytes!("../shaders/canvas_frag.spv"));
                 let vert = shader(&VERT.0, "vertex")?;
                 let frag = match shader(&FRAG.0, "fragment") {
                     Some(frag) => frag,
@@ -2038,6 +2140,10 @@ mod renderer {
                     stride: Vertex::SIZE as u32,
                     input_rate: 0,
                 }];
+                if self.desc_layout.is_null() {
+                    fail(self.device, vert, frag);
+                    return None;
+                }
                 let attributes = [
                     VertexAttribute {
                         location: 0,
@@ -2051,6 +2157,12 @@ mod renderer {
                         format: 109,
                         offset: 8,
                     },
+                    VertexAttribute {
+                        location: 2,
+                        binding: 0,
+                        format: 103,
+                        offset: 24,
+                    },
                 ];
                 let vertex_input = VertexInputState {
                     s_type: 19,
@@ -2058,7 +2170,7 @@ mod renderer {
                     flags: 0,
                     binding_count: 1,
                     bindings: bindings.as_ptr(),
-                    attribute_count: 2,
+                    attribute_count: 3,
                     attributes: attributes.as_ptr(),
                 };
                 let assembly = InputAssemblyState {
@@ -2135,8 +2247,8 @@ mod renderer {
                     s_type: 30,
                     next: std::ptr::null(),
                     flags: 0,
-                    set_layout_count: 0,
-                    set_layouts: std::ptr::null(),
+                    set_layout_count: 1,
+                    set_layouts: &self.desc_layout,
                     push_constant_count: 0,
                     push_constants: std::ptr::null(),
                 };
@@ -2203,15 +2315,21 @@ mod renderer {
             // null, so draw never sees a half-made frame and the next
             // prepare retries from nothing.
             unsafe {
-                if !self.pool.is_null() && !self.commands.is_null() && !self.vertex_buffer.is_null()
+                if !self.pool.is_null()
+                    && !self.commands.is_null()
+                    && !self.upload_commands.is_null()
+                    && !self.vertex_buffer.is_null()
+                    && !self.desc_pool.is_null()
                 {
                     return self.make_sync();
                 }
                 self.drop_sync();
+                self.drop_descriptors();
                 if !self.pool.is_null() {
                     vkDestroyCommandPool(self.device, self.pool, std::ptr::null());
                     self.pool = NULL;
                     self.commands = NULL;
+                    self.upload_commands = NULL;
                 }
                 if !self.vertex_buffer.is_null() {
                     if !self.vertex_mapped.is_null() {
@@ -2247,6 +2365,13 @@ mod renderer {
                 let mut commands: Handle = NULL;
                 if vkAllocateCommandBuffers(self.device, &alloc, &mut commands) != OK
                     || commands.is_null()
+                {
+                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
+                    return false;
+                }
+                let mut upload_commands: Handle = NULL;
+                if vkAllocateCommandBuffers(self.device, &alloc, &mut upload_commands) != OK
+                    || upload_commands.is_null()
                 {
                     vkDestroyCommandPool(self.device, pool, std::ptr::null());
                     return false;
@@ -2312,9 +2437,13 @@ mod renderer {
                 }
                 self.pool = pool;
                 self.commands = commands;
+                self.upload_commands = upload_commands;
                 self.vertex_buffer = buffer;
                 self.vertex_memory = memory;
                 self.vertex_mapped = mapped;
+                if !self.make_textures() {
+                    return false;
+                }
                 self.make_sync()
             }
         }
@@ -2373,9 +2502,675 @@ mod renderer {
             }
         }
 
-        // SAFETY: same contract as `make_swapchain`; `decoded` fits the
+        /// The first memory type for `requirements` carrying every
+        /// flag in `want`, or `None` (the caller retries with 0).
+        fn find_memory(&self, requirements: &MemoryRequirements, want: u32) -> Option<u32> {
+            // SAFETY: the physical device is live on this thread.
+            unsafe {
+                let mut properties: MemoryProperties = std::mem::zeroed();
+                vkGetPhysicalDeviceMemoryProperties(self.physical, &mut properties);
+                (0..properties.type_count.min(32) as usize)
+                    .find(|index| {
+                        requirements.memory_type_bits & (1u32 << *index) != 0
+                            && properties.types[*index].property_flags & want == want
+                    })
+                    .map(|index| index as u32)
+            }
+        }
+
+        // SAFETY: same contract as `make_swapchain`. Creates the
+        // descriptor layout, sampler and pool plus the white
+        // texture geometry samples, in locals first: a failure
+        // drops what this attempt made and leaves the fields null.
+        unsafe fn make_textures(&mut self) -> bool {
+            // SAFETY: checked creates; handles destroyed once, here
+            // or in `drop_descriptors`.
+            unsafe {
+                if !self.desc_pool.is_null() && !self.sampler.is_null() {
+                    return true;
+                }
+                self.drop_descriptors();
+                let binding = DescriptorSetLayoutBinding {
+                    binding: 0,
+                    descriptor_type: 1,
+                    descriptor_count: 1,
+                    stage_flags: STAGE_FRAGMENT as u32,
+                    immutable_samplers: std::ptr::null(),
+                };
+                let layout_info = DescriptorSetLayoutCreateInfo {
+                    s_type: 32,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    binding_count: 1,
+                    bindings: &binding,
+                };
+                let mut layout: Handle = NULL;
+                if vkCreateDescriptorSetLayout(
+                    self.device,
+                    &layout_info,
+                    std::ptr::null(),
+                    &mut layout,
+                ) != OK
+                    || layout.is_null()
+                {
+                    return false;
+                }
+                self.desc_layout = layout;
+                let sampler_info = SamplerCreateInfo {
+                    s_type: 31,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    mag_filter: 0,
+                    min_filter: 0,
+                    mipmap_mode: 0,
+                    address_mode_u: 2,
+                    address_mode_v: 2,
+                    address_mode_w: 2,
+                    mip_lod_bias: 0.0,
+                    anisotropy_enable: 0,
+                    max_anisotropy: 1.0,
+                    compare_enable: 0,
+                    compare_op: 0,
+                    min_lod: 0.0,
+                    max_lod: 0.0,
+                    border_color: 0,
+                    unnormalized_coordinates: 0,
+                };
+                let mut sampler: Handle = NULL;
+                if vkCreateSampler(self.device, &sampler_info, std::ptr::null(), &mut sampler) != OK
+                    || sampler.is_null()
+                {
+                    self.drop_descriptors();
+                    return false;
+                }
+                self.sampler = sampler;
+                // FREE_DESCRIPTOR_SET: an evicted texture releases
+                // its set back to the pool.
+                let sizes = [DescriptorPoolSize {
+                    descriptor_type: 1,
+                    descriptor_count: (MAX_TEXTURES + 1) as u32,
+                }];
+                let pool_info = DescriptorPoolCreateInfo {
+                    s_type: 33,
+                    next: std::ptr::null(),
+                    flags: 0x1,
+                    max_sets: (MAX_TEXTURES + 1) as u32,
+                    pool_size_count: 1,
+                    pool_sizes: sizes.as_ptr(),
+                };
+                let mut pool: Handle = NULL;
+                if vkCreateDescriptorPool(self.device, &pool_info, std::ptr::null(), &mut pool)
+                    != OK
+                    || pool.is_null()
+                {
+                    self.drop_descriptors();
+                    return false;
+                }
+                self.desc_pool = pool;
+                match self.make_texture_entry(TextureKey::WHITE, &[0xFFFF_FFFF]) {
+                    Some(white) => {
+                        self.white = Some(Box::new(white));
+                        true
+                    }
+                    None => {
+                        self.drop_descriptors();
+                        false
+                    }
+                }
+            }
+        }
+
+        // SAFETY: same contract as `make_swapchain`; drops every
+        // texture and the descriptor objects behind them.
+        unsafe fn drop_descriptors(&mut self) {
+            // SAFETY: the device is idle first, so no set is freed
+            // under a pending draw; null fields are skipped.
+            unsafe {
+                if self.device.is_null() {
+                    return;
+                }
+                vkDeviceWaitIdle(self.device);
+                for entry in std::mem::take(&mut self.textures) {
+                    self.destroy_entry_handles(&entry);
+                }
+                if let Some(white) = self.white.take() {
+                    self.destroy_entry_handles(&white);
+                }
+                self.cache.clear();
+                if !self.desc_pool.is_null() {
+                    vkDestroyDescriptorPool(self.device, self.desc_pool, std::ptr::null());
+                    self.desc_pool = NULL;
+                }
+                if !self.sampler.is_null() {
+                    vkDestroySampler(self.device, self.sampler, std::ptr::null());
+                    self.sampler = NULL;
+                }
+                if !self.desc_layout.is_null() {
+                    vkDestroyDescriptorSetLayout(self.device, self.desc_layout, std::ptr::null());
+                    self.desc_layout = NULL;
+                }
+            }
+        }
+
+        // SAFETY: same contract; `entry` is owned by the caller.
+        unsafe fn destroy_entry_handles(&self, entry: &TextureEntry) {
+            // SAFETY: each handle non-null is destroyed once, here.
+            unsafe {
+                if !self.desc_pool.is_null() && !entry.set.is_null() {
+                    vkFreeDescriptorSets(self.device, self.desc_pool, 1, &entry.set);
+                }
+                if !entry.view.is_null() {
+                    vkDestroyImageView(self.device, entry.view, std::ptr::null());
+                }
+                if !entry.image.is_null() {
+                    vkDestroyImage(self.device, entry.image, std::ptr::null());
+                }
+                if !entry.memory.is_null() {
+                    vkFreeMemory(self.device, entry.memory, std::ptr::null());
+                }
+            }
+        }
+
+        // SAFETY: same contract. Evicts one cached texture: the
+        // device idles first (the frame before it was fenced, and
+        // the frame naming it has not been recorded), then its
+        // handles die and the pure cache forgets it.
+        unsafe fn destroy_texture(&mut self, key: TextureKey) {
+            // SAFETY: as above.
+            unsafe {
+                vkDeviceWaitIdle(self.device);
+                if let Some(at) = self.textures.iter().position(|entry| entry.key == key) {
+                    let entry = self.textures.remove(at);
+                    self.destroy_entry_handles(&entry);
+                }
+                self.cache.remove(key);
+            }
+        }
+
+        // SAFETY: same contract. Uploads `pixels` (each `0xAARRGGBB`)
+        // as a B8G8R8A8 image — the words' own little-endian bytes
+        // are already B, G, R, A — and returns its entry, or `None`
+        // having destroyed whatever this attempt made.
+        unsafe fn make_texture_entry(
+            &mut self,
+            key: TextureKey,
+            pixels: &[u32],
+        ) -> Option<TextureEntry> {
+            // SAFETY: every create is checked; the staging buffer
+            // and any partial texture are destroyed on failure.
+            unsafe {
+                if self.upload_commands.is_null()
+                    || pixels.is_empty()
+                    || key.columns == 0
+                    || key.rows == 0
+                {
+                    return None;
+                }
+                let device = self.device;
+                let mut staging: Handle = NULL;
+                let mut staging_memory: Handle = NULL;
+                let mut image: Handle = NULL;
+                let mut memory: Handle = NULL;
+                let mut view: Handle = NULL;
+                let mut set: Handle = NULL;
+                let bytes = (pixels.len() * 4) as u64;
+                let fail = |image: Handle,
+                            memory: Handle,
+                            view: Handle,
+                            set: Handle,
+                            staging: Handle,
+                            staging_memory: Handle,
+                            pool: Handle| {
+                    if !pool.is_null() && !set.is_null() {
+                        vkFreeDescriptorSets(device, pool, 1, &set);
+                    }
+                    if !view.is_null() {
+                        vkDestroyImageView(device, view, std::ptr::null());
+                    }
+                    if !image.is_null() {
+                        vkDestroyImage(device, image, std::ptr::null());
+                    }
+                    if !memory.is_null() {
+                        vkFreeMemory(device, memory, std::ptr::null());
+                    }
+                    if !staging.is_null() {
+                        vkDestroyBuffer(device, staging, std::ptr::null());
+                    }
+                    if !staging_memory.is_null() {
+                        vkFreeMemory(device, staging_memory, std::ptr::null());
+                    }
+                };
+                let buffer_info = BufferCreateInfo {
+                    s_type: 12,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    size: bytes,
+                    usage: 0x1,
+                    sharing_mode: 0,
+                    queue_family_index_count: 0,
+                    queue_family_indices: std::ptr::null(),
+                };
+                if vkCreateBuffer(device, &buffer_info, std::ptr::null(), &mut staging) != OK
+                    || staging.is_null()
+                {
+                    return None;
+                }
+                let mut requirements: MemoryRequirements = std::mem::zeroed();
+                vkGetBufferMemoryRequirements(device, staging, &mut requirements);
+                let Some(host) = self
+                    .find_memory(&requirements, 0x6)
+                    .or_else(|| self.find_memory(&requirements, 0))
+                else {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                };
+                let mem_info = MemoryAllocateInfo {
+                    s_type: 5,
+                    next: std::ptr::null(),
+                    allocation_size: requirements.size,
+                    memory_type_index: host,
+                };
+                if vkAllocateMemory(device, &mem_info, std::ptr::null(), &mut staging_memory) != OK
+                    || staging_memory.is_null()
+                {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                if vkBindBufferMemory(device, staging, staging_memory, 0) != OK {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let mut mapped: *mut c_void = std::ptr::null_mut();
+                if vkMapMemory(device, staging_memory, 0, u64::MAX, 0, &mut mapped) != OK
+                    || mapped.is_null()
+                {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                std::ptr::copy_nonoverlapping(
+                    pixels.as_ptr().cast::<u8>(),
+                    mapped.cast::<u8>(),
+                    pixels.len() * 4,
+                );
+                vkUnmapMemory(device, staging_memory);
+                let image_info = ImageCreateInfo {
+                    s_type: 14,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    image_type: 1,
+                    format: 44,
+                    extent: Extent3d {
+                        width: key.columns,
+                        height: key.rows,
+                        depth: 1,
+                    },
+                    mip_levels: 1,
+                    array_layers: 1,
+                    samples: 1,
+                    tiling: 0,
+                    usage: 0x2 | 0x4,
+                    sharing_mode: 0,
+                    queue_family_index_count: 0,
+                    queue_family_indices: std::ptr::null(),
+                    initial_layout: 0,
+                };
+                if vkCreateImage(device, &image_info, std::ptr::null(), &mut image) != OK
+                    || image.is_null()
+                {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let mut img_requirements: MemoryRequirements = std::mem::zeroed();
+                vkGetImageMemoryRequirements(device, image, &mut img_requirements);
+                let Some(local) = self
+                    .find_memory(&img_requirements, 0x1)
+                    .or_else(|| self.find_memory(&img_requirements, 0))
+                else {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                };
+                let img_mem_info = MemoryAllocateInfo {
+                    s_type: 5,
+                    next: std::ptr::null(),
+                    allocation_size: img_requirements.size,
+                    memory_type_index: local,
+                };
+                if vkAllocateMemory(device, &img_mem_info, std::ptr::null(), &mut memory) != OK
+                    || memory.is_null()
+                    || vkBindImageMemory(device, image, memory, 0) != OK
+                {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let commands = self.upload_commands;
+                if vkResetCommandBuffer(commands, 0) != OK {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let begin = CommandBufferBeginInfo {
+                    s_type: 42,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    inheritance: std::ptr::null(),
+                };
+                if vkBeginCommandBuffer(commands, &begin) != OK {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let range = SubresourceRange {
+                    aspect_mask: 0x1,
+                    base_mip_level: 0,
+                    level_count: 1,
+                    base_array_layer: 0,
+                    layer_count: 1,
+                };
+                let first = ImageMemoryBarrier {
+                    s_type: 45,
+                    next: std::ptr::null(),
+                    src_access_mask: 0,
+                    dst_access_mask: 0x1000,
+                    old_layout: 0,
+                    new_layout: 7,
+                    src_queue_family_index: 0xFFFF_FFFF,
+                    dst_queue_family_index: 0xFFFF_FFFF,
+                    image,
+                    subresource_range: range,
+                };
+                vkCmdPipelineBarrier(
+                    commands,
+                    0x1,
+                    0x1000,
+                    0,
+                    0,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    1,
+                    &first,
+                );
+                let copy = BufferImageCopy {
+                    buffer_offset: 0,
+                    buffer_row_length: 0,
+                    buffer_image_height: 0,
+                    image_subresource: SubresourceLayers {
+                        aspect_mask: 0x1,
+                        mip_level: 0,
+                        base_array_layer: 0,
+                        layer_count: 1,
+                    },
+                    image_offset: Offset3d { x: 0, y: 0, z: 0 },
+                    image_extent: Extent3d {
+                        width: key.columns,
+                        height: key.rows,
+                        depth: 1,
+                    },
+                };
+                vkCmdCopyBufferToImage(commands, staging, image, 7, 1, &copy);
+                let second = ImageMemoryBarrier {
+                    s_type: 45,
+                    next: std::ptr::null(),
+                    src_access_mask: 0x1000,
+                    dst_access_mask: 0x20,
+                    old_layout: 7,
+                    new_layout: 5,
+                    src_queue_family_index: 0xFFFF_FFFF,
+                    dst_queue_family_index: 0xFFFF_FFFF,
+                    image,
+                    subresource_range: range,
+                };
+                vkCmdPipelineBarrier(
+                    commands,
+                    0x1000,
+                    0x10,
+                    0,
+                    0,
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    1,
+                    &second,
+                );
+                if vkEndCommandBuffer(commands) != OK {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let submit = SubmitInfo {
+                    s_type: 4,
+                    next: std::ptr::null(),
+                    wait_count: 0,
+                    waits: std::ptr::null(),
+                    wait_stages: std::ptr::null(),
+                    command_count: 1,
+                    commands: &commands,
+                    signal_count: 0,
+                    signals: std::ptr::null(),
+                };
+                if vkQueueSubmit(self.queue, 1, &submit, NULL) != OK
+                    || vkDeviceWaitIdle(device) != OK
+                {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let view_info = ImageViewCreateInfo {
+                    s_type: 15,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    image,
+                    view_type: 1,
+                    format: 44,
+                    components: [0, 1, 2, 3],
+                    subresource_range: [0x1, 0, 1, 0, 1],
+                };
+                if vkCreateImageView(device, &view_info, std::ptr::null(), &mut view) != OK
+                    || view.is_null()
+                {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let alloc_info = DescriptorSetAllocateInfo {
+                    s_type: 34,
+                    next: std::ptr::null(),
+                    descriptor_pool: self.desc_pool,
+                    descriptor_set_count: 1,
+                    set_layouts: &self.desc_layout,
+                };
+                if vkAllocateDescriptorSets(device, &alloc_info, &mut set) != OK || set.is_null() {
+                    fail(
+                        image,
+                        memory,
+                        view,
+                        set,
+                        staging,
+                        staging_memory,
+                        self.desc_pool,
+                    );
+                    return None;
+                }
+                let image_info_write = DescriptorImageInfo {
+                    sampler: self.sampler,
+                    image_view: view,
+                    image_layout: 5,
+                };
+                let write = WriteDescriptorSet {
+                    s_type: 35,
+                    next: std::ptr::null(),
+                    dst_set: set,
+                    dst_binding: 0,
+                    dst_array_element: 0,
+                    descriptor_count: 1,
+                    descriptor_type: 1,
+                    image_info: &image_info_write,
+                    buffer_info: std::ptr::null(),
+                    texel_buffer_view: std::ptr::null(),
+                };
+                vkUpdateDescriptorSets(device, 1, &write, 0, std::ptr::null());
+                vkDestroyBuffer(device, staging, std::ptr::null());
+                vkFreeMemory(device, staging_memory, std::ptr::null());
+                Some(TextureEntry {
+                    key,
+                    image,
+                    memory,
+                    view,
+                    set,
+                })
+            }
+        }
+
+        // SAFETY: same contract. Makes every texture `batch`
+        // samples resident, evicting by the pure cache's plan.
+        // `false` leaves the cache consistent (evictions already
+        // destroyed and forgotten, inserts only on success) and
+        // the caller falls back without taking the frame.
+        unsafe fn ensure_textures(
+            &mut self,
+            batch: &Batch,
+            images: &BTreeMap<u32, std::sync::Arc<Image>>,
+        ) -> bool {
+            // SAFETY: uploads and evictions are the checked steps
+            // above; the image map is the frame's own.
+            unsafe {
+                if self.white.is_none() && !self.make_textures() {
+                    return false;
+                }
+                let protected = batch.texture_keys();
+                for key in &protected {
+                    let held = self.cache.contains(*key)
+                        && self.textures.iter().any(|entry| entry.key == *key);
+                    if held {
+                        self.cache.touch(*key);
+                        continue;
+                    }
+                    // Heal a bookkeeping slip before planning: a
+                    // key the cache holds without handles is a miss.
+                    self.cache.remove(*key);
+                    let Some(image) = images.get(&key.id) else {
+                        return false;
+                    };
+                    let token = std::ptr::from_ref(image.as_ref()) as usize as u64;
+                    if token != key.token
+                        || key.columns != image.columns as u32
+                        || key.rows != image.rows() as u32
+                    {
+                        return false;
+                    }
+                    let bytes = TextureCache::key_bytes(*key);
+                    let Some(evict) = self.cache.plan_insert(*key, bytes, &protected) else {
+                        return false;
+                    };
+                    for old in evict {
+                        self.destroy_texture(old);
+                    }
+                    match self.make_texture_entry(*key, &image.pixels) {
+                        Some(entry) => {
+                            self.textures.push(entry);
+                            self.cache.insert(*key, bytes);
+                        }
+                        None => return false,
+                    }
+                }
+                true
+            }
+        }
+
+        // SAFETY: same contract as `make_swapchain`; `batch` fits the
         // bounded vertex buffer by construction.
-        unsafe fn draw(&mut self, decoded: &Decoded) -> DrawOutcome {
+        unsafe fn draw(&mut self, batch: &Batch) -> DrawOutcome {
             // SAFETY: waits are bounded and checked; a failed command
             // path reports Fallback so the caller rebuilds sync objects
             // instead of reusing possibly-signaled semaphores.
@@ -2409,7 +3204,26 @@ mod renderer {
                 if image as usize >= swapchain.views.len() {
                     return Fallback;
                 }
-                let vertices = &decoded.vertices;
+                // Every run's set must be resident before anything
+                // is recorded (the caller ensured them pre-take;
+                // a miss here is a bookkeeping slip, so fall back
+                // rather than draw with a stale handle).
+                let white = match self.white.as_deref() {
+                    Some(white) => white.set,
+                    None => return Fallback,
+                };
+                let mut run_sets: Vec<Handle> = Vec::with_capacity(batch.runs.len());
+                for run in &batch.runs {
+                    let set = match run.texture {
+                        None => white,
+                        Some(key) => match self.textures.iter().find(|e| e.key == key) {
+                            Some(entry) => entry.set,
+                            None => return Fallback,
+                        },
+                    };
+                    run_sets.push(set);
+                }
+                let vertices = &batch.vertices;
                 std::ptr::copy_nonoverlapping(
                     vertices.as_ptr().cast::<u8>(),
                     self.vertex_mapped.cast::<u8>(),
@@ -2428,9 +3242,7 @@ mod renderer {
                     return Fallback;
                 }
                 let framebuffer = swapchain.views[image as usize].1;
-                let clear = ClearValue {
-                    color: decoded.clear,
-                };
+                let clear = ClearValue { color: batch.clear };
                 let begin_pass = RenderPassBeginInfo {
                     s_type: 43,
                     next: std::ptr::null(),
@@ -2459,7 +3271,19 @@ mod renderer {
                 vkCmdSetScissor(self.commands, 0, 1, &scissor);
                 let offset = 0u64;
                 vkCmdBindVertexBuffers(self.commands, 0, 1, &self.vertex_buffer, &offset);
-                vkCmdDraw(self.commands, vertices.len() as u32, 1, 0, 0);
+                for (run, set) in batch.runs.iter().zip(run_sets.iter()) {
+                    vkCmdBindDescriptorSets(
+                        self.commands,
+                        0,
+                        swapchain.layout,
+                        0,
+                        1,
+                        set,
+                        0,
+                        std::ptr::null(),
+                    );
+                    vkCmdDraw(self.commands, run.count, 1, run.first, 0);
+                }
                 vkCmdEndRenderPass(self.commands);
                 if vkEndCommandBuffer(self.commands) != OK {
                     return Fallback;
@@ -2547,6 +3371,7 @@ mod renderer {
             unsafe {
                 self.drop_swapchain();
                 self.drop_sync();
+                self.drop_descriptors();
                 if !self.vertex_mapped.is_null() {
                     vkUnmapMemory(self.device, self.vertex_memory);
                     self.vertex_mapped = std::ptr::null_mut();
@@ -2982,63 +3807,90 @@ mod renderer {
             if !ready {
                 continue 'outer;
             }
-            match surface.take() {
-                Taken::Frame(frame) => {
-                    if session_now() != session {
-                        break 'outer;
-                    }
-                    let Some(renderer) = renderer.as_mut() else {
+            // Look before taking: a frame this backend refuses
+            // stays in the surface, the mode turns off, and the
+            // Java painter takes it next — present() parks only
+            // until that take, as it always has.
+            let Some(frame) = surface.peek() else {
+                match surface.take() {
+                    Taken::Ended => break 'outer,
+                    _ => {
+                        std::thread::sleep(Duration::from_millis(1));
                         continue 'outer;
-                    };
-                    let (w, h) = surface.size();
-                    let decoded = decode(&frame.words, [w, h]);
-                    // SAFETY: the render thread drew the last frame; the
-                    // fence inside guards reuse.
-                    let outcome = unsafe { renderer.draw(&decoded) };
-                    use super::DrawOutcome::{
-                        Fallback, Presented, PresentedRecreate, Recreate, Skip,
-                    };
-                    match outcome {
-                        Presented => {
-                            set_hud(&decoded.texts, session);
-                            if !renderer.announced {
-                                renderer.announced = true;
-                                renderer.log("vulkan: presenting balls (FIFO)");
-                            }
-                        }
-                        PresentedRecreate => {
-                            if !renderer.announced {
-                                renderer.announced = true;
-                                renderer.log("vulkan: presenting balls (FIFO)");
-                            }
-                            // SAFETY: as above; rebuilt once, a failure
-                            // here is a fallback, never a retry loop.
-                            let ready = unsafe { recreate(renderer) };
-                            if !ready {
-                                fallback(renderer);
-                            } else {
-                                // Activation again: no text of the old
-                                // swapchain, then this frame's own.
-                                clear_hud();
-                                set_hud(&decoded.texts, session);
-                            }
-                        }
-                        Skip => {}
-                        Recreate => {
-                            // SAFETY: as above.
-                            let ready = unsafe { recreate(renderer) };
-                            if !ready {
-                                fallback(renderer);
-                            } else if renderer.wanted {
-                                clear_hud();
-                            }
-                        }
-                        Fallback => fallback(renderer),
                     }
                 }
-                Taken::Ended => break 'outer,
-                Taken::Nothing => {
+            };
+            {
+                if session_now() != session {
+                    break 'outer;
+                }
+                let Some(renderer) = renderer.as_mut() else {
+                    continue 'outer;
+                };
+                let (w, h) = surface.size();
+                if !(w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()) {
                     std::thread::sleep(Duration::from_millis(1));
+                    continue 'outer;
+                }
+                let batch = crate::gpu::decode(&frame, [w, h]);
+                if batch.unsupported.is_some() {
+                    fallback(renderer);
+                    continue 'outer;
+                }
+                // SAFETY: textures upload on this thread, between
+                // frames; a failure falls back untaken, as above.
+                if !unsafe { renderer.ensure_textures(&batch, &frame.images) } {
+                    fallback(renderer);
+                    continue 'outer;
+                }
+                if session_now() != session {
+                    break 'outer;
+                }
+                // Still the frame decoded? A newer present (a new
+                // run) replaced it while texturing: look again.
+                if surface.take_matching(&frame).is_none() {
+                    continue 'outer;
+                }
+                // SAFETY: the render thread drew the last frame; the
+                // fence inside guards reuse.
+                let outcome = unsafe { renderer.draw(&batch) };
+                use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
+                match outcome {
+                    Presented => {
+                        set_hud(&batch.texts, session);
+                        if !renderer.announced {
+                            renderer.announced = true;
+                            renderer.log("vulkan: presenting Canvas (FIFO)");
+                        }
+                    }
+                    PresentedRecreate => {
+                        if !renderer.announced {
+                            renderer.announced = true;
+                            renderer.log("vulkan: presenting Canvas (FIFO)");
+                        }
+                        // SAFETY: as above; rebuilt once, a failure
+                        // here is a fallback, never a retry loop.
+                        let ready = unsafe { recreate(renderer) };
+                        if !ready {
+                            fallback(renderer);
+                        } else {
+                            // Activation again: no text of the old
+                            // swapchain, then this frame's own.
+                            clear_hud();
+                            set_hud(&batch.texts, session);
+                        }
+                    }
+                    Skip => {}
+                    Recreate => {
+                        // SAFETY: as above.
+                        let ready = unsafe { recreate(renderer) };
+                        if !ready {
+                            fallback(renderer);
+                        } else if renderer.wanted {
+                            clear_hud();
+                        }
+                    }
+                    Fallback => fallback(renderer),
                 }
             }
         }
@@ -3069,123 +3921,9 @@ mod renderer {
 #[cfg(test)]
 mod tests {
     use super::{
-        DrawOutcome, SEGMENTS, Vertex, active, classify_acquire, classify_present, current_session,
-        decode, reset, set_enabled,
+        DrawOutcome, active, classify_acquire, classify_present, current_session, reset,
+        set_enabled,
     };
-
-    fn word(x: f32) -> u32 {
-        x.to_bits()
-    }
-
-    #[test]
-    fn ball_near_the_top_maps_to_negative_y() {
-        // With a positive viewport height, clip y -1 is the top of the
-        // surface: a ball at y=10 of 100 is near the top, at -0.8.
-        let words = [3, word(50.0), word(10.0), word(5.0), 0xFFFF0000];
-        let decoded = decode(&words, [100.0, 100.0]);
-        assert_eq!(decoded.vertices.len(), SEGMENTS * 3);
-        assert!((decoded.vertices[0].position[1] + 0.8).abs() < 1e-6);
-        assert!((decoded.vertices[0].position[0]).abs() < 1e-6);
-    }
-
-    #[test]
-    fn clear_only() {
-        let decoded = decode(&[1, 0xFF0E0E14], [100.0, 200.0]);
-        assert_eq!(decoded.vertices.len(), 0);
-        assert!((decoded.clear[0] - 0x0E as f32 / 255.0).abs() < 1e-6);
-        assert!((decoded.clear[3] - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn one_ball_is_a_disc() {
-        let mut words = vec![1, 0xFF000000, 3];
-        words.extend([word(50.0), word(100.0), word(10.0), 0xFFFF0000]);
-        let decoded = decode(&words, [100.0, 200.0]);
-        assert_eq!(decoded.vertices.len(), SEGMENTS * 3);
-        let center = decoded.vertices[0];
-        assert!((center.position[0]).abs() < 1e-6);
-        assert!((center.position[1]).abs() < 1e-6);
-        assert_eq!(center.color, [1.0, 0.0, 0.0, 1.0]);
-        for vertex in &decoded.vertices {
-            assert!(vertex.position[0].abs() <= 1.2);
-            assert!(vertex.position[1].abs() <= 1.2);
-        }
-    }
-
-    #[test]
-    fn text_and_unknown_end_the_decode() {
-        // Clear, a header text (captured for the HUD, not drawn), one ball, then junk.
-        let mut words = vec![1, 0xFF000000, 6];
-        words.extend([word(0.0), word(0.0), word(1.0), word(0.0), 0xFFFFFFFF, 3]);
-        words.extend([0x41424344]);
-        words.extend([3, word(50.0), word(50.0), word(5.0), 0xFF00FF00]);
-        words.push(99);
-        let decoded = decode(&words, [100.0, 100.0]);
-        assert_eq!(decoded.vertices.len(), SEGMENTS * 3);
-        assert_eq!(decoded.vertices[0].color, [0.0, 1.0, 0.0, 1.0]);
-    }
-
-    #[test]
-    fn truncated_text_keeps_what_came_before() {
-        // One ball, then a text that claims 100 bytes but stops: the
-        // decode ends there, the ball stays, nothing panics.
-        let mut words = vec![1, 0xFF000000, 3];
-        words.extend([word(50.0), word(50.0), word(5.0), 0xFF00FF00, 6]);
-        words.extend([word(0.0), word(0.0), word(1.0), word(0.0), 0xFFFFFFFF, 100]);
-        let decoded = decode(&words, [100.0, 100.0]);
-        assert_eq!(decoded.vertices.len(), SEGMENTS * 3);
-        // And a text with no length word at all.
-        let mut words = vec![6, word(0.0)];
-        words.extend([word(0.0), word(1.0), word(0.0), 0xFFFFFFFF]);
-        assert_eq!(decode(&words, [100.0, 100.0]).vertices.len(), 0);
-    }
-
-    #[test]
-    fn texts_are_captured_for_the_hud() {
-        // The hub header: title left, "N balls  X fps" note right.
-        let mut words = vec![1, 0xFF0E0E14, 6];
-        words.extend([
-            word(44.0),
-            word(39.0),
-            word(20.0),
-            word(0.0),
-            0xFFFFFFFF,
-            14,
-        ]);
-        // "Balls (Vulkan)" packed four bytes a word, little-endian.
-        words.extend([0x6C6C6142, 0x56282073, 0x616B6C75, 0x296E]);
-        let decoded = decode(&words, [100.0, 100.0]);
-        assert_eq!(decoded.texts.len(), 1);
-        let text = &decoded.texts[0];
-        assert_eq!(
-            (text.x, text.y, text.size, text.anchor),
-            (44.0, 39.0, 20.0, 0.0)
-        );
-        assert_eq!(text.color, 0xFFFFFFFF);
-        assert_eq!(text.text, "Balls (Vulkan)");
-        // A clear starts a new frame: its texts go with the old discs.
-        let mut words = vec![6];
-        words.extend([word(1.0), word(2.0), word(3.0), word(0.0), 0xFFFFFFFF, 2]);
-        words.push(0x006968);
-        words.extend([1, 0xFF000000]);
-        assert_eq!(decode(&words, [100.0, 100.0]).texts.len(), 0);
-        // A truncated text is not captured; what came before stays.
-        let mut words = vec![6];
-        words.extend([word(1.0), word(2.0), word(3.0), word(0.0), 0xFFFFFFFF, 2]);
-        words.push(0x006968);
-        words.extend([
-            6,
-            word(1.0),
-            word(2.0),
-            word(3.0),
-            word(0.0),
-            0xFFFFFFFF,
-            40,
-        ]);
-        let decoded = decode(&words, [100.0, 100.0]);
-        assert_eq!(decoded.texts.len(), 1);
-        assert_eq!(decoded.texts[0].text, "hi");
-    }
 
     #[test]
     fn hud_payload_rows() {
@@ -3236,99 +3974,6 @@ mod tests {
     }
 
     #[test]
-    fn text_rows_cap_and_nonfinite() {
-        fn text_words(x: f32, body: &[u8]) -> Vec<u32> {
-            let mut words = vec![
-                6,
-                word(x),
-                word(2.0),
-                word(3.0),
-                word(0.0),
-                0xFFFFFFFF,
-                body.len() as u32,
-            ];
-            for chunk in body.chunks(4) {
-                let mut packed = [0u8; 4];
-                packed[..chunk.len()].copy_from_slice(chunk);
-                words.push(u32::from_le_bytes(packed));
-            }
-            words
-        }
-        // At most eight texts are captured; the ninth is skipped over.
-        let mut words = Vec::new();
-        for i in 0..10 {
-            words.extend(text_words(1.0, format!("t{i}").as_bytes()));
-        }
-        let decoded = decode(&words, [100.0, 100.0]);
-        assert_eq!(decoded.texts.len(), 8);
-        assert_eq!(decoded.texts[7].text, "t7");
-        // A nonfinite coordinate drops its text only; the next one stays.
-        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let mut words = text_words(bad, b"bad");
-            words.extend(text_words(1.0, b"ok"));
-            let decoded = decode(&words, [100.0, 100.0]);
-            assert_eq!(decoded.texts.len(), 1);
-            assert_eq!(decoded.texts[0].text, "ok");
-        }
-    }
-
-    #[test]
-    fn nonfinite_shapes_are_skipped() {
-        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let words = [3, word(bad), word(50.0), word(5.0), 0xFF00FF00];
-            assert_eq!(decode(&words, [100.0, 100.0]).vertices.len(), 0);
-            let words = [3, word(50.0), word(50.0), word(bad), 0xFF00FF00];
-            assert_eq!(decode(&words, [100.0, 100.0]).vertices.len(), 0);
-        }
-        assert_eq!(
-            decode(&[1, 0xFFFFFFFF], [f32::NAN, 100.0]).vertices.len(),
-            0
-        );
-        // A nonfinite dp size rejects the whole frame, circles included.
-        let words = [3, word(50.0), word(50.0), word(5.0), 0xFF00FF00];
-        assert_eq!(decode(&words, [f32::NAN, 100.0]).vertices.len(), 0);
-        assert_eq!(decode(&words, [100.0, f32::INFINITY]).vertices.len(), 0);
-    }
-
-    #[test]
-    fn vertices_are_capped() {
-        let mut words = vec![1, 0xFF000000];
-        for _ in 0..1000 {
-            words.extend([3, word(50.0), word(50.0), word(40.0), 0xFF00FF00]);
-        }
-        let decoded = decode(&words, [100.0, 100.0]);
-        assert!(decoded.vertices.len() <= 16_384);
-        assert_eq!(decoded.vertices.len() % (SEGMENTS * 3), 0);
-    }
-
-    #[test]
-    fn truncated_and_zero_size_are_safe() {
-        assert_eq!(decode(&[3, word(1.0)], [100.0, 100.0]).vertices.len(), 0);
-        assert_eq!(decode(&[1, 0xFFFFFFFF], [0.0, 0.0]).vertices.len(), 0);
-        assert_eq!(
-            decode(
-                &[
-                    1,
-                    0xFFFFFFFF,
-                    3,
-                    word(0.0),
-                    word(0.0),
-                    word(1.0),
-                    0xFFFFFFFF
-                ],
-                [100.0, 100.0]
-            )
-            .vertices
-            .len(),
-            SEGMENTS * 3
-        );
-        let _ = Vertex {
-            position: [0.0, 0.0],
-            color: [0.0; 4],
-        };
-    }
-
-    #[test]
     fn results_classify() {
         use DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
         // VkResult: 0 ok, 1 not ready, 2 timeout, 1000001003 suboptimal,
@@ -3351,8 +3996,8 @@ mod tests {
         // Drift guard: what the pipeline feeds the driver must stay
         // SPIR-V words, whatever glslc the recipe ran.
         for bytes in [
-            include_bytes!("../shaders/ball_vert.spv") as &[u8],
-            include_bytes!("../shaders/ball_frag.spv"),
+            include_bytes!("../shaders/canvas_vert.spv") as &[u8],
+            include_bytes!("../shaders/canvas_frag.spv"),
         ] {
             assert!(bytes.len() > 100);
             assert_eq!(bytes.len() % 4, 0);

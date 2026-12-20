@@ -114,28 +114,51 @@ No test runs the views. On a phone, after a change of `Widgets.java` or
   process (`am start --activity-clear-task`): they show the last tree;
 - a program that fails with widgets on the screen: it shows the failure.
 
-The Vulkan spike (card #1946) presents the hub's "Balls (Vulkan)" case —
-the Bouncing balls simulation and words — from a SurfaceView under the
-screen, over a swapchain the Rust render thread owns. Hand FFI to the
-NDK `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
-approval and size for one swapchain); `unsafe` is allowed there and in
-`jni.rs` only. Only a clear and circles are drawn by Vulkan; the
-frame's header texts are captured instead and, after a frame is
-successfully presented, the transparent screen view over the surface
-redraws the header bar with them (title, ball count, hub fps) — there
-is no glyph rendering in Vulkan and no other HUD. Leaving the case,
-a fallback, a pause or a new run clears it, so none outlasts its
-frame. With no Vulkan (or the
-intent extra off) `Canvas.vulkan(true)` answers false and the next case
-is the untouched Canvas demo. Two known limits: an acquire timeout
-drops that frame silently (the program has already presented), and
-after a relaunch the spike needs the fresh `Gpu` surface of the new
-activity — until it arrives, the Canvas demo is what runs. Recorded
+The Vulkan backend (spike card #1946, Canvas backend card #1947)
+presents `Canvas` frames from a SurfaceView under the screen, over
+a swapchain the Rust render thread owns. Hand FFI to the NDK
+`libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
+approval and size for one swapchain); `unsafe` is allowed there and
+in `jni.rs` only. `src/gpu.rs` is the pure half: it decodes the
+frame's words into one triangle batch — clear, rects (rounded ones
+fanned about their centre), circles, lines (shaft plus round caps),
+polygons by ear-clipping, and textured sprite quads (atlas source
+rect, rotation about the destination centre, tint) — grouped into
+runs by texture, with the texture cache's bookkeeping (bounded:
+24 textures, 24 MiB, least-recently-used eviction that never names
+a texture the frame being drawn samples). One pipeline serves
+both: geometry samples a 1x1 white texture at uv (0, 0), sprites
+sample their uploaded image, and the fragment multiplies color by
+texel either way. A resize recreates the swapchain at the pixel
+size; the program still sees dp.
+`Canvas.vulkan(true)` answers true only once that renderer is
+presenting. A frame the backend refuses — a widget tree, an unknown
+or truncated word, a polygon that crosses itself, a sprite naming
+an image the frame does not hold, or one past the 65,536-vertex
+cap — is never taken from the surface: the mode turns off and the
+untouched Java painter draws that very frame. The same happens on
+any runtime failure (no Vulkan, no usable format, a texture that
+will not upload), so unsupported devices and shapes always run.
+There is no glyph rendering in Vulkan: a frame's texts are
+captured instead and, after a frame is successfully presented,
+the transparent screen view over the surface redraws the header
+bar with them (title, ball count, hub fps) — no other HUD. Leaving
+the case, a fallback, a pause or a new run clears it, so none
+outlasts its frame. With no Vulkan (or the intent extra off)
+`Canvas.vulkan(true)` answers false and the next case is the
+untouched Canvas demo. Two known limits: an acquire timeout drops
+that frame silently (the program has already presented), and after
+a relaunch the backend needs the fresh `Gpu` surface of the new
+activity — until it arrives, the Canvas demo is what runs. The
+geometry-and-sprite backend itself is recorded-QA-pending on a
+device (hub and arcade on Vulkan vs Canvas); the spike's circles
+QA below is the record it builds on. Recorded
 manual QA:
 
 - Moto G6 Plus (Snapdragon 660, Adreno 508, AdrenoVK, Vulkan
-  1.1): "Balls (Vulkan)" presents (`vulkan: presenting balls
-  (FIFO)` in `adb logcat -s agentica`); taps add balls to the
+  1.1): "Balls (Vulkan)" presents (`vulkan: presenting Canvas
+  (FIFO)` in `adb logcat -s agentica` now; then "presenting
+  balls"); taps add balls to the
   cap of 80 — 27 taps sent, cap reached at 24 (8 at start, +3 a
   tap), the rest no-ops, still at the cap. The header bar
   (title, ball count, moving fps) was observed on the Moto and

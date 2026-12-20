@@ -1,13 +1,14 @@
 //! The Android app: the VM as a library the activity loads. `run` drives a
 //! program on its own thread, `surface` is what it shares with the UI
 //! thread, `canvas` the `Canvas` host module, `store` the `Store` one,
-//! `sound` the `Sound` one, `vulkan` the balls spike renderer and
+//! `sound` the `Sound` one, `vulkan` the Vulkan Canvas renderer, and `gpu` its pure batching,
 //! `jni` the calls from Java.
 
 #![deny(unsafe_code)]
 
 mod canvas;
 mod extras;
+mod gpu;
 mod image;
 #[allow(unsafe_code)]
 mod jni;

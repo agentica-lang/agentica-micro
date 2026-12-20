@@ -900,7 +900,7 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
     });
 }
 
-// GPU surface lifecycle (the Vulkan spike, `src/vulkan.rs`; `Native.java`
+// GPU surface lifecycle (the Vulkan renderer, `src/vulkan.rs`; `Native.java`
 // has the same signatures). A SurfaceView under the shapes screen and the
 // widgets gives its surface:
 //   gpuSurface(surface, w, h)  ANativeWindow_fromSurface; ownership
