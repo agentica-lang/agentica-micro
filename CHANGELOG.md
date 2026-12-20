@@ -4,6 +4,14 @@
 
 ### Added
 
+- The `NetRandom` host module (`boards/net/random.agc`): `bytes(count)` gives
+  exactly `count` unpredictable bytes (at most 64) from `/dev/urandom` in the
+  serving process, served by the hosted adapters (native, WASI and Android)
+  and refusing with `RUNTIME-HOST` past the cap or where no such source can
+  be read. The `websocket-client-micro` fixture (`fixtures/net/ws_client.agc`)
+  talks to the raw scripted peer (`fixtures/net/raw_peer.agc`) on the micro
+  VM: handshake, masked sends echoed, close.
+
 - `Canvas.sprite_atlas(image, x, y, w, h, src_x, src_y, src_w, src_h,
   rotation, tint)`: part of an image (an atlas cell) over the rectangle,
   turned by `rotation` degrees clockwise around its centre and multiplied

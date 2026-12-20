@@ -9,6 +9,14 @@ commit = "13f26a12062a9d1f89a9caabcd89658d702a3818"
 hash = "sha256:5bd1e57f245097a18186aae76ee73735170f726f713ee4d3c72f606d2e791e03"
 
 [[package]]
+name = "base64"
+git = "https://github.com/agentica-lang/packages"
+subdir = "base64"
+tag = "base64-0.1.0"
+commit = "c09571bddc03b8fbe14f3cb9337f7584373c7cdc"
+hash = "sha256:676ae4e3f5e64249061ad68773c52b6a403dbfbe4f48f8494c9b7d927e3f886f"
+
+[[package]]
 name = "camera-2d"
 git = "https://github.com/agentica-lang/packages"
 subdir = "camera-2d"
@@ -41,6 +49,14 @@ commit = "13f26a12062a9d1f89a9caabcd89658d702a3818"
 hash = "sha256:bfade6130d3b936bbc7e1b66e7990fd9621edda80dff6530110eec0c12f5f5c2"
 
 [[package]]
+name = "sha1"
+git = "https://github.com/agentica-lang/packages"
+subdir = "sha1"
+tag = "sha1-0.1.0"
+commit = "c09571bddc03b8fbe14f3cb9337f7584373c7cdc"
+hash = "sha256:df4ab6eba17e83fc393e01030f4fbb8cc2e4c0cfd954cb1d7882cfabbcf901d2"
+
+[[package]]
 name = "tilemap"
 git = "https://github.com/agentica-lang/packages"
 subdir = "tilemap"
@@ -54,3 +70,7 @@ git = "https://github.com/agentica-lang/agentica-tui"
 tag = "0.3.0"
 commit = "389bdecc6c97c26992ec1ca79876f9a45d7fa42f"
 hash = "sha256:29d229d6db6b7ef06a4a9daadb00a51710baadbb85ad3d440e0b204f21557808"
+
+[[package]]
+name = "websocket-client-micro"
+path = "../packages-ws/websocket-client-micro"

@@ -132,6 +132,15 @@ tables, fails with `LOAD-HOST-CONFLICT` and names the pair. This applies even
 to unused entries. A missing pair is an unknown builtin (exit 2). The
 interpreter reads the link directly, with no search on a call.
 
+`NetRandom.bytes(count)` (`boards/net/random.agc`; the declaration the
+`websocket-client-micro` package also ships) is registered by the hosted
+adapters (`micro-hosted`, which the native, WASI and Android adapters
+compose) and reads exactly `count` bytes from `/dev/urandom` in the
+serving process: no clock seed, at most 64 bytes asked, and a read that
+cannot give the count refuses the call (`RUNTIME-HOST`) instead of
+giving fewer bytes. Boards with no such source register nothing, so a
+program that links the call is refused at load there.
+
 The bytecode gives only the key and arity. The adapter must match the source
 declaration. The VM checks arguments and the callback's return against the
 registered types. `HostValue` carries Rust numbers, a bool, an owned String
