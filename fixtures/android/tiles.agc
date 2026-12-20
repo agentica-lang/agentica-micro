@@ -6,7 +6,7 @@
 #   agentica compile fixtures/android/tiles.agc -o fixtures/android/tiles.agcb
 
 import {Canvas} from "../../boards/android/canvas"
-import TileMap from "../../boards/games/tilemap"
+import TileMap from "pkg/tilemap/tilemap"
 
 def main() -> Void
   atlas = Canvas.load("tiles.png")

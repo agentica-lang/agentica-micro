@@ -2,3 +2,9 @@ name = "micro"
 
 [dependencies]
 tui = { git = "https://github.com/agentica-lang/agentica-tui", tag = "0.3.0" }
+animation = { git = "https://github.com/agentica-lang/packages", tag = "animation-0.1.0", subdir = "animation" }
+camera-2d = { git = "https://github.com/agentica-lang/packages", tag = "camera-2d-0.1.0", subdir = "camera-2d" }
+collision-2d = { git = "https://github.com/agentica-lang/packages", tag = "collision-2d-0.1.0", subdir = "collision-2d" }
+game-loop = { git = "https://github.com/agentica-lang/packages", tag = "game-loop-0.1.0", subdir = "game-loop" }
+particles-2d = { git = "https://github.com/agentica-lang/packages", tag = "particles-2d-0.1.0", subdir = "particles-2d" }
+tilemap = { git = "https://github.com/agentica-lang/packages", tag = "tilemap-0.1.0", subdir = "tilemap" }
