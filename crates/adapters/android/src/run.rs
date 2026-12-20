@@ -571,12 +571,14 @@ pub mod tests {
     /// Takes each frame until the end and answers the first with `events`.
     fn drain(surface: &Surface, events: &[Event]) -> Vec<Vec<u32>> {
         let mut frames = Vec::new();
+        let mut answered = false;
         loop {
-            match surface.take() {
+            // The answer goes with the take, in its lock: the take
+            // releases the program parked in `present`.
+            let answer = if answered { &[][..] } else { events };
+            match surface.take_answering(answer) {
                 Taken::Frame(frame) => {
-                    if frames.is_empty() {
-                        events.iter().for_each(|event| surface.push(event.clone()));
-                    }
+                    answered = true;
                     frames.push(frame.words.clone());
                 }
                 Taken::Nothing => std::thread::yield_now(),
@@ -637,15 +639,14 @@ pub mod tests {
     #[test]
     fn a_program_with_its_own_event_is_not_refused() {
         const TWO: &[u8] = include_bytes!("../../../../fixtures/android/two-events.agcb");
-        let (result, frames, log) = play(TWO, &[Event::Down(4, 5.0, 6.0)]);
-        assert_eq!(result, Ok(()));
-        assert_eq!(frames, [vec![1, 0xff00_0000]]);
-        assert!(log.iter().any(|line| line.contains("Only(3)")), "{log:?}");
-        assert!(
-            log.iter()
-                .any(|line| line.contains("Event.Down(4, 5.0, 6.0)")),
-            "{log:?}"
-        );
+        // Many times over: the answer to the first frame must land
+        // before the take releases the parked present, every time.
+        for _ in 0..100 {
+            let (result, frames, log) = play(TWO, &[Event::Down(4, 5.0, 6.0)]);
+            assert_eq!(result, Ok(()));
+            assert_eq!(frames, [vec![1, 0xff00_0000]]);
+            assert_eq!(log, ["Event.Only(3)", "Event.Down(4, 5.0, 6.0)"]);
+        }
     }
 
     /// `Vm::variant_arity` over the parsed tables: the `canvas.agcb` of
