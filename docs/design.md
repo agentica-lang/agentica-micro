@@ -937,8 +937,10 @@ than from this page. The conventions a listing cannot show:
 
 - `boards/<board>/*.agc` are the host module declarations programs import.
 - The GameKit libraries (game-loop, camera-2d, collision-2d, animation,
-  particles-2d, tilemap, pathfinding-2d) are external packages of
-  agentica-lang/packages, pinned by tag in the root `agentica.toml` and
+  particles-2d, tilemap) are external packages of agentica-lang/packages,
+  pinned by tag in the root `agentica.toml`; `pathfinding-2d` is published
+  alongside them there for games to depend on directly, and pinned here
+  when a fixture uses it. The pinned six are
   imported as `pkg/<domain>/<module>`: they import no host module and no
   board type, so any target's glue can sit under them. `boards/` keeps
   only the Canvas glue fixtures.

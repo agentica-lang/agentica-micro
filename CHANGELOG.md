@@ -25,9 +25,9 @@
 - Android `Canvas.load(name) -> Image`: a PNG bundled in the app's
   assets, decoded unscaled with its alpha, counting toward the same
   17 MiB of images; path, header and sides are refused with
-  `RUNTIME-HOST` before it is decoded. And the `tilemap` package (`pkg/tilemap/tilemap`, from
-  agentica-lang/packages): a pure grid and atlas helpers over
-  `Canvas.sprite_atlas`.
+  `RUNTIME-HOST` before it is decoded. And the `tilemap` package
+  (`pkg/tilemap/tilemap`, from agentica-lang/packages): a pure grid
+  and atlas helpers over `Canvas.sprite_atlas`.
 - Android `Sound.load(name) -> Clip`, `Sound.play(clip, volume, rate) -> Int`
   and `Sound.stop(stream)`: short sound effects from bundled assets through
   a SoundPool, mixed together, pausing with the app. Caps: 16 clips, a
@@ -46,12 +46,16 @@
 ### Changed
 
 - GameKit moved out of this repo: the pure libraries that lived in
-  `boards/games/` are now the `game-loop`, `camera-2d`, `collision-2d`,
-  `animation`, `particles-2d`, `tilemap` and `pathfinding-2d` packages of
-  agentica-lang/packages, pinned at their 0.1.0 tags in the root
-  `agentica.toml` and imported as `pkg/<domain>/<module>`. `boards/games/`
-  is gone; the Canvas glue fixtures stay. Recompile Android programs
-  that use the GameKit libraries.
+  `boards/games/` are now packages of agentica-lang/packages -
+  `game-loop`, `camera-2d`, `collision-2d`, `animation`, `particles-2d`
+  and `tilemap` pinned at their 0.1.0 tags in the root `agentica.toml`
+  and imported as `pkg/<domain>/<module>`, with `pathfinding-2d`
+  published alongside them for games to depend on directly.
+  `boards/games/` is gone; the Canvas glue fixtures stay. The pinned
+  `game-loop` also carries a guard from its packages pass: a hand-built
+  Loop with a negative accumulator reads no steps owed and an alpha
+  clamped to 0.0. Recompile Android programs that use the GameKit
+  libraries.
 - The Android app now builds its native library with LOAD segments
   aligned to at least 16 KB (`-Wl,-z,max-page-size=16384` for arm64 and
   x86_64), and the APK is aligned with `zipalign -P 16`, which aligns

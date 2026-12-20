@@ -117,6 +117,17 @@ def main() -> Void
     GameLoop.steps_ready(clamped_loop) >= 0,
   )
 
+  neg_half = GameLoop.Loop(acc: -0.008, last_ns: 0, since_ns: 0)
+  failed += check("loop negative acc grants no steps", GameLoop.steps_ready(neg_half) == 0)
+  failed += check("loop negative acc alpha clamps", approx(GameLoop.advance(neg_half, 0).alpha, 0.0))
+
+  neg_more = GameLoop.Loop(acc: -0.05, last_ns: 0, since_ns: 0)
+  failed += check("loop deeper negative acc grants no steps", GameLoop.steps_ready(neg_more) == 0)
+  failed += check(
+    "loop deeper negative acc alpha clamps",
+    approx(GameLoop.advance(neg_more, 0).alpha, 0.0),
+  )
+
   # ---- camera2d
   cam = Camera2D.pan_to(Camera2D.new_camera(400.0, 800.0), 10.0, 20.0)
   cam = Camera2D.zoomed(cam, 2.0)

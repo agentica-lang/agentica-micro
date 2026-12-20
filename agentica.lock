@@ -41,14 +41,6 @@ commit = "13f26a12062a9d1f89a9caabcd89658d702a3818"
 hash = "sha256:bfade6130d3b936bbc7e1b66e7990fd9621edda80dff6530110eec0c12f5f5c2"
 
 [[package]]
-name = "pathfinding-2d"
-git = "https://github.com/agentica-lang/packages"
-subdir = "pathfinding-2d"
-tag = "pathfinding-2d-0.1.0"
-commit = "13f26a12062a9d1f89a9caabcd89658d702a3818"
-hash = "sha256:ace2ad7f3b75360e6216dceb2c7323dcb4cc588e090c31ec680cdc5a9c7f8df8"
-
-[[package]]
 name = "tilemap"
 git = "https://github.com/agentica-lang/packages"
 subdir = "tilemap"
