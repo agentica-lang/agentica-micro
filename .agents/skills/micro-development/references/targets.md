@@ -133,18 +133,26 @@ after a relaunch the spike needs the fresh `Gpu` surface of the new
 activity — until it arrives, the Canvas demo is what runs. Recorded
 manual QA:
 
-- Moto G6 Plus (Snapdragon 660, Adreno 508, Vulkan 1.1): "Balls
-  (Vulkan)" presents (`vulkan: presenting balls (FIFO)` in
-  `adb logcat -s agentica`), 27 taps add balls to the cap of 80,
-  SurfaceFlinger counts 126 frames at 59.86 fps. The Canvas case at
-  the same load counts 120 frames at 59.85 fps by
-  DisplayPresentTime: different counters, both at the display
-  limit, so no speedup is claimed. Rotate and HOME/resume
-  re-present, Back returns to the menu, and a forced fallback
-  (`--ez vulkan false`) runs the Canvas demo with no GPU surface.
-- Emulator `agentica35` (API 35, x86_64, SwiftShader Vulkan on
-  ranchu): presents FIFO with a stable pid, Back tears down
-  `VkDevice`/`VkInstance` cleanly, and a forced-fallback launch
+- Moto G6 Plus (Snapdragon 660, Adreno 508, AdrenoVK, Vulkan
+  1.1): "Balls (Vulkan)" presents (`vulkan: presenting balls
+  (FIFO)` in `adb logcat -s agentica`); taps add balls to the
+  cap of 80 — 27 taps sent, cap reached at 24 (8 at start, +3 a
+  tap), the rest no-ops, still at the cap. The header bar
+  (title, ball count, moving fps) was observed on the Moto and
+  gone in the menu (screenshots in #178 QA); rotate and
+  HOME/resume re-presented without freeze, though a hitch
+  beyond a frame and highlight blending were not recorded.
+  Over ~2 s windows each, SurfaceFlinger counts 126 frames at
+  59.86 fps; the Canvas case at the same load counts 120
+  frames at 59.85 fps by DisplayPresentTime: different
+  counters, both at the display limit, so no speedup is
+  claimed. Back returns to the menu, and a forced fallback
+  (`--ez vulkan false`) runs the Canvas demo with no GPU
+  surface.
+- Emulator `agentica35` (API 35, x86_64, SwiftShader Vulkan
+  1.3 on ranchu): presents FIFO, same pid (1708) before/after
+  a tap and Back, `Destroyed VkDevice`/`Destroyed
+  VkInstance` log lines on Back, and a forced-fallback launch
   works. The first attempt hit emulator ColorBuffer/input
   instability; a rerun with 4 GiB was clean.
 - Mali: not yet run. Deferred as the remaining QA: the owner has a
