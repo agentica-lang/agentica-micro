@@ -1636,6 +1636,66 @@ fn a_wait_for_input_and_a_socket_ends_on_either() {
     assert!(child.wait().unwrap().success());
 }
 
+/// The `websocket-client-micro` fixture against the raw scripted peer, both on the micro VM: the handshake
+/// (pure SHA-1/Base64 accept, `NetRandom` key), two masked text messages echoed (the short and the 16-bit
+/// length forms), and the close handshake. Lines synchronize the two programs; no time is waited out.
+#[test]
+fn websocket_client_talks_to_the_raw_peer() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/net");
+    let binary = env!("CARGO_BIN_EXE_agentica-micro");
+    let mut peer = Command::new(binary)
+        .args(["run", "--"])
+        .arg(root.join("raw_peer.agcb"))
+        .args(["echo", "echo", "expect"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut peer_lines = BufReader::new(peer.stdout.take().unwrap()).lines();
+    let port = peer_lines
+        .next()
+        .unwrap()
+        .unwrap()
+        .strip_prefix("listening on ")
+        .unwrap()
+        .to_string();
+
+    let out = Command::new(binary)
+        .args(["run", "--"])
+        .arg(root.join("ws_client.agcb"))
+        .arg(&port)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "client: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "got hello micro\ngot2 200 xxx\nclient done\n"
+    );
+
+    let echoed: Vec<String> = peer_lines.map(|line| line.unwrap()).collect();
+    assert!(peer.wait().unwrap().success());
+    assert_eq!(echoed.len(), 3, "{echoed:?}");
+    assert!(echoed[0].contains("op=1"), "{}", echoed[0]);
+    assert!(echoed[0].contains("masked=true"), "{}", echoed[0]);
+    assert!(
+        echoed[0].ends_with("payload=68656c6c6f206d6963726f"),
+        "{}",
+        echoed[0]
+    );
+    assert!(
+        echoed[1].ends_with(&format!("payload={}", "78".repeat(200))),
+        "{}",
+        echoed[1]
+    );
+    assert_eq!(echoed[2], "frame op=8 fin=true masked=true payload=03e8");
+}
+
 #[test]
 fn the_end_of_a_run_waits_for_the_write_buffer() {
     use std::io::Read;

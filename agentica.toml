@@ -8,3 +8,6 @@ collision-2d = { git = "https://github.com/agentica-lang/packages", tag = "colli
 game-loop = { git = "https://github.com/agentica-lang/packages", tag = "game-loop-0.1.0", subdir = "game-loop" }
 particles-2d = { git = "https://github.com/agentica-lang/packages", tag = "particles-2d-0.1.0", subdir = "particles-2d" }
 tilemap = { git = "https://github.com/agentica-lang/packages", tag = "tilemap-0.1.0", subdir = "tilemap" }
+sha1 = { git = "https://github.com/agentica-lang/packages", tag = "sha1-0.1.0", subdir = "sha1" }
+base64 = { git = "https://github.com/agentica-lang/packages", tag = "base64-0.1.0", subdir = "base64" }
+websocket-client-micro = { git = "https://github.com/agentica-lang/packages", tag = "websocket-client-micro-0.1.0", subdir = "websocket-client-micro" }

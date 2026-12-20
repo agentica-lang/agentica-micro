@@ -5,6 +5,7 @@ pub mod heap;
 #[cfg(target_os = "linux")]
 mod linux_clock;
 mod output;
+pub mod random;
 #[cfg(not(target_family = "wasm"))]
 pub mod threads;
 
@@ -161,18 +162,22 @@ pub fn run_with<R: StdinReader>(
     settle: impl FnOnce() -> Option<String>,
 ) -> Result<i32, String> {
     with_screen(|screen| {
-        run_registered(
-            options,
-            bytes,
-            host,
-            net,
-            HostRegistry::new(screen),
-            settle,
-            |vm, host, max_heap| {
-                let _limit = heap::RunLimit::new(max_heap);
-                run_to_end(&mut HostedRun(vm), host, TURN_STEPS, wait).unwrap_or_else(|_| stuck())
-            },
-        )
+        random::with_functions(|random| {
+            let functions: Vec<_> = screen.iter().chain(random.iter()).copied().collect();
+            run_registered(
+                options,
+                bytes,
+                host,
+                net,
+                HostRegistry::new(&functions),
+                settle,
+                |vm, host, max_heap| {
+                    let _limit = heap::RunLimit::new(max_heap);
+                    run_to_end(&mut HostedRun(vm), host, TURN_STEPS, wait)
+                        .unwrap_or_else(|_| stuck())
+                },
+            )
+        })
     })
 }
 
@@ -187,40 +192,47 @@ pub fn run_threaded<R: StdinReader, P: Send + Sync + 'static>(
     settle: impl FnOnce() -> Option<String>,
 ) -> Result<i32, String> {
     with_screen(|screen| {
-        links.with_registry(|link| {
-            let functions: Vec<_> = screen.iter().chain(link.functions()).copied().collect();
-            run_registered(
-                options,
-                bytes,
-                host,
-                Some(net),
-                link.with_functions(&functions),
-                settle,
-                |vm, host, max_heap| {
-                    let limit = heap::RunLimit::thread(max_heap);
-                    if !vm.uses_host("Link.") {
-                        return run_to_end(&mut HostedRun(vm), host, TURN_STEPS, wait)
-                            .unwrap_or_else(|_| stuck());
-                    }
-                    host.console.lines();
-                    let result = micro_link::drive(
-                        links,
-                        vm,
-                        host,
-                        || links.machine().stopped(),
-                        |vm, host| HostedRun(vm).run(host, TURN_STEPS),
-                        |_| {},
-                        wait,
-                    );
-                    drop(limit);
-                    links.finish(vm, &result);
-                    links.machine().join_children();
-                    result.unwrap_or_else(|halt| match halt {
-                        micro_link::Halt::Stopped => Exit::Code(0),
-                        micro_link::Halt::Stuck => stuck(),
-                    })
-                },
-            )
+        random::with_functions(|random| {
+            links.with_registry(|link| {
+                let functions: Vec<_> = screen
+                    .iter()
+                    .chain(random.iter())
+                    .chain(link.functions())
+                    .copied()
+                    .collect();
+                run_registered(
+                    options,
+                    bytes,
+                    host,
+                    Some(net),
+                    link.with_functions(&functions),
+                    settle,
+                    |vm, host, max_heap| {
+                        let limit = heap::RunLimit::thread(max_heap);
+                        if !vm.uses_host("Link.") {
+                            return run_to_end(&mut HostedRun(vm), host, TURN_STEPS, wait)
+                                .unwrap_or_else(|_| stuck());
+                        }
+                        host.console.lines();
+                        let result = micro_link::drive(
+                            links,
+                            vm,
+                            host,
+                            || links.machine().stopped(),
+                            |vm, host| HostedRun(vm).run(host, TURN_STEPS),
+                            |_| {},
+                            wait,
+                        );
+                        drop(limit);
+                        links.finish(vm, &result);
+                        links.machine().join_children();
+                        result.unwrap_or_else(|halt| match halt {
+                            micro_link::Halt::Stopped => Exit::Code(0),
+                            micro_link::Halt::Stuck => stuck(),
+                        })
+                    },
+                )
+            })
         })
     })
 }
