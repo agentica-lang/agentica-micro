@@ -1,5 +1,5 @@
-# Small enough to count by hand: a loop, a tail call, a range, a block and a
-# task that waits.
+# Small enough to count by hand: a loop, a tail call, a native loop, one
+# with no pass, a block and a task that waits.
 def double(n: Int) -> Int
   n * 2
 end
@@ -21,6 +21,7 @@ def main() -> Void
     i = i + 1
   end
   5.times do |n| double(n) end
+  0.times do |n| double(n) end
   ch: Channel[Int] = Channel.new(1)
   task = Task.spawn(&waits, ch)
   Task.sleep(1)

@@ -50,12 +50,24 @@ fn stable(report: &str) -> String {
 
 #[test]
 fn a_run_reports_its_counts() {
-    let report = run("counts.agcb", &[("AGENTICA_VM_TRACE", "profile")]);
+    const ON: (&str, &str) = ("AGENTICA_VM_TRACE", "profile");
+    const FILE: &str = "AGENTICA_VM_TRACE_FILE";
+    let report = run("counts.agcb", &[ON, (FILE, "")]);
+    if std::env::var("MICRO_BLESS").is_ok_and(|v| v == "1") {
+        assert!(std::env::var_os("CI").is_none(), "MICRO_BLESS in CI");
+        fs::write(fixture("counts.profile"), stable(&report)).unwrap();
+    }
     let expected = fs::read_to_string(fixture("counts.profile")).unwrap();
     assert_eq!(stable(&report), expected, "{report}");
     assert!(
-        report.contains(" clones=36 drops=36 name=const\n"),
+        report.contains(" clones=37 drops=37 name=const\n"),
         "{report}"
     );
     assert_eq!(run("counts.agcb", &[]), "", "only when asked");
+
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("counts.profile");
+    let _ = fs::remove_file(&path);
+    let to_file = [ON, (FILE, path.to_str().unwrap())];
+    assert_eq!(run("counts.agcb", &to_file), "");
+    assert_eq!(stable(&fs::read_to_string(&path).unwrap()), expected);
 }

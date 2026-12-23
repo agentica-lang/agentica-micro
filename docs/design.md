@@ -536,10 +536,13 @@ calls of each function, the opcodes and their pairs are equal. The differences:
   the nil of an empty register too. VMs that run at once in one process share
   this count.
 - A builtin that waits runs again when it wakes. It counts once here, and once
-  for each run in the C VM. So does its `call-builtin`.
+  for each run in the C VM. So does its `call-builtin`. One that never wakes has
+  time and no call.
 - A task cancelled before its first turn has made no call here.
 - A builtin that runs a block has the time to its first call of the block, and
   shows with no time too. The C VM shows no builtin without time.
+- `{pid}` in `AGENTICA_VM_TRACE_FILE` stays as it is written.
+- There are no folded stacks (`AGENTICA_PROFILE_FORMAT`).
 - There are no `section` rows, no garbage collector to report, and `events` has
   only the instructions.
 

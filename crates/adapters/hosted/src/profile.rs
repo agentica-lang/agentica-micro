@@ -24,7 +24,7 @@ pub fn write(vm: &Vm<'_>, clock: &impl Clock) {
     if text.is_empty() {
         return;
     }
-    let written = match env::var_os("AGENTICA_VM_TRACE_FILE") {
+    let written = match env::var_os("AGENTICA_VM_TRACE_FILE").filter(|path| !path.is_empty()) {
         None => io::stderr().write_all(text.as_bytes()),
         Some(path) => OpenOptions::new()
             .create(true)

@@ -7,6 +7,7 @@
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
+use micro_builtins::Builtin;
 use micro_diag::{Code, Diagnostic};
 use micro_format::{Instr, Op, Program};
 use micro_ports::{Clock, Host};
@@ -185,20 +186,18 @@ impl Vm<'_> {
             return;
         };
         let op = before.instr.op;
-        // A call that waits runs again, and counts once: when it ends.
+        // A call that waits runs again, and counts once: when it ends. It has
+        // no pair then, because another turn began.
         let ended = u64::from(!matches!(outcome, Ok(Flow::Wait | Flow::Park)));
-        if ended == 1 {
-            profile.paired(op);
-        }
+        profile.paired(op);
         if let Some(row) = profile.ops.get_mut(op as usize) {
             let (clones, drops) = clones_and_drops();
             add(&mut row.count, ended);
             add(&mut row.clones, since(clones, before.clones));
             add(&mut row.drops, since(drops, before.drops));
         }
-        if op == Op::CallBuiltin
-            && let Some(row) = at_mut(&mut profile.builtins, before.instr.bx())
-        {
+        let builtin = (op == Op::CallBuiltin).then(|| before.instr.bx());
+        if let Some(row) = builtin.and_then(|k| at_mut(&mut profile.builtins, k)) {
             add(&mut row.calls, ended);
             add(&mut row.ns, host.now_ns().saturating_sub(before.ns));
         }
@@ -216,7 +215,12 @@ impl Vm<'_> {
         if let Some(top) = entered {
             profile.called(top.function);
         }
-        if entered.is_some() || frames.len() != before.frames {
+        // A native loop with no pass has left its frame by now.
+        let looped = matches!(
+            builtin.and_then(|k| at(&self.links, k)),
+            Some(Some(Builtin::Native(_)))
+        );
+        if entered.is_some() || looped || frames.len() != before.frames {
             profile.last = None;
         }
     }
