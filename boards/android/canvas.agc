@@ -154,7 +154,8 @@ host module Canvas
   #   the end of the program, while the one before still waits; one that
   #   waits when the program fails, as the failure takes its place; and with
   #   `vulkan`, one taken while the size changes, the app is being hidden,
-  #   the GPU gives no image in time, or Vulkan fails while it draws it.
+  #   the GPU gives no image in time, or Vulkan fails while it draws it, and
+  #   one presented just before `vulkan(false)`: turn it off, then draw.
   # - The frame that waits holds its images, beside the one on the screen.
   def present() -> Void
 

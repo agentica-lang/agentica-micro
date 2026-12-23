@@ -625,10 +625,6 @@ mod tests {
         let seen = surface.peek().unwrap();
         assert!(Arc::ptr_eq(&surface.peek().unwrap(), &seen));
         assert!(!surface.frame_taken());
-        // The program that ended did not take the frame with it, and a
-        // look at the end does not either.
-        surface.end();
-        assert!(!surface.ended());
         // A failure replaces the waiting frame; the old one can no
         // longer be taken by matcher.
         surface.fail(vec![1, 3]);
@@ -638,6 +634,18 @@ mod tests {
         assert!(Arc::ptr_eq(&taken, &current));
         assert!(surface.frame_taken());
         assert_eq!(surface.take_matching(&current), None);
+    }
+
+    #[test]
+    fn a_run_has_ended_once_its_last_frame_is_taken() {
+        let surface = Surface::new();
+        assert!(surface.begin(0));
+        assert!(!surface.ended());
+        surface.present(Frame::from(vec![1, 2]));
+        surface.end();
+        assert!(!surface.ended());
+        assert!(matches!(surface.take(), Taken::Frame(_)));
+        assert!(surface.ended());
     }
 
     /// Answering a frame queues its events with the take, and a take
