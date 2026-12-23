@@ -130,7 +130,13 @@ a texture the frame being drawn samples). One pipeline serves
 both: geometry samples a 1x1 white texture at uv (0, 0), sprites
 sample their uploaded image, and the fragment multiplies color by
 texel either way. A resize recreates the swapchain at the pixel
-size; the program still sees dp.
+size; the program still sees dp. On a turned screen the images keep
+the sides of the panel and the vertices are drawn turned
+(`Turn` in `src/gpu.rs`), so Android has nothing to turn or stretch.
+To check it, use a scene with another shape in each corner, both
+landscape sides and upside down: a symmetric one hides a turn. The log
+has the size and the turn of the images, and `dumpsys SurfaceFlinger`
+says `DEVICE` for the surface when the GPU does not compose it.
 `Canvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming

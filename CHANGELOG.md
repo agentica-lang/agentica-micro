@@ -36,6 +36,9 @@
 
 - With `Canvas.vulkan`, a frame presented just as the renderer looked for the
   end of the program could be lost.
+- With `Canvas.vulkan` and the screen turned, the shapes and sprites were drawn
+  turned and stretched, away from the texts and the touches, and at 30 frames a
+  second. They are drawn right on every side, at the rate of the upright screen.
 
 ## [0.4.0] - 2026-12-20
 

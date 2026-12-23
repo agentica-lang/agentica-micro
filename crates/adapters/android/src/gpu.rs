@@ -67,6 +67,50 @@ const POLYGON: u32 = 5;
 const TEXT: u32 = 6;
 const SPRITE: u32 = 7;
 
+/// How far the screen is turned from the panel. A swapchain made for a
+/// turn holds images with the sides of the panel, drawn turned: Android
+/// shows them as they are, and stretches one of any other size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) enum Turn {
+    None,
+    Quarter,
+    Half,
+    ThreeQuarters,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl Turn {
+    /// Reads a `VkSurfaceTransformFlagBitsKHR`. The mirrored ones, not
+    /// expected from a phone, are not supported: their frames look wrong.
+    pub(crate) fn of(transform: u32) -> Self {
+        match transform {
+            0x2 => Self::Quarter,
+            0x4 => Self::Half,
+            0x8 => Self::ThreeQuarters,
+            _ => Self::None,
+        }
+    }
+
+    /// The sides of the image that holds a window of these sides.
+    pub(crate) fn image(self, [width, height]: [u32; 2]) -> [u32; 2] {
+        match self {
+            Self::None | Self::Half => [width, height],
+            Self::Quarter | Self::ThreeQuarters => [height, width],
+        }
+    }
+
+    /// Where a clip position of the window falls in that image.
+    pub(crate) fn place(self, [x, y]: [f32; 2]) -> [f32; 2] {
+        match self {
+            Self::None => [x, y],
+            Self::Quarter => [-y, x],
+            Self::Half => [-x, -y],
+            Self::ThreeQuarters => [y, -x],
+        }
+    }
+}
+
 /// One vertex: a clip position, then the color as `0xAARRGGBB`
 /// floats, then the texture uv.
 #[repr(C)]
@@ -1096,7 +1140,7 @@ mod tests {
 
     use super::{
         Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, MAX_VERTICES, THRASH_LIMIT, TextureCache,
-        TextureKey, ThrashGuard, Unsupported, decode, triangulate,
+        TextureKey, ThrashGuard, Turn, Unsupported, decode, triangulate,
     };
     use crate::image::Image;
     use crate::surface::Frame;
@@ -1165,6 +1209,25 @@ mod tests {
             .iter()
             .map(|run: &DrawRun| (run.first, run.count, run.texture))
             .collect()
+    }
+
+    #[test]
+    fn a_turned_screen_takes_a_turned_image() {
+        // Where the top left and the top right corner of the window
+        // fall, clockwise as the transform says.
+        let (left, right) = ([-1.0, -1.0], [1.0, -1.0]);
+        let rows = [
+            (0x1, [2160, 1080], left, right),
+            (0x2, [1080, 2160], [1.0, -1.0], [1.0, 1.0]),
+            (0x4, [2160, 1080], [1.0, 1.0], [-1.0, 1.0]),
+            (0x8, [1080, 2160], [-1.0, 1.0], [-1.0, -1.0]),
+        ];
+        for (transform, sides, top_left, top_right) in rows {
+            let turn = Turn::of(transform);
+            assert_eq!(turn.image([2160, 1080]), sides, "{transform:#x}");
+            assert_eq!(turn.place(left), top_left, "{transform:#x}");
+            assert_eq!(turn.place(right), top_right, "{transform:#x}");
+        }
     }
 
     #[test]
