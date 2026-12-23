@@ -1,0 +1,9 @@
+main@counts.agc:18 65
+main@counts.agc:18;Int.times 5
+main@counts.agc:18;Int.times;block@counts.agc:23:11 15
+main@counts.agc:18;Int.times;block@counts.agc:23:11;double@counts.agc:3 20
+waits@counts.agc:14 7
+main@counts.agc:18;down@counts.agc:7 42
+double@counts.agc:3 4
+main@counts.agc:18;List.map;double@counts.agc:3 8
+main@counts.agc:18;List.reduce;block@counts.agc:29:62 8
