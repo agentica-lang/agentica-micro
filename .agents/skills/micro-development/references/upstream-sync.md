@@ -11,11 +11,10 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    check that the rows with a literal refused value are still refused; add a row
    for the old release.
    Run `python3 fixtures/builtins/outside.py TAG_CHECKOUT` and review the
-   C builtin pairs outside the profile. Check the table macros in the C
-   sources against the expansions in the script.
-4. Update the pin in the MANIFEST header before blessing. Refresh
-   `fixtures/conformance/MANIFEST` (the PROFILE changes only with the
-   spec). Download the release and check it, then compile the goldens with its
+   C builtin pairs outside the profile. It drops the rows of `outside.rs`
+   gated by `cfg`: put them back. Check the table macros in the C sources
+   against the expansions in the script.
+4. Download the release and check it, then compile the goldens with its
    binary into a scratch folder (top level of the folder only, not `agc_libs/`):
 
    ```sh
@@ -24,22 +23,32 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    # unpack ASSET; TAG_CHECKOUT is the checkout of the tag
    cd TAG_CHECKOUT/tests/fixtures/vm
    for f in *.agc; do agentica compile "$f" -o "$SCRATCH/${f%.agc}.agcb"; done
+   ```
+
+   First recompile every committed `.agcb`, since the older ones no longer
+   load: the goldens from the scratch folder, with their `.agc` and
+   `.expected` from the tag, and every other one (`git ls-files '*.agcb'`)
+   from its own folder, after `agentica install` at the root. Strip the
+   upstream `@fixtures/vm/` prefix from expected paths for files compiled by
+   basename. Each `.expected` change must be explained by the changelog. Keep
+   `fixtures/cli/hello-043.agcb` at 0.43.0 for the version refusal check.
+   `fixtures/android/canvas-old-event.agcb` is `canvas.agc` compiled in a
+   tree of `f3fe17b^`. Then refresh `fixtures/profile/counts.profile` with
+   `MICRO_BLESS=1 cargo test -p micro-native --features profile --test
+   profile`: its steps, calls and pairs are those of
+   `AGENTICA_VM_TRACE=profile agentica run -- counts.agcb` (`docs/design.md`,
+   "The profile", has the differences).
+
+   Update the pin in the MANIFEST header and refresh
+   `fixtures/conformance/MANIFEST` (the PROFILE changes only with the spec):
+
+   ```sh
    MICRO_CONF_AGCB=$SCRATCH MICRO_BLESS=1 cargo test -p micro-tests --test conformance
    ```
 
    Read the diff of the MANIFEST; the table test then says which rows of
    `SKIP` to add or remove for a golden that became or stopped being `core`
-   (a new or changed golden gets a row with its reason and phase). Then
-   recompile the `.agcb` that are committed, and refresh their `.agc` and
-   `.expected` from the tag. Each `.expected` change must be explained by the
-   changelog. Strip the upstream `@fixtures/vm/` prefix from expected paths
-   for files compiled by basename. Recompile the local goldens and the
-   bytecode in `fixtures/{cli,tasks,qemu,android,profile}` from each fixture
-   directory. Keep `fixtures/cli/hello-043.agcb` at 0.43.0 for the version
-   refusal check. Refresh `fixtures/profile/counts.profile` with
-   `MICRO_BLESS=1 cargo test -p micro-native --features profile --test profile`:
-   its steps, calls and pairs are those of `AGENTICA_VM_TRACE=profile agentica
-   run -- counts.agcb` (`docs/design.md`, "The profile", has the differences).
+   (a new or changed golden gets a row with its reason and phase).
 5. For each `covered` row of `SKIP`, diff the `.agc` and the `.expected`
    between the two tags, of the covered golden and of each of its covers. If
    one changed, check again that the covers still run what it runs, or commit

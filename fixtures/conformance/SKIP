@@ -4,7 +4,7 @@ bdd-match-resolve	covered	covered by bdd-gherkin-arguments, set-vectors, optiona
 bdd-tags	covered	covered by test-report-exit, error-named, string-library: std/bdd code; its bytecode uses only what the covers run
 constants-alias	covered	covered by constants, struct-members: module linking is the front end; its bytecode uses only what the covers run
 default-params-modules	covered	covered by default-params: module linking is the front end; its bytecode uses only what the cover runs
-doc-comments	covered	covered by test-report-exit, bdd-gherkin-arguments: doc comments are the front end; its bytecode uses only what the covers run
+doc-comments	covered	covered by test-report-exit, bdd-gherkin-arguments, std-queue: doc comments are the front end; its bytecode uses only what the covers run
 generic-type-aliases	covered	covered by json-node, constants: type aliases are the front end; its bytecode uses only what the covers run
 heredoc	covered	covered by optionals, string-library, list-callbacks: heredocs are the front end; its bytecode uses only what the covers run
 imports-reexport	covered	covered by imports-named, optionals, constants: imports-named runs its two functions of one name from two modules and the function value; the re-export is front end and is not in the bytecode
