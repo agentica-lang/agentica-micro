@@ -96,7 +96,7 @@ pub enum Taken {
 /// What ends a wait of the VM thread.
 #[derive(Clone, Copy)]
 pub struct Wish {
-    /// The presented frame was taken.
+    /// No frame waits to be taken.
     pub frame: bool,
     /// There is an event to read, or it is this late.
     pub event: Option<Instant>,
@@ -391,8 +391,15 @@ impl Surface {
         self.changed.notify_all();
     }
 
-    pub fn present(&self, frame: Frame) {
-        self.lock().show(frame);
+    /// Leaves the frame for the UI thread, or gives it back while another
+    /// one waits to be taken.
+    pub fn present(&self, frame: Frame) -> Option<Frame> {
+        let mut state = self.lock();
+        if state.next.is_some() {
+            return Some(frame);
+        }
+        state.show(frame);
+        None
     }
 
     /// The frame that was presented last in this run.
@@ -411,9 +418,9 @@ impl Surface {
     }
 
     /// Takes the frame `peek` showed, if it is still waiting.
-    /// `None` when a newer frame replaced it (the run restarted,
-    /// or this run presented again): the caller looks again
-    /// instead of drawing a frame it did not decode.
+    /// `None` when another one replaced it (the run restarted
+    /// or failed): the caller looks again instead of drawing a
+    /// frame it did not decode.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn take_matching(&self, frame: &Arc<Frame>) -> Option<Arc<Frame>> {
         let mut state = self.lock();
@@ -427,6 +434,14 @@ impl Surface {
         }
         self.changed.notify_all();
         Some(frame)
+    }
+
+    /// Whether the program is over and its last frame was taken. Unlike
+    /// `take`, it leaves alone a frame that came since the caller looked.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn ended(&self) -> bool {
+        let state = self.lock();
+        state.phase == Phase::Ended && state.next.is_none()
     }
 
     fn take_from(state: &mut State, events: &[Event]) -> Taken {
@@ -610,9 +625,13 @@ mod tests {
         let seen = surface.peek().unwrap();
         assert!(Arc::ptr_eq(&surface.peek().unwrap(), &seen));
         assert!(!surface.frame_taken());
-        // A newer present replaces the waiting frame; the old one
-        // can no longer be taken by matcher.
-        surface.present(Frame::from(vec![1, 3]));
+        // The program that ended did not take the frame with it, and a
+        // look at the end does not either.
+        surface.end();
+        assert!(!surface.ended());
+        // A failure replaces the waiting frame; the old one can no
+        // longer be taken by matcher.
+        surface.fail(vec![1, 3]);
         assert_eq!(surface.take_matching(&seen), None);
         let current = surface.peek().unwrap();
         let taken = surface.take_matching(&current).unwrap();

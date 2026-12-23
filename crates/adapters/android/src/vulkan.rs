@@ -300,7 +300,7 @@ mod renderer {
     };
     use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, ThrashGuard};
     use crate::image::Image;
-    use crate::surface::{Surface, Taken};
+    use crate::surface::Surface;
     use std::collections::BTreeMap;
     use std::ffi::c_void;
     use std::sync::Mutex;
@@ -3880,16 +3880,13 @@ mod renderer {
             }
             // Look before taking: a frame this backend refuses
             // stays in the surface, the mode turns off, and the
-            // Java painter takes it next — present() parks only
-            // until that take, as it always has.
+            // Java painter takes it next.
             let Some(frame) = surface.peek() else {
-                match surface.take() {
-                    Taken::Ended => break 'outer,
-                    _ => {
-                        std::thread::sleep(Duration::from_millis(1));
-                        continue 'outer;
-                    }
+                if surface.ended() {
+                    break 'outer;
                 }
+                std::thread::sleep(Duration::from_millis(1));
+                continue 'outer;
             };
             {
                 if session_now() != session {

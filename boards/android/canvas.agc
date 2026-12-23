@@ -87,7 +87,7 @@ host module Canvas
   # Make a sprite once and keep it. Make the image of a fire or of a small
   # screen again for each frame: an image goes away when the program drops it
   # and no frame shows it, so the new one needs room next to the one on the
-  # screen.
+  # screen and the one that waits for it (see `present`).
   #
   # RUNTIME-HOST for rows that are not whole, a side that is not 1 to 2,048
   # pixels, a pixel that is not in the palette, or past 17 MiB of images at a
@@ -137,9 +137,31 @@ host module Canvas
   # past 2,000 widgets, 256 KiB of text or 14 levels.
   def widget(kind: Int, flags: Int, value: Int, children: Int, texts: List[String]) -> Void
 
-  # Shows the frame and waits until the screen has taken it, so a loop
-  # that presents runs at the screen's rate.
+  # Hands the frame to the screen, which takes one each time it refreshes.
+  # Returns at once when the screen has taken the one before. While that one
+  # still waits, `present` waits too, so a loop never runs faster than the
+  # screen for long, and a slow one does not lose a whole refresh.
+  #
+  # - The screen takes every frame, in order. `present` returns before the
+  #   frame is seen, so a touch may show one refresh later than with
+  #   `present_waits(true)`.
+  # - Two frames may come close together: advance time by the clock, not by
+  #   counting frames.
+  # - While the app is hidden the program stands still, and the waiting frame
+  #   shows when it is back. The last frame of a program that ends is shown.
+  # - These frames are not shown: one whose `present` is cancelled, or cut by
+  #   the end of the program, while the one before still waits; one that
+  #   waits when the program fails, as the failure takes its place; and with
+  #   `vulkan`, one taken while the size changes, the app is being hidden or
+  #   the GPU gives no image in time.
+  # - The frame that waits holds its images, beside the one on the screen.
   def present() -> Void
+
+  # `true` makes each `present` from now on wait until the screen has taken
+  # its own frame: the shortest delay from a touch to the screen, for a
+  # program that draws well within a refresh. One that needs a little longer
+  # than a refresh then shows every second one. A run starts with `false`.
+  def present_waits(on: Bool) -> Void
 
   # The oldest input not read yet. Never waits. Past 256 unread events the
   # oldest Move is dropped, then the oldest touch, Back or Widget, and typed
@@ -166,6 +188,7 @@ host module Canvas
   # lines, polygons and sprites draw there; text does not — a frame's
   # texts go to the HUD overlay instead. A tree, or a frame the backend
   # refuses, turns Vulkan off for the session and the Java painter
-  # draws that frame whole.
+  # draws that frame whole. `vulkan(true)` waits until the screen has taken
+  # the frames from before it, so they are never refused.
   def vulkan(on: Bool) -> Bool
 end

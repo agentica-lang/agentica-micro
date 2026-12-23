@@ -1,6 +1,7 @@
 import {Canvas} from "../../boards/android/canvas"
 
 def show() -> Void
+  Canvas.present_waits(true)
   Canvas.present()
 end
 

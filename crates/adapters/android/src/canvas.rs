@@ -1,6 +1,7 @@
 //! The `Canvas` host module (`boards/android/canvas.agc`). Drawing writes
-//! words into a list; `present` hands the list to the surface and parks the
-//! task until the UI thread takes it. `wait` parks until there is an event.
+//! words into a list; `present` hands the list to the surface, and parks the
+//! task while the UI thread has not taken the one before. `wait` parks until
+//! there is an event.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -80,6 +81,14 @@ pub struct Canvas<'a> {
     state: RefCell<State>,
 }
 
+/// A call parked in `present`.
+struct Presenting {
+    ticket: u64,
+    /// The frame, while the surface has no room for it.
+    held: Option<Frame>,
+    until_taken: bool,
+}
+
 /// A call parked in `wait`.
 struct Waiting {
     ticket: u64,
@@ -100,8 +109,10 @@ struct State {
     /// The last value that the run answered.
     heard: i32,
     next_ticket: u64,
-    /// The call waiting for its frame to be taken.
-    parked: Option<u64>,
+    present_waits: bool,
+    presenting: Option<Presenting>,
+    /// The calls of `vulkan(true)` that wait for the frames before them.
+    enabling: Vec<u64>,
     waiting: Option<Waiting>,
 }
 
@@ -497,7 +508,7 @@ const NO_SCREEN: &str = "only the first VM has the screen";
 type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
 
 fn with_registry<R>(
-    calls: [Handler<'_>; 20],
+    calls: [Handler<'_>; 21],
     cancel: Option<&dyn Fn(micro_ports::HostCancel)>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
@@ -572,6 +583,7 @@ fn with_registry<R>(
         function("Canvas.keyboard", &[Bool], Void, calls[17]),
         function("Canvas.load", &[String], IMAGE, calls[18]),
         function("Canvas.vulkan", &[Bool], Bool, calls[19]),
+        function("Canvas.present_waits", &[Bool], Void, calls[20]),
     ];
     let registry = HostRegistry::new(&functions);
     body(match cancel {
@@ -583,7 +595,7 @@ fn with_registry<R>(
 /// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
 pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     let no_screen = |_: Vec<HostValue>| Err(NO_SCREEN);
-    with_registry([&no_screen; 20], None, body)
+    with_registry([&no_screen; 21], None, body)
 }
 
 impl<'a> Canvas<'a> {
@@ -601,7 +613,7 @@ impl<'a> Canvas<'a> {
 
     fn present(&self) -> Call {
         let mut state = self.state.borrow_mut();
-        if state.parked.is_some() {
+        if state.presenting.is_some() {
             return Err(PRESENTING);
         }
         if state.tree.take().is_some_and(|tree| !tree.is_whole()) {
@@ -610,10 +622,33 @@ impl<'a> Canvas<'a> {
         }
         let frame = std::mem::take(&mut state.frame);
         state.frame.words.reserve(frame.words.len());
-        self.surface.present(frame);
+        let held = self.surface.present(frame);
+        if held.is_none() && !state.present_waits {
+            return Ok(HostCall::Done(HostValue::Void));
+        }
         let ticket = state.ticket();
-        state.parked = Some(ticket);
+        state.presenting = Some(Presenting {
+            ticket,
+            held,
+            until_taken: state.present_waits,
+        });
         Ok(HostCall::Pending(ticket))
+    }
+
+    /// The renderer turns itself off at a frame it cannot draw, so it must
+    /// not meet one drawn before the program asked for it.
+    fn vulkan(&self, args: &[HostValue]) -> Call {
+        let [HostValue::Bool(on)] = args else {
+            return Err(ARGUMENTS);
+        };
+        if *on && !crate::vulkan::active() && !self.surface.frame_taken() {
+            let mut state = self.state.borrow_mut();
+            let ticket = state.ticket();
+            state.enabling.push(ticket);
+            return Ok(HostCall::Pending(ticket));
+        }
+        let on = crate::vulkan::set_enabled(*on);
+        Ok(HostCall::Done(HostValue::Bool(on)))
     }
 
     fn wait(&self, args: &[HostValue]) -> Call {
@@ -637,22 +672,33 @@ impl<'a> Canvas<'a> {
     pub fn wish(&self) -> Option<Wish> {
         let state = self.state.borrow();
         let event = state.waiting.as_ref().map(|wait| wait.until);
-        (state.parked.is_some() || event.is_some()).then_some(Wish {
-            frame: state.parked.is_some(),
-            event,
-        })
+        let frame = state.presenting.is_some() || !state.enabling.is_empty();
+        (frame || event.is_some()).then_some(Wish { frame, event })
     }
 
-    /// The ticket of a parked call that is over.
-    pub fn over(&self) -> Option<u64> {
+    /// The ticket of a parked call that is over, and what it returns.
+    pub fn over(&self) -> Option<(u64, HostValue)> {
         let mut state = self.state.borrow_mut();
-        if state.parked.is_some() && self.surface.frame_taken() {
-            return state.parked.take();
+        let presented = state.presenting.take_if(|call| {
+            call.held = call
+                .held
+                .take()
+                .and_then(|frame| self.surface.present(frame));
+            call.held.is_none() && (!call.until_taken || self.surface.frame_taken())
+        });
+        if let Some(call) = presented {
+            return Some((call.ticket, HostValue::Void));
+        }
+        if self.surface.frame_taken()
+            && let Some(ticket) = state.enabling.pop()
+        {
+            let on = crate::vulkan::set_enabled(true);
+            return Some((ticket, HostValue::Bool(on)));
         }
         let over = state
             .waiting
             .take_if(|wait| Instant::now() >= wait.until || self.surface.has_event());
-        over.map(|wait| wait.ticket)
+        over.map(|wait| (wait.ticket, HostValue::Void))
     }
 
     /// Forgets an image that the program has dropped; a frame that shows it
@@ -707,17 +753,20 @@ impl<'a> Canvas<'a> {
             self.surface.ask_keyboard(open);
             Ok(HostCall::Done(HostValue::Void))
         };
-        let vulkan = |args: Vec<HostValue>| {
+        let vulkan = |args: Vec<HostValue>| self.vulkan(&args);
+        let present_waits = |args: Vec<HostValue>| {
             let [HostValue::Bool(on)] = args[..] else {
                 return Err(ARGUMENTS);
             };
-            Ok(HostCall::Done(HostValue::Bool(crate::vulkan::set_enabled(
-                on,
-            ))))
+            self.state.borrow_mut().present_waits = on;
+            Ok(HostCall::Done(HostValue::Void))
         };
         let cancel = |cancel: micro_ports::HostCancel| {
             let mut state = self.state.borrow_mut();
-            state.parked.take_if(|ticket| *ticket == cancel.ticket);
+            state
+                .presenting
+                .take_if(|call| call.ticket == cancel.ticket);
+            state.enabling.retain(|ticket| *ticket != cancel.ticket);
             state.waiting.take_if(|wait| wait.ticket == cancel.ticket);
         };
         with_registry(
@@ -742,6 +791,7 @@ impl<'a> Canvas<'a> {
                 &keyboard,
                 &load,
                 &vulkan,
+                &present_waits,
             ],
             Some(&cancel),
             body,
@@ -846,10 +896,10 @@ mod tests {
                 call("Canvas.sprite_atlas", args),
                 Ok(HostCall::Done(HostValue::Void))
             );
-            assert!(matches!(
+            assert_eq!(
                 call("Canvas.present", vec![]),
-                Ok(HostCall::Pending(_))
-            ));
+                Ok(HostCall::Done(HostValue::Void))
+            );
             let Taken::Frame(frame) = surface.take() else {
                 panic!("the frame was not presented");
             };

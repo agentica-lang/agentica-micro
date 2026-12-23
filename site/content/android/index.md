@@ -409,9 +409,13 @@ end
 ## Canvas
 
 For a drawing or a game, skip the kit and use `Canvas`. A frame starts empty:
-draw all of it, then `Canvas.present()`, which waits until the screen has
-taken the frame. Positions and sizes are in dp from the top left corner, and
-colors are `0xAARRGGBB`. `Canvas.width()` and `Canvas.height()` give the
+draw all of it, then `Canvas.present()`. It returns at once unless the frame
+before still waits for the screen, so move things by the clock
+(`Time.monotonic_ns()`) and not by a step for each frame. After
+`Canvas.present_waits(true)` it waits until the screen has taken the frame it
+was given, which shows a touch sooner when a frame takes little to draw.
+Positions and sizes are in dp from the top left corner, and colors are
+`0xAARRGGBB`. `Canvas.width()` and `Canvas.height()` give the
 size. The shapes:
 
 | Call | What it draws |
@@ -625,7 +629,8 @@ same program runs either way.
 - An image has 1 to 2,048 pixels a side and at most 256 colors, and the images
   take 17 MiB at most at a time (4 bytes for a pixel and 256 for an image);
   past that the call gets `RUNTIME-HOST`. An image made again for each frame
-  needs room next to the one on the screen. Android 8 smooths the pixels of an
+  needs room next to the one on the screen and the one of the frame that waits
+  for it. Android 8 smooths the pixels of an
   image.
 - At most 256 input events wait to be read; the oldest `Move` goes first.
 

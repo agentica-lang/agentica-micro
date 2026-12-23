@@ -63,6 +63,7 @@ def wake_test(peer: Link.Peer, ms: Int, n: Int, kind: String) -> Void
   })
   case kind
     "frame" ->
+      Canvas.present_waits(true)
       Canvas.clear(1)
       Canvas.present()
     "wait" -> Canvas.wait(5000)

@@ -9,6 +9,7 @@ end
 
 def main() -> Void
   puts(Event.Only(3))
+  Canvas.present_waits(true)
   Canvas.clear(0xFF000000)
   Canvas.present()
   puts(Canvas.event())
