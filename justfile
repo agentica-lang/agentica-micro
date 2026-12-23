@@ -49,10 +49,12 @@ size:
 # `folded` gives stacks for a flame graph, one each SAMPLE steps.
 # ARGS are for the program.
 [no-exit-message]
-profile FILE FORMAT="report" SAMPLE="1000" *ARGS:
+profile FILE FORMAT="report" SAMPLE="1000" *ARGS="":
     #!/usr/bin/env bash
     set -euo pipefail
     file=$(cd {{quote(invocation_directory())}} && realpath -- {{quote(FILE)}})
+    args=("${@:4}")
+    [[ -n $4 ]] || args=("${@:5}")
     if [[ $file == *.agc ]]; then
         just _agentica-pin
         mkdir -p target/profile
@@ -61,7 +63,7 @@ profile FILE FORMAT="report" SAMPLE="1000" *ARGS:
     fi
     cargo build --quiet --locked --release -p micro-native --features profile --target-dir target/profile
     AGENTICA_VM_TRACE=profile AGENTICA_PROFILE_FORMAT={{quote(FORMAT)}} AGENTICA_PROFILE_SAMPLE={{quote(SAMPLE)}} \
-        exec target/profile/release/agentica-micro run -- "$file" "${@:4}"
+        exec target/profile/release/agentica-micro run -- "$file" "${args[@]}"
 
 # Build the release WASI module and run the conformance suite under wasmtime.
 wasi:
