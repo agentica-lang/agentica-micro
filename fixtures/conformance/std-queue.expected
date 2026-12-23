@@ -1,12 +1,12 @@
 {
   "exit": 0,
   "code": null,
-  "steps": 122,
+  "steps": 175,
   "stdout": [
     "2",
     "ok(\"a\")",
-    "a Queue.QueueState(items: [\"b\"])",
-    "error(\"queue is empty\")",
+    "a Queue.Queue(front: [\"b\"], head: 0, back: [])",
+    "error(\"queue is empty\", kind: \"queue.empty\")",
     "false",
     ""
   ],

@@ -22,6 +22,8 @@
 
 ### Changed
 
+- **Breaking:** Run bytecode from Agentica 0.49.0 (format 6); files from
+  older releases are refused. Recompile programs made with 0.46.x to 0.48.x.
 - The drop of a value that holds no others, or that others still hold, no
   longer goes through the walk that frees deep values: programs with many
   small structs and lists take about a fifth less time.

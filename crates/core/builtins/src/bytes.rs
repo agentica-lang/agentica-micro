@@ -272,7 +272,7 @@ pub fn from_utf8(data: &[u8]) -> Outcome {
     }
 }
 
-/// The `text.encoding` error of invalid UTF-8, as upstream 0.46.0 makes it
+/// The `text.encoding` error of invalid UTF-8, as upstream makes it
 /// (`agc_utf8_error`): the message names the first bad byte and
 /// `details["byte"]` holds it, so the valid prefix decodes with
 /// `data.slice(0, n)`.

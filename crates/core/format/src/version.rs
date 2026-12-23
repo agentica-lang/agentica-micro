@@ -10,9 +10,9 @@ pub const FORMAT_VERSION: u32 = 6;
 /// its release is at least this one: newer compilers that keep the
 /// format produce files this VM runs, so the pin is a floor, not an
 /// exact match.
-pub const AGENTICA_VERSION: &str = "0.46.0";
+pub const AGENTICA_VERSION: &str = "0.49.0";
 
-/// Whether `version` (for example `"0.46.0-beta.1"`) is at least
+/// Whether `version` (for example `"0.49.0-beta.1"`) is at least
 /// [`AGENTICA_VERSION`]. Only the numeric `major.minor.patch` part
 /// compares; a prerelease suffix does not lower it below its release
 /// floor here, since the format version is the real compatibility
