@@ -2009,3 +2009,28 @@ early_close: error(http.closed, none)
 ";
     assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
 }
+
+/// The programs of `fixtures/bench/`, with what the pinned `agentica run`
+/// prints for one round.
+const BENCHES: [(&str, &str); 6] = [
+    ("calls", "calls 1: 951253032\n"),
+    ("floats", "floats 5000: 626 10402\n"),
+    ("lists", "lists 1: 478748873\n"),
+    ("maps", "maps 1: 507733\n"),
+    ("strings", "strings 60: 2837\n"),
+    ("structs", "structs 10: 99999880\n"),
+];
+
+#[test]
+fn the_benchmark_programs_print_what_the_c_vm_prints() {
+    for (name, stdout) in BENCHES {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/bench")
+            .join(format!("{name}.agcb"));
+        let out = run(
+            &["run", "--", file.to_str().unwrap()],
+            std::process::Stdio::piped(),
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), stdout);
+    }
+}

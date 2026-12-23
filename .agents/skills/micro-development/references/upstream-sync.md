@@ -37,7 +37,14 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    `MICRO_BLESS=1 cargo test -p micro-native --features profile --test
    profile`: its steps, calls and pairs are those of
    `AGENTICA_VM_TRACE=profile agentica run -- counts.agcb` (`docs/design.md`,
-   "The profile", has the differences).
+   "The profile", has the differences). `MICRO_BLESS` does not write
+   `counts.folded`: it is what the C VM prints. In `fixtures/profile`, with
+   the pinned `agentica`:
+
+   ```sh
+   AGENTICA_VM_TRACE=profile AGENTICA_PROFILE_FORMAT=folded \
+     AGENTICA_PROFILE_SAMPLE=1 agentica run -- counts.agcb 2>counts.folded
+   ```
 
    Update the pin in the MANIFEST header and refresh
    `fixtures/conformance/MANIFEST` (the PROFILE changes only with the spec):
