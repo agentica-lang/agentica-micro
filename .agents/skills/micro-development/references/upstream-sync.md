@@ -34,12 +34,14 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    `.expected` from the tag. Each `.expected` change must be explained by the
    changelog. Strip the upstream `@fixtures/vm/` prefix from expected paths
    for files compiled by basename. Recompile the local goldens and the
-   bytecode in `fixtures/{cli,tasks,qemu,android,profile}` from each fixture
+   bytecode in `fixtures/{cli,tasks,qemu,android,profile,bench}` from each fixture
    directory. Keep `fixtures/cli/hello-043.agcb` at 0.43.0 for the version
    refusal check. Refresh `fixtures/profile/counts.profile` with
    `MICRO_BLESS=1 cargo test -p micro-native --features profile --test profile`:
    its steps, calls and pairs are those of `AGENTICA_VM_TRACE=profile agentica
    run -- counts.agcb` (`docs/design.md`, "The profile", has the differences).
+   `counts.folded` is what it writes with `AGENTICA_PROFILE_FORMAT=folded` and
+   `AGENTICA_PROFILE_SAMPLE=1`.
 5. For each `covered` row of `SKIP`, diff the `.agc` and the `.expected`
    between the two tags, of the covered golden and of each of its covers. If
    one changed, check again that the covers still run what it runs, or commit

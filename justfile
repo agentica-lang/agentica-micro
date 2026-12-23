@@ -41,9 +41,10 @@ size:
     echo "start and run: $(( (end - start) / 200000 )) us per run"
 
 # Where a program spends its work: the steps, calls, opcodes and builtins of a
-# run, on stderr. FILE is .agcb, or .agc with the pinned `agentica`.
+# run, on stderr. FILE is .agcb, or .agc with the pinned `agentica`. FORMAT
+# `folded` gives stacks for a flame graph, one each SAMPLE steps.
 [no-exit-message]
-profile FILE:
+profile FILE FORMAT="report" SAMPLE="1000":
     #!/usr/bin/env bash
     set -euo pipefail
     file=$(cd {{quote(invocation_directory())}} && realpath -- {{quote(FILE)}})
@@ -54,7 +55,8 @@ profile FILE:
         file=target/profile/program.agcb
     fi
     cargo build --quiet --locked --release -p micro-native --features profile --target-dir target/profile
-    AGENTICA_VM_TRACE=profile exec target/profile/release/agentica-micro run -- "$file"
+    AGENTICA_VM_TRACE=profile AGENTICA_PROFILE_FORMAT={{quote(FORMAT)}} AGENTICA_PROFILE_SAMPLE={{quote(SAMPLE)}} \
+        exec target/profile/release/agentica-micro run -- "$file"
 
 # Build the release WASI module and run the conformance suite under wasmtime.
 wasi:

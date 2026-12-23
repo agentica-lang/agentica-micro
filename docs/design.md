@@ -520,13 +520,20 @@ With it, the turn loop calls `before` and `count` (`interp/profile.rs`) around
 each instruction. No other place knows of it, except the clone and the drop of
 `Value`, which count themselves.
 
-`Vm::start_profile(clock)` starts it, and `Vm::write_profile` writes
+`Vm::start_profile(clock, sample)` starts it, and `Vm::write_profile` writes
 the rows as text into any `fmt::Write`, so every adapter gives the same
 report. The core reads the time only from the `Clock` port, around each
 builtin. Its tables use the heap of the run. In `micro-hosted` the
 environment variables of the C VM turn it on (`AGENTICA_VM_TRACE=profile`,
 `AGENTICA_VM_TRACE_FILE`); the native binary has the feature. `just profile
 FILE` does it all.
+
+`Vm::write_folded` writes the stacks for a flame graph instead, in the format
+of the C VM: one sample of the running task's frames every `sample` steps,
+weighted by those steps (`AGENTICA_PROFILE_FORMAT=folded` and
+`AGENTICA_PROFILE_SAMPLE`, 1000 if not given). A stack deeper than 512 frames
+keeps its two ends around a `...` frame. After 8192 distinct stacks, or when
+the heap is full, the weight of new ones goes to the line `[truncated]`.
 
 The rows `total`, `fn`, `file`, `builtin`, `op` and `pair` have the names and
 the meaning of the C VM's (`docs/vm/08-loader-and-cli.md` §9). The steps and
@@ -542,7 +549,6 @@ calls of each function, the opcodes and their pairs are equal. The differences:
 - A builtin that runs a block has the time to its first call of the block, and
   shows with no time too. The C VM shows no builtin without time.
 - `{pid}` in `AGENTICA_VM_TRACE_FILE` stays as it is written.
-- There are no folded stacks (`AGENTICA_PROFILE_FORMAT`).
 - There are no `section` rows, no garbage collector to report, and `events` has
   only the instructions.
 
@@ -995,7 +1001,10 @@ than from this page. The conventions a listing cannot show:
   (net and link also `.stdout`); android also has `canvas.frame` + `.shapes`,
   `widgets.frame` + `.tree`, `values.frame` + `.tree` (words in, Java reading
   out) and `storybook.agc`, one page per widget, played to its end by a test.
-- `fixtures/profile/` is what the test of the profile runs.
+- `fixtures/profile/` is what the test of the profile runs; `counts.folded` is
+  what the pinned C VM writes.
+- `fixtures/bench/` holds the benchmark programs: short, each with one kind of
+  work. Each argument of the program adds a round.
 - `fixtures/conformance/` holds the upstream goldens: MANIFEST,
   PROFILE, SKIP and `<name>.agcb` + `.agc` + `.expected`.
 

@@ -1,8 +1,8 @@
 //! The profile of a run (feature `profile`): what each function, opcode and
-//! builtin did. The turn loop calls `before` and `count` around each
-//! instruction, and nothing else knows of it. The rows are those of
-//! `AGENTICA_VM_TRACE=profile` in the C VM (`vm/profile.c`); `docs/design.md`
-//! says where they differ.
+//! builtin did, and the stacks sampled every some steps. The turn loop calls
+//! `before` and `count` around each instruction, and nothing else knows of
+//! it. The rows are those of `AGENTICA_VM_TRACE=profile` in the C VM
+//! (`vm/profile.c`); `docs/design.md` says where they differ.
 
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
@@ -15,6 +15,10 @@ use micro_value::clones_and_drops;
 
 use super::{Fault, Flow, Frame, Vm};
 
+/// The most frames of a stack; a deeper one keeps its two ends around `...`.
+const STACK_FRAMES: usize = 512;
+/// The most distinct stacks. The weight of later ones goes to `[truncated]`.
+const STACKS: usize = 8192;
 /// The most rows of a kind.
 const TOP: usize = 30;
 const TOP_FILES: usize = 12;
@@ -39,6 +43,20 @@ struct OpCount {
     drops: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Function(u32),
+    /// The native frame of a builtin that calls a block.
+    Builtin(u32),
+    /// The frames that `STACK_FRAMES` leaves out.
+    Cut,
+}
+
+struct Stack {
+    places: Vec<Place>,
+    weight: u64,
+}
+
 pub(super) struct Profile {
     began_ns: u64,
     functions: Vec<FunctionCount>,
@@ -51,6 +69,13 @@ pub(super) struct Profile {
     pairs: Vec<u64>,
     /// The instruction before in the running frame.
     last: Option<Op>,
+    /// Steps between two samples, 0 for none, and those left to the next.
+    every: u64,
+    left: u64,
+    /// In the order of their places.
+    stacks: Vec<Stack>,
+    sample: Vec<Place>,
+    truncated: u64,
 }
 
 pub(super) struct Before {
@@ -94,7 +119,11 @@ fn all_ops() -> impl Iterator<Item = Op> {
 }
 
 impl Profile {
-    fn new(program: &Program<'_>, began_ns: u64) -> Result<Self, Diagnostic> {
+    fn new(program: &Program<'_>, began_ns: u64, every: u64) -> Result<Self, Diagnostic> {
+        let mut sample = Vec::new();
+        sample
+            .try_reserve_exact(if every == 0 { 0 } else { STACK_FRAMES })
+            .map_err(|_| Diagnostic::new(Code::RuntimeHeapLimit))?;
         let ops = all_ops().count();
         Ok(Self {
             began_ns,
@@ -104,6 +133,11 @@ impl Profile {
             ops: zeros(ops)?,
             pairs: zeros(ops.saturating_mul(ops))?,
             last: None,
+            every,
+            left: every,
+            stacks: Vec::new(),
+            sample,
+            truncated: 0,
         })
     }
 
@@ -126,7 +160,7 @@ impl Profile {
     }
 
     /// `ran` steps of the frame on top of `frames`.
-    fn stepped(&mut self, frames: &[Frame], ran: u64) {
+    fn stepped(&mut self, program: &Program<'_>, frames: &[Frame], ran: u64) {
         let Some(top) = frames.last().filter(|_| ran != 0) else {
             return;
         };
@@ -135,13 +169,89 @@ impl Profile {
         } else if let Some(row) = self.functions.get_mut(top.function) {
             add(&mut row.steps, ran);
         }
+        if ran < self.left {
+            self.left = self.left.saturating_sub(ran);
+            return;
+        }
+        let over = ran.saturating_sub(self.left);
+        if let (Some(more), Some(rest)) =
+            (over.checked_div(self.every), over.checked_rem(self.every))
+        {
+            self.left = self.every.saturating_sub(rest);
+            self.sample_stack(
+                program,
+                frames,
+                more.saturating_add(1).saturating_mul(self.every),
+            );
+        }
+    }
+
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "`new` reserves STACK_FRAMES places and the stack list its slot"
+    )]
+    fn sample_stack(&mut self, program: &Program<'_>, frames: &[Frame], weight: u64) {
+        let (head, tail) = if frames.len() > STACK_FRAMES {
+            let head = STACK_FRAMES / 2;
+            let kept = STACK_FRAMES.saturating_sub(head).saturating_sub(1);
+            (head, frames.len().saturating_sub(kept))
+        } else {
+            (frames.len(), frames.len())
+        };
+        self.sample.clear();
+        let mut caller = None;
+        for (k, frame) in frames.iter().enumerate() {
+            if k < head || k >= tail {
+                self.sample.push(place(program, frame, caller));
+            } else if k == head {
+                self.sample.push(Place::Cut);
+            }
+            caller = Some(frame);
+        }
+        let key = self.sample.as_slice();
+        match self
+            .stacks
+            .binary_search_by(|s| s.places.as_slice().cmp(key))
+        {
+            Ok(found) => {
+                if let Some(stack) = self.stacks.get_mut(found) {
+                    add(&mut stack.weight, weight);
+                }
+            }
+            Err(slot) => {
+                let mut places = Vec::new();
+                if self.stacks.len() >= STACKS
+                    || self.stacks.try_reserve(1).is_err()
+                    || places.try_reserve_exact(key.len()).is_err()
+                {
+                    add(&mut self.truncated, weight);
+                    return;
+                }
+                places.extend_from_slice(key);
+                self.stacks.insert(slot, Stack { places, weight });
+            }
+        }
     }
 }
 
+/// A native frame sits on the frame whose `CALL_BUILTIN` started it, and the
+/// pc of that one is just past the call.
+fn place(program: &Program<'_>, frame: &Frame, caller: Option<&Frame>) -> Place {
+    if !frame.native {
+        return Place::Function(u32::try_from(frame.function).unwrap_or(u32::MAX));
+    }
+    let call = caller.and_then(|c| {
+        let function = program.functions.get(c.function)?;
+        function.instruction(c.pc.checked_sub(1)?)
+    });
+    Place::Builtin(call.map_or(u32::MAX, |i| i.bx()))
+}
+
 impl Vm<'_> {
-    /// Counts from here on.
-    pub fn start_profile(&mut self, clock: &impl Clock) -> Result<(), Diagnostic> {
-        self.profile = Some(Profile::new(&self.program, clock.now_ns())?);
+    /// Counts from here on. A stack is kept every `sample` steps, or none
+    /// with 0.
+    pub fn start_profile(&mut self, clock: &impl Clock, sample: u64) -> Result<(), Diagnostic> {
+        self.profile = Some(Profile::new(&self.program, clock.now_ns(), sample)?);
         Ok(())
     }
 
@@ -208,7 +318,11 @@ impl Vm<'_> {
             Some((block, under)) if op != Op::Step && !block.native => under,
             _ => frames,
         };
-        profile.stepped(running, self.steps.saturating_sub(before.steps));
+        profile.stepped(
+            &self.program,
+            running,
+            self.steps.saturating_sub(before.steps),
+        );
         // Only a call leaves a frame at its first instruction: that one is a
         // `STEP`, before the head of any loop.
         let entered = frames.last().filter(|top| top.pc == 0 && !top.native);
@@ -331,6 +445,53 @@ impl Vm<'_> {
         }
         Ok(())
     }
+
+    /// The sampled stacks for a flame graph: the frames of one, outermost
+    /// first and joined by `;`, then its weight in steps.
+    pub fn write_folded(&self, out: &mut impl Write) -> fmt::Result {
+        let Some(profile) = &self.profile else {
+            return Ok(());
+        };
+        for stack in &profile.stacks {
+            for (k, place) in stack.places.iter().enumerate() {
+                if k != 0 {
+                    out.write_char(';')?;
+                }
+                self.write_place(*place, out)?;
+            }
+            writeln!(out, " {}", stack.weight)?;
+        }
+        if profile.truncated != 0 {
+            writeln!(out, "[truncated] {}", profile.truncated)?;
+        }
+        Ok(())
+    }
+
+    fn write_place(&self, place: Place, out: &mut impl Write) -> fmt::Result {
+        match place {
+            Place::Function(k) => {
+                let Some(function) = at(&self.program.functions, k) else {
+                    return out.write_char('?');
+                };
+                write_frame_text(function.name, out)?;
+                if ["block@", "lambda@"]
+                    .iter()
+                    .any(|word| function.name.starts_with(word))
+                {
+                    return Ok(());
+                }
+                let (file, line) = defined_at(&self.program, function.span);
+                out.write_char('@')?;
+                write_frame_text(file, out)?;
+                write!(out, ":{line}")
+            }
+            Place::Builtin(k) => {
+                let name = at(&self.program.builtins, k).map_or("<native>", |b| shown_name(b.key));
+                write_frame_text(name, out)
+            }
+            Place::Cut => out.write_str("..."),
+        }
+    }
 }
 
 /// The indexes below `n` whose key is not zero, the largest key first and the
@@ -415,4 +576,16 @@ impl fmt::Display for Name {
         }
         write!(Kebab(out, false), "{:?}", self.0)
     }
+}
+
+/// `;` parts two frames and a line ends a stack, so those are `%XX` in a name.
+fn write_frame_text(text: &str, out: &mut impl Write) -> fmt::Result {
+    for c in text.chars() {
+        if matches!(c, ';' | '%') || c.is_ascii_control() {
+            write!(out, "%{:02X}", u32::from(c))?;
+        } else {
+            out.write_char(c)?;
+        }
+    }
+    Ok(())
 }
