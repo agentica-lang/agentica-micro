@@ -1,8 +1,14 @@
 //! The run of one program over a `Surface`.
 
+#[cfg(feature = "profile")]
+use std::cell::RefCell;
 use std::num::NonZeroUsize;
 use std::ops::Deref;
+#[cfg(feature = "profile")]
+use std::path::Path;
 use std::sync::Arc;
+#[cfg(feature = "profile")]
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -17,6 +23,8 @@ use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
 use crate::canvas::{self, Canvas, Pictures as PicturesOps};
 use crate::extras::{Ops as PhoneOps, Phone};
+#[cfg(feature = "profile")]
+use crate::profile::{self, Profiler};
 use crate::sound::{Ops as SoundOps, Sound};
 use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
@@ -31,7 +39,7 @@ const VM_LIMIT: (usize, &str) = (
 const MAX_LINE: usize = 4000;
 
 /// The program's output goes to the app's log, line by line.
-struct AppHost<L> {
+pub(crate) struct AppHost<L> {
     clock: StdClock,
     log: L,
     line: Vec<u8>,
@@ -129,6 +137,8 @@ struct AndroidProgram {
     bytes: Vec<u8>,
     surface: SurfaceRef,
     log: Arc<dyn Fn(&str) + Send + Sync>,
+    #[cfg(feature = "profile")]
+    vms: std::sync::atomic::AtomicUsize,
 }
 
 /// Runs the program to its end; `Err` has the text of its failure, or of a
@@ -150,6 +160,8 @@ pub fn run(
         bytes: bytes.to_vec(),
         surface,
         log,
+        #[cfg(feature = "profile")]
+        vms: Default::default(),
     };
     Threads::run(
         program,
@@ -288,6 +300,28 @@ fn run_vm<'a>(
     program
         .surface
         .wait_visible_until(|| links.machine().stopped());
+    #[cfg(feature = "profile")]
+    let shared = || program.vms.load(Relaxed) > 1;
+    #[cfg(feature = "profile")]
+    let profiler = RefCell::new(Profiler::new(
+        program.vms.fetch_add(1, Relaxed) + 1,
+        launch.args,
+        Path::new(profile::FOLDER),
+        &crate::jni::profile_property,
+        &shared,
+        &*program.log,
+    ));
+    #[cfg(feature = "profile")]
+    let (mut turn, mut wait) = (turn, wait);
+    #[cfg(feature = "profile")]
+    let turn = |vm: &mut Vm<'_>, host: &mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>| {
+        profiler.borrow_mut().turn(vm, host, &mut turn)
+    };
+    #[cfg(feature = "profile")]
+    let wait = |host: &mut AppHost<&'a (dyn Fn(&str) + Send + Sync)>, next: micro_vm::Wait| {
+        let next = profiler.borrow().until_poll(next);
+        wait(host, next);
+    };
     let limit = heap::RunLimit::thread(MAX_HEAP);
     let result = micro_link::drive(
         links,
@@ -299,6 +333,8 @@ fn run_vm<'a>(
         wait,
     );
     drop(limit);
+    #[cfg(feature = "profile")]
+    profiler.borrow_mut().close(&mut vm, &host);
     links.finish(&vm, &result);
     links.machine().join_children();
     finish_run(&vm, &mut host, result)
@@ -519,6 +555,15 @@ pub mod tests {
     use crate::surface::{Event, Frame, MAX_PASTE, MAX_TEXT, Taken};
 
     const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
+
+    #[cfg(feature = "profile")]
+    pub(crate) fn app_host<L: FnMut(&str)>(log: L) -> AppHost<L> {
+        AppHost {
+            clock: StdClock::new(),
+            log,
+            line: Vec::new(),
+        }
+    }
 
     struct End<'a>(&'a Surface);
 

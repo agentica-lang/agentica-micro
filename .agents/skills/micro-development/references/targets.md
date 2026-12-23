@@ -72,6 +72,30 @@ the connected phone; without a program both take the demo hub,
 its output is in `adb logcat -s agentica`. `cargo test -p micro-android` tests
 all but the Java and JNI sides.
 
+Where an app spends its work: `just profile-android PROGRAM.agcb` builds it
+with the feature `profile`, opens it and prints what each VM did in 10 seconds.
+For another moment, such as a match that is under way, open and close the
+window by hand; the app goes on, and each window starts from zero:
+
+```sh
+folder=/sdcard/Android/data/com.agenticalang.micro/files/profile
+adb shell mkdir -p $folder     # once, after the install
+adb shell setprop debug.agentica.profile report  # or folded, folded:STEPS
+adb shell setprop debug.agentica.profile off
+adb pull $folder               # vm-1.txt is the app, the others are of Link
+```
+
+- The rows are those of `just profile` (`docs/design.md`, "The profile"). The
+  first one has the time: `busy_ms` is that of the turns of the VM, and
+  `wait_ms` the rest. A parked `Canvas.present` is in `wait_ms`: the `us` of its
+  row is only the call.
+- With VMs of `Link` there are no `clones` and `drops`: the process has one
+  count for all of them.
+- A VM that ends in a window writes its file then. Keep the app on the screen:
+  hidden, its turns stand still and count as busy.
+- `adb logcat -s agentica` has the first row and the name of each file, or why
+  it was not written. The rows are in files because the log cuts long lines.
+
 A frame is shapes or a tree of Android's own widgets, for the UI kit
 (`boards/android/ui.agc`; its loop is `pkg/tui/loop`, so `agentica install`
 comes before `agentica compile`). `ui/wire.agc` gives each part a line,

@@ -13,6 +13,7 @@ fmt-check:
 lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo clippy --locked -p micro-native --features profile --test profile -- -D warnings
+    cargo clippy --locked -p micro-android --features profile --all-targets -- -D warnings
 
 # The architecture test reads the excluded crates offline: fetch their sources.
 test:
@@ -21,6 +22,7 @@ test:
     cargo test --locked --workspace
     cargo test --locked -p micro-vm --no-default-features --test report http_and_codecs_are_refused_with_the_feature_off
     cargo test --locked -p micro-native --features profile --test profile
+    cargo test --locked -p micro-android --features profile profile::
 
 # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves the core is no_std + alloc.
 targets:
@@ -253,7 +255,8 @@ android-check: _agentica-pin
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
 # signed with the debug key of the Android tools, made if there is none. Needs
 # a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
-android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
+# FEATURES are Cargo features of micro-android.
+android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     #!/usr/bin/env bash
     set -euo pipefail
     sdk=${ANDROID_HOME:-$HOME/android/sdk}
@@ -278,7 +281,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     linker="CARGO_TARGET_${target^^}_LINKER"
     env "${linker//-/_}=$ndk/${target}26-clang" \
         RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384" \
-        cargo build --locked --release --target "$target" -p micro-android
+        cargo build --locked --release --target "$target" -p micro-android --features "{{FEATURES}}"
     rm -rf "$out/build"
     mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
     if [ -e "$(dirname "{{PROGRAM}}")/assets/main.agcb" ] || [ -L "$(dirname "{{PROGRAM}}")/assets/main.agcb" ]; then
@@ -361,6 +364,28 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64":
     "$tools/zipalign" -c -P 16 4 "$out/agentica-micro.apk"
     "$tools/apksigner" verify --verbose "$out/agentica-micro.apk"
     ls -l "$out/agentica-micro.apk"
+
+# Opens PROGRAM (.agcb) on the connected phone and prints what each of its VMs
+# did in SECONDS, or their stacks with the FORMAT `folded` or `folded:STEPS`.
+# The files stay in target/android/profile.
+profile-android PROGRAM FORMAT="report" SECONDS="10": (android PROGRAM "aarch64" "profile")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
+    app=com.agenticalang.micro
+    folder=/sdcard/Android/data/$app/files/profile
+    "$adb" shell setprop debug.agentica.profile off
+    "$adb" install --no-incremental -r target/android/agentica-micro.apk
+    "$adb" shell "rm -rf $folder && mkdir -p $folder"
+    "$adb" shell am start -S -n "$app/.MainActivity"
+    sleep 2
+    "$adb" shell setprop debug.agentica.profile {{quote(FORMAT)}}
+    sleep {{quote(SECONDS)}}
+    "$adb" shell setprop debug.agentica.profile off
+    sleep 1
+    rm -rf target/android/profile
+    "$adb" pull "$folder" target/android/profile
+    cat target/android/profile/*
 
 # Builds the app and opens it on the connected phone.
 android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)

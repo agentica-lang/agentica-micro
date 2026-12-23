@@ -10,6 +10,8 @@
   Cargo feature `profile` of the native binary, off by default and at no cost
   then, and is turned on as in the C VM (`AGENTICA_VM_TRACE=profile`).
   `just profile FILE folded` gives the stacks for a flame graph.
+- `just profile-android PROGRAM.agcb`: the same report of an app on the phone,
+  for a window of time and for each VM, with the time that it worked and waited.
 - Android music: `Sound.play_music(name, volume, repeat)`,
   `Sound.music_volume(volume)`, `Sound.pause_music()`,
   `Sound.resume_music()` and `Sound.stop_music()`. One bundled track of at
