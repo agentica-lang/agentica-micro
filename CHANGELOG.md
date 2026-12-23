@@ -32,6 +32,9 @@
   - one that calls `Canvas.event()` just after its only `present` may read
     `Idle` where the input used to have come: wait with `Canvas.wait`.
 
+- The native binary, the WASI module and the Android library are built with fat
+  LTO and one codegen unit: programs run about an eighth fewer instructions, and
+  the files are 6 to 16% smaller. The boards had both already.
 - With `Canvas.vulkan`, a frame may have 64 texts and 8 KiB of them, in place
   of 8 and 2 KiB, before the app goes back to the Java painter, and the log
   gives the real reason when it does. What to check in an app: one with 9 to
