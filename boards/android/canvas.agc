@@ -138,9 +138,10 @@ host module Canvas
   def widget(kind: Int, flags: Int, value: Int, children: Int, texts: List[String]) -> Void
 
   # Hands the frame to the screen, which takes one each time it refreshes.
-  # Returns at once when the screen has taken the one before. While that one
-  # still waits, `present` waits too, so a loop never runs faster than the
-  # screen for long, and a slow one does not lose a whole refresh.
+  # Does not wait for it when the screen has taken the one before: the other
+  # tasks have their turn and the program goes on. While that one still
+  # waits, `present` waits too, so a loop never runs faster than the screen
+  # for long, and a slow one does not lose a whole refresh.
   #
   # - The screen takes every frame, in order. `present` returns before the
   #   frame is seen, so a touch may show one refresh later than with
@@ -152,8 +153,8 @@ host module Canvas
   # - These frames are not shown: one whose `present` is cancelled, or cut by
   #   the end of the program, while the one before still waits; one that
   #   waits when the program fails, as the failure takes its place; and with
-  #   `vulkan`, one taken while the size changes, the app is being hidden or
-  #   the GPU gives no image in time.
+  #   `vulkan`, one taken while the size changes, the app is being hidden,
+  #   the GPU gives no image in time, or Vulkan fails while it draws it.
   # - The frame that waits holds its images, beside the one on the screen.
   def present() -> Void
 
@@ -189,6 +190,8 @@ host module Canvas
   # texts go to the HUD overlay instead. A tree, or a frame the backend
   # refuses, turns Vulkan off for the session and the Java painter
   # draws that frame whole. `vulkan(true)` waits until the screen has taken
-  # the frames from before it, so they are never refused.
+  # the frames from before it, so they are never refused: ask once, as a call
+  # for each frame waits for the screen each time. A `vulkan(false)` from
+  # another task meanwhile makes it answer `false`.
   def vulkan(on: Bool) -> Bool
 end

@@ -805,12 +805,18 @@ pub mod tests {
 
     const PRESENT: &[u8] = include_bytes!("../../../../fixtures/android/present.agcb");
 
-    /// What the program says until it has no more to do.
+    /// What the program says until it has no more to do: until it says
+    /// nothing before it answers.
     fn says(surface: &Surface, log: &Receiver<String>) -> Vec<String> {
-        surface.push(Event::Enter);
-        log.iter()
-            .take_while(|line| line != "Event.Enter")
-            .collect()
+        let mut said = Vec::new();
+        loop {
+            surface.push(Event::Enter);
+            let before = said.len();
+            said.extend(log.iter().take_while(|line| line != "Event.Enter"));
+            if said.len() == before {
+                return said;
+            }
+        }
     }
 
     #[test]
@@ -843,6 +849,25 @@ pub mod tests {
         assert_eq!(said[4], ["vulkan false"]);
         let all: Vec<_> = (1..=500).map(|frame| vec![1, frame]).collect();
         assert_eq!(frames, all);
+    }
+
+    #[test]
+    fn vulkan_answers_in_its_turn_beside_a_task_that_draws() {
+        let bytes = include_bytes!("../../../../fixtures/android/vulkan-tasks.agcb");
+        let (result, said, _) = play_with(bytes, |surface, log| {
+            let mut said = vec![says(surface, &log)];
+            for _ in 0..2 {
+                surface.take();
+                said.push(says(surface, &log));
+            }
+            drain(surface, &[]);
+            said
+        });
+        assert_eq!(result, Ok(()));
+        // The first call is taken back; the second is for after frame 2.
+        assert_eq!(said[0], ["vulkan false"]);
+        assert_eq!(said[1], ["frame 2"]);
+        assert_eq!(said[2], ["vulkan false", "frame 3"]);
     }
 
     #[test]
