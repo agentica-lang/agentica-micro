@@ -33,7 +33,7 @@ mod scalar;
 mod task;
 mod text;
 
-/// Frames of a task (`AGC_MAX_DEPTH`); one more is `RUNTIME-STACK-OVERFLOW`.
+/// Frames of a task (`AGC_DEFAULT_DEPTH`); one more is `RUNTIME-STACK-OVERFLOW`.
 pub const MAX_FRAMES: usize = 10_000;
 /// Registers of a task: 2^24 values.
 pub const MAX_REGISTERS: usize = 1 << 24;

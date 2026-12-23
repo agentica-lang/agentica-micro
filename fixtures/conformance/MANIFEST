@@ -1,4 +1,4 @@
-# pin 0.46.0 goldens 510
+# pin 0.49.0 goldens 510
 add-overflow	core	-
 address-registry	outside	builtin Channel.address/1
 address-spawn-owning	outside	builtin Address.send/3

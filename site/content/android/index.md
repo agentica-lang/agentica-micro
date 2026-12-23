@@ -28,7 +28,7 @@ uses the Linux x86_64 Android NDK.
 | --- | --- |
 | Rust, with [rustup](https://rustup.rs) | the toolchain of `rust-toolchain.toml`; the `aarch64-linux-android` target is added by the build |
 | [just](https://just.systems) | 1.21.0, as CI |
-| [agentica](https://www.agentica-lang.com/agentica/) | 0.46.0 or newer |
+| [agentica](https://www.agentica-lang.com/agentica/) | 0.49.0 or newer |
 | A JDK | 17 or newer (`javac`, `jar`, `keytool`) |
 | Android build-tools | 35.0.0 |
 | Android platform | `android-35` |

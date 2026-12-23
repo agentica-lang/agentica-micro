@@ -2,5 +2,5 @@
 # with version.rs when the pin moves (references/upstream-sync.md)
 41 47 43 42   # AGCB
 06 00 00 00   # format version
-06 00 00 00 30 2e 34 36 2e 30   # "0.46.0"
+06 00 00 00 30 2e 34 39 2e 30   # "0.49.0"
 @tail
