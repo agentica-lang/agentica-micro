@@ -14,8 +14,12 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn run(program: &str, env: &[(&str, &str)]) -> String {
+    run_in("1G", program, env)
+}
+
+fn run_in(heap: &str, program: &str, env: &[(&str, &str)]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
-        .args(["run", "--"])
+        .args(["run", "--max-heap", heap, "--"])
         .arg(fixture(program))
         .env_remove("AGENTICA_VM_TRACE")
         .env_remove("AGENTICA_VM_TRACE_FILE")
@@ -100,16 +104,20 @@ fn the_folded_stacks_of_a_file_are_those_of_the_c_vm() {
     );
 }
 
-#[test]
-fn the_folded_stacks_say_what_the_limits_left_out() {
-    let folded = run("limits.agcb", &FOLDED);
-    let stacks: Vec<(&str, u64)> = folded
+fn weights(folded: &str) -> Vec<(&str, u64)> {
+    folded
         .lines()
         .map(|line| {
             let (stack, weight) = line.rsplit_once(' ').unwrap();
             (stack, weight.parse().unwrap())
         })
-        .collect();
+        .collect()
+}
+
+#[test]
+fn the_folded_stacks_say_what_the_limits_left_out() {
+    let folded = run("limits.agcb", &FOLDED);
+    let stacks = weights(&folded);
     let (last, kept) = stacks.split_last().unwrap();
     assert_eq!((last.0, kept.len()), ("[truncated]", 8192));
     let cut = kept.iter().find(|(stack, _)| stack.contains(";...;"));
@@ -117,4 +125,9 @@ fn the_folded_stacks_say_what_the_limits_left_out() {
     let steps: u64 = stacks.iter().map(|(_, weight)| weight).sum();
     let report = run("limits.agcb", &[("AGENTICA_VM_TRACE", "profile")]);
     assert!(report.contains(&format!(" steps={steps} calls=")));
+
+    let small = run_in("512K", "limits.agcb", &FOLDED);
+    let stacks = weights(&small);
+    assert_eq!(stacks.last().unwrap().0, "[truncated]");
+    assert_eq!(stacks.iter().map(|(_, weight)| weight).sum::<u64>(), steps);
 }

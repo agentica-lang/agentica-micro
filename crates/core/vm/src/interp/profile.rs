@@ -10,10 +10,10 @@ use core::fmt::{self, Write};
 use micro_builtins::Builtin;
 use micro_diag::{Code, Diagnostic};
 use micro_format::{Instr, Op, Program};
-use micro_ports::{Clock, Host};
+use micro_ports::{Clock, Host, Memory};
 use micro_value::clones_and_drops;
 
-use super::{Fault, Flow, Frame, Vm};
+use super::{Fault, Flow, Frame, HEAP_MARGIN, Vm};
 
 /// The most frames of a stack; a deeper one keeps its two ends around `...`.
 const STACK_FRAMES: usize = 512;
@@ -74,6 +74,8 @@ pub(super) struct Profile {
     left: u64,
     /// In the order of their places.
     stacks: Vec<Stack>,
+    /// The bytes of the places of all the stacks.
+    held: usize,
     sample: Vec<Place>,
     truncated: u64,
 }
@@ -136,6 +138,7 @@ impl Profile {
             every,
             left: every,
             stacks: Vec::new(),
+            held: 0,
             sample,
             truncated: 0,
         })
@@ -160,7 +163,7 @@ impl Profile {
     }
 
     /// `ran` steps of the frame on top of `frames`.
-    fn stepped(&mut self, program: &Program<'_>, frames: &[Frame], ran: u64) {
+    fn stepped(&mut self, program: &Program<'_>, frames: &[Frame], ran: u64, memory: &impl Memory) {
         let Some(top) = frames.last().filter(|_| ran != 0) else {
             return;
         };
@@ -182,6 +185,7 @@ impl Profile {
                 program,
                 frames,
                 more.saturating_add(1).saturating_mul(self.every),
+                memory,
             );
         }
     }
@@ -190,7 +194,13 @@ impl Profile {
         clippy::disallowed_methods,
         reason = "`new` reserves STACK_FRAMES places and the stack list its slot"
     )]
-    fn sample_stack(&mut self, program: &Program<'_>, frames: &[Frame], weight: u64) {
+    fn sample_stack(
+        &mut self,
+        program: &Program<'_>,
+        frames: &[Frame],
+        weight: u64,
+        memory: &impl Memory,
+    ) {
         let (head, tail) = if frames.len() > STACK_FRAMES {
             let head = STACK_FRAMES / 2;
             let kept = STACK_FRAMES.saturating_sub(head).saturating_sub(1);
@@ -221,6 +231,7 @@ impl Profile {
             Err(slot) => {
                 let mut places = Vec::new();
                 if self.stacks.len() >= STACKS
+                    || !has_room(&self.stacks, self.held, key.len(), memory)
                     || self.stacks.try_reserve(1).is_err()
                     || places.try_reserve_exact(key.len()).is_err()
                 {
@@ -228,10 +239,29 @@ impl Profile {
                     return;
                 }
                 places.extend_from_slice(key);
+                self.held = self.held.saturating_add(size_of_val(key));
                 self.stacks.insert(slot, Stack { places, weight });
             }
         }
     }
+}
+
+/// Whether one more stack of `places` leaves the program at least as much free
+/// heap as all the stacks hold.
+fn has_room(stacks: &Vec<Stack>, held: usize, places: usize, memory: &impl Memory) -> bool {
+    let list = |slots: usize| slots.saturating_mul(size_of::<Stack>());
+    let longer = if stacks.len() == stacks.capacity() {
+        list(stacks.len().saturating_mul(2).max(4))
+    } else {
+        0
+    };
+    let more = places
+        .saturating_mul(size_of::<Place>())
+        .saturating_add(longer);
+    let all = held
+        .saturating_add(list(stacks.capacity()))
+        .saturating_add(more);
+    memory.available() >= all.saturating_add(more).saturating_add(HEAP_MARGIN)
 }
 
 /// A native frame sits on the frame whose `CALL_BUILTIN` started it, and the
@@ -322,6 +352,7 @@ impl Vm<'_> {
             &self.program,
             running,
             self.steps.saturating_sub(before.steps),
+            host,
         );
         // Only a call leaves a frame at its first instruction: that one is a
         // `STEP`, before the head of any loop.

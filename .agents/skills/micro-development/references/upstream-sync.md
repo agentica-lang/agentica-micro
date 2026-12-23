@@ -40,8 +40,14 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    `MICRO_BLESS=1 cargo test -p micro-native --features profile --test profile`:
    its steps, calls and pairs are those of `AGENTICA_VM_TRACE=profile agentica
    run -- counts.agcb` (`docs/design.md`, "The profile", has the differences).
-   `counts.folded` is what it writes with `AGENTICA_PROFILE_FORMAT=folded` and
-   `AGENTICA_PROFILE_SAMPLE=1`.
+   `MICRO_BLESS` does not write `counts.folded`: it is what the C VM prints. In
+   `fixtures/profile`, with the pinned `agentica`:
+
+   ```sh
+   AGENTICA_VM_TRACE=profile AGENTICA_PROFILE_FORMAT=folded \
+     AGENTICA_PROFILE_SAMPLE=1 agentica run -- counts.agcb 2>counts.folded
+   ```
+
 5. For each `covered` row of `SKIP`, diff the `.agc` and the `.expected`
    between the two tags, of the covered golden and of each of its covers. If
    one changed, check again that the covers still run what it runs, or commit

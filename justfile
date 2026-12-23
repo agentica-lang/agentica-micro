@@ -1,3 +1,7 @@
+# The parameters of a recipe are also "$@", so that `profile` can hand on the
+# arguments of a program as they are.
+set positional-arguments
+
 default: verify
 
 fmt:
@@ -43,8 +47,9 @@ size:
 # Where a program spends its work: the steps, calls, opcodes and builtins of a
 # run, on stderr. FILE is .agcb, or .agc with the pinned `agentica`. FORMAT
 # `folded` gives stacks for a flame graph, one each SAMPLE steps.
+# ARGS are for the program.
 [no-exit-message]
-profile FILE FORMAT="report" SAMPLE="1000":
+profile FILE FORMAT="report" SAMPLE="1000" *ARGS:
     #!/usr/bin/env bash
     set -euo pipefail
     file=$(cd {{quote(invocation_directory())}} && realpath -- {{quote(FILE)}})
@@ -56,7 +61,7 @@ profile FILE FORMAT="report" SAMPLE="1000":
     fi
     cargo build --quiet --locked --release -p micro-native --features profile --target-dir target/profile
     AGENTICA_VM_TRACE=profile AGENTICA_PROFILE_FORMAT={{quote(FORMAT)}} AGENTICA_PROFILE_SAMPLE={{quote(SAMPLE)}} \
-        exec target/profile/release/agentica-micro run -- "$file"
+        exec target/profile/release/agentica-micro run -- "$file" "${@:4}"
 
 # Build the release WASI module and run the conformance suite under wasmtime.
 wasi:

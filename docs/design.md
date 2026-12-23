@@ -533,7 +533,9 @@ of the C VM: one sample of the running task's frames every `sample` steps,
 weighted by those steps (`AGENTICA_PROFILE_FORMAT=folded` and
 `AGENTICA_PROFILE_SAMPLE`, 1000 if not given). A stack deeper than 512 frames
 keeps its two ends around a `...` frame. After 8192 distinct stacks, or when
-the heap is full, the weight of new ones goes to the line `[truncated]`.
+one more would leave the program less free heap than the stacks hold, the weight
+of new ones goes to the line `[truncated]`. With a small `--max-heap` the
+profile can still make a run fail that would pass without it.
 
 The rows `total`, `fn`, `file`, `builtin`, `op` and `pair` have the names and
 the meaning of the C VM's (`docs/vm/08-loader-and-cli.md` §9). The steps and
