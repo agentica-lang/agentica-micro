@@ -34,7 +34,9 @@
 
 - With `Canvas.vulkan`, a frame may have 64 texts and 8 KiB of them, in place
   of 8 and 2 KiB, before the app goes back to the Java painter, and the log
-  gives the real reason when it does.
+  gives the real reason when it does. What to check in an app: one with 9 to
+  64 texts now stays on Vulkan, where the texts lie over all the shapes, so a
+  panel or a fade drawn over a text no longer covers it.
 
 ### Fixed
 

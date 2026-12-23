@@ -52,7 +52,7 @@ pub(crate) const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
 
 /// Bytes of HUD text the Java overlay buffer holds (`HUD_BYTES` of
 /// `Native.java`): `MAX_TEXTS` texts of about 70 bytes each, as a
-/// place, a size and a color take up to about 57. A frame whose
+/// place, a size and a color usually take up to about 57. A frame whose
 /// captured text lines would pass it is refused whole.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const HUD_BYTES: usize = 8192;

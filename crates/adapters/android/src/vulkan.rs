@@ -3178,7 +3178,7 @@ mod renderer {
             &mut self,
             batch: &Batch,
             images: &BTreeMap<u32, std::sync::Arc<Image>>,
-        ) -> bool {
+        ) -> std::result::Result<(), &'static str> {
             // SAFETY: uploads and evictions are the checked steps
             // above; the image map is the frame's own.
             unsafe {
@@ -3187,10 +3187,10 @@ mod renderer {
                 // the device) or upload: a frame sampling more
                 // textures than the cache holds is refused whole.
                 if protected.len() > MAX_TEXTURES {
-                    return false;
+                    return Err("more images in a frame than the cache holds");
                 }
                 if self.white.is_none() && !self.make_textures() {
-                    return false;
+                    return Err("texture setup failed");
                 }
                 let mut churns = 0u32;
                 for key in &protected {
@@ -3205,18 +3205,18 @@ mod renderer {
                     // key the cache holds without handles is a miss.
                     self.cache.remove(*key);
                     let Some(image) = images.get(&key.id) else {
-                        return false;
+                        return Err("an image of the frame is missing");
                     };
                     let token = image.token();
                     if token != key.token
                         || key.columns != image.columns as u32
                         || key.rows != image.rows() as u32
                     {
-                        return false;
+                        return Err("an image of the frame is another one");
                     }
                     let bytes = TextureCache::key_bytes(*key);
                     let Some(evict) = self.cache.plan_insert(*key, bytes, &protected) else {
-                        return false;
+                        return Err("the images of a frame do not fit the cache");
                     };
                     for old in evict {
                         self.destroy_texture(old);
@@ -3228,14 +3228,13 @@ mod renderer {
                             self.cache.insert(*key, bytes);
                             churns += 1;
                         }
-                        None => return false,
+                        None => return Err("an image did not upload"),
                     }
                 }
                 if self.thrash.note(churns > 0) {
-                    self.log("vulkan: texture cache thrashing; Canvas fallback");
-                    return false;
+                    return Err("texture cache thrashing");
                 }
-                true
+                Ok(())
             }
         }
 
@@ -3917,8 +3916,8 @@ mod renderer {
                 }
                 // SAFETY: textures upload on this thread, between
                 // frames; a failure falls back untaken, as above.
-                if !unsafe { renderer.ensure_textures(&batch, &frame.images) } {
-                    fallback(renderer, "the images did not fit or did not load");
+                if let Err(reason) = unsafe { renderer.ensure_textures(&batch, &frame.images) } {
+                    fallback(renderer, reason);
                     continue 'outer;
                 }
                 if session_now() != session {
