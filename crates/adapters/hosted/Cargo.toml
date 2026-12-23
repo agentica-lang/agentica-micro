@@ -6,6 +6,9 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+profile = ["micro-vm/profile"]
+
 [dependencies]
 micro-board.workspace = true
 micro-ports.workspace = true

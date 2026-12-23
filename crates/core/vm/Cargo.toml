@@ -11,6 +11,7 @@ workspace = true
 
 [features]
 http = ["micro-builtins/http"]
+profile = ["micro-value/profile"]
 
 [dependencies]
 micro-builtins.workspace = true

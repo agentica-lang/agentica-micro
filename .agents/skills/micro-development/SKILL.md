@@ -50,6 +50,10 @@ or a trait is missing in `ports`.
   `[workspace.dependencies]`, its row in the architecture test, the tree in
   `AGENTS.md` and `docs/design.md`.
 
+- **Speed:** find the cost first with `just profile FILE` (steps, opcodes and
+  their pairs, clones, builtins). Its counts repeat; compare two builds by the
+  instructions of `callgrind`, without the feature.
+
 ## Before you push
 
 Run `just verify` (the commands of `AGENTS.md`); after changing a

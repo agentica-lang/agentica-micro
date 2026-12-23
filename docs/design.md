@@ -512,6 +512,37 @@ Hosted adapters write this summary after flushing stdout.
 For dropped tasks, the VM keeps the count and the earliest unobserved crash
 text.
 
+### The profile
+
+The feature `profile` of `micro-vm` (off by default, and not tied to debug or
+release) counts what a run does. Without it there is no code and no field.
+With it, the turn loop calls `before` and `count` (`interp/profile.rs`) around
+each instruction. No other place knows of it, except the clone and the drop of
+`Value`, which count themselves.
+
+`Vm::start_profile(clock)` starts it, and `Vm::write_profile` writes
+the rows as text into any `fmt::Write`, so every adapter gives the same
+report. The core reads the time only from the `Clock` port, around each
+builtin. Its tables use the heap of the run. In `micro-hosted` the
+environment variables of the C VM turn it on (`AGENTICA_VM_TRACE=profile`,
+`AGENTICA_VM_TRACE_FILE`); the native binary has the feature. `just profile
+FILE` does it all.
+
+The rows `total`, `fn`, `file`, `builtin`, `op` and `pair` have the names and
+the meaning of the C VM's (`docs/vm/08-loader-and-cli.md` §9). The steps and
+calls of each function, the opcodes and their pairs are equal. The differences:
+
+- `clones` and `drops` are only here: the values cloned and let go, numbers and
+  the nil of an empty register too. VMs that run at once in one process share
+  this count.
+- A builtin that waits runs again when it wakes. It counts once here, and once
+  for each run in the C VM. So does its `call-builtin`.
+- A task cancelled before its first turn has made no call here.
+- A builtin that runs a block has the time to its first call of the block, and
+  shows with no time too. The C VM shows no builtin without time.
+- There are no `section` rows, no garbage collector to report, and `events` has
+  only the instructions.
+
 ### Net
 
 `Vm::set_net(&net)` gives the VM a network. It is optional, like the host
@@ -961,6 +992,7 @@ than from this page. The conventions a listing cannot show:
   (net and link also `.stdout`); android also has `canvas.frame` + `.shapes`,
   `widgets.frame` + `.tree`, `values.frame` + `.tree` (words in, Java reading
   out) and `storybook.agc`, one page per widget, played to its end by a test.
+- `fixtures/profile/` is what the test of the profile runs.
 - `fixtures/conformance/` holds the upstream goldens: MANIFEST,
   PROFILE, SKIP and `<name>.agcb` + `.agc` + `.expected`.
 

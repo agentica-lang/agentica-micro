@@ -16,6 +16,8 @@ mod list;
 mod map;
 mod object;
 mod print_ranges;
+#[cfg(feature = "profile")]
+mod profile;
 mod quote;
 mod resource;
 mod result;
@@ -31,6 +33,8 @@ pub use json_encode::EncodeJsonError;
 pub use list::{Iter, List};
 pub use map::{BadKey, BuildError, Entry, Map, Walk};
 pub use object::{ObjectError, StructType, VariantType};
+#[cfg(feature = "profile")]
+pub use profile::clones_and_drops;
 pub use quote::write_quoted;
 pub use resource::{ResourceKey, ResourceReleases};
 pub use result::write_halt_text;

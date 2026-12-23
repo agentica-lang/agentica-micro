@@ -8,6 +8,7 @@ fmt-check:
 
 lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo clippy --locked -p micro-native --features profile --test profile -- -D warnings
 
 # The architecture test reads the excluded crates offline: fetch their sources.
 test:
@@ -15,11 +16,13 @@ test:
     cargo fetch --locked --manifest-path crates/adapters/esp32s3/Cargo.toml
     cargo test --locked --workspace
     cargo test --locked -p micro-vm --no-default-features --test report http_and_codecs_are_refused_with_the_feature_off
+    cargo test --locked -p micro-native --features profile --test profile
 
 # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves the core is no_std + alloc.
 targets:
     cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value -p micro-wasi
     cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board -p micro-link
+    cargo check --locked --target thumbv6m-none-eabi -p micro-vm --features profile
 
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
@@ -36,6 +39,22 @@ size:
     for _ in $(seq 200); do "$bin" run -- fixtures/conformance/system-exit-zero.agcb >/dev/null; done
     end=$(date +%s%N)
     echo "start and run: $(( (end - start) / 200000 )) us per run"
+
+# Where a program spends its work: the steps, calls, opcodes and builtins of a
+# run, on stderr. FILE is .agcb, or .agc with the pinned `agentica`.
+[no-exit-message]
+profile FILE:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    file=$(cd {{quote(invocation_directory())}} && realpath -- {{quote(FILE)}})
+    if [[ $file == *.agc ]]; then
+        just _agentica-pin
+        mkdir -p target/profile
+        {{agentica}} compile "$file" -o target/profile/program.agcb
+        file=target/profile/program.agcb
+    fi
+    cargo build --quiet --locked --release -p micro-native --features profile --target-dir target/profile
+    AGENTICA_VM_TRACE=profile exec target/profile/release/agentica-micro run -- "$file"
 
 # Build the release WASI module and run the conformance suite under wasmtime.
 wasi:
