@@ -81,8 +81,8 @@ pub(crate) enum Turn {
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Turn {
-    /// Reads a `VkSurfaceTransformFlagBitsKHR`. The mirrored ones,
-    /// which no phone screen reports, are drawn upright.
+    /// Reads a `VkSurfaceTransformFlagBitsKHR`. The mirrored ones, not
+    /// expected from a phone, are not supported: their frames look wrong.
     pub(crate) fn of(transform: u32) -> Self {
         match transform {
             0x2 => Self::Quarter,
