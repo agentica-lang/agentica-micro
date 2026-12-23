@@ -17,7 +17,8 @@ final class SoundCheck {
         if (Sound.MAX_BYTES != 1 << 20
                 || Sound.MAX_MS != 10_000
                 || Sound.MAX_STREAMS != 8
-                || Sound.MAX_NAME != 256) {
+                || Sound.MAX_NAME != 256
+                || Music.MAX_BYTES != 8 << 20) {
             throw new AssertionError("caps");
         }
         waiterIgnoresStaleIds();

@@ -33,6 +33,7 @@ struct JavaSockets {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 union Argument {
     int: i32,
     long: i64,
@@ -194,6 +195,10 @@ struct JavaSound {
     play: Object,
     stop: Object,
     unload: Object,
+    play_music: Object,
+    music_volume: Object,
+    pause_music: Object,
+    stop_music: Object,
     release: Object,
 }
 
@@ -214,6 +219,18 @@ impl JavaSound {
             let play = jni!(env, 33, GetMethod)(env, class, c"play".as_ptr(), c"(IFF)I".as_ptr());
             let stop = jni!(env, 33, GetMethod)(env, class, c"stop".as_ptr(), c"(I)V".as_ptr());
             let unload = jni!(env, 33, GetMethod)(env, class, c"unload".as_ptr(), c"(I)V".as_ptr());
+            let play_music = jni!(env, 33, GetMethod)(
+                env,
+                class,
+                c"playMusic".as_ptr(),
+                c"(Ljava/nio/ByteBuffer;FI)I".as_ptr(),
+            );
+            let music_volume =
+                jni!(env, 33, GetMethod)(env, class, c"musicVolume".as_ptr(), c"(F)V".as_ptr());
+            let pause_music =
+                jni!(env, 33, GetMethod)(env, class, c"pauseMusic".as_ptr(), c"(I)V".as_ptr());
+            let stop_music =
+                jni!(env, 33, GetMethod)(env, class, c"stopMusic".as_ptr(), c"()V".as_ptr());
             let release =
                 jni!(env, 33, GetMethod)(env, class, c"release".as_ptr(), c"()V".as_ptr());
             Self {
@@ -223,6 +240,10 @@ impl JavaSound {
                 play,
                 stop,
                 unload,
+                play_music,
+                music_volume,
+                pause_music,
+                stop_music,
                 release,
             }
         }
@@ -258,10 +279,9 @@ impl JavaSound {
             }
         }
     }
-}
 
-impl SoundOps for JavaSound {
-    fn load(&self, name: &str) -> i32 {
+    /// Calls a method that takes a name first, then `rest`.
+    fn call_named(&self, method: Object, name: &str, rest: &[Argument]) -> i32 {
         // Java sees a little-endian name length, then the name, and
         // uses the buffer only during the call.
         let mut input = Vec::with_capacity(4 + name.len());
@@ -278,14 +298,21 @@ impl SoundOps for JavaSound {
             let from = direct(env, input.as_mut_ptr().cast(), input.len() as i64);
             let mut answer = -3;
             if !from.is_null() {
-                let args = [Argument { object: from }];
-                answer = self.call_int(self.load, &args, -3);
+                let mut args = vec![Argument { object: from }];
+                args.extend_from_slice(rest);
+                answer = self.call_int(method, &args, -3);
             } else if jni!(env, 228, Check)(env) != 0 {
                 jni!(env, 17, Clear)(env);
             }
             jni!(env, 23, Delete)(env, from);
             answer
         }
+    }
+}
+
+impl SoundOps for JavaSound {
+    fn load(&self, name: &str) -> i32 {
+        self.call_named(self.load, name, &[])
     }
 
     fn play(&self, sound_id: i32, volume: f32, rate: f32) -> i32 {
@@ -303,6 +330,23 @@ impl SoundOps for JavaSound {
 
     fn unload(&self, sound_id: i32) {
         self.call_void(self.unload, &[Argument { int: sound_id }]);
+    }
+
+    fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32 {
+        let rest = [Argument { float: volume }, Argument { int: repeat.into() }];
+        self.call_named(self.play_music, name, &rest)
+    }
+
+    fn music_volume(&self, volume: f32) {
+        self.call_void(self.music_volume, &[Argument { float: volume }]);
+    }
+
+    fn pause_music(&self, paused: bool) {
+        self.call_void(self.pause_music, &[Argument { int: paused.into() }]);
+    }
+
+    fn stop_music(&self) {
+        self.call_void(self.stop_music, &[]);
     }
 
     fn release(&self) {
