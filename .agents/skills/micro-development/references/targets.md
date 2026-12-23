@@ -79,10 +79,11 @@ window by hand; the app goes on, and each window starts from zero:
 
 ```sh
 folder=/sdcard/Android/data/com.agenticalang.micro/files/profile
-adb shell mkdir -p $folder     # once, after the install
+# before each window, here and on the phone: a file of an older one stays
+rm -rf profile; adb shell "rm -rf $folder; mkdir -p $folder"
 adb shell setprop debug.agentica.profile report  # or folded, folded:STEPS
 adb shell setprop debug.agentica.profile off
-adb pull $folder               # vm-1.txt is the app, the others are of Link
+sleep 1; adb pull $folder profile  # vm-1.txt is the app, the others are of Link
 ```
 
 - The rows are those of `just profile` (`docs/design.md`, "The profile"). The

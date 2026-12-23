@@ -39,6 +39,8 @@ impl Format {
 
 struct Window {
     format: Format,
+    /// False when there was no memory to count: it writes no file.
+    counts: bool,
     began_ns: u64,
     busy_ns: u64,
 }
@@ -119,11 +121,14 @@ impl<'a> Profiler<'a> {
             Format::Report => 0,
             Format::Folded(steps) => steps,
         };
-        if vm.start_profile(clock, sample).is_err() {
-            heap::host_io(|| (self.log)("profile: no memory for it"));
+        let counts = vm.start_profile(clock, sample).is_ok();
+        if !counts {
+            let line = || format!("profile vm={}: no memory to count, no file", self.vm);
+            heap::host_io(|| (self.log)(&line()));
         }
         self.window = Some(Window {
             format,
+            counts,
             began_ns: clock.now_ns(),
             busy_ns: 0,
         });
@@ -131,7 +136,7 @@ impl<'a> Profiler<'a> {
 
     /// Ends the window, if one is open, and writes its report.
     pub fn close(&mut self, vm: &mut Vm<'_>, clock: &impl Clock) {
-        let Some(window) = self.window.take() else {
+        let Some(window) = self.window.take().filter(|w| w.counts) else {
             return;
         };
         heap::host_io(|| {

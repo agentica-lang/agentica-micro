@@ -144,6 +144,9 @@ jobs:
       - name: Build the app and check the frame round trip
         run: just android fixtures/android/canvas.agcb
 
+      - name: Check the profile of the app
+        run: just android-profile-check
+
   esp32s3:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest

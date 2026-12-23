@@ -368,24 +368,39 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
 # Opens PROGRAM (.agcb) on the connected phone and prints what each of its VMs
 # did in SECONDS, or their stacks with the FORMAT `folded` or `folded:STEPS`.
 # The files stay in target/android/profile.
-profile-android PROGRAM FORMAT="report" SECONDS="10": (android PROGRAM "aarch64" "profile")
+profile-android PROGRAM FORMAT="report" SECONDS="10":
     #!/usr/bin/env bash
     set -euo pipefail
+    [[ $2 =~ ^(report|folded(:[1-9][0-9]*)?)$ ]] ||
+        { echo "unknown format $2: report, folded or folded:STEPS" >&2; exit 2; }
+    [[ $3 =~ ^[1-9][0-9]*$ ]] || { echo "bad number of seconds: $3" >&2; exit 2; }
+    just android "$1" aarch64 profile
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
     app=com.agenticalang.micro
     folder=/sdcard/Android/data/$app/files/profile
-    "$adb" shell setprop debug.agentica.profile off
+    close() { "$adb" shell setprop debug.agentica.profile off; }
+    # A run that is cut must not leave the window open on the phone.
+    trap close EXIT
+    close
     "$adb" install --no-incremental -r target/android/agentica-micro.apk
     "$adb" shell "rm -rf $folder && mkdir -p $folder"
     "$adb" shell am start -S -n "$app/.MainActivity"
     sleep 2
-    "$adb" shell setprop debug.agentica.profile {{quote(FORMAT)}}
-    sleep {{quote(SECONDS)}}
-    "$adb" shell setprop debug.agentica.profile off
+    "$adb" shell setprop debug.agentica.profile "$2"
+    sleep "$3"
+    close
     sleep 1
     rm -rf target/android/profile
     "$adb" pull "$folder" target/android/profile
-    cat target/android/profile/*
+    if ! compgen -G 'target/android/profile/vm-*' >/dev/null; then
+        echo "the app wrote no profile: look at adb logcat -s agentica" >&2
+        exit 1
+    fi
+    cat target/android/profile/vm-*
+
+# The phone's half of the feature `profile`, which no other check compiles.
+android-profile-check:
+    cargo check --locked --target aarch64-linux-android -p micro-android --features profile
 
 # Builds the app and opens it on the connected phone.
 android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
