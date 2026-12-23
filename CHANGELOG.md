@@ -4,6 +4,11 @@
 
 ### Added
 
+- `just profile FILE` shows where a program spends its work on this VM: the
+  steps and calls of each function, the opcodes and the pairs that follow each
+  other, the values cloned and let go, and the time of each builtin. It is the
+  Cargo feature `profile` of the native binary, off by default and at no cost
+  then, and is turned on as in the C VM (`AGENTICA_VM_TRACE=profile`).
 - Android music: `Sound.play_music(name, volume, repeat)`,
   `Sound.music_volume(volume)`, `Sound.pause_music()`,
   `Sound.resume_music()` and `Sound.stop_music()`. One bundled track of at

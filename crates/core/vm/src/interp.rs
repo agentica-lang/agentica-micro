@@ -25,6 +25,8 @@ mod native;
 mod net;
 mod object;
 mod place;
+#[cfg(feature = "profile")]
+mod profile;
 mod range;
 mod report;
 mod resource;
@@ -159,6 +161,8 @@ pub struct Vm<'a> {
     steps: u64,
     max_steps: Option<u64>,
     exit: Option<Exit>,
+    #[cfg(feature = "profile")]
+    profile: Option<profile::Profile>,
 }
 
 fn reserve<T>(v: &mut Vec<T>, n: usize) -> Result<(), LoadError> {
@@ -321,6 +325,8 @@ impl<'a> Vm<'a> {
             steps: 0,
             max_steps: None,
             exit: None,
+            #[cfg(feature = "profile")]
+            profile: None,
         })
     }
 
@@ -400,10 +406,17 @@ impl<'a> Vm<'a> {
     }
 
     fn turn<H: Host>(&mut self, host: &mut H, turn: &mut Turn) -> Result<Flow, Diagnostic> {
+        #[cfg(feature = "profile")]
+        self.count_turn_start();
         loop {
             let (instr, span) = self.fetch().map_err(|f| Diagnostic::new(f.code))?;
             self.state.span = span;
-            match self.exec(instr, turn, host) {
+            #[cfg(feature = "profile")]
+            let before = self.before(instr, host);
+            let outcome = self.exec(instr, turn, host);
+            #[cfg(feature = "profile")]
+            self.count(before, &outcome, host);
+            match outcome {
                 Ok(Flow::Next) if turn.used != 0 && turn.exhausted() => return Ok(Flow::Yield),
                 Ok(Flow::Next) => {}
                 Ok(flow @ (Flow::Wait | Flow::Park)) => {

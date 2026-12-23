@@ -93,7 +93,8 @@ pub(crate) struct Closure {
 
 /// A value of the language. Immutable, and shared by counting: a clone of a
 /// String is a count.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
+#[cfg_attr(not(feature = "profile"), derive(Clone))]
 pub struct Value(pub(crate) Repr);
 
 // 24 bytes: a Range's two Int and its flag, on 64-bit and 32-bit targets.
@@ -562,9 +563,19 @@ impl Value {
     }
 }
 
+#[cfg(feature = "profile")]
+impl Clone for Value {
+    fn clone(&self) -> Self {
+        crate::profile::cloned();
+        Self(self.0.clone())
+    }
+}
+
 impl Drop for Value {
     #[inline]
     fn drop(&mut self) {
+        #[cfg(feature = "profile")]
+        crate::profile::dropped();
         if holders(&self.0) == 1 {
             drop_pending(self);
         }

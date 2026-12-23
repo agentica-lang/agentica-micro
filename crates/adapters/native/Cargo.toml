@@ -10,6 +10,9 @@ license.workspace = true
 name = "agentica-micro"
 path = "src/main.rs"
 
+[features]
+profile = ["micro-hosted/profile"]
+
 [dependencies]
 micro-hosted.workspace = true
 micro-ports.workspace = true
