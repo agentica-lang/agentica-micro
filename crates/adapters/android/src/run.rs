@@ -805,18 +805,15 @@ pub mod tests {
 
     const PRESENT: &[u8] = include_bytes!("../../../../fixtures/android/present.agcb");
 
-    /// What the program says until it has no more to do: until it says
-    /// nothing before it answers.
+    /// What the program says until it has no more to do. Each answer takes
+    /// it a turn, and ten turns are more than any step of the programs needs.
     fn says(surface: &Surface, log: &Receiver<String>) -> Vec<String> {
         let mut said = Vec::new();
-        loop {
+        for _ in 0..10 {
             surface.push(Event::Enter);
-            let before = said.len();
             said.extend(log.iter().take_while(|line| line != "Event.Enter"));
-            if said.len() == before {
-                return said;
-            }
         }
+        said
     }
 
     #[test]
