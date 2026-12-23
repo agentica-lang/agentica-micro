@@ -299,7 +299,7 @@ mod renderer {
         ACTIVE, Batch, DrawOutcome, SESSION, Vertex, classify_acquire, classify_present, clear_hud,
         set_hud,
     };
-    use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, ThrashGuard};
+    use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, ThrashGuard, Turn};
     use crate::image::Image;
     use crate::surface::Surface;
     use std::collections::BTreeMap;
@@ -1419,6 +1419,7 @@ mod renderer {
         handle: Handle,
         surface: Handle,
         extent: Extent2d,
+        turn: Turn,
         /// (image view, framebuffer) per swapchain image.
         views: Vec<(Handle, Handle)>,
         /// One present semaphore per image, with the swapchain.
@@ -1833,6 +1834,9 @@ mod renderer {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
+                let turn = Turn::of(caps.current_transform);
+                let [width, height] = turn.image([extent.width, extent.height]);
+                let extent = Extent2d { width, height };
                 let image_count = caps.min_image_count.saturating_add(1).max(2).min(
                     if caps.max_image_count == 0 {
                         u32::MAX
@@ -2073,10 +2077,14 @@ mod renderer {
                     }
                     rendered.push(semaphore);
                 }
+                self.log(&format!(
+                    "vulkan: images of {width}x{height}, turn {turn:?}"
+                ));
                 self.swapchain = Some(Box::new(Swapchain {
                     handle: swapchain,
                     surface,
                     extent,
+                    turn,
                     views,
                     rendered,
                     render_pass,
@@ -3287,12 +3295,13 @@ mod renderer {
                 if image as usize >= swapchain.views.len() {
                     return Fallback;
                 }
-                let vertices = &batch.vertices;
-                std::ptr::copy_nonoverlapping(
-                    vertices.as_ptr().cast::<u8>(),
-                    self.vertex_mapped.cast::<u8>(),
-                    vertices.len() * Vertex::SIZE,
-                );
+                let mapped = self.vertex_mapped.cast::<Vertex>();
+                for (at, vertex) in batch.vertices.iter().enumerate() {
+                    mapped.add(at).write(Vertex {
+                        position: swapchain.turn.place(vertex.position),
+                        ..*vertex
+                    });
+                }
                 if vkResetCommandBuffer(self.commands, 0) != OK {
                     return Fallback;
                 }
