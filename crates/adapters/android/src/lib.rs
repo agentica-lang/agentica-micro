@@ -13,6 +13,8 @@ mod image;
 #[allow(unsafe_code)]
 mod jni;
 mod net;
+#[cfg(feature = "profile")]
+mod profile;
 mod run;
 mod sound;
 mod store;

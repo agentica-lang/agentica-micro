@@ -285,6 +285,11 @@ impl Vm<'_> {
         Ok(())
     }
 
+    /// Counts no more and forgets the counts.
+    pub fn stop_profile(&mut self) {
+        self.profile = None;
+    }
+
     /// The first frame of a task is entered by no instruction. A task that
     /// ran before is past its first one.
     pub(super) fn count_turn_start(&mut self) {

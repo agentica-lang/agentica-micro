@@ -639,6 +639,30 @@ unsafe fn copied(env: Env, buffer: Object, length: i32) -> Vec<u8> {
     unsafe { slice::from_raw_parts(address(env, buffer), length) }.to_vec()
 }
 
+/// What `adb shell setprop debug.agentica.profile` asks for (`profile.rs`).
+#[cfg(all(feature = "profile", target_os = "android"))]
+pub fn profile_property() -> String {
+    use std::ffi::{CStr, c_int};
+    unsafe extern "C" {
+        fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
+    }
+    // PROP_VALUE_MAX, with the zero byte.
+    let mut value = [0; 92];
+    // SAFETY: the name ends in a zero byte, and the call writes a text of at
+    // most PROP_VALUE_MAX bytes that ends in one, or nothing.
+    unsafe {
+        __system_property_get(c"debug.agentica.profile".as_ptr(), value.as_mut_ptr());
+        CStr::from_ptr(value.as_ptr())
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+#[cfg(all(feature = "profile", not(target_os = "android")))]
+pub fn profile_property() -> String {
+    String::new()
+}
+
 #[cfg(target_os = "android")]
 fn log(line: &str) {
     use std::ffi::{CString, c_int};

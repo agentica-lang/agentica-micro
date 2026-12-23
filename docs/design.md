@@ -528,6 +528,11 @@ environment variables of the C VM turn it on (`AGENTICA_VM_TRACE=profile`,
 `AGENTICA_VM_TRACE_FILE`); the native binary has the feature. `just profile
 FILE` does it all.
 
+The Android adapter has no end of the run to wait for: a system property opens
+and closes a window, and each VM writes its own report of it
+(`src/profile.rs`, `references/targets.md`). `Vm::stop_profile` ends the
+counting.
+
 `Vm::write_folded` writes the stacks for a flame graph instead, in the format
 of the C VM: one sample of the running task's frames every `sample` steps,
 weighted by those steps (`AGENTICA_PROFILE_FORMAT=folded` and
