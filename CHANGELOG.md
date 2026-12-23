@@ -2,62 +2,69 @@
 
 ## [Unreleased]
 
-### Added
-
-- `just profile FILE` shows where a program spends its work on this VM: the
-  steps and calls of each function, the opcodes and the pairs that follow each
-  other, the values cloned and let go, and the time of each builtin. It is the
-  Cargo feature `profile` of the native binary, off by default and at no cost
-  then, and is turned on as in the C VM (`AGENTICA_VM_TRACE=profile`).
-  `just profile FILE folded` gives the stacks for a flame graph.
-- `just profile-android PROGRAM.agcb`: the same report of an app on the phone,
-  for a window of time and for each VM, with the time that it worked and waited.
-- Android music: `Sound.play_music(name, volume, repeat)`,
-  `Sound.music_volume(volume)`, `Sound.pause_music()`,
-  `Sound.resume_music()` and `Sound.stop_music()`. One bundled track of at
-  most 8 MiB, read as it plays, apart from the clips and streams of the
-  effects, that pauses with the app.
-- Android `Canvas.present_waits(on)`: with `true`, `Canvas.present` waits
-  until the screen has taken its frame, as it did before.
+## [0.5.0] - 2026-12-24
 
 ### Changed
 
 - **Breaking:** Run bytecode from Agentica 0.49.0 (format 6); files from
-  older releases are refused. Recompile programs made with 0.46.x to 0.48.x.
-- The drop of a value that holds no others, or that others still hold, no
-  longer goes through the walk that frees deep values: programs with many
-  small structs and lists take about a fifth less time.
-- Android `Canvas.present` returns at once when the screen has taken the
-  frame before, and waits only while that one still waits. A frame that
-  takes a little longer than a refresh no longer costs two. For all apps,
-  also with `Ui` and `Canvas.vulkan`. What to check in an app:
+  older releases are refused. Recompile every program made with an earlier
+  release, also with 0.46.x to 0.48.x.
+- **Breaking:** Android `Canvas.present` returns at once when the screen has
+  taken the frame before, and waits only while that one still waits. A frame
+  that takes a little longer than a refresh no longer costs two. This is for
+  all apps, also with `Ui` and `Canvas.vulkan`. The new
+  `Canvas.present_waits(true)` keeps the wait of before. What to check in an
+  app:
   - one that moves things by a fixed step for each frame runs faster where
     it was missing refreshes: use the clock;
-  - a touch may show one refresh later: `Canvas.present_waits(true)` keeps
-    the wait of before;
+  - a touch may show one refresh later: `Canvas.present_waits(true)` avoids
+    it;
   - one that makes a big image again for each frame needs room for one more
     of them within the 17 MiB;
   - `Canvas.vulkan(true)` waits until the screen has taken the frames from
-    before it, and the other tasks run meanwhile;
+    before it, and the other tasks run meanwhile: ask once, not for each
+    frame;
   - one that calls `Canvas.event()` just after its only `present` may read
     `Idle` where the input used to have come: wait with `Canvas.wait`.
+- **Breaking:** With Android `Canvas.vulkan`, a frame may have 64 texts and
+  8 KiB of them, in place of 8 and 2 KiB, before the app goes back to the Java
+  painter, and the log gives the real reason when it does. What to check in an
+  app: one with 9 to 64 texts now stays on Vulkan, where the texts lie over
+  all the shapes, so a panel or a fade drawn over a text no longer covers it.
+- The drop of a value that holds no others, or that others still hold, no
+  longer goes through the walk that frees deep values: the measured programs
+  with many small structs and lists take about a fifth less time.
+- The native binary, the WASI module and the Android library are built with
+  fat LTO and one codegen unit: the files are 6 to 16% smaller, and the native
+  binary runs about an eighth fewer instructions in the measured programs. The
+  boards had both settings already.
 
-- The native binary, the WASI module and the Android library are built with fat
-  LTO and one codegen unit: the files are 6 to 16% smaller, and the native
-  binary runs about an eighth fewer instructions. The boards had both already.
-- With `Canvas.vulkan`, a frame may have 64 texts and 8 KiB of them, in place
-  of 8 and 2 KiB, before the app goes back to the Java painter, and the log
-  gives the real reason when it does. What to check in an app: one with 9 to
-  64 texts now stays on Vulkan, where the texts lie over all the shapes, so a
-  panel or a fade drawn over a text no longer covers it.
+### Added
+
+- Android music: `Sound.play_music(name, volume, repeat)`,
+  `Sound.music_volume(volume)`, `Sound.pause_music()`,
+  `Sound.resume_music()` and `Sound.stop_music()`. One bundled track of at
+  most 8 MiB, played once or in a loop and read as it plays, apart from the
+  clips and streams of the effects, that pauses with the app.
+- `just profile FILE` shows where a program spends its work on this VM: the
+  steps and calls of each function, the opcodes and the pairs that follow each
+  other, the values cloned and let go, and the time of each builtin. It is the
+  Cargo feature `profile` of the native binary, off by default and at no cost
+  then (the released binaries do not have it), and is turned on as in the C VM
+  (`AGENTICA_VM_TRACE=profile`). `just profile FILE folded` gives the stacks
+  for a flame graph.
+- `just profile-android PROGRAM.agcb`: the same report of an app on the phone,
+  or its stacks, for a window of time and for each VM, with the time that it
+  worked and waited.
 
 ### Fixed
 
 - With `Canvas.vulkan`, a frame presented just as the renderer looked for the
   end of the program could be lost.
-- With `Canvas.vulkan` and the screen turned, the shapes and sprites were drawn
-  turned and stretched, away from the texts and the touches, and at 30 frames a
-  second. They are drawn right on every side, at the rate of the upright screen.
+- With `Canvas.vulkan` and the screen turned, the shapes and sprites were
+  drawn turned and stretched, away from the texts and the touches, and at 30
+  frames a second on the phone tested. They are now drawn right on every side,
+  at the rate of the upright screen.
 
 ## [0.4.0] - 2026-12-20
 
@@ -328,7 +335,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.4.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.5.0...HEAD
+[0.5.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.4.0...0.5.0
 [0.4.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.4.0-beta.1...0.4.0
 [0.4.0-beta.1]:
