@@ -21,6 +21,9 @@ final class Native {
     /** As MAX_WORDS in src/canvas.rs. */
     static final int FRAME_BYTES = (1 << 18) * 4;
 
+    /** As HUD_BYTES in src/gpu.rs. */
+    static final int HUD_BYTES = 8192;
+
     static {
         System.loadLibrary("micro_android");
     }
@@ -78,8 +81,8 @@ final class Native {
 
     static native boolean gpuActive();
 
-    /** Copies the last presented Vulkan frame's texts into `out` (2048 bytes, as in
-     *  vulkan.rs HUD_BYTES) and returns the count; 0 when Vulkan is off. */
+    /** Copies the last presented Vulkan frame's texts into `out` (`HUD_BYTES`
+     *  bytes) and returns the count; 0 when Vulkan is off. */
     static native int gpuHud(ByteBuffer out);
     /** Unregisters or re-registers the motion sensors, as the activity pauses. */
     static void extrasPaused(boolean paused) {

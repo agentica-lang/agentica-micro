@@ -3671,7 +3671,7 @@ mod renderer {
         }
     }
 
-    fn fallback(renderer: &mut Renderer) {
+    fn fallback(renderer: &mut Renderer, reason: &str) {
         // SAFETY: the render thread owns these handles.
         unsafe {
             // The swapchain goes first: its teardown waits for the
@@ -3683,7 +3683,7 @@ mod renderer {
         renderer.wanted = false;
         ACTIVE.store(false, Ordering::SeqCst);
         clear_hud();
-        renderer.log("vulkan: presenting failed; Canvas fallback");
+        renderer.log(&format!("vulkan: {reason}; Canvas fallback"));
     }
 
     // SAFETY: `renderer` is owned by the render thread calling this.
@@ -3731,7 +3731,7 @@ mod renderer {
             // SAFETY: the render thread reads its window.
             let ready = unsafe { recreate(renderer) };
             if !ready {
-                fallback(renderer);
+                fallback(renderer, "no new swapchain");
             } else {
                 if renderer.wanted {
                     clear_hud();
@@ -3911,14 +3911,14 @@ mod renderer {
                     continue 'outer;
                 }
                 let batch = crate::gpu::decode(&frame, [w, h]);
-                if batch.unsupported.is_some() {
-                    fallback(renderer);
+                if let Some(refused) = batch.unsupported {
+                    fallback(renderer, &format!("frame refused ({refused:?})"));
                     continue 'outer;
                 }
                 // SAFETY: textures upload on this thread, between
                 // frames; a failure falls back untaken, as above.
                 if !unsafe { renderer.ensure_textures(&batch, &frame.images) } {
-                    fallback(renderer);
+                    fallback(renderer, "the images did not fit or did not load");
                     continue 'outer;
                 }
                 if session_now() != session {
@@ -3950,7 +3950,7 @@ mod renderer {
                         // here is a fallback, never a retry loop.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
-                            fallback(renderer);
+                            fallback(renderer, "no new swapchain");
                         } else {
                             // Activation again: no text of the old
                             // swapchain, then this frame's own.
@@ -3963,12 +3963,12 @@ mod renderer {
                         // SAFETY: as above.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
-                            fallback(renderer);
+                            fallback(renderer, "no new swapchain");
                         } else if renderer.wanted {
                             clear_hud();
                         }
                     }
-                    Fallback => fallback(renderer),
+                    Fallback => fallback(renderer, "a frame failed to draw"),
                 }
             }
         }

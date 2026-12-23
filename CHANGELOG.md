@@ -32,6 +32,10 @@
   - one that calls `Canvas.event()` just after its only `present` may read
     `Idle` where the input used to have come: wait with `Canvas.wait`.
 
+- With `Canvas.vulkan`, a frame may have 64 texts and 8 KiB of them, in place
+  of 8 and 2 KiB, before the app goes back to the Java painter, and the log
+  gives the real reason when it does.
+
 ### Fixed
 
 - With `Canvas.vulkan`, a frame presented just as the renderer looked for the

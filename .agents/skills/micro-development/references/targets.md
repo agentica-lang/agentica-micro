@@ -158,9 +158,11 @@ captured instead and, after a frame is successfully presented,
 the transparent screen view over the surface draws only those
 texts, at their places and colors (title, ball count, hub fps) —
 the header bar itself, panel and chevron, is frame geometry the
-backend draws; no other HUD. A frame with more than 8 texts, or
-whose captured lines pass the 2,048-byte HUD payload, is refused
-whole instead of dropping texts. Leaving
+backend draws; no other HUD. So the texts lie over all the shapes,
+whatever the order of the calls. A frame with more than 64 texts, or
+whose captured lines pass the 8 KiB HUD payload, is refused
+whole instead of dropping texts, and the log gives the reason of
+each fallback. Leaving
 the case, a fallback, a pause or a new run clears it, so none
 outlasts its frame. With no Vulkan (or the intent extra off)
 `Canvas.vulkan(true)` answers false and the next case is the
