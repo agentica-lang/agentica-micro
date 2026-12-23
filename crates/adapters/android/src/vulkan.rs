@@ -22,9 +22,10 @@
 //! One physical device, its first graphics queue family (present
 //! support rechecked against the surface). One frame in flight:
 //! the fence is waited before the command and vertex buffers or a
-//! cached texture are reused or evicted, and `present` keeps its
-//! backpressure because the renderer takes a frame only after it
-//! decoded and textured it, one at a time, as the UI thread did.
+//! cached texture are reused or evicted. The renderer takes a frame
+//! only after it decoded and textured it, one at a time; until then
+//! it fills the one place of the surface, so a program that draws
+//! faster waits in its next `present`.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -300,7 +301,7 @@ mod renderer {
     };
     use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, ThrashGuard};
     use crate::image::Image;
-    use crate::surface::{Surface, Taken};
+    use crate::surface::Surface;
     use std::collections::BTreeMap;
     use std::ffi::c_void;
     use std::sync::Mutex;
@@ -3880,16 +3881,13 @@ mod renderer {
             }
             // Look before taking: a frame this backend refuses
             // stays in the surface, the mode turns off, and the
-            // Java painter takes it next — present() parks only
-            // until that take, as it always has.
+            // Java painter takes it next.
             let Some(frame) = surface.peek() else {
-                match surface.take() {
-                    Taken::Ended => break 'outer,
-                    _ => {
-                        std::thread::sleep(Duration::from_millis(1));
-                        continue 'outer;
-                    }
+                if surface.ended() {
+                    break 'outer;
                 }
+                std::thread::sleep(Duration::from_millis(1));
+                continue 'outer;
             };
             {
                 if session_now() != session {
@@ -3917,8 +3915,8 @@ mod renderer {
                 if session_now() != session {
                     break 'outer;
                 }
-                // Still the frame decoded? A newer present (a new
-                // run) replaced it while texturing: look again.
+                // Still the frame decoded? A new run or a failure may
+                // have replaced it while texturing: look again.
                 if surface.take_matching(&frame).is_none() {
                     continue 'outer;
                 }

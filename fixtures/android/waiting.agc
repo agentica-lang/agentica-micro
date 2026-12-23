@@ -9,6 +9,7 @@ def main() -> Void
   puts(Canvas.event())
   puts("#{Canvas.height()} high")
   # The size changes here, before the wait.
+  Canvas.present_waits(true)
   Canvas.present()
   Canvas.wait(3600000)
   puts(Canvas.event())

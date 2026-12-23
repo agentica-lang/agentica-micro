@@ -21,6 +21,7 @@ end
 
 def main() -> Void
   square(2048)
+  Canvas.present_waits(true)
   for _ in 0...40
     Canvas.sprite(square(1024), 0.0, 0.0, 9.0, 9.0)
     Canvas.present()

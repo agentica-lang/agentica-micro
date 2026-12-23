@@ -10,8 +10,8 @@ use micro_hosted::threads::{News, Threads};
 use micro_hosted::{StdClock, heap};
 use micro_link::{Halt, Links};
 use micro_ports::{
-    Clock, CoarseClock, Console, HostCancel, HostRegistry, HostRelease, HostValue, Memory, Net,
-    StdinRead, WriteError,
+    Clock, CoarseClock, Console, HostCancel, HostRegistry, HostRelease, Memory, Net, StdinRead,
+    WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
@@ -327,8 +327,8 @@ fn run_first(
                     registry,
                     |vm, host| {
                         surface.wait_visible();
-                        while let Some(ticket) = heap::host_io(|| canvas.over()) {
-                            if let Err(d) = vm.complete_host(ticket, Ok(HostValue::Void)) {
+                        while let Some((ticket, value)) = heap::host_io(|| canvas.over()) {
+                            if let Err(d) = vm.complete_host(ticket, Ok(value)) {
                                 return Status::Finished(Exit::Failed(d));
                             }
                         }
@@ -800,15 +800,77 @@ pub mod tests {
             drain(surface, &[])
         });
         assert!(result.unwrap_err().contains("RUNTIME-HOST"));
-        assert_eq!(frames.last(), Some(&vec![1, 7]));
+        assert_eq!(frames, [[1, 5], [1, 7]]);
+    }
+
+    const PRESENT: &[u8] = include_bytes!("../../../../fixtures/android/present.agcb");
+
+    /// What the program says until it has no more to do. Each answer takes
+    /// it a turn, and ten turns are more than any step of the programs needs.
+    fn says(surface: &Surface, log: &Receiver<String>) -> Vec<String> {
+        let mut said = Vec::new();
+        for _ in 0..10 {
+            surface.push(Event::Enter);
+            said.extend(log.iter().take_while(|line| line != "Event.Enter"));
+        }
+        said
+    }
+
+    #[test]
+    fn present_waits_only_while_the_frame_before_does() {
+        let (result, (said, frames), _) = play_with(PRESENT, |surface, log| {
+            let mut frames = Vec::new();
+            let mut take = || {
+                if let Taken::Frame(frame) = surface.take() {
+                    frames.push(frame.words.clone());
+                }
+                says(surface, &log)
+            };
+            let said = [
+                says(surface, &log),
+                take(),
+                // The third frame has its place, and is not taken.
+                take(),
+                take(),
+                take(),
+            ];
+            frames.extend(drain(surface, &[]));
+            (said, frames)
+        });
+        assert_eq!(result, Ok(()));
+        let none: [&str; 0] = [];
+        assert_eq!(said[0], ["one"]);
+        assert_eq!(said[1], ["two"]);
+        assert_eq!(said[2], none);
+        assert_eq!(said[3], ["three", "four"]);
+        assert_eq!(said[4], ["vulkan false"]);
+        let all: Vec<_> = (1..=500).map(|frame| vec![1, frame]).collect();
+        assert_eq!(frames, all);
+    }
+
+    #[test]
+    fn vulkan_answers_in_its_turn_beside_a_task_that_draws() {
+        let bytes = include_bytes!("../../../../fixtures/android/vulkan-tasks.agcb");
+        let (result, said, _) = play_with(bytes, |surface, log| {
+            let mut said = vec![says(surface, &log)];
+            for _ in 0..2 {
+                surface.take();
+                said.push(says(surface, &log));
+            }
+            drain(surface, &[]);
+            said
+        });
+        assert_eq!(result, Ok(()));
+        // The first call is taken back; the second is for after frame 2.
+        assert_eq!(said[0], ["vulkan false"]);
+        assert_eq!(said[1], ["frame 2"]);
+        assert_eq!(said[2], ["vulkan false", "frame 3"]);
     }
 
     #[test]
     fn a_hidden_app_waits() {
-        let (result, (hidden, shown), _) = play_with(PROGRAM, |surface, log| {
-            while surface.frame_taken() && log.try_recv() != Err(TryRecvError::Disconnected) {
-                std::thread::yield_now();
-            }
+        let (result, (hidden, shown), _) = play_with(PRESENT, |surface, log| {
+            says(surface, &log);
             surface.pause(true);
             surface.take();
             let hidden = (0..10_000)
@@ -820,7 +882,7 @@ pub mod tests {
             surface.pause(false);
             (hidden, drain(surface, &[]).len())
         });
-        assert_eq!((result, hidden, shown), (Ok(()), 0, 1));
+        assert_eq!((result, hidden, shown), (Ok(()), 0, 499));
     }
 
     #[test]
@@ -937,9 +999,10 @@ pub mod tests {
             surface.push(Event::Backspace(1));
             step("erased", shows(surface, "ñe|").is_some());
             surface.push(Event::Enter);
-            // The frame on its way may be from before the key.
-            shows(surface, "2 characters, 300 dp");
-            shows(surface, "2 characters, 300 dp");
+            // The two frames on their way may be from before the key.
+            for _ in 0..3 {
+                shows(surface, "2 characters, 300 dp");
+            }
             step("printed", log.try_recv().as_deref() == Ok("ñe"));
             step("closed", surface.keyboard_asked() == Some(false));
             step("a whole paste", surface.push_text(&paste));
@@ -1007,6 +1070,8 @@ pub mod tests {
                 }
                 if title == "About" {
                     surface.resize(400.0, 300.0, 800.0);
+                    // The size may change in the middle of the first one.
+                    shows(surface, "Screen: 400 x 300 dp");
                     let low = shows(surface, "Screen: 400 x 300 dp");
                     let bottoms = low.map_or(Vec::new(), |frame| text_bottoms(&frame.words));
                     let inside = bottoms.len() == 8 && bottoms.iter().all(|y| *y <= 300.0);
@@ -1355,7 +1420,8 @@ pub mod tests {
             (hidden, resumed)
         });
         assert_eq!(result, Ok(()));
-        assert_eq!(hidden, 0);
+        // The turn in progress at the pause may present once more.
+        assert!(hidden <= 1, "{hidden}");
         assert!(resumed.is_some());
     }
 

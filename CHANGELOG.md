@@ -9,6 +9,30 @@
   `Sound.resume_music()` and `Sound.stop_music()`. One bundled track of at
   most 8 MiB, read as it plays, apart from the clips and streams of the
   effects, that pauses with the app.
+- Android `Canvas.present_waits(on)`: with `true`, `Canvas.present` waits
+  until the screen has taken its frame, as it did before.
+
+### Changed
+
+- Android `Canvas.present` returns at once when the screen has taken the
+  frame before, and waits only while that one still waits. A frame that
+  takes a little longer than a refresh no longer costs two. For all apps,
+  also with `Ui` and `Canvas.vulkan`. What to check in an app:
+  - one that moves things by a fixed step for each frame runs faster where
+    it was missing refreshes: use the clock;
+  - a touch may show one refresh later: `Canvas.present_waits(true)` keeps
+    the wait of before;
+  - one that makes a big image again for each frame needs room for one more
+    of them within the 17 MiB;
+  - `Canvas.vulkan(true)` waits until the screen has taken the frames from
+    before it, and the other tasks run meanwhile;
+  - one that calls `Canvas.event()` just after its only `present` may read
+    `Idle` where the input used to have come: wait with `Canvas.wait`.
+
+### Fixed
+
+- With `Canvas.vulkan`, a frame presented just as the renderer looked for the
+  end of the program could be lost.
 
 ## [0.4.0] - 2026-12-20
 
