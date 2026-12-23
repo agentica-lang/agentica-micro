@@ -31,7 +31,7 @@ The pin is `FORMAT_VERSION` and `AGENTICA_VERSION` in
    from its own folder, after `agentica install` at the root. Strip the
    upstream `@fixtures/vm/` prefix from expected paths for files compiled by
    basename. Each `.expected` change must be explained by the changelog. Keep
-   `fixtures/cli/hello-043.agcb` at 0.43.0 for the version refusal check.
+   `fixtures/{cli,qemu}/hello-043.agcb` at 0.43.0 for the version refusal check.
    `fixtures/android/canvas-old-event.agcb` is `canvas.agc` compiled in a
    tree of `f3fe17b^`. Then refresh `fixtures/profile/counts.profile` with
    `MICRO_BLESS=1 cargo test -p micro-native --features profile --test
