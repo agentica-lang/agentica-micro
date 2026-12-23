@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Android music: `Sound.play_music(name, volume, repeat)`,
+  `Sound.music_volume(volume)`, `Sound.pause_music()`,
+  `Sound.resume_music()` and `Sound.stop_music()`. One bundled track of at
+  most 8 MiB, read as it plays, apart from the clips and streams of the
+  effects, that pauses with the app.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

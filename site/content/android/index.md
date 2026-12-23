@@ -586,7 +586,8 @@ app carries:
 - `Store` (`boards/android/store.agc`): values kept between runs,
   private files of the app, and bundled assets read as bytes.
 - `Sound` (`boards/android/sound.agc`): short effects loaded from
-  bundled assets, mixed together and paused with the app.
+  bundled assets and mixed together, and one track of music, once or
+  repeated. Both pause with the app.
 
 A Canvas image can also come from a bundled PNG, with
 `Canvas.load(name)`. The helpers for a tile map over such an image

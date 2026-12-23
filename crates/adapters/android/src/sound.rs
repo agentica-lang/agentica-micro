@@ -3,6 +3,7 @@
 //! that `Sound.java` answers with a `SoundPool`. Every call is
 //! charged to the limits of `boards/android/sound.agc` before the
 //! bridge is touched, so past a limit nothing is loaded or played.
+//! Music goes to `Music.java`, which owns the one track there is.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
@@ -43,7 +44,12 @@ pub trait Ops {
     fn play(&self, sound_id: i32, volume: f32, rate: f32) -> i32;
     fn stop(&self, stream_id: i32);
     fn unload(&self, sound_id: i32);
-    /// Releases the pool itself, once the program is over.
+    /// Asks for the track and returns: 0, or -1, -2 or -3 as `load`.
+    fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32;
+    fn music_volume(&self, volume: f32);
+    fn pause_music(&self, paused: bool);
+    fn stop_music(&self);
+    /// Releases the pool itself and the music, once the program is over.
     fn release(&self);
 }
 
@@ -53,6 +59,7 @@ const BAD_PATH: &str = "a name is a relative path: no empty, \".\" or \"..\" par
 const TOO_MANY_CLIPS: &str = "at most 16 clips may be loaded at a time";
 const NOT_THERE: &str = "there is no bundled asset under that name";
 const TOO_BIG: &str = "a clip is at most 1 MiB";
+const MUSIC_TOO_BIG: &str = "a music track is at most 8 MiB";
 const TOO_LONG: &str = "a clip is at most 10 seconds";
 const NOT_SOUND: &str = "that asset is not a sound the phone can play";
 const FAILED: &str = "the sound could not do that";
@@ -191,6 +198,54 @@ impl<'a> Sound<'a> {
         done(HostValue::Void)
     }
 
+    fn play_music(&self, args: &[HostValue]) -> Call {
+        let [
+            HostValue::String(name),
+            HostValue::Float(volume),
+            HostValue::Bool(repeat),
+        ] = args
+        else {
+            return Err(ARGUMENTS);
+        };
+        path(name)?;
+        if !(0.0..=1.0).contains(volume) {
+            return Err(BAD_VOLUME);
+        }
+        match heap::host_io(|| self.ops.play_music(name, *volume as f32, *repeat)) {
+            0 => done(HostValue::Void),
+            -1 => Err(NOT_THERE),
+            -2 => Err(MUSIC_TOO_BIG),
+            _ => Err(FAILED),
+        }
+    }
+
+    fn music_volume(&self, args: &[HostValue]) -> Call {
+        let [HostValue::Float(volume)] = args else {
+            return Err(ARGUMENTS);
+        };
+        if !(0.0..=1.0).contains(volume) {
+            return Err(BAD_VOLUME);
+        }
+        heap::host_io(|| self.ops.music_volume(*volume as f32));
+        done(HostValue::Void)
+    }
+
+    fn pause_music(&self, args: &[HostValue], paused: bool) -> Call {
+        if !args.is_empty() {
+            return Err(ARGUMENTS);
+        }
+        heap::host_io(|| self.ops.pause_music(paused));
+        done(HostValue::Void)
+    }
+
+    fn stop_music(&self, args: &[HostValue]) -> Call {
+        if !args.is_empty() {
+            return Err(ARGUMENTS);
+        }
+        heap::host_io(|| self.ops.stop_music());
+        done(HostValue::Void)
+    }
+
     /// Forgets a clip the program has dropped: the plays of it stop
     /// and its sound is unloaded.
     pub fn release(&self, id: u64) {
@@ -240,7 +295,21 @@ fn with_registry<R>(sound: &Sound<'_>, body: impl FnOnce(HostRegistry<'_>) -> R)
     let load = |args: Vec<HostValue>| sound.load(&args);
     let play = |args: Vec<HostValue>| sound.play(&args);
     let stop = |args: Vec<HostValue>| sound.stop(&args);
-    let calls: [&dyn Fn(Vec<HostValue>) -> Call; 3] = [&load, &play, &stop];
+    let play_music = |args: Vec<HostValue>| sound.play_music(&args);
+    let music_volume = |args: Vec<HostValue>| sound.music_volume(&args);
+    let pause_music = |args: Vec<HostValue>| sound.pause_music(&args, true);
+    let resume_music = |args: Vec<HostValue>| sound.pause_music(&args, false);
+    let stop_music = |args: Vec<HostValue>| sound.stop_music(&args);
+    let calls: [&dyn Fn(Vec<HostValue>) -> Call; 8] = [
+        &load,
+        &play,
+        &stop,
+        &play_music,
+        &music_volume,
+        &pause_music,
+        &resume_music,
+        &stop_music,
+    ];
     let function = |key, params, returns, call| HostFunction {
         key,
         params,
@@ -269,6 +338,36 @@ fn with_registry<R>(sound: &Sound<'_>, body: impl FnOnce(HostRegistry<'_>) -> R)
             &[HostType::Int],
             HostReturn::Value(HostType::Void),
             calls[2],
+        ),
+        function(
+            "Sound.play_music",
+            &[HostType::String, HostType::Float, HostType::Bool],
+            HostReturn::Value(HostType::Void),
+            calls[3],
+        ),
+        function(
+            "Sound.music_volume",
+            &[HostType::Float],
+            HostReturn::Value(HostType::Void),
+            calls[4],
+        ),
+        function(
+            "Sound.pause_music",
+            &[],
+            HostReturn::Value(HostType::Void),
+            calls[5],
+        ),
+        function(
+            "Sound.resume_music",
+            &[],
+            HostReturn::Value(HostType::Void),
+            calls[6],
+        ),
+        function(
+            "Sound.stop_music",
+            &[],
+            HostReturn::Value(HostType::Void),
+            calls[7],
         ),
     ];
     body(HostRegistry::new(&functions))
@@ -305,6 +404,19 @@ pub fn without_sound<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
             &[HostType::Int],
             HostReturn::Value(HostType::Void),
         ),
+        function(
+            "Sound.play_music",
+            &[HostType::String, HostType::Float, HostType::Bool],
+            HostReturn::Value(HostType::Void),
+        ),
+        function(
+            "Sound.music_volume",
+            &[HostType::Float],
+            HostReturn::Value(HostType::Void),
+        ),
+        function("Sound.pause_music", &[], HostReturn::Value(HostType::Void)),
+        function("Sound.resume_music", &[], HostReturn::Value(HostType::Void)),
+        function("Sound.stop_music", &[], HostReturn::Value(HostType::Void)),
     ];
     body(HostRegistry::new(&functions))
 }
@@ -315,6 +427,14 @@ mod tests {
 
     use super::*;
     use crate::surface::{Surface, Taken};
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum Music {
+        Play(String, f32, bool),
+        Volume(f32),
+        Pause(bool),
+        Stop,
+    }
 
     type Recorded = (Vec<(i32, u32, u32)>, Vec<i32>, Vec<i32>, bool);
 
@@ -331,6 +451,7 @@ mod tests {
         plays: Vec<(i32, u32, u32)>,
         stops: Vec<i32>,
         unloads: Vec<i32>,
+        music: Vec<Music>,
         released: bool,
     }
 
@@ -339,6 +460,14 @@ mod tests {
             Self {
                 state: Mutex::new(FakeState::default()),
             }
+        }
+
+        fn music(&self) -> Vec<Music> {
+            self.state.lock().unwrap().music.clone()
+        }
+
+        fn note(&self, music: Music) {
+            self.state.lock().unwrap().music.push(music);
         }
 
         fn snapshot(&self) -> Recorded {
@@ -388,6 +517,30 @@ mod tests {
 
         fn unload(&self, sound_id: i32) {
             self.state.lock().unwrap().unloads.push(sound_id);
+        }
+
+        fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32 {
+            match name {
+                "theme.ogg" => {
+                    self.note(Music::Play(name.into(), volume, repeat));
+                    0
+                }
+                "big.ogg" => -2,
+                "broken.ogg" => -3,
+                _ => -1,
+            }
+        }
+
+        fn music_volume(&self, volume: f32) {
+            self.note(Music::Volume(volume));
+        }
+
+        fn pause_music(&self, paused: bool) {
+            self.note(Music::Pause(paused));
+        }
+
+        fn stop_music(&self) {
+            self.note(Music::Stop);
         }
 
         fn release(&self) {
@@ -623,6 +776,63 @@ mod tests {
         });
     }
 
+    fn music_args(name: &str, volume: f64, repeat: bool) -> Vec<HostValue> {
+        vec![
+            HostValue::String(name.into()),
+            HostValue::Float(volume),
+            HostValue::Bool(repeat),
+        ]
+    }
+
+    #[test]
+    fn music_refusals_leave_the_music_alone() {
+        offered(|_, fake, call| {
+            let long = "n".repeat(MAX_NAME + 1);
+            for (name, volume, want) in [
+                ("missing.ogg", 0.5, NOT_THERE),
+                ("big.ogg", 0.5, MUSIC_TOO_BIG),
+                ("broken.ogg", 0.5, FAILED),
+                ("../up.ogg", 0.5, BAD_PATH),
+                (long.as_str(), 0.5, BAD_NAME),
+                ("theme.ogg", 1.5, BAD_VOLUME),
+                ("theme.ogg", f64::NAN, BAD_VOLUME),
+            ] {
+                assert_eq!(
+                    call("Sound.play_music", music_args(name, volume, true)),
+                    Err(want),
+                    "{name:?} {volume:?}"
+                );
+            }
+            assert_eq!(
+                call("Sound.music_volume", vec![HostValue::Float(-0.5)]),
+                Err(BAD_VOLUME)
+            );
+            assert_eq!(fake.music(), []);
+        });
+    }
+
+    #[test]
+    fn music_takes_no_clip_and_no_stream() {
+        offered(|_, fake, call| {
+            for want in 0..MAX_CLIPS as u64 {
+                assert_eq!(
+                    call("Sound.load", vec![HostValue::String("beep.wav".into())]),
+                    Ok(HostCall::Done(clip(want)))
+                );
+            }
+            assert_eq!(
+                call("Sound.play_music", music_args("theme.ogg", 0.5, true)),
+                Ok(HostCall::Done(HostValue::Void))
+            );
+            for _ in 0..MAX_STREAMS {
+                assert!(call("Sound.play", play_args(0, 0.5, 1.0)).is_ok());
+            }
+            let (_, stops, _, _) = fake.snapshot();
+            assert_eq!(stops, Vec::<i32>::new());
+            assert_eq!(fake.music(), [Music::Play("theme.ogg".into(), 0.5, true)]);
+        });
+    }
+
     #[test]
     fn child_vms_have_no_sound() {
         without_sound(|registry| {
@@ -633,6 +843,7 @@ mod tests {
                     .map(|param| match param {
                         HostType::Float => HostValue::Float(1.0),
                         HostType::Int => HostValue::Int(1),
+                        HostType::Bool => HostValue::Bool(true),
                         HostType::Resource(_) => HostValue::Resource(0),
                         _ => HostValue::String(String::new()),
                     })
@@ -677,6 +888,17 @@ mod tests {
         assert_eq!(
             lines.iter().map(String::as_str).collect::<Vec<_>>(),
             ["streams 1 2", "reloaded", "3"]
+        );
+        assert_eq!(
+            fake.music(),
+            [
+                Music::Play("theme.ogg".into(), 0.5, true),
+                Music::Volume(0.25),
+                Music::Pause(true),
+                Music::Pause(false),
+                Music::Play("theme.ogg".into(), 1.0, false),
+                Music::Stop,
+            ]
         );
         let (plays, stops, unloads, released) = fake.snapshot();
         assert_eq!(

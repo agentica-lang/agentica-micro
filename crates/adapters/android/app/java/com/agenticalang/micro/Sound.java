@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit;
  * play right after it sounds. Failures are negative answers, never an
  * exception across JNI. The activity pauses the app through
  * {@link #setPaused(boolean)}: every stream pauses with it and resumes
- * when the activity does, as the web pages do.
+ * when the activity does, as the web pages do. The music is a
+ * {@link Music}, which never makes a caller wait.
  *
  * <p>The pool, the waiter and the released flag are guarded by {@code lock}.
  * A load holds it only to start the decode and to take the answer: the
@@ -36,9 +37,9 @@ final class Sound {
     static final int MAX_MS = 10_000;
     static final int MAX_STREAMS = 8;
 
-    private static final int NOT_THERE = -1;
-    private static final int TOO_BIG = -2;
-    private static final int FAILED = -3;
+    static final int NOT_THERE = -1;
+    static final int TOO_BIG = -2;
+    static final int FAILED = -3;
     private static final int TOO_LONG = -4;
     private static final int NOT_SOUND = -5;
 
@@ -48,6 +49,7 @@ final class Sound {
     private final Object lock = new Object();
     private final SoundPool pool;
     private final Context assets;
+    private final Music music;
     private boolean released;
     private Waiter waiter;
 
@@ -80,6 +82,7 @@ final class Sound {
 
     Sound(Context context) {
         assets = context == null ? null : context.getApplicationContext();
+        music = assets == null ? null : new Music(assets.getAssets());
         // A null context (a host-side check) makes no pool: every call
         // then answers FAILED, as Store does without one.
         pool =
@@ -246,8 +249,35 @@ final class Sound {
         }
     }
 
-    /** Releases the pool, once the program is over. */
+    /** Asks for the track named in {@code in}, as {@link #load} reads it: 0 or a failure. */
+    int playMusic(ByteBuffer in, float volume, int repeat) {
+        String name = decode(in);
+        return name == null || music == null ? FAILED : music.play(name, volume, repeat != 0);
+    }
+
+    void musicVolume(float volume) {
+        if (music != null) {
+            music.volume(volume);
+        }
+    }
+
+    void pauseMusic(int paused) {
+        if (music != null) {
+            music.pause(paused != 0);
+        }
+    }
+
+    void stopMusic() {
+        if (music != null) {
+            music.stop();
+        }
+    }
+
+    /** Releases the pool and the music, once the program is over. */
     void release() {
+        if (music != null) {
+            music.release();
+        }
         synchronized (lock) {
             released = true;
             waiter = null;
@@ -261,10 +291,11 @@ final class Sound {
         }
     }
 
-    /** Pauses every stream with the app, or resumes them with it. */
+    /** Pauses every stream and the music with the app, or resumes them with it. */
     void setPaused(boolean paused) {
         synchronized (lock) {
             if (!released && pool != null) {
+                music.hide(paused);
                 try {
                     if (paused) {
                         pool.autoPause();

@@ -1,5 +1,6 @@
-# Short sound effects for games, played from sounds bundled with the
-# app (the assets `Store.asset` also reads). First VM only, like Canvas.
+# Short sound effects and music for games, played from sounds bundled
+# with the app (the assets `Store.asset` also reads). First VM only,
+# like Canvas.
 #
 # A clip is loaded once and played many times, together with itself
 # and with other clips: the phone mixes the plays. `play` gives the
@@ -17,8 +18,14 @@
 # empty segment, as in Store. Past a limit, or with a name that has
 # no asset, an asset that is not a sound, a volume outside 0.0 to
 # 1.0 or a rate outside 0.5 to 2.0, the call fails with RUNTIME-HOST
-# and nothing is loaded or played. Looped music is not here: a clip
-# plays once, from its start.
+# and nothing is loaded or played.
+#
+# Music is one bundled track, read from its file as it plays, that the
+# program starts and forgets. It is apart from the clips: it takes none
+# of the 16 clips or 8 streams, and no effect cuts it. A track is at
+# most 8 MiB (3 minutes at 320 kbit/s are about 7), of any length. It
+# goes silent with the app in the background, comes back with it, and
+# stops when the program ends or fails.
 
 host module Sound
   resource Clip
@@ -41,4 +48,30 @@ host module Sound
   # stream that already ended, or never was one, is harmless:
   # stopping it does nothing and is not an error.
   def stop(stream: Int) -> Void
+
+  # Starts a bundled track as the music, in place of the one there was,
+  # at `volume` (0.0 to 1.0). With `repeat` it starts over at its end
+  # until something stops it; without, it plays once. It returns at
+  # once and the track sounds a moment later. A name with no asset, a
+  # file past 8 MiB or a bad volume fails with RUNTIME-HOST, and the
+  # music there was goes on. A file that is not a sound is only found
+  # as it starts: there is no music, and the log says so.
+  #
+  # OGG (Vorbis) repeats best. An MP3 starts and ends with silence that
+  # the phone can cut only when its encoder wrote how long it is (the
+  # LAME tag).
+  def play_music(name: String, volume: Float, repeat: Bool) -> Void
+
+  # The volume of the music that plays now. The next `play_music` brings
+  # its own.
+  def music_volume(volume: Float) -> Void
+
+  # Holds the music where it is, until `resume_music` or `play_music`.
+  def pause_music() -> Void
+
+  def resume_music() -> Void
+
+  # Ends the music; `resume_music` does not bring it back. With no music
+  # these four calls do nothing and are not an error.
+  def stop_music() -> Void
 end
