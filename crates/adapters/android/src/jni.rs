@@ -279,9 +279,7 @@ impl JavaSound {
             }
         }
     }
-}
 
-impl JavaSound {
     /// Calls a method that takes a name first, then `rest`.
     fn call_named(&self, method: Object, name: &str, rest: &[Argument]) -> i32 {
         // Java sees a little-endian name length, then the name, and

@@ -8,7 +8,7 @@
 # to the end of its clip needs no stop. When the app goes to the
 # background every stream pauses, and they resume when it comes back.
 #
-# Limits (the same numbers in src/sound.rs and Sound.java): at most
+# Limits of clips (the same numbers in src/sound.rs and Sound.java): at most
 # 16 clips loaded at a time, a bundled asset of at most 1 MiB and
 # 10 seconds, and 8 streams sounding at once. At most the newest
 # 8 plays are kept track of: a play past those stops the oldest
@@ -16,16 +16,17 @@
 # company has already ended on its own. A name is a relative
 # path of 1 to 256 bytes: no leading "/", no "\" and no ".." or
 # empty segment, as in Store. Past a limit, or with a name that has
-# no asset, an asset that is not a sound, a volume outside 0.0 to
+# no asset, a clip that is not a sound, a volume outside 0.0 to
 # 1.0 or a rate outside 0.5 to 2.0, the call fails with RUNTIME-HOST
 # and nothing is loaded or played.
 #
 # Music is one bundled track, read from its file as it plays, that the
 # program starts and forgets. It is apart from the clips: it takes none
 # of the 16 clips or 8 streams, and no effect cuts it. A track is at
-# most 8 MiB (3 minutes at 320 kbit/s are about 7), of any length. It
-# goes silent with the app in the background, comes back with it, and
-# stops when the program ends or fails.
+# most 8 MiB (the number is in Music.java; 3 minutes at 320 kbit/s are
+# about 7), of any length. It goes silent with the app in the
+# background, comes back with it, and stops when the program ends or
+# fails. It does not ask other apps to be quiet: it plays over theirs.
 
 host module Sound
   resource Clip
@@ -49,8 +50,8 @@ host module Sound
   # stopping it does nothing and is not an error.
   def stop(stream: Int) -> Void
 
-  # Starts a bundled track as the music, in place of the one there was,
-  # at `volume` (0.0 to 1.0). With `repeat` it starts over at its end
+  # Starts a bundled track (WAV, OGG or MP3) as the music, in place of
+  # the one there was, at `volume` (0.0 to 1.0). With `repeat` it starts over at its end
   # until something stops it; without, it plays once. It returns at
   # once and the track sounds a moment later. A name with no asset, a
   # file past 8 MiB or a bad volume fails with RUNTIME-HOST, and the

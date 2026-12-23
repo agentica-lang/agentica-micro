@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Log;
 import java.io.IOException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The music of {@code Sound}: one bundled track, read from its file as it
@@ -27,6 +28,8 @@ final class Music {
     private final AssetManager assets;
     private final HandlerThread thread = new HandlerThread("music");
     private final Handler handler;
+    /** The newest play or stop: a start that is not this one any more does nothing. */
+    private final AtomicInteger latest = new AtomicInteger();
 
     private MediaPlayer current;
     /** Ready to follow {@code current}; null when the track plays once. */
@@ -51,7 +54,8 @@ final class Music {
         } catch (IOException failure) {
             return Sound.NOT_THERE;
         }
-        return post(() -> start(name, volume, repeat)) ? 0 : Sound.FAILED;
+        int request = latest.incrementAndGet();
+        return post(() -> start(request, name, volume, repeat)) ? 0 : Sound.FAILED;
     }
 
     void volume(float volume) {
@@ -85,6 +89,7 @@ final class Music {
     }
 
     void stop() {
+        latest.incrementAndGet();
         post(this::clear);
     }
 
@@ -105,7 +110,10 @@ final class Music {
                 });
     }
 
-    private void start(String name, float volume, boolean repeat) {
+    private void start(int request, String name, float volume, boolean repeat) {
+        if (request != latest.get()) {
+            return;
+        }
         clear();
         this.name = name;
         this.volume = volume;

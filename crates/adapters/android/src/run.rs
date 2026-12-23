@@ -393,9 +393,6 @@ fn run_first(
             }),
         })
     });
-    if let Some(sound) = &sound {
-        sound.release_all();
-    }
     if let Some(phone) = &phone {
         phone.release();
     }

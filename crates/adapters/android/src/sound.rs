@@ -269,8 +269,16 @@ impl<'a> Sound<'a> {
         heap::host_io(|| self.ops.unload(sound_id));
     }
 
-    /// Unloads what the program still holds and releases the pool.
-    pub fn release_all(&self) {
+    /// Runs `body` with the registry of the module; the VM that uses
+    /// it lives inside `body`.
+    pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+        with_registry(self, body)
+    }
+}
+
+/// A drop, so that the sound also ends when the VM panics.
+impl Drop for Sound<'_> {
+    fn drop(&mut self) {
         let clips: Vec<u64> = self
             .state
             .borrow()
@@ -282,12 +290,6 @@ impl<'a> Sound<'a> {
             self.release(id);
         }
         heap::host_io(|| self.ops.release());
-    }
-
-    /// Runs `body` with the registry of the module; the VM that uses
-    /// it lives inside `body`.
-    pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-        with_registry(self, body)
     }
 }
 
@@ -442,6 +444,8 @@ mod tests {
     /// of every play, stop, unload and release.
     struct Fake {
         state: Mutex<FakeState>,
+        /// Whether `stop_music` panics.
+        panics: bool,
     }
 
     #[derive(Default)]
@@ -459,6 +463,7 @@ mod tests {
         fn new() -> Self {
             Self {
                 state: Mutex::new(FakeState::default()),
+                panics: false,
             }
         }
 
@@ -541,6 +546,7 @@ mod tests {
 
         fn stop_music(&self) {
             self.note(Music::Stop);
+            assert!(!self.panics, "the bridge panics");
         }
 
         fn release(&self) {
@@ -855,40 +861,58 @@ mod tests {
 
     const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/sound.agcb");
 
-    #[test]
-    fn the_fixture_program_runs_over_the_bridge() {
-        let fake = Fake::new();
+    /// Runs the fixture program over `fake`; `Err` when the VM panicked.
+    fn run_fixture(fake: &Fake) -> std::thread::Result<(Result<(), String>, Vec<String>)> {
         let surface = std::sync::Arc::new(Surface::new());
         assert!(surface.begin(0));
         surface.resize(400.0, 800.0, 800.0);
         let log = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let (result, _lines) = std::thread::scope(|scope| {
+        let result = std::thread::scope(|scope| {
             let ui_surface = std::sync::Arc::clone(&surface);
-            let ui = scope.spawn(move || {
+            scope.spawn(move || {
                 while !matches!(ui_surface.take(), Taken::Ended) {
                     std::thread::yield_now();
                 }
             });
             let out = std::sync::Arc::clone(&log);
-            let result = crate::run::run(
-                PROGRAM,
-                surface.clone(),
-                None,
-                None,
-                Some(&fake),
-                None,
-                None,
-                std::sync::Arc::new(move |line| out.lock().unwrap().push(line.to_string())),
-            );
+            let running = || {
+                crate::run::run(
+                    PROGRAM,
+                    surface.clone(),
+                    None,
+                    None,
+                    Some(fake),
+                    None,
+                    None,
+                    std::sync::Arc::new(move |line| out.lock().unwrap().push(line.to_string())),
+                )
+            };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(running));
             surface.end();
-            (result, ui.join().unwrap())
-        });
+            result
+        })?;
+        let lines = log.lock().unwrap().clone();
+        Ok((result, lines))
+    }
+
+    #[test]
+    fn a_panic_releases_the_sound() {
+        let fake = Fake {
+            panics: true,
+            ..Fake::new()
+        };
+        assert!(run_fixture(&fake).is_err());
+        let (_, _, unloads, released) = fake.snapshot();
+        assert_eq!(unloads, [1, 2]);
+        assert!(released);
+    }
+
+    #[test]
+    fn the_fixture_program_runs_over_the_bridge() {
+        let fake = Fake::new();
+        let (result, lines) = run_fixture(&fake).unwrap();
         assert_eq!(result, Ok(()));
-        let lines = log.lock().unwrap();
-        assert_eq!(
-            lines.iter().map(String::as_str).collect::<Vec<_>>(),
-            ["streams 1 2", "reloaded", "3"]
-        );
+        assert_eq!(lines, ["streams 1 2", "reloaded", "3"]);
         assert_eq!(
             fake.music(),
             [
