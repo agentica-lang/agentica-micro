@@ -51,6 +51,10 @@ debug-assertions = true
 # panic = "abort" in their own workspace profile (references/targets.md).
 [profile.release]
 overflow-checks = true
+# The interpreter loop and the values it calls are in different crates: LTO
+# takes about an eighth off the instructions of a program, one unit alone 2%.
+lto = "fat"
+codegen-units = 1
 
 [workspace.dependencies]
 libm = { version = "=0.2.16", default-features = false }

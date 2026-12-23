@@ -5,6 +5,8 @@ pub mod heap;
 #[cfg(target_os = "linux")]
 mod linux_clock;
 mod output;
+#[cfg(feature = "profile")]
+mod profile;
 pub mod random;
 #[cfg(not(target_family = "wasm"))]
 pub mod threads;
@@ -305,6 +307,10 @@ fn run_registered<R: StdinReader>(
     if let Some(limit) = options.max_steps {
         vm.set_max_steps(limit);
     }
+    #[cfg(feature = "profile")]
+    if let Err(d) = profile::start(&mut vm, &host) {
+        return Err(format!("no memory for the profile: {}", d.code));
+    }
     let exit = drive(&mut vm, &mut host, options.max_heap);
     if let Some(notice) = settle() {
         host.console.write_notice(notice.as_bytes());
@@ -312,13 +318,10 @@ fn run_registered<R: StdinReader>(
     if let Some(summary) = vm.task_summary() {
         host.console.write_notice(summary.as_bytes());
     }
-    Ok(report_exit(
-        &vm,
-        exit,
-        host.console.finish(),
-        options.json,
-        io::stderr(),
-    ))
+    let code = report_exit(&vm, exit, host.console.finish(), options.json, io::stderr());
+    #[cfg(feature = "profile")]
+    profile::write(&vm, &host);
+    Ok(code)
 }
 
 #[cfg(test)]

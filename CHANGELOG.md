@@ -4,6 +4,11 @@
 
 ### Added
 
+- `just profile FILE` shows where a program spends its work on this VM: the
+  steps and calls of each function, the opcodes and the pairs that follow each
+  other, the values cloned and let go, and the time of each builtin. It is the
+  Cargo feature `profile` of the native binary, off by default and at no cost
+  then, and is turned on as in the C VM (`AGENTICA_VM_TRACE=profile`).
 - Android music: `Sound.play_music(name, volume, repeat)`,
   `Sound.music_volume(volume)`, `Sound.pause_music()`,
   `Sound.resume_music()` and `Sound.stop_music()`. One bundled track of at
@@ -34,6 +39,9 @@
   - one that calls `Canvas.event()` just after its only `present` may read
     `Idle` where the input used to have come: wait with `Canvas.wait`.
 
+- The native binary, the WASI module and the Android library are built with fat
+  LTO and one codegen unit: the files are 6 to 16% smaller, and the native
+  binary runs about an eighth fewer instructions. The boards had both already.
 - With `Canvas.vulkan`, a frame may have 64 texts and 8 KiB of them, in place
   of 8 and 2 KiB, before the app goes back to the Java painter, and the log
   gives the real reason when it does. What to check in an app: one with 9 to
