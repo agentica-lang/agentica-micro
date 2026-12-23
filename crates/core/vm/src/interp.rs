@@ -394,7 +394,7 @@ impl<'a> Vm<'a> {
                 .registers
                 .try_reserve(more)
                 .map_err(|_| Code::RuntimeHeapLimit)?;
-            self.state.registers.resize(len, Value::nil());
+            self.state.registers.resize_with(len, Value::nil);
         }
         Ok(())
     }
@@ -610,7 +610,7 @@ impl<'a> Vm<'a> {
     /// caller's window must not keep its values (and resources) alive there.
     fn clear(&mut self, from: usize, to: usize) {
         if let Some(slots) = self.state.registers.get_mut(from..to) {
-            slots.fill(Value::nil());
+            slots.fill_with(Value::nil);
         }
     }
 

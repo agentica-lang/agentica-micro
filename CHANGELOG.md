@@ -14,6 +14,9 @@
 
 ### Changed
 
+- The drop of a value that holds no others, or that others still hold, no
+  longer goes through the walk that frees deep values: programs with many
+  small structs and lists take about a fifth less time.
 - Android `Canvas.present` returns at once when the screen has taken the
   frame before, and waits only while that one still waits. A frame that
   takes a little longer than a refresh no longer costs two. For all apps,
