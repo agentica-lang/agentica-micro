@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-use crate::drop::{DropNode, drop_pending};
+use crate::drop::{DropNode, drop_pending, holders};
 use crate::float_text::write_float;
 use crate::json::JsonNode;
 use crate::json_encode::{EncodeJsonError, write_json};
@@ -563,8 +563,11 @@ impl Value {
 }
 
 impl Drop for Value {
+    #[inline]
     fn drop(&mut self) {
-        drop_pending(self);
+        if holders(&self.0) == 1 {
+            drop_pending(self);
+        }
     }
 }
 

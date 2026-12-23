@@ -39,7 +39,28 @@ fn link(value: &mut Repr) -> Option<&mut Repr> {
     }
 }
 
+/// How many share the node of a value that can hold others; 0 for a value
+/// that holds none.
+#[inline]
+pub(crate) fn holders(value: &Repr) -> usize {
+    match value {
+        Repr::List(node) => Rc::strong_count(node),
+        Repr::Map(node) | Repr::Set(node) => Rc::strong_count(node),
+        Repr::Fn(node) => Rc::strong_count(node),
+        Repr::Struct(node) => Rc::strong_count(node),
+        Repr::Enum(node) => Rc::strong_count(node),
+        Repr::Result(node) => Rc::strong_count(node),
+        Repr::Json(node) => Rc::strong_count(node),
+        _ => 0,
+    }
+}
+
+/// A shared node is let go here too: left in place, the last of several copies
+/// in one parent would drop inside that parent's drop, one stack level deeper.
 fn enqueue(value: &mut Value, pending: &mut Repr) {
+    if holders(&value.0) == 0 {
+        return;
+    }
     let mut held = mem::replace(&mut value.0, Repr::Nil);
     if let Some(next) = link(&mut held) {
         *next = mem::replace(pending, Repr::Nil);
