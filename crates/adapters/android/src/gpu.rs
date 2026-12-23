@@ -50,14 +50,15 @@ pub(crate) const MAX_TEXTURES: usize = 24;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
 
-/// Bytes of HUD text the Java overlay buffer holds (the same count
-/// `MainActivity` allocates and `vulkan.rs` re-exports). A frame
-/// whose captured text lines would pass it is refused whole.
+/// Bytes of HUD text the Java overlay buffer holds (`HUD_BYTES` of
+/// `Native.java`): `MAX_TEXTS` texts of about 70 bytes each, as a
+/// place, a size and a color usually take up to about 57. A frame whose
+/// captured text lines would pass it is refused whole.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const HUD_BYTES: usize = 2048;
+pub(crate) const HUD_BYTES: usize = 8192;
 
 /// The most texts one frame may carry to the HUD overlay.
-const MAX_TEXTS: usize = 8;
+const MAX_TEXTS: usize = 64;
 
 const CLEAR: u32 = 1;
 const RECT: u32 = 2;
@@ -1139,8 +1140,9 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, MAX_VERTICES, THRASH_LIMIT, TextureCache,
-        TextureKey, ThrashGuard, Turn, Unsupported, decode, triangulate,
+        Batch, DrawRun, HUD_BYTES, MAX_POLYGON_POINTS, MAX_TEXTS, MAX_TEXTURES, MAX_VERTICES,
+        THRASH_LIMIT, TextureCache, TextureKey, ThrashGuard, Turn, Unsupported, decode,
+        triangulate,
     };
     use crate::image::Image;
     use crate::surface::Frame;
@@ -1473,36 +1475,36 @@ mod tests {
     }
 
     #[test]
-    fn nine_texts_is_javas_whole_eight_are_the_huds() {
-        let mut words = Vec::new();
-        for i in 0..9 {
-            crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &format!("t{i}"));
+    fn a_frame_past_the_overlay_is_javas_whole() {
+        // The bytes that the overlay takes besides each text.
+        let line = "1 2 3 0 -65536 \n".len();
+        let half = HUD_BYTES / 2 - line;
+        let rows = [
+            ("the last count", vec![5; MAX_TEXTS], None),
+            (
+                "a text more",
+                vec![5; MAX_TEXTS + 1],
+                Some(Unsupported::TooManyTexts),
+            ),
+            ("the last byte", vec![half, half], None),
+            (
+                "a byte more",
+                vec![half, half + 1],
+                Some(Unsupported::TooManyTexts),
+            ),
+        ];
+        for (name, lengths, want) in rows {
+            let mut words = Vec::new();
+            for length in &lengths {
+                crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &"x".repeat(*length));
+            }
+            let batch = decode(&frame(words), DP);
+            assert_eq!(batch.unsupported, want, "{name}");
+            assert!(
+                want.is_some() || batch.texts.len() == lengths.len(),
+                "{name}"
+            );
         }
-        let batch = decode(&frame(words), DP);
-        assert_eq!(batch.unsupported, Some(Unsupported::TooManyTexts));
-        // Eight fit the overlay exactly as before.
-        let mut words = Vec::new();
-        for i in 0..8 {
-            crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &format!("t{i}"));
-        }
-        let batch = decode(&frame(words), DP);
-        assert_eq!(batch.unsupported, None);
-        assert_eq!(batch.texts.len(), 8);
-    }
-
-    #[test]
-    fn a_text_past_the_hud_payload_budget_is_javas_whole() {
-        let mut words = Vec::new();
-        crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &"x".repeat(2100));
-        let batch = decode(&frame(words), DP);
-        assert_eq!(batch.unsupported, Some(Unsupported::TooManyTexts));
-        // Two lines that pass it only together are refused too.
-        let mut words = Vec::new();
-        for _ in 0..2 {
-            crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &"x".repeat(1100));
-        }
-        let batch = decode(&frame(words), DP);
-        assert_eq!(batch.unsupported, Some(Unsupported::TooManyTexts));
     }
 
     #[test]

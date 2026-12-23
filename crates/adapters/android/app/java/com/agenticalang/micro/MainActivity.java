@@ -35,8 +35,8 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
     private final ByteBuffer frame =
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
-    /** The HUD buffer of `gpuHud`: 2048 bytes, as in vulkan.rs HUD_BYTES. */
-    private final ByteBuffer hud = ByteBuffer.allocateDirect(2048);
+    /** The texts of `gpuHud`. */
+    private final ByteBuffer hud = ByteBuffer.allocateDirect(Native.HUD_BYTES);
     private Screen screen;
     private Widgets widgets;
 
