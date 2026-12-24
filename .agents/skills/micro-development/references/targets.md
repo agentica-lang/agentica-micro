@@ -189,9 +189,15 @@ their size and turn. In that pass the meshes come first and the shapes of
 `Canvas` after them, with no depth test, by the same shaders. A frame with no
 mesh takes the pass it always had. The parts of a frame are the instances of one
 buffer, sorted by mesh, so each mesh is one draw whatever its parts. A mesh is
-uploaded at the first frame that shows it, and freed after the program and the
-frames have dropped it. `Scene.available` is true also while a hidden app has no
-window, and its frame waits for the window.
+uploaded at the first frame that shows it, and freed at a frame after the
+program and the frames have dropped it, or when Vulkan fails. One that the
+program keeps stays while it draws in 2D, as it may show it again; so does the
+depth buffer, until the swapchain goes. `Scene.available` is true also while a
+hidden app has no window. Its frame waits for the window, and after 120 calls of
+the UI thread Vulkan goes off and Java takes it (`hold` in `src/vulkan.rs`).
+Until then the Java painter has the last words that it took, which may be an
+old 2D screen. On the Moto G6 Plus a film of three returns does not show it, as
+the picture that the system keeps of the app is over it.
 
 To check it: `fixtures/android/scene.agcb` (turn the screen each way, leave and
 come back; a touch on the left half sends Vulkan away) and, for the cost,
