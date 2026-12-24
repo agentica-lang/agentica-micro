@@ -1913,7 +1913,7 @@ mod renderer {
                         next: std::ptr::null(),
                         flags: 0,
                         image: *image,
-                        view_type: 2,
+                        view_type: 1,
                         format,
                         components: [0, 0, 0, 0],
                         subresource_range: [0x1, 0, 1, 0, 1],
@@ -1939,7 +1939,7 @@ mod renderer {
                     load_op: 1,
                     store_op: 0,
                     stencil_load_op: 2,
-                    stencil_store_op: 2,
+                    stencil_store_op: 1,
                     initial_layout: 0,
                     final_layout: 1000001002,
                 };
@@ -3039,7 +3039,7 @@ mod renderer {
                 vkCmdPipelineBarrier(
                     commands,
                     0x1000,
-                    0x10,
+                    0x80,
                     0,
                     0,
                     std::ptr::null(),
