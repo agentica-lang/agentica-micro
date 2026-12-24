@@ -174,7 +174,8 @@ impl<'a> Scene<'a> {
             view: Cell::default(),
             meshes: RefCell::default(),
             next_mesh: Cell::default(),
-            next_frame: Cell::default(),
+            // So that 0 is never the number of a part.
+            next_frame: Cell::new(1),
             used: Arc::default(),
         }
     }
@@ -212,9 +213,8 @@ impl<'a> Scene<'a> {
             return Err(DEGREES);
         }
         let eye = [x, y, z].map(|number| number as f32);
-        let ahead = [at_x - x, at_y - y, at_z - z].map(|number| number as f32);
-        let ahead = unit(ahead).ok_or(CAMERA)?;
-        if !eye.iter().chain(&ahead).all(|number| number.is_finite()) {
+        let ahead = unit([at_x - x, at_y - y, at_z - z]).ok_or(CAMERA)?;
+        if !eye.iter().all(|number| number.is_finite()) {
             return Err(CAMERA);
         }
         let camera = Camera {
@@ -234,7 +234,7 @@ impl<'a> Scene<'a> {
         };
         let way: [f64; 3] = floats(way)?;
         self.look(View {
-            to_sun: unit(way.map(|number| -number as f32)).ok_or(LIGHT)?,
+            to_sun: unit(way.map(|number| -number)).ok_or(LIGHT)?,
             sun: color(*sun)?,
             ambient: color(*ambient)?,
             ..self.view.get()
@@ -410,9 +410,9 @@ mod tests {
         args
     }
 
-    /// What `draw` gives for a part of a frame.
+    /// What `draw` gives for a part of a frame, the first one being 0.
     fn number(frame: i64, part: i64) -> Call {
-        done(Int(frame * 4096 + part))
+        done(Int((frame + 1) * 4096 + part))
     }
 
     #[test]
@@ -421,7 +421,7 @@ mod tests {
             let (one, two) = (mesh(call), mesh(call));
             assert_eq!(call("Scene.draw", at(two, 5.0, 90.0, 2.0)), number(0, 0));
             assert_eq!(call("Scene.draw", at(one, 1.0, 0.0, 1.0)), number(0, 1));
-            let joined = on(0, at(two, 1.0, 0.0, 1.0));
+            let joined = on(4096, at(two, 1.0, 0.0, 1.0));
             assert_eq!(call("Scene.part", joined), number(0, 2));
             assert_eq!(
                 call("Scene.draw", at(one, f64::NAN, 0.0, 1.0)),
@@ -459,11 +459,14 @@ mod tests {
                 call("Scene.light", args)
             };
             assert_eq!(light(0.0), Err(LIGHT));
+            assert_eq!(light(-1e20), done(HostValue::Void));
             assert_eq!(light(-2.0), done(HostValue::Void));
             for (x, degrees, want) in [
                 (0.0, 60.0, Err(CAMERA)),
                 (f64::NAN, 60.0, Err(CAMERA)),
                 (1e39, 60.0, Err(CAMERA)),
+                (1e20, 60.0, done(HostValue::Void)),
+                (1e-30, 60.0, done(HostValue::Void)),
                 (4.0, 0.9, Err(DEGREES)),
                 (4.0, 170.1, Err(DEGREES)),
                 (4.0, f64::NAN, Err(DEGREES)),
@@ -499,9 +502,10 @@ mod tests {
             for count in 0..MAX_PARTS as i64 {
                 assert_eq!(draw(), number(0, count));
             }
-            assert_eq!(part(0), Err(TOO_MANY));
-            assert_eq!(part(-1), Err(NO_PARENT));
-            assert_eq!(part(MAX_PARTS as i64), Err(NO_PARENT));
+            assert_eq!(part(MAX_PARTS as i64), Err(TOO_MANY));
+            for none in [-1, 0, 2 * MAX_PARTS as i64] {
+                assert_eq!(part(none), Err(NO_PARENT), "{none}");
+            }
             present();
             // The number of an old frame joins nothing in a new one.
             let clear = || drop(call("Canvas.clear", vec![Int(0)]).unwrap());
