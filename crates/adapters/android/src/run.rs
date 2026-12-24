@@ -4,8 +4,6 @@
 use std::cell::RefCell;
 use std::num::NonZeroUsize;
 use std::ops::Deref;
-#[cfg(feature = "profile")]
-use std::path::Path;
 use std::sync::Arc;
 #[cfg(feature = "profile")]
 use std::sync::atomic::Ordering::Relaxed;
@@ -309,10 +307,12 @@ fn run_vm<'a>(
     #[cfg(feature = "profile")]
     let shared = || program.vms.load(Relaxed) > 1;
     #[cfg(feature = "profile")]
+    let folder = profile::folder(&std::fs::read("/proc/self/cmdline").unwrap_or_default());
+    #[cfg(feature = "profile")]
     let profiler = RefCell::new(Profiler::new(
         program.vms.fetch_add(1, Relaxed) + 1,
         launch.args,
-        Path::new(profile::FOLDER),
+        &folder,
         &crate::jni::profile_property,
         &shared,
         &*program.log,

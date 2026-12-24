@@ -255,7 +255,8 @@ android-check: _agentica-pin
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
 # signed with the debug key of the Android tools, made if there is none. Needs
 # a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
-# FEATURES are Cargo features of micro-android.
+# FEATURES are Cargo features of micro-android. MICRO_APP_ID and
+# MICRO_APP_LABEL give the app another id and name than its manifest.
 android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -272,6 +273,17 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         *) printf 'Unsupported Android architecture: %s\n' "{{ARCH}}" >&2; exit 1 ;;
     esac
     target={{ARCH}}-linux-android
+    id=${MICRO_APP_ID:-}
+    if [ -n "$id" ] && ! (LC_ALL=C; [[ $id =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]]); then
+        printf 'MICRO_APP_ID is not an app id: %s\nUse two or more parts joined by dots, each a letter and then letters, digits or _\n' "$id" >&2
+        exit 2
+    fi
+    label=${MICRO_APP_LABEL:-}
+    # aapt2 reads such a value as the name of a resource.
+    if [[ $label =~ ^[[:space:]]*[@?] ]]; then
+        printf 'MICRO_APP_LABEL cannot start with @ or ?: %s\n' "$label" >&2
+        exit 2
+    fi
     # The shaders: rebuilt with the pinned NDK glslc (the checked-in
     # SPIR-V is what a plain cargo build of the android target includes).
     glslc=$sdk/ndk/{{android_ndk}}/shader-tools/linux-x86_64/glslc
@@ -322,7 +334,17 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         exit 1
     fi
     "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"
-    "$tools/aapt2" link -I "$platform" --manifest "$app/AndroidManifest.xml" \
+    manifest=$app/AndroidManifest.xml
+    if [ -n "$label" ]; then
+        old='android:label="Agentica Micro"'
+        text=$(<"$manifest")
+        [[ $text == *"$old"* ]] || { printf 'no %s in %s\n' "$old" "$manifest" >&2; exit 1; }
+        new="android:label=\"$(sed 's/\\/\\\\/g; s/&/\&amp;/g; s/</\&lt;/g; s/"/\&quot;/g' <<< "$label")\""
+        manifest=$out/build/AndroidManifest.xml
+        printf '%s\n' "${text/"$old"/"$new"}" > "$manifest"
+    fi
+    "$tools/aapt2" link -I "$platform" --manifest "$manifest" \
+        ${MICRO_APP_ID:+--rename-manifest-package "$MICRO_APP_ID"} \
         --version-code 1 --version-name "$(cargo pkgid -p micro-android | sed 's/.*[#@]//')" \
         -A "$out/build/assets" -o "$out/build/app.apk" "$out/build/res.zip"
     javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/build/classes" \
@@ -370,7 +392,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
 
 # Opens PROGRAM (.agcb) on the connected phone and prints what each of its VMs
 # did in SECONDS, or their stacks with the FORMAT `folded` or `folded:STEPS`.
-# The files stay in target/android/profile.
+# The files stay in target/android/profile. MICRO_APP_ID as for `android`.
 profile-android PROGRAM FORMAT="report" SECONDS="10":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -379,7 +401,7 @@ profile-android PROGRAM FORMAT="report" SECONDS="10":
     [[ $3 =~ ^[1-9][0-9]*$ ]] || { echo "bad number of seconds: $3" >&2; exit 2; }
     just android "$1" aarch64 profile
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
-    app=com.agenticalang.micro
+    app=${MICRO_APP_ID:-com.agenticalang.micro}
     folder=/sdcard/Android/data/$app/files/profile
     close() { "$adb" shell setprop debug.agentica.profile off; }
     # A run that is cut must not leave the window open on the phone.
@@ -387,7 +409,7 @@ profile-android PROGRAM FORMAT="report" SECONDS="10":
     close
     "$adb" install --no-incremental -r target/android/agentica-micro.apk
     "$adb" shell "rm -rf $folder && mkdir -p $folder"
-    "$adb" shell am start -S -n "$app/.MainActivity"
+    "$adb" shell am start -S -n "$app/com.agenticalang.micro.MainActivity"
     sleep 2
     "$adb" shell setprop debug.agentica.profile "$2"
     sleep "$3"
@@ -411,4 +433,4 @@ android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     set -euo pipefail
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
     "$adb" install --no-incremental -r target/android/agentica-micro.apk
-    "$adb" shell am start -S -n com.agenticalang.micro/.MainActivity
+    "$adb" shell am start -S -n "${MICRO_APP_ID:-com.agenticalang.micro}/com.agenticalang.micro.MainActivity"

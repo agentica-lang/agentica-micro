@@ -78,7 +78,8 @@ For another moment, such as a match that is under way, open and close the
 window by hand; the app goes on, and each window starts from zero:
 
 ```sh
-folder=/sdcard/Android/data/com.agenticalang.micro/files/profile
+app=${MICRO_APP_ID:-com.agenticalang.micro}
+folder=/sdcard/Android/data/$app/files/profile
 # before each window, here and on the phone: a file of an older one stays
 rm -rf profile; adb shell "rm -rf $folder; mkdir -p $folder"
 adb shell setprop debug.agentica.profile report  # or folded, folded:STEPS

@@ -100,9 +100,18 @@ just android-run counter.agcb
 `just android-run` builds the app first, so the first run takes a while: it
 compiles the VM for the phone. `just android counter.agcb` is only for the
 file: it builds `target/android/agentica-micro.apk`, signed with the debug key
-of the Android tools (it makes one if there is none), and installs nothing. The
-app is always `com.agenticalang.micro`, so an install replaces the program that
-was there before.
+of the Android tools (it makes one if there is none), and installs nothing.
+
+The app is `com.agenticalang.micro`, named "Agentica Micro", so an install
+replaces the program that was there before. Another id makes another app, which
+is on the phone beside it and has its own `Store`:
+
+```sh
+MICRO_APP_ID=com.example.counter MICRO_APP_LABEL="Counter" just android-run counter.agcb
+```
+
+`just android` and `just profile-android` take the two variables too. An id is
+two or more parts joined by dots, each a letter and then letters, digits or `_`.
 
 ## How the loop works
 

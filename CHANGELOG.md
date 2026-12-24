@@ -9,6 +9,9 @@
   meshes, also as parts joined to other ones, under what `Canvas` draws in the
   same frame. `Scene.available()` says whether the phone shows them. A program
   that does not use it draws as before.
+- `MICRO_APP_ID` and `MICRO_APP_LABEL` give the app of `just android`,
+  `android-run` and `profile-android` another id and name, so two programs can
+  be on one phone, each with its own `Store`.
 
 ### Fixed
 
