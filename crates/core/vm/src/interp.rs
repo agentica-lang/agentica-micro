@@ -123,6 +123,16 @@ impl Turn {
             .saturating_add(u32::try_from(units).unwrap_or(u32::MAX));
     }
 
+    /// Charges what an instruction spent. One that spends nothing never ends
+    /// the turn.
+    fn ends_after(&mut self, units: usize) -> bool {
+        if units == 0 {
+            return false;
+        }
+        self.charge(units);
+        self.exhausted()
+    }
+
     fn exhausted(&self) -> bool {
         self.used >= self.budget
     }

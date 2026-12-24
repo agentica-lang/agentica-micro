@@ -295,11 +295,23 @@ impl Vm<'_> {
                 Op::Eq | Op::Ne | Op::Same => {
                     let (answer, units) = compare(registers, i)?;
                     put(registers, i.a, Scalar::Bool(answer))?;
-                    if units != 0 {
-                        turn.charge(units);
-                        if turn.exhausted() {
-                            return Ok(Left::Flow(Flow::Yield));
-                        }
+                    if turn.ends_after(units) {
+                        return Ok(Left::Flow(Flow::Yield));
+                    }
+                }
+                Op::CallBuiltin => {
+                    let Some(Some(entry)) = self.links.get(i.index()) else {
+                        return Ok(Left::Rest);
+                    };
+                    let builtin = self.program.builtins.get(i.index()).ok_or(INTERNAL)?;
+                    let first = usize::from(i.a);
+                    let arity = usize::try_from(builtin.arity).map_err(|_| INTERNAL)?;
+                    let window = registers.get_mut(first..first.saturating_add(arity));
+                    let Some(units) = entry.call_in_place(window.ok_or(INTERNAL)?) else {
+                        return Ok(Left::Rest);
+                    };
+                    if turn.ends_after(units) {
+                        return Ok(Left::Flow(Flow::Yield));
                     }
                 }
                 _ => return Ok(Left::Rest),

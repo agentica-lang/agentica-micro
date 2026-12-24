@@ -150,20 +150,40 @@ impl Value {
         }
     }
 
+    /// `*self = value`. What holds no count is let go with no drop to run.
+    #[inline]
+    pub fn store(&mut self, value: Value) {
+        let plain = matches!(
+            self.0,
+            Repr::UInt64(_)
+                | Repr::Float32(_)
+                | Repr::Int(_)
+                | Repr::Float(_)
+                | Repr::Bool(_)
+                | Repr::Nil
+                | Repr::Void
+        );
+        if plain && !cfg!(feature = "profile") {
+            core::mem::forget(core::mem::replace(self, value));
+        } else {
+            *self = value;
+        }
+    }
+
     // One for each kind, so that the scalar stays in a machine register.
     #[inline(never)]
     fn become_int(&mut self, n: i64) {
-        *self = Self::int(n);
+        self.store(Self::int(n));
     }
 
     #[inline(never)]
     fn become_float(&mut self, x: f64) {
-        *self = Self::float(x);
+        self.store(Self::float(x));
     }
 
     #[inline(never)]
     fn become_bool(&mut self, b: bool) {
-        *self = Self::bool(b);
+        self.store(Self::bool(b));
     }
 
     pub fn int(n: i64) -> Self {
