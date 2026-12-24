@@ -48,7 +48,7 @@ impl Vm<'_> {
     ) -> Result<(), Fault> {
         let (number, captured) = value.as_function().ok_or(WRONG_TAG)?;
         let function = usize::try_from(number).map_err(|_| INTERNAL)?;
-        let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
+        let callee = self.program.functions.get(function).ok_or(INTERNAL)?;
         if usize::try_from(callee.params) != Ok(argc)
             || usize::try_from(callee.captures) != Ok(captured.len())
         {
@@ -58,7 +58,6 @@ impl Vm<'_> {
             return Err(Code::RuntimeStackOverflow.into());
         }
         let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
-        let floor = self.state.registers.len();
         self.grow(new_base.saturating_add(registers))?;
         for (k, item) in args.iter().enumerate() {
             *self.register_mut(new_base, k)? = item.clone();
@@ -75,7 +74,6 @@ impl Vm<'_> {
             pc: 0,
             base: new_base,
             result,
-            floor,
             native: false,
             tail: false,
         });

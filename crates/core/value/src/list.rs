@@ -81,8 +81,18 @@ fn shift_for(leaves: usize) -> u32 {
 }
 
 fn try_slice<T: Clone>(items: &[T]) -> Result<Rc<[T]>, TryReserveError> {
-    probe_rc_slice(items)?;
+    probe_rc_slice::<T>(items.len())?;
     Ok(Rc::from(items))
+}
+
+/// A chunk of `len` items, each made in its place: the room is asked for once.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the room is probed, and the length of a range is known"
+)]
+fn try_filled<T>(len: usize, item: impl FnMut(usize) -> T) -> Result<Rc<[T]>, TryReserveError> {
+    probe_rc_slice::<T>(len)?;
+    Ok((0..len).map(item).collect())
 }
 
 fn try_with_child(
@@ -91,14 +101,10 @@ fn try_with_child(
     child: Node,
 ) -> Result<Rc<[Node]>, TryReserveError> {
     let len = children.len().max(at.saturating_add(1));
-    let items: [Node; WIDTH] = core::array::from_fn(|i| {
-        if i == at {
-            child.clone()
-        } else {
-            children.get(i).unwrap_or(&child).clone()
-        }
-    });
-    try_slice(items.get(..len).unwrap_or(&items))
+    try_filled(len, |i| match children.get(i) {
+        Some(other) if i != at => other.clone(),
+        _ => child.clone(),
+    })
 }
 
 fn path_to(level: u32, leaf: Node) -> Result<Node, TryReserveError> {
@@ -154,15 +160,11 @@ fn try_with_item(
     if items.get(at).is_none() {
         return Ok(None);
     }
-    let len = items.len();
-    let chunk: [Value; WIDTH] = core::array::from_fn(|i| {
-        if i == at {
-            value.clone()
-        } else {
-            items.get(i).cloned().unwrap_or_else(Value::nil)
-        }
-    });
-    Ok(Some(try_slice(chunk.get(..len).unwrap_or(&chunk))?))
+    let chunk = try_filled(items.len(), |i| match items.get(i) {
+        Some(other) if i != at => other.clone(),
+        _ => value.clone(),
+    })?;
+    Ok(Some(chunk))
 }
 
 /// The node with only its first `keep` leaves (`keep` at least 1).
@@ -470,18 +472,11 @@ fn chunk_from(
     mut items: impl Iterator<Item = Value>,
     len: usize,
 ) -> Result<Rc<[Value]>, TryReserveError> {
-    let mut count = 0_usize;
-    let chunk: [Value; WIDTH] = core::array::from_fn(|i| {
-        if i < len
-            && let Some(item) = items.next()
-        {
-            count = count.saturating_add(1);
-            return item;
-        }
-        Value::nil()
-    });
-    debug_assert_eq!(count, len, "try_build: the iterator is short");
-    try_slice(chunk.get(..len).unwrap_or(&chunk))
+    try_filled(len, |_| {
+        let item = items.next();
+        debug_assert!(item.is_some(), "try_build: the iterator is short");
+        item.unwrap_or_else(Value::nil)
+    })
 }
 
 fn reserved<T>(n: usize) -> Result<Vec<T>, TryReserveError> {
@@ -681,6 +676,20 @@ mod tests {
         let joined = big.concat(&build(0, 33)).unwrap();
         assert_eq!(joined.len(), 33_857);
         assert_eq!(joined.get(33_856).and_then(Value::as_int), Some(32));
+    }
+
+    #[test]
+    fn a_changed_chunk_is_the_only_memory_asked_for() {
+        use micro_testkit::Counting;
+
+        for n in [0, 1, 30, 31] {
+            let list = List::from((0..n).map(Value::int).collect::<Vec<_>>());
+            let chunk = |len: usize| size_of::<[usize; 2]>() + len * size_of::<Value>();
+            let (asked, longer) = Counting::peak_of(|| list.push(Value::nil()));
+            assert_eq!(asked, chunk(longer.len()), "push on {n}");
+            let (asked, _set) = Counting::peak_of(|| longer.set(0, Value::int(7)));
+            assert_eq!(asked, chunk(longer.len()), "set in {}", longer.len());
+        }
     }
 
     /// An iterator shorter than `n` would break the shape; a debug build says so.

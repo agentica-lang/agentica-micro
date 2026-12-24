@@ -346,7 +346,7 @@ fn serial_programs() {
             program!("release"),
             "true\ntrue\ntrue\ntrue\ntrue\n[true]\ntrue\n[true]\ntrue\n12\n",
         ),
-        // The edges of the clear: the last register under the floor, the
+        // The edges of the clear: a register that caller and callee share, the
         // last register of a frame replaced by a tail call, and a turn that
         // ends before the tail callee writes over the replaced frame.
         row(program!("releasecap"), "3\ntrue\ntrue\ntrue\ntrue\n"),

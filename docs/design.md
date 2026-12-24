@@ -519,8 +519,13 @@ instruction is one read of 8 bytes and one jump. `interp/local.rs` has the loop
 for the instructions that stay in their frame: moves, constants, steps, jumps,
 scalars and the parts of a value. It holds the code, the registers and the pc
 of the top frame, and writes the pc back when it ends. Any other instruction
-ends the loop and runs in `exec`, which may change the frames. Then the loop
-starts again on the frame that is on top.
+ends the loop, which starts again on the frame that is then on top. `advance`
+does a call, and a return to a frame with instructions, by itself; the rest
+runs in `exec`.
+
+The register file of a task stays at its longest. A frame that ends lets go of
+the values in its registers that hold a count, and leaves the plain ones there:
+the compiler never reads a register before it writes it.
 
 A span is read only for an error, from the pc. A write of an Int, a Float or a
 Bool over one of its kind is one store, because there is nothing to let go.

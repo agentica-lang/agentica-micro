@@ -122,7 +122,7 @@ impl VariantType {
     }
 
     pub fn try_owner_name(name: &str) -> Result<Rc<str>, TryReserveError> {
-        probe_rc_slice(name.as_bytes())?;
+        probe_rc_slice::<u8>(name.len())?;
         Ok(Rc::from(name))
     }
 
