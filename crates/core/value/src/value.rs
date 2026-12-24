@@ -28,7 +28,7 @@ pub(crate) fn try_rc<T>(value: T) -> Result<Rc<T>, TryReserveError> {
 #[repr(C, align(8))]
 struct AlignedWord([u8; 8]);
 
-fn slice_probe_layout<T>(items: &[T]) -> (usize, bool) {
+fn slice_probe_layout<T>(len: usize) -> (usize, bool) {
     let wide = align_of::<T>() > align_of::<usize>();
     let align = if wide {
         align_of::<AlignedWord>()
@@ -36,11 +36,14 @@ fn slice_probe_layout<T>(items: &[T]) -> (usize, bool) {
         align_of::<usize>()
     };
     let header = size_of::<[usize; 2]>().next_multiple_of(align);
-    (header.saturating_add(core::mem::size_of_val(items)), wide)
+    (
+        header.saturating_add(size_of::<T>().saturating_mul(len)),
+        wide,
+    )
 }
 
-pub(crate) fn probe_rc_slice<T>(items: &[T]) -> Result<(), TryReserveError> {
-    let (bytes, wide) = slice_probe_layout(items);
+pub(crate) fn probe_rc_slice<T>(len: usize) -> Result<(), TryReserveError> {
+    let (bytes, wide) = slice_probe_layout::<T>(len);
     if wide {
         Vec::<AlignedWord>::new().try_reserve_exact(bytes.div_ceil(size_of::<AlignedWord>()))?;
     } else {
@@ -687,7 +690,7 @@ mod tests {
         for len in [0, 1, 32] {
             let values: [Value; 32] = core::array::from_fn(|_| Value::nil());
             let slice = values.get(..len).unwrap();
-            let (bytes, wide) = slice_probe_layout(slice);
+            let (bytes, wide) = slice_probe_layout::<Value>(len);
             let actual = if wide {
                 Layout::array::<AlignedWord>(bytes.div_ceil(size_of::<AlignedWord>())).unwrap()
             } else {
