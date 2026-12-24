@@ -696,9 +696,9 @@ use it. Linux coalesces Link news in the VM's event queue. A poisoned mutex
 still gives access to the pipe: only a complete message is published.
 
 The first VM supplies the process exit code. On Android, the first VM alone has
-the screen (`Canvas`, `Ui`) and the network (`TCP`, `TLS`), and wakes
+the screen (`Canvas`, `Scene`, `Ui`) and the network (`TCP`, `TLS`), and wakes
 `Surface::wait` on Link news; a child VM has `Link`, the clock, the log and its
-own heap, fails with a runtime error on `Canvas` and with
+own heap, fails with a runtime error on `Canvas` and `Scene` and with
 `RUNTIME-UNSUPPORTED-BUILTIN` on `TCP`/`TLS`, pauses when hidden and stops on
 exit. A child failure goes to the log and sends `link.crashed` without showing
 on the screen. When a VM ends it wakes, stops and joins its children, which do

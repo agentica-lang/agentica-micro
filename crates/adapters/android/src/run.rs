@@ -25,6 +25,7 @@ use crate::canvas::{self, Canvas, Pictures as PicturesOps};
 use crate::extras::{Ops as PhoneOps, Phone};
 #[cfg(feature = "profile")]
 use crate::profile::{self, Profiler};
+use crate::scene::{self, Scene};
 use crate::sound::{Ops as SoundOps, Sound};
 use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
@@ -202,6 +203,11 @@ fn with_merged<R>(
     body(first.with_functions(&functions).on_cancel(&cancel))
 }
 
+/// The registry of a VM with no screen.
+fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+    canvas::without_screen(|canvas| scene::without_scene(|scene| with_merged(canvas, scene, body)))
+}
+
 fn with_combined_registry<R>(
     links: &Links<Threads<AndroidProgram>>,
     first_registry: HostRegistry<'_>,
@@ -351,6 +357,7 @@ fn run_first(
 ) -> Result<(), String> {
     let surface = &*program.surface;
     let canvas = Canvas::new(surface, pictures);
+    let scene = Scene::new(&canvas, &|| false, &|| false);
     let sound = sound.map(Sound::new);
     let phone = phone.map(Phone::new);
     let result = canvas.with_functions(|canvas_registry| {
@@ -373,6 +380,9 @@ fn run_first(
                     |release| {
                         if release.name == canvas::IMAGE_RESOURCE {
                             canvas.release(release.id);
+                        }
+                        if release.name == scene::MESH_RESOURCE {
+                            scene.release(release.id);
                         }
                         if release.name == crate::sound::CLIP_RESOURCE
                             && let Some(sound) = &sound
@@ -414,17 +424,21 @@ fn run_first(
                     with_merged(merged, sound_registry, with_phone)
                 }),
             };
+        let with_scene: &dyn Fn(HostRegistry<'_>) -> Result<(), String> =
+            &|merged: HostRegistry<'_>| {
+                scene.with_functions(|scene| with_merged(merged, scene, with_sound))
+            };
         // `NetRandom` is stateless, so the first VM and every child get
         // the real source: `/dev/urandom` read from this process.
         micro_hosted::random::with_functions(|random| match store {
             Some(ops) => Store::new(ops).with_functions(|store_registry| {
                 with_merged(canvas_registry, store_registry, |merged| {
-                    with_merged(merged, HostRegistry::new(random), with_sound)
+                    with_merged(merged, HostRegistry::new(random), with_scene)
                 })
             }),
             None => crate::store::without_store(|store_registry| {
                 with_merged(canvas_registry, store_registry, |merged| {
-                    with_merged(merged, HostRegistry::new(random), with_sound)
+                    with_merged(merged, HostRegistry::new(random), with_scene)
                 })
             }),
         })
@@ -443,7 +457,7 @@ fn run_child(
 ) -> Result<(), String> {
     let surface = &*program.surface;
     micro_hosted::random::with_functions(|random| {
-        canvas::without_screen(|canvas_registry| {
+        without_screen(|canvas_registry| {
             crate::store::without_store(|store_registry| {
                 with_merged(canvas_registry, store_registry, |merged_registry| {
                     with_merged(
@@ -910,6 +924,15 @@ pub mod tests {
         assert_eq!(said[0], ["vulkan false"]);
         assert_eq!(said[1], ["frame 2"]);
         assert_eq!(said[2], ["vulkan false", "frame 3"]);
+    }
+
+    #[test]
+    fn a_program_calls_all_of_scene_and_draws_nothing_without_vulkan() {
+        let bytes = include_bytes!("../../../../fixtures/android/scene-calls.agcb");
+        let (result, _, log) = play(bytes, &[]);
+        assert_eq!(log, ["available false"]);
+        let error = result.unwrap_err();
+        assert!(error.contains("RUNTIME-HOST") && error.contains("3D needs Vulkan"));
     }
 
     #[test]
