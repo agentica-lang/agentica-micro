@@ -512,13 +512,27 @@ Hosted adapters write this summary after flushing stdout.
 For dropped tasks, the VM keeps the count and the earliest unobserved crash
 text.
 
+### The instructions
+
+The code of a function stays as the bytes of the file, so it takes no heap. An
+instruction is one read of 8 bytes and one jump. `interp/local.rs` has the loop
+for the instructions that stay in their frame: moves, constants, steps, jumps,
+scalars and the parts of a value. It holds the code, the registers and the pc
+of the top frame, and writes the pc back when it ends. Any other instruction
+ends the loop and runs in `exec`, which may change the frames. Then the loop
+starts again on the frame that is on top.
+
+A span is read only for an error, from the pc. A write of an Int, a Float or a
+Bool over one of its kind is one store, because there is nothing to let go.
+
 ### The profile
 
 The feature `profile` of `micro-vm` (off by default, and not tied to debug or
 release) counts what a run does. Without it there is no code and no field.
-With it, the turn loop calls `before` and `count` (`interp/profile.rs`) around
-each instruction. No other place knows of it, except the clone and the drop of
-`Value`, which count themselves.
+With it, `turn` calls `before` and `count` (`interp/profile.rs`) around each
+instruction, and `local` runs one instruction at a time while a profile counts.
+No other place knows of it, except the clone and the drop of `Value`, which
+count themselves.
 
 `Vm::start_profile(clock, sample)` starts it, and `Vm::write_profile` writes
 the rows as text into any `fmt::Write`, so every adapter gives the same
@@ -1011,7 +1025,8 @@ than from this page. The conventions a listing cannot show:
 - `fixtures/profile/` is what the test of the profile runs; `counts.folded` is
   what the pinned C VM writes.
 - `fixtures/bench/` holds the benchmark programs: short, each with one kind of
-  work. Each argument of the program adds a round.
+  work, and `world` and `app`, which mix it as real programs do. Each argument
+  of the program adds a round.
 - `fixtures/conformance/` holds the upstream goldens: MANIFEST,
   PROFILE, SKIP and `<name>.agcb` + `.agc` + `.expected`.
 

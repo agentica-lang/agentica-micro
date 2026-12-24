@@ -72,6 +72,7 @@ impl Vm<'_> {
         turn: &mut Turn,
         host: &mut impl micro_ports::Host,
     ) -> Result<Flow, Fault> {
+        let span = self.span()?;
         self.state
             .natives
             .try_reserve(1)
@@ -80,10 +81,7 @@ impl Vm<'_> {
             .frames
             .try_reserve(1)
             .map_err(|_| Code::RuntimeHeapLimit)?;
-        self.state.natives.push(Active {
-            machine,
-            span: self.state.span,
-        });
+        self.state.natives.push(Active { machine, span });
         self.state.frames.push(Frame {
             function: 0,
             pc: 0,

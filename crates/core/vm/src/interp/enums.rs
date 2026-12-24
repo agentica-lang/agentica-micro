@@ -167,7 +167,10 @@ impl Vm<'_> {
         }
         text.push_str(message);
         let code = Code::from_name(code).unwrap_or(INTERNAL);
-        let at = At::Exact(self.reported(self.state.span, index));
+        let Ok(span) = self.span() else {
+            return (INTERNAL.into(), None);
+        };
+        let at = At::Exact(self.reported(span, index));
         (Fault { code, at }, Some(text))
     }
 

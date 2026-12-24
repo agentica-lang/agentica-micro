@@ -1,8 +1,8 @@
-//! `STRUCT`, `FIELD`, `STRUCT_WITH`, `ENUM`, `IS_VARIANT`, `PAYLOAD`,
-//! `JUMP_VARIANT` and `NO_MATCH`, and the types they build values of. The
-//! loader bounds a `FIELD` or `PAYLOAD` only by the largest count in the file,
-//! so a field or a payload that the value does not have is `RUNTIME-INTERNAL`
-//! at span 0, as an operand of the wrong kind is.
+//! `STRUCT`, `STRUCT_WITH`, `ENUM` and `NO_MATCH`, and the types they build
+//! values of; `local` reads the values. The loader bounds a `FIELD` or
+//! `PAYLOAD` only by the largest count in the file, so a field or a payload
+//! that the value does not have is `RUNTIME-INTERNAL` at span 0, as an operand
+//! of the wrong kind is.
 
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -193,19 +193,6 @@ impl Vm<'_> {
                 old.try_with(ty, at.zip(values.iter().cloned()))
                     .map_err(failed)?
             }
-            Op::Field => {
-                let (_, fields) = self.register(base, b)?.as_struct().ok_or(WRONG_TAG)?;
-                fields.get(c).ok_or(WRONG_TAG)?.clone()
-            }
-            Op::Payload => {
-                let (_, payload) = self.register(base, b)?.as_variant().ok_or(WRONG_TAG)?;
-                payload.get(c).ok_or(WRONG_TAG)?.clone()
-            }
-            Op::IsVariant => {
-                let (ty, _) = self.register(base, b)?.as_variant().ok_or(WRONG_TAG)?;
-                Value::bool(usize::try_from(ty.index()) == Ok(c))
-            }
-            Op::JumpVariant => return self.jump_variant(base, i),
             _ => return self.no_match(base, a),
         };
         *self.register_mut(base, a)? = value;
@@ -303,34 +290,6 @@ impl Vm<'_> {
             .registers
             .get(from..from.saturating_add(n))
             .ok_or(WRONG_TAG)
-    }
-
-    /// The variant of `R[a]` taken from `b` picks one of the `c` jumps after
-    /// this instruction; a variant outside them skips the jumps.
-    fn jump_variant(&mut self, base: usize, i: Instr) -> Result<(), Fault> {
-        let (ty, _) = self
-            .register(base, usize::from(i.a))?
-            .as_variant()
-            .ok_or(WRONG_TAG)?;
-        let table = self.top()?.pc;
-        let count = usize::from(i.c);
-        let pick = usize::try_from(ty.index())
-            .ok()
-            .and_then(|v| v.checked_sub(usize::from(i.b)))
-            .filter(|k| *k < count);
-        let target = match pick {
-            None => table.saturating_add(count),
-            Some(k) => {
-                let function = self.program.functions.get(self.top()?.function);
-                let jump = function
-                    .and_then(|f| f.instruction(table.saturating_add(k)))
-                    .filter(|j| j.op == Op::Jump)
-                    .ok_or(INTERNAL)?;
-                usize::try_from(jump.bx()).map_err(|_| INTERNAL)?
-            }
-        };
-        self.jump(target)?;
-        Ok(())
     }
 
     /// `RUNTIME-CASE-NO-MATCH` at the instruction's span, worded with the

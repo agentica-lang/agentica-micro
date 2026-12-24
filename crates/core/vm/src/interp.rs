@@ -20,6 +20,7 @@ mod host;
 #[cfg(feature = "http")]
 mod http;
 mod list;
+mod local;
 mod map;
 mod native;
 mod net;
@@ -127,6 +128,7 @@ impl Turn {
     }
 }
 
+type Note = Cow<'static, str>;
 type MessageLimit<'a> = &'a dyn Fn(&[micro_ports::HostValue]) -> usize;
 
 /// One task over a checked program. It borrows the file's bytes.
@@ -144,7 +146,7 @@ pub struct Vm<'a> {
     /// The number of the first variant of the file's `Optional`.
     optional: Option<usize>,
     /// The words of a failure that carries the value in its message.
-    note: Option<Cow<'static, str>>,
+    note: Option<Note>,
     program_name: String,
     json_diagnostics: bool,
     defer_task_summary: bool,
@@ -158,8 +160,7 @@ pub struct Vm<'a> {
     channels: channel::ChannelTable,
     resources: resource::Table,
     net: net::Network<'a>,
-    steps: u64,
-    max_steps: Option<u64>,
+    meter: local::Meter,
     exit: Option<Exit>,
     #[cfg(feature = "profile")]
     profile: Option<profile::Profile>,
@@ -322,8 +323,10 @@ impl<'a> Vm<'a> {
             channels: channel::ChannelTable::new()?,
             resources: resource::Table::new()?,
             net: net::Network::default(),
-            steps: 0,
-            max_steps: None,
+            meter: local::Meter {
+                steps: 0,
+                most: u64::MAX,
+            },
             exit: None,
             #[cfg(feature = "profile")]
             profile: None,
@@ -332,7 +335,7 @@ impl<'a> Vm<'a> {
 
     /// The most steps the run may charge (`--max-steps`).
     pub fn set_max_steps(&mut self, limit: u64) {
-        self.max_steps = Some(limit);
+        self.meter.most = limit;
     }
 
     /// What `System.program_name` gives.
@@ -364,7 +367,7 @@ impl<'a> Vm<'a> {
 
     /// The steps charged so far.
     pub fn steps(&self) -> u64 {
-        self.steps
+        self.meter.steps
     }
 
     /// What `main` returned, once the run has finished without a failure.
@@ -409,17 +412,15 @@ impl<'a> Vm<'a> {
         #[cfg(feature = "profile")]
         self.count_turn_start();
         loop {
-            let (instr, span) = self.fetch().map_err(|f| Diagnostic::new(f.code))?;
-            self.state.span = span;
             #[cfg(feature = "profile")]
-            let before = self.before(instr, host);
-            let outcome = self.exec(instr, turn, host);
+            let before = self.before(host);
+            let outcome = self.advance(turn, host);
             #[cfg(feature = "profile")]
             self.count(before, &outcome, host);
-            match outcome {
-                Ok(Flow::Next) if turn.used != 0 && turn.exhausted() => return Ok(Flow::Yield),
-                Ok(Flow::Next) => {}
-                Ok(flow @ (Flow::Wait | Flow::Park)) => {
+            match outcome? {
+                Flow::Next if turn.used != 0 && turn.exhausted() => return Ok(Flow::Yield),
+                Flow::Next => {}
+                flow @ (Flow::Wait | Flow::Park) => {
                     let frame = self
                         .state
                         .frames
@@ -428,130 +429,92 @@ impl<'a> Vm<'a> {
                     frame.pc = frame.pc.saturating_sub(1);
                     return Ok(flow);
                 }
-                Ok(flow) => return Ok(flow),
-                Err(f) => {
-                    let span = match f.at {
-                        At::Zero => self.reported(0, -1),
-                        At::Offset(n) => self.reported(span.saturating_add(n), -1),
-                        At::Index(n) => self.reported(n, -1),
-                        At::Exact(n) => n,
-                    };
-                    return Err(Diagnostic::new(f.code).at(Span(span)));
-                }
+                flow => return Ok(flow),
             }
         }
     }
 
-    /// The next instruction and its span index; the pc moves past it.
-    fn fetch(&mut self) -> Result<(Instr, u32), Fault> {
-        let frame = self.state.frames.last_mut().ok_or(INTERNAL)?;
-        let function = self.program.functions.get(frame.function).ok_or(INTERNAL)?;
-        let instr = function.instruction(frame.pc).ok_or(INTERNAL)?;
-        let span = function.span_of(frame.pc).ok_or(INTERNAL)?;
-        frame.pc = frame.pc.saturating_add(1);
-        Ok((instr, span))
+    /// Runs the instructions that stay in the frame and the one after them.
+    fn advance<H: Host>(&mut self, turn: &mut Turn, host: &mut H) -> Result<Flow, Diagnostic> {
+        let left = self.local(turn, host);
+        let top = self.top().map_err(|f| Diagnostic::new(f.code))?;
+        let outcome = match left {
+            Ok(local::Left::Flow(flow)) => Ok(flow),
+            Ok(local::Left::Rest) => self.exec(&top, turn, host),
+            Err(fault) => Err(fault),
+        };
+        outcome.map_err(|fault| self.failure(&top, &fault))
     }
 
-    fn exec<H: Host>(&mut self, i: Instr, turn: &mut Turn, host: &mut H) -> Result<Flow, Fault> {
-        let base = self.top()?.base;
+    /// The report of a fault of the last instruction that `frame` ran.
+    #[cold]
+    fn failure(&self, frame: &Frame, fault: &Fault) -> Diagnostic {
+        let span = match fault.at {
+            At::Zero => self.reported(0, -1),
+            At::Offset(n) => {
+                let span = self.call_span(frame).unwrap_or(0);
+                self.reported(span.saturating_add(n), -1)
+            }
+            At::Index(n) => self.reported(n, -1),
+            At::Exact(n) => n,
+        };
+        Diagnostic::new(fault.code).at(Span(span))
+    }
+
+    /// The span of the instruction that runs: the last one of the top frame.
+    fn span(&self) -> Result<u32, Fault> {
+        let top = self.state.frames.last().ok_or(INTERNAL)?;
+        self.call_span(top).ok_or(INTERNAL.into())
+    }
+
+    /// Whether a profile counts each instruction.
+    fn profiling(&self) -> bool {
+        #[cfg(feature = "profile")]
+        return self.profile.is_some();
+        #[cfg(not(feature = "profile"))]
+        false
+    }
+
+    /// Runs an instruction that `local` left.
+    fn exec<H: Host>(&mut self, top: &Frame, turn: &mut Turn, host: &mut H) -> Result<Flow, Fault> {
+        let base = top.base;
+        let function = self.program.functions.get(top.function).ok_or(INTERNAL)?;
+        let word = function.code.get(top.pc.saturating_sub(1));
+        let i = Instr::read(word.ok_or(INTERNAL)?);
         let (a, b) = (usize::from(i.a), usize::from(i.b));
-        let bx = usize::try_from(i.bx()).map_err(|_| INTERNAL)?;
+        let bx = i.index();
         match i.op {
-            Op::Move => {
-                let value = self.register(base, b)?.clone();
-                *self.register_mut(base, a)? = value;
-            }
-            Op::Const => {
-                let value = self.constants.get(bx).cloned().ok_or(INTERNAL)?;
-                *self.register_mut(base, a)? = value;
-            }
-            Op::Step => return self.step(u32::from(i.a), turn, host),
             Op::Call => self.call(base, a, bx)?,
             Op::CallValue => self.call_value(base, a, b)?,
             Op::Closure => self.closure(base, a, bx)?,
             Op::TailCall => self.tail_call(base, a, bx)?,
             Op::Return => return self.ret(base, a, turn, host),
-            Op::Global => {
-                let value = self.globals.get(bx).ok_or(INTERNAL)?;
-                if value.is_void() {
-                    return Err(INTERNAL.into());
-                }
-                let value = value.clone();
-                *self.register_mut(base, a)? = value;
-            }
             Op::GlobalSet => {
                 let value = self.register(base, a)?.clone();
                 *self.globals.get_mut(bx).ok_or(INTERNAL)? = value;
             }
-            Op::Jump => self.jump(bx)?,
-            Op::JumpIfFalse => {
-                if !self.register(base, a)?.as_bool().ok_or(WRONG_TAG)? {
-                    self.jump(bx)?;
-                }
-            }
-            Op::JumpIfTrue => {
-                if self.register(base, a)?.as_bool().ok_or(WRONG_TAG)? {
-                    self.jump(bx)?;
-                }
-            }
             Op::CallBuiltin => return self.call_builtin(host, base, a, bx, turn),
             Op::Concat | Op::ToText | Op::Inspect => turn.charge(self.text(i, base)?),
-            Op::List | Op::ListLen | Op::ListGet => self.list(i, base)?,
+            Op::List => self.list(i, base)?,
             Op::Map | Op::MapGet => turn.charge(self.map(i, base)?),
             Op::Range | Op::RangeBounds => self.range(i, base)?,
-            Op::Try | Op::IsOk | Op::ResultValue => return self.result_op(i, base, turn, host),
-            Op::Struct
-            | Op::Field
-            | Op::Enum
-            | Op::IsVariant
-            | Op::Payload
-            | Op::JumpVariant
-            | Op::NoMatch => self.object(i, base)?,
+            Op::Try => return self.try_result(i, base, turn, host),
+            Op::Struct | Op::Enum | Op::NoMatch => self.object(i, base)?,
             Op::StructWith => {
                 let (_, fields) = self.register(base, b)?.as_struct().ok_or(WRONG_TAG)?;
                 turn.charge(fields.len() / 4);
                 self.object(i, base)?;
             }
-            Op::Eq | Op::Ne | Op::Same => {
-                let left = self.register(base, b)?;
-                let right = self.register(base, usize::from(i.c))?;
-                turn.charge(left.equality_units(right));
-                return self.scalar(i, base);
+            Op::AddU | Op::SubU | Op::MulU | Op::DivU | Op::ModU | Op::LtU | Op::LeU => {
+                self.unsigned_op(base, i)?;
             }
-            _ => return self.scalar(i, base),
+            _ => return Err(INTERNAL.into()),
         }
         Ok(Flow::Next)
     }
 
-    fn jump(&mut self, target: usize) -> Result<(), Fault> {
-        self.state.frames.last_mut().ok_or(INTERNAL)?.pc = target;
-        Ok(())
-    }
-
-    /// Charges `n` steps. Past the limit the run fails at span `s + k`, `k`
-    /// being the steps that were left, and those `k` count as run (18.4.4).
-    /// Also checks the heap margin for slack in allocation probes and frame growth.
-    fn step<H: Host>(&mut self, n: u32, turn: &mut Turn, host: &mut H) -> Result<Flow, Fault> {
-        let left = self
-            .max_steps
-            .map_or(u64::MAX, |max| max.saturating_sub(self.steps));
-        if left < u64::from(n) {
-            self.steps = self.steps.saturating_add(left);
-            return Err(Fault {
-                code: Code::RuntimeStepLimit,
-                at: At::Offset(u32::try_from(left).unwrap_or(u32::MAX)),
-            });
-        }
-        self.steps = self.steps.saturating_add(u64::from(n));
-        turn.used = turn.used.saturating_add(n);
-        if host.available() < HEAP_MARGIN {
-            return Err(Code::RuntimeHeapLimit.into());
-        }
-        Ok(if turn.exhausted() {
-            Flow::Yield
-        } else {
-            Flow::Next
-        })
+    fn step<H: Host>(&mut self, n: u32, turn: &mut Turn, host: &H) -> Result<Flow, Fault> {
+        self.meter.step(n, turn, host.available())
     }
 
     #[allow(

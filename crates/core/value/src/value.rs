@@ -97,11 +97,75 @@ pub(crate) struct Closure {
 #[cfg_attr(not(feature = "profile"), derive(Clone))]
 pub struct Value(pub(crate) Repr);
 
+/// The kinds that arithmetic makes, which hold no count.
+#[derive(Debug, Clone, Copy)]
+pub enum Scalar {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+}
+
+impl From<Scalar> for Value {
+    fn from(scalar: Scalar) -> Self {
+        match scalar {
+            Scalar::Int(n) => Self::int(n),
+            Scalar::Float(x) => Self::float(x),
+            Scalar::Bool(b) => Self::bool(b),
+        }
+    }
+}
+
 // 24 bytes: a Range's two Int and its flag, on 64-bit and 32-bit targets.
 // A String's pointer and count fit inside that.
 const _: () = assert!(size_of::<Value>() == 24);
 
 impl Value {
+    /// The value when it is one of the kinds of arithmetic.
+    #[inline(always)]
+    pub fn scalar(&self) -> Option<Scalar> {
+        match self.0 {
+            Repr::Int(n) => Some(Scalar::Int(n)),
+            Repr::Float(x) => Some(Scalar::Float(x)),
+            Repr::Bool(b) => Some(Scalar::Bool(b)),
+            _ => None,
+        }
+    }
+
+    /// Puts a scalar here. In place of one of its kind it is one write: there
+    /// is nothing to let go.
+    #[inline(always)]
+    pub fn put_scalar(&mut self, scalar: Scalar) {
+        if cfg!(feature = "profile") {
+            // Counted as the drop that it is.
+            *self = scalar.into();
+            return;
+        }
+        match (&mut self.0, scalar) {
+            (Repr::Int(old), Scalar::Int(n)) => *old = n,
+            (Repr::Float(old), Scalar::Float(x)) => *old = x,
+            (Repr::Bool(old), Scalar::Bool(b)) => *old = b,
+            (_, Scalar::Int(n)) => self.become_int(n),
+            (_, Scalar::Float(x)) => self.become_float(x),
+            (_, Scalar::Bool(b)) => self.become_bool(b),
+        }
+    }
+
+    // One for each kind, so that the scalar stays in a machine register.
+    #[inline(never)]
+    fn become_int(&mut self, n: i64) {
+        *self = Self::int(n);
+    }
+
+    #[inline(never)]
+    fn become_float(&mut self, x: f64) {
+        *self = Self::float(x);
+    }
+
+    #[inline(never)]
+    fn become_bool(&mut self, b: bool) {
+        *self = Self::bool(b);
+    }
+
     pub fn int(n: i64) -> Self {
         Self(Repr::Int(n))
     }
@@ -363,9 +427,6 @@ impl Value {
     /// `None` for any other pair, which the interpreter makes an internal
     /// error. A list is one of them: `==` on lists is `Value.equal`.
     pub fn equal(&self, other: &Value) -> Option<bool> {
-        if let (Some(x), Some(y)) = (self.as_str(), other.as_str()) {
-            return Some(x == y);
-        }
         match (&self.0, &other.0) {
             (Repr::UInt64(x), Repr::UInt64(y)) => Some(x == y),
             (Repr::Float32(x), Repr::Float32(y)) => Some(x == y),
@@ -385,7 +446,7 @@ impl Value {
                     exclusive: z,
                 },
             ) => Some(a == x && b == y && c == z),
-            _ => None,
+            _ => Some(self.as_str()? == other.as_str()?),
         }
     }
 
