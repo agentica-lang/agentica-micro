@@ -48,6 +48,11 @@ const NEGATIVE: &str = "a wait cannot be negative";
 /// The longest wait; a program that gets nothing waits again.
 const MAX_WAIT_MS: u64 = 24 * 60 * 60 * 1000;
 
+const SHEET: &str = "a sheet needs whole cells that are in the image, with an inset \
+     under half of one, and a size above zero";
+const TOO_MANY_SHEETS: &str = "a program holds up to 1024 sheets at a time";
+const MAX_SHEETS: usize = 1024;
+
 const NO_PICTURES: &str = "the app has no pictures to load";
 const NOT_PNG: &str = "that asset is not a PNG picture";
 const NO_ASSET: &str = "there is no bundled asset under that name";
@@ -106,6 +111,8 @@ struct State {
     /// The images that the program holds.
     images: BTreeMap<u32, Arc<Image>>,
     next_image: u32,
+    sheets: BTreeMap<u32, Sheet>,
+    next_sheet: u32,
     image_bytes: Arc<AtomicUsize>,
     /// The frame is a tree in place of shapes.
     tree: Option<Tree>,
@@ -118,6 +125,44 @@ struct State {
     /// Served in order: only the first one may use the surface.
     asked: VecDeque<(u64, Asked)>,
     waiting: Option<Waiting>,
+}
+
+/// The cells of an image, in rows. It holds the image too, so the program may
+/// drop that one.
+struct Sheet {
+    image_id: u32,
+    image: Arc<Image>,
+    columns: u32,
+    rows: u32,
+    cell: u32,
+    inset: u32,
+    size: f64,
+    foot: f64,
+}
+
+impl Sheet {
+    /// The left, the top, the width and the height of a cell, as `sprite_atlas`
+    /// takes them: `None` where nothing of it would show.
+    fn place(&self, [x, y, scale, turn]: [f64; 4], screen: (f32, f32)) -> Option<[f64; 4]> {
+        let size = self.size * scale.abs();
+        // What the inset leaves out is not drawn, so the rest keeps its size.
+        let edge = size * f64::from(self.inset) / f64::from(self.cell);
+        let side = size - edge * 2.0;
+        let (left, top) = (x - size / 2.0 + edge, y - size * self.foot + edge);
+        let shown = [left, top, side, turn].map(|number| number as f32);
+        if !shown.iter().all(|number| number.is_finite()) || shown[2] == 0.0 {
+            return None;
+        }
+        // However it turns, it goes less than a side from its middle.
+        let near =
+            |start: f64, end: f32| start + side * 1.5 > 0.0 && start - side / 2.0 < end.into();
+        (near(left, screen.0) && near(top, screen.1)).then_some([
+            left,
+            top,
+            side.copysign(scale),
+            side,
+        ])
+    }
 }
 
 fn number(x: f64) -> u32 {
@@ -263,7 +308,7 @@ impl State {
             return Err(ARGUMENTS);
         };
         let id = *id as u32;
-        let place = words(place)?;
+        let place = words(place)?.try_into().map_err(|_| ARGUMENTS)?;
         let Some(image) = self.images.get(&id).map(Arc::clone) else {
             return Err(ARGUMENTS);
         };
@@ -303,7 +348,7 @@ impl State {
             i32::try_from(*src_w).unwrap_or(-1) as u32,
             i32::try_from(*src_h).unwrap_or(-1) as u32,
         ];
-        let place = vec![number(*x), number(*y), number(*w), number(*h)];
+        let place = [number(*x), number(*y), number(*w), number(*h)];
         self.draw_sprite(id, image, source, place, number(*rotation), *tint as u32)
     }
 
@@ -312,11 +357,11 @@ impl State {
         id: u32,
         image: Arc<Image>,
         source: [u32; 4],
-        place: Vec<u32>,
+        place: [u32; 4],
         rotation: u32,
         tint: u32,
     ) -> Call {
-        self.reserve(10 + place.len())?;
+        self.reserve(14)?;
         let sides = [image.columns as u32, image.rows() as u32];
         self.frame.images.entry(id).or_insert(image);
         self.frame.words.extend([SPRITE, id]);
@@ -325,6 +370,84 @@ impl State {
         self.frame.words.extend(place);
         self.frame.words.extend([rotation, tint]);
         Ok(HostCall::Done(HostValue::Void))
+    }
+
+    fn sheet(&mut self, args: &[HostValue]) -> Call {
+        let [
+            HostValue::Resource(id),
+            HostValue::Int(columns),
+            HostValue::Int(cell),
+            HostValue::Int(inset),
+            HostValue::Float(size),
+            HostValue::Float(foot),
+        ] = args
+        else {
+            return Err(ARGUMENTS);
+        };
+        let image_id = *id as u32;
+        let image = self
+            .images
+            .get(&image_id)
+            .map(Arc::clone)
+            .ok_or(ARGUMENTS)?;
+        let side = 1..=image.columns.min(image.rows()) as i64;
+        let whole = side.contains(cell) && (1..=image.columns as i64 / cell).contains(columns);
+        let inside = whole && *inset >= 0 && *inset < (cell + 1) / 2;
+        if !inside || !size.is_finite() || *size <= 0.0 || !foot.is_finite() {
+            return Err(SHEET);
+        }
+        if self.sheets.len() >= MAX_SHEETS {
+            return Err(TOO_MANY_SHEETS);
+        }
+        let sheet = Sheet {
+            image_id,
+            columns: *columns as u32,
+            rows: (image.rows() as i64 / cell) as u32,
+            image,
+            cell: *cell as u32,
+            inset: *inset as u32,
+            size: *size,
+            foot: *foot,
+        };
+        let id = self.next_sheet;
+        self.next_sheet = id.wrapping_add(1);
+        self.sheets.insert(id, sheet);
+        Ok(HostCall::Done(HostValue::Resource(id.into())))
+    }
+
+    /// The words of a `sprite_atlas`, so the painters know nothing of sheets.
+    fn cell(&mut self, args: &[HostValue], screen: (f32, f32)) -> Call {
+        let [
+            HostValue::Resource(id),
+            HostValue::Int(index),
+            HostValue::Float(x),
+            HostValue::Float(y),
+            HostValue::Float(scale),
+            HostValue::Float(turn),
+            HostValue::Int(tint),
+        ] = args
+        else {
+            return Err(ARGUMENTS);
+        };
+        // An error in a tree also where nothing would show.
+        self.reserve(0)?;
+        let sheet = self.sheets.get(&(*id as u32)).ok_or(ARGUMENTS)?;
+        let cells = sheet.columns * sheet.rows;
+        let index = u32::try_from(*index).ok().filter(|index| *index < cells);
+        let place = sheet.place([*x, *y, *scale, *turn], screen);
+        let (Some(index), Some(place)) = (index, place) else {
+            return Ok(HostCall::Done(HostValue::Void));
+        };
+        let from = sheet.cell - sheet.inset * 2;
+        let source = [
+            index % sheet.columns * sheet.cell + sheet.inset,
+            index / sheet.columns * sheet.cell + sheet.inset,
+            from,
+            from,
+        ];
+        let (id, image) = (sheet.image_id, Arc::clone(&sheet.image));
+        let place = place.map(number);
+        self.draw_sprite(id, image, source, place, number(*turn), *tint as u32)
     }
 
     fn polygon(&mut self, args: &[HostValue]) -> Call {
@@ -469,6 +592,7 @@ fn event_value(event: Option<Event>) -> Call {
 }
 
 pub const IMAGE_RESOURCE: &str = "Image";
+pub const SHEET_RESOURCE: &str = "Sheet";
 
 const TOUCH: &[HostType] = &[HostType::Int, HostType::Float, HostType::Float];
 const EVENT: HostType = HostType::Enum(
@@ -518,12 +642,13 @@ const NO_SCREEN: &str = "only the first VM has the screen";
 type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
 
 fn with_registry<R>(
-    calls: [Handler<'_>; 21],
+    calls: [Handler<'_>; 23],
     cancel: Option<&dyn Fn(micro_ports::HostCancel)>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
     use HostType::{Bool, Bytes, Float, Int, String, Void};
     const IMAGE: HostType = HostType::Resource(IMAGE_RESOURCE);
+    const SHEET: HostType = HostType::Resource(SHEET_RESOURCE);
     let function = |key, params, returns, call| HostFunction {
         key,
         params,
@@ -594,6 +719,18 @@ fn with_registry<R>(
         function("Canvas.load", &[String], IMAGE, calls[18]),
         function("Canvas.vulkan", &[Bool], Bool, calls[19]),
         function("Canvas.present_waits", &[Bool], Void, calls[20]),
+        function(
+            "Canvas.sheet",
+            &[IMAGE, Int, Int, Int, Float, Float],
+            SHEET,
+            calls[21],
+        ),
+        function(
+            "Canvas.cell",
+            &[SHEET, Int, Float, Float, Float, Float, Int],
+            Void,
+            calls[22],
+        ),
     ];
     let registry = HostRegistry::new(&functions);
     body(match cancel {
@@ -605,7 +742,7 @@ fn with_registry<R>(
 /// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
 pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     let no_screen = |_: Vec<HostValue>| Err(NO_SCREEN);
-    with_registry([&no_screen; 21], None, body)
+    with_registry([&no_screen; 23], None, body)
 }
 
 impl<'a> Canvas<'a> {
@@ -744,9 +881,13 @@ impl<'a> Canvas<'a> {
     }
 
     /// Forgets an image that the program has dropped; a frame that shows it
-    /// keeps it.
+    /// and a sheet of it keep it.
     pub fn release(&self, id: u64) {
         self.state.borrow_mut().images.remove(&(id as u32));
+    }
+
+    pub fn release_sheet(&self, id: u64) {
+        self.state.borrow_mut().sheets.remove(&(id as u32));
     }
 
     /// Runs `body` with the registry of the module; the VM that uses it
@@ -803,6 +944,11 @@ impl<'a> Canvas<'a> {
             self.state.borrow_mut().present_waits = on;
             Ok(HostCall::Done(HostValue::Void))
         };
+        let sheet = |args: Vec<HostValue>| draw(&|state| state.sheet(&args));
+        let cell = |args: Vec<HostValue>| {
+            let screen = self.surface.full_size();
+            draw(&|state| state.cell(&args, screen))
+        };
         let cancel = |cancel: micro_ports::HostCancel| {
             let mut state = self.state.borrow_mut();
             state.asked.retain(|(ticket, _)| *ticket != cancel.ticket);
@@ -831,6 +977,8 @@ impl<'a> Canvas<'a> {
                 &load,
                 &vulkan,
                 &present_waits,
+                &sheet,
+                &cell,
             ],
             Some(&cancel),
             body,

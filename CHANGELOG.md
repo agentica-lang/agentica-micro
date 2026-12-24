@@ -14,6 +14,18 @@
   be on one phone, each with its own `Store`.
 - `MICRO_APP_RES` gives that app a `res` folder of its own, with its icon.
 
+- Android `Canvas.sheet(image, columns, cell, inset, size, foot)` and
+  `Canvas.cell(sheet, index, x, y, scale, turn, tint)` draw a cell of an image
+  by its number. The picture is that of `Canvas.sprite_atlas`, with less work
+  for the program.
+
+### Changed
+
+- With Android `Canvas.vulkan`, texts are drawn in the order of the calls and
+  no longer over all the shapes, and there is no limit of 64 in a frame. A
+  frame that Vulkan cannot draw goes to the Java painter alone, and Vulkan
+  draws the next one.
+
 ### Fixed
 
 - Three values that Android `Canvas.vulkan` gave to Vulkan were wrong by its
