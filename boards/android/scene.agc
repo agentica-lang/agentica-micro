@@ -3,14 +3,11 @@
 # only, under what `Canvas` draws in the same frame, and `Canvas.present`
 # shows both.
 #
-# The app does not draw meshes yet: `available` is always `false`, and `draw`
-# and `part` are RUNTIME-HOST. The rest is the contract they will have.
-#
 # A frame: `Canvas.clear(sky)`, which drops what the frame had, then the
 # meshes, then the shapes and texts of `Canvas`, then `Canvas.present()`. The
 # camera and the light stay from one frame to the next, and those of a frame
 # are the last ones set before its `present`, also for what was drawn before.
-# A frame of `Canvas.tree` takes no mesh.
+# With no `clear` the sky is black. A frame of `Canvas.tree` takes no mesh.
 #
 # Colors are 0xAARRGGBB with an alpha of 0xFF: a mesh is solid. Another alpha
 # is RUNTIME-HOST, as it may get a meaning later.
@@ -27,6 +24,9 @@ host module Scene
   # by itself, such as after a frame that Vulkan refuses. It costs little: a
   # program with something else to show asks at each frame. A run may start
   # before its window is there, so ask Vulkan again for some frames.
+  #
+  # When a hidden app comes back it has no window for some frames. The program
+  # goes on, and of the frames with meshes from then only the last one shows.
   #
   # `draw` and `part` are RUNTIME-HOST in a run where it was never `true`. If
   # Vulkan goes away later they go on with no error, and the frames show only

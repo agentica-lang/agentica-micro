@@ -2,8 +2,8 @@
 //! program on its own thread, `surface` is what it shares with the UI
 //! thread, `canvas` the `Canvas` host module, `store` the `Store` one,
 //! `sound` the `Sound` one, `scene` the `Scene` one with its `mesh` format and
-//! the arithmetic of `space`, `vulkan` the Vulkan Canvas renderer, and `gpu`
-//! its pure batching, `jni` the calls from Java.
+//! the arithmetic of `space`, `vulkan` the renderer, and `gpu` its pure
+//! batching, `jni` the calls from Java.
 
 #![deny(unsafe_code)]
 

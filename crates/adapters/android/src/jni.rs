@@ -731,8 +731,13 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_begin(
     _: Object,
     session: i64,
 ) -> u8 {
-    crate::vulkan::reset();
-    SURFACE.begin(session as u64).into()
+    let new = SURFACE.begin(session as u64);
+    // A program that goes on in a new activity keeps its renderer, which gets
+    // the new window.
+    if new {
+        crate::vulkan::reset();
+    }
+    new.into()
 }
 
 #[unsafe(no_mangle)]
@@ -793,7 +798,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
         // The render thread is gone; hand the screen back to Java.
         crate::vulkan::set_enabled(false);
     }
-    let frame = match SURFACE.take() {
+    let frame = match SURFACE.take_for_java(|| (crate::vulkan::active(), crate::vulkan::wanted())) {
         Taken::Frame(frame) => frame,
         Taken::Nothing => return 0,
         Taken::Ended => return -1,
@@ -860,6 +865,15 @@ unsafe extern "C" {
     fn ANativeWindow_fromSurface(env: Env, surface: Object) -> *mut c_void;
 }
 
+/// The program goes on with Java, from its last frame.
+#[cfg(target_os = "android")]
+fn no_window() {
+    if crate::vulkan::wanted() {
+        crate::vulkan::set_enabled(false);
+        SURFACE.show_again();
+    }
+}
+
 /// # Safety
 /// Called by the JVM with the SurfaceView's surface and its pixel size.
 #[unsafe(no_mangle)]
@@ -879,14 +893,18 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
         let window = unsafe { ANativeWindow_fromSurface(env, surface) };
         if window.is_null() {
             log("vulkan: no native window; Canvas fallback");
+            no_window();
             return;
         }
-        crate::vulkan::gpu_window(
+        let queued = crate::vulkan::gpu_window(
             crate::vulkan::NativeWindow(window),
             width.max(0) as u32,
             height.max(0) as u32,
             &SURFACE,
         );
+        if !queued {
+            no_window();
+        }
     }
     #[cfg(not(target_os = "android"))]
     {

@@ -3,7 +3,7 @@
 //!
 //! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`,
 //! no new dependency (`ash` was rejected for one swapchain).
-//! `unsafe` lives only here and in `jni.rs`.
+//! `unsafe` lives only here, in `vulkan/renderer/scene.rs` and in `jni.rs`.
 //!
 //! `gpu.rs` decodes a frame's words into one batch of triangles —
 //! rects (rounded ones fanned), circles, lines with round caps,
@@ -19,6 +19,9 @@
 //! will not upload — does the same, so the Canvas demo is always
 //! the fallback.
 //!
+//! The meshes of `Scene` are drawn first, under all of that, by
+//! `renderer/scene.rs`: only a frame that has some pays for them.
+//!
 //! One physical device, its first graphics queue family (present
 //! support rechecked against the surface). One frame in flight:
 //! the fence is waited before the command and vertex buffers or a
@@ -33,9 +36,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]
 pub(crate) use crate::gpu::{Batch, HUD_BYTES, HudText, Vertex};
 
-/// The run the frames belong to: bumped by `reset` before a new run
-/// begins, so a renderer of an old run can never take its frames, even
-/// if a command of theirs is still queued or timed out.
+/// The run the frames belong to: bumped by `reset` before the program
+/// of a new run starts, so a renderer of an old run can never take its
+/// frames, even if a command of theirs is still queued or timed out.
 static SESSION: AtomicU64 = AtomicU64::new(0);
 
 /// Every `Canvas.vulkan` call takes the next token. A timed-out or
@@ -139,6 +142,10 @@ pub(crate) fn classify_present(result: i32, suboptimal_acquired: bool) -> DrawOu
 /// Whether the GPU path is on: frames are taken here, not by Java.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
+/// Whether the program asked for the GPU path and it was not lost: `ACTIVE`,
+/// and also while a hidden app has no window.
+static WANTED: AtomicBool = AtomicBool::new(false);
+
 /// The last successfully presented frame's texts, one line each as
 /// `x y size anchor color text` (dp, color `0xAARRGGBB`):
 /// `gpuHud` hands it to the transparent Java view over the surface,
@@ -211,6 +218,7 @@ pub(crate) fn hud() -> String {
 pub fn set_enabled(on: bool) -> bool {
     if !on {
         clear_hud();
+        WANTED.store(false, Ordering::SeqCst);
     }
     #[cfg(target_os = "android")]
     {
@@ -229,6 +237,11 @@ pub fn set_enabled(on: bool) -> bool {
 /// takes a frame for the Java painter.
 pub fn active() -> bool {
     ACTIVE.load(Ordering::SeqCst)
+}
+
+/// Whether the renderer draws the frames, or will once it has a window.
+pub fn wanted() -> bool {
+    WANTED.load(Ordering::SeqCst)
 }
 
 /// The current run number, for tests.
@@ -270,13 +283,14 @@ pub(crate) fn gpu_gone() {
 }
 
 /// A new run in this process starts with the Java painter. Called from
-/// `Native.begin` before the surface begins its new run, so no frame
-/// of the new run can be taken by the old renderer. The old renderer
+/// `Native.begin` before its program starts, so no frame of the new
+/// run can be taken by the old renderer. The old renderer
 /// exits and releases its window; the next run presents only when a
 /// fresh `Gpu` surface is handed over again (a new activity does).
 pub(crate) fn reset() {
     let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
     ACTIVE.store(false, Ordering::SeqCst);
+    WANTED.store(false, Ordering::SeqCst);
     reset_hud(session);
 }
 
@@ -295,12 +309,15 @@ pub(crate) fn alive() -> bool {
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod renderer {
+    mod scene;
+
     use super::{
-        ACTIVE, Batch, DrawOutcome, SESSION, Vertex, classify_acquire, classify_present, clear_hud,
-        set_hud,
+        ACTIVE, Batch, DrawOutcome, SESSION, Vertex, WANTED, classify_acquire, classify_present,
+        clear_hud, set_hud,
     };
     use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, ThrashGuard, Turn};
     use crate::image::Image;
+    use crate::scene::Drawn;
     use crate::surface::Surface;
     use std::collections::BTreeMap;
     use std::ffi::c_void;
@@ -318,6 +335,13 @@ mod renderer {
     const STAGE_VERTEX: i32 = 0x1;
     const STAGE_FRAGMENT: i32 = 0x10;
     const NULL: *mut c_void = std::ptr::null_mut();
+    // VkFormat.
+    const FLOATS_2: i32 = 103;
+    const FLOATS_4: i32 = 109;
+
+    /// pCode must be 4-byte aligned; a plain &[u8] is not.
+    #[repr(align(4))]
+    struct Spv<const N: usize>([u8; N]);
 
     /// An owned `ANativeWindow`, released only by the renderer that holds
     /// it, after its swapchain is destroyed. Dropping a queued command
@@ -592,7 +616,7 @@ mod renderer {
         viewport: *const ViewportState,
         rasterization: *const RasterizationState,
         multisample: *const MultisampleState,
-        depth_stencil: *const c_void,
+        depth_stencil: *const scene::DepthState,
         color_blend: *const ColorBlendState,
         dynamic: *const DynamicState,
         layout: Handle,
@@ -715,7 +739,14 @@ mod renderer {
         set_layout_count: u32,
         set_layouts: *const Handle,
         push_constant_count: u32,
-        push_constants: *const c_void,
+        push_constants: *const PushConstantRange,
+    }
+
+    #[repr(C)]
+    struct PushConstantRange {
+        stage_flags: u32,
+        offset: u32,
+        size: u32,
     }
 
     #[repr(C)]
@@ -1427,6 +1458,24 @@ mod renderer {
         render_pass: Handle,
         pipeline: Handle,
         layout: Handle,
+        format: i32,
+        /// What draws meshes into these images, from the first frame with one.
+        scene: Option<scene::Target>,
+    }
+
+    /// What a pipeline has of its own; the rest is the same for all.
+    struct PipelineSpec<'a> {
+        name: &'a str,
+        vertex: &'a [u8],
+        fragment: &'a [u8],
+        bindings: &'a [VertexBinding],
+        attributes: &'a [VertexAttribute],
+        cull_mode: u32,
+        /// For a pass with a depth buffer.
+        depth: Option<&'a scene::DepthState>,
+        sets: &'a [Handle],
+        /// Read by the vertex shader.
+        push_constant_bytes: u32,
     }
 
     /// One uploaded texture: its image, memory, view and the
@@ -1467,6 +1516,7 @@ mod renderer {
         cache: TextureCache,
         thrash: ThrashGuard,
         white: Option<Box<TextureEntry>>,
+        scene: scene::Buffers,
     }
 
     impl Renderer {
@@ -1682,8 +1732,14 @@ mod renderer {
                     cache: TextureCache::new(),
                     thrash: ThrashGuard::new(),
                     white: None,
+                    scene: scene::Buffers::default(),
                 })
             }
+        }
+
+        fn want(&mut self, on: bool) {
+            self.wanted = on;
+            WANTED.store(on, Ordering::SeqCst);
         }
 
         fn log(&self, line: &str) {
@@ -2027,7 +2083,7 @@ mod renderer {
                     }
                     slot.1 = framebuffer;
                 }
-                let Some((pipeline, layout)) = self.make_pipeline(format, render_pass) else {
+                let Some((pipeline, layout)) = self.make_canvas_pipeline(render_pass, None) else {
                     let mut made: Vec<Handle> = views
                         .iter()
                         .map(|slot| slot.1)
@@ -2090,16 +2146,60 @@ mod renderer {
                     render_pass,
                     pipeline,
                     layout,
+                    format,
+                    scene: None,
                 }));
                 true
             }
         }
 
+        /// The pipeline of the shapes and sprites, with `depth` for the pass
+        /// that has a depth buffer.
+        // SAFETY: same contract as `make_swapchain`.
+        unsafe fn make_canvas_pipeline(
+            &self,
+            render_pass: Handle,
+            depth: Option<&scene::DepthState>,
+        ) -> Option<(Handle, Handle)> {
+            const VERTEX: Spv<1188> = Spv(*include_bytes!("../shaders/canvas_vert.spv"));
+            const FRAGMENT: Spv<724> = Spv(*include_bytes!("../shaders/canvas_frag.spv"));
+            if self.desc_layout.is_null() {
+                return None;
+            }
+            let attribute = |location, format, offset| VertexAttribute {
+                location,
+                binding: 0,
+                format,
+                offset,
+            };
+            let spec = PipelineSpec {
+                name: "canvas",
+                vertex: &VERTEX.0,
+                fragment: &FRAGMENT.0,
+                bindings: &[VertexBinding {
+                    binding: 0,
+                    stride: Vertex::SIZE as u32,
+                    input_rate: 0,
+                }],
+                attributes: &[
+                    attribute(0, FLOATS_2, 0),
+                    attribute(1, FLOATS_4, 8),
+                    attribute(2, FLOATS_2, 24),
+                ],
+                cull_mode: 0,
+                depth,
+                sets: &[self.desc_layout],
+                push_constant_bytes: 0,
+            };
+            // SAFETY: as this function.
+            unsafe { self.make_pipeline(render_pass, &spec) }
+        }
+
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn make_pipeline(
             &self,
-            _format: i32,
             render_pass: Handle,
+            spec: &PipelineSpec<'_>,
         ) -> Option<(Handle, Handle)> {
             // SAFETY: shader bytes are the checked-in SPIR-V; every create
             // is checked and a failure destroys what was made.
@@ -2134,19 +2234,15 @@ mod renderer {
                     );
                     if made != OK || module.is_null() {
                         crate::jni::log_line(&format!(
-                            "vulkan: {stage} shader module failed VkResult={made}"
+                            "vulkan: {} {stage} shader module failed VkResult={made}",
+                            spec.name
                         ));
                         return None;
                     }
                     Some(module)
                 };
-                // pCode must be 4-byte aligned; a plain &[u8] is not.
-                #[repr(align(4))]
-                struct Spv<const N: usize>([u8; N]);
-                const VERT: Spv<1188> = Spv(*include_bytes!("../shaders/canvas_vert.spv"));
-                const FRAG: Spv<724> = Spv(*include_bytes!("../shaders/canvas_frag.spv"));
-                let vert = shader(&VERT.0, "vertex")?;
-                let frag = match shader(&FRAG.0, "fragment") {
+                let vert = shader(spec.vertex, "vertex")?;
+                let frag = match shader(spec.fragment, "fragment") {
                     Some(frag) => frag,
                     None => {
                         vkDestroyShaderModule(self.device, vert, std::ptr::null());
@@ -2177,43 +2273,14 @@ mod renderer {
                         specialization: std::ptr::null(),
                     },
                 ];
-                let bindings = [VertexBinding {
-                    binding: 0,
-                    stride: Vertex::SIZE as u32,
-                    input_rate: 0,
-                }];
-                if self.desc_layout.is_null() {
-                    fail(self.device, vert, frag);
-                    return None;
-                }
-                let attributes = [
-                    VertexAttribute {
-                        location: 0,
-                        binding: 0,
-                        format: 103,
-                        offset: 0,
-                    },
-                    VertexAttribute {
-                        location: 1,
-                        binding: 0,
-                        format: 109,
-                        offset: 8,
-                    },
-                    VertexAttribute {
-                        location: 2,
-                        binding: 0,
-                        format: 103,
-                        offset: 24,
-                    },
-                ];
                 let vertex_input = VertexInputState {
                     s_type: 19,
                     next: std::ptr::null(),
                     flags: 0,
-                    binding_count: 1,
-                    bindings: bindings.as_ptr(),
-                    attribute_count: 3,
-                    attributes: attributes.as_ptr(),
+                    binding_count: spec.bindings.len() as u32,
+                    bindings: spec.bindings.as_ptr(),
+                    attribute_count: spec.attributes.len() as u32,
+                    attributes: spec.attributes.as_ptr(),
                 };
                 let assembly = InputAssemblyState {
                     s_type: 20,
@@ -2238,7 +2305,7 @@ mod renderer {
                     depth_clamp: 0,
                     discard: 0,
                     polygon_mode: 0,
-                    cull_mode: 0,
+                    cull_mode: spec.cull_mode,
                     front_face: 0,
                     depth_bias_enable: 0,
                     depth_bias_constant: 0.0,
@@ -2285,14 +2352,19 @@ mod renderer {
                     dynamic_count: 2,
                     dynamics: dynamics.as_ptr(),
                 };
+                let push_constants = PushConstantRange {
+                    stage_flags: STAGE_VERTEX as u32,
+                    offset: 0,
+                    size: spec.push_constant_bytes,
+                };
                 let layout_info = PipelineLayoutCreateInfo {
                     s_type: 30,
                     next: std::ptr::null(),
                     flags: 0,
-                    set_layout_count: 1,
-                    set_layouts: &self.desc_layout,
-                    push_constant_count: 0,
-                    push_constants: std::ptr::null(),
+                    set_layout_count: spec.sets.len() as u32,
+                    set_layouts: spec.sets.as_ptr(),
+                    push_constant_count: u32::from(spec.push_constant_bytes > 0),
+                    push_constants: &push_constants,
                 };
                 let mut layout: Handle = NULL;
                 let made = vkCreatePipelineLayout(
@@ -2303,7 +2375,8 @@ mod renderer {
                 );
                 if made != OK || layout.is_null() {
                     crate::jni::log_line(&format!(
-                        "vulkan: pipeline layout failed VkResult={made}"
+                        "vulkan: {} pipeline layout failed VkResult={made}",
+                        spec.name
                     ));
                     fail(self.device, vert, frag);
                     return None;
@@ -2320,7 +2393,7 @@ mod renderer {
                     viewport: &viewport_state,
                     rasterization: &rasterization,
                     multisample: &multisample,
-                    depth_stencil: std::ptr::null(),
+                    depth_stencil: spec.depth.map_or(std::ptr::null(), std::ptr::from_ref),
                     color_blend: &color_blend,
                     dynamic: &dynamic,
                     layout,
@@ -2341,7 +2414,8 @@ mod renderer {
                 fail(self.device, vert, frag);
                 if created != OK || pipeline.is_null() {
                     crate::jni::log_line(&format!(
-                        "vulkan: graphics pipeline failed VkResult={created}"
+                        "vulkan: {} pipeline failed VkResult={created}",
+                        spec.name
                     ));
                     vkDestroyPipelineLayout(self.device, layout, std::ptr::null());
                     return None;
@@ -3240,7 +3314,7 @@ mod renderer {
 
         // SAFETY: same contract as `make_swapchain`; `batch` fits the
         // bounded vertex buffer by construction.
-        unsafe fn draw(&mut self, batch: &Batch) -> DrawOutcome {
+        unsafe fn draw(&mut self, batch: &Batch, scene: Option<&Drawn>) -> DrawOutcome {
             // SAFETY: waits are bounded and checked; a failed command
             // path reports Fallback so the caller rebuilds sync objects
             // instead of reusing possibly-signaled semaphores.
@@ -3251,6 +3325,11 @@ mod renderer {
                 }
                 let Some(swapchain) = self.swapchain.as_deref() else {
                     return Fallback;
+                };
+                let target = match (scene, swapchain.scene.as_ref()) {
+                    (None, _) => None,
+                    (Some(scene), Some(target)) => Some((scene, target)),
+                    (Some(_), None) => return Fallback,
                 };
                 if vkWaitForFences(self.device, 1, &self.fence, 1, WAIT_NS) != OK {
                     return Fallback;
@@ -3313,20 +3392,27 @@ mod renderer {
                 if vkBeginCommandBuffer(self.commands, &begin) != OK {
                     return Fallback;
                 }
-                let framebuffer = swapchain.views[image as usize].1;
-                let clear = ClearValue { color: batch.clear };
+                let (render_pass, framebuffer, pipeline, layout) = match target {
+                    None => (
+                        swapchain.render_pass,
+                        swapchain.views[image as usize].1,
+                        swapchain.pipeline,
+                        swapchain.layout,
+                    ),
+                    Some((_, target)) => target.pass(image as usize),
+                };
+                let clears = [ClearValue { color: batch.clear }, scene::CLEAR_DEPTH];
                 let begin_pass = RenderPassBeginInfo {
                     s_type: 43,
                     next: std::ptr::null(),
-                    render_pass: swapchain.render_pass,
+                    render_pass,
                     framebuffer,
                     render_area_offset: [0, 0],
                     render_area_extent: swapchain.extent,
-                    clear_value_count: 1,
-                    clear_values: &clear,
+                    clear_value_count: if target.is_some() { 2 } else { 1 },
+                    clear_values: clears.as_ptr(),
                 };
                 vkCmdBeginRenderPass(self.commands, &begin_pass, 0);
-                vkCmdBindPipeline(self.commands, 0, swapchain.pipeline);
                 let viewport = Viewport {
                     x: 0.0,
                     y: 0.0,
@@ -3341,13 +3427,17 @@ mod renderer {
                     extent: swapchain.extent,
                 };
                 vkCmdSetScissor(self.commands, 0, 1, &scissor);
+                if let Some((scene, target)) = target {
+                    self.draw_scene(scene, target, swapchain);
+                }
+                vkCmdBindPipeline(self.commands, 0, pipeline);
                 let offset = 0u64;
                 vkCmdBindVertexBuffers(self.commands, 0, 1, &self.vertex_buffer, &offset);
                 for (run, set) in batch.runs.iter().zip(run_sets.iter()) {
                     vkCmdBindDescriptorSets(
                         self.commands,
                         0,
-                        swapchain.layout,
+                        layout,
                         0,
                         1,
                         set,
@@ -3416,7 +3506,10 @@ mod renderer {
             // retry waits on a device that may never answer.
             unsafe {
                 vkDeviceWaitIdle(self.device);
-                if let Some(swapchain) = self.swapchain.take() {
+                if let Some(mut swapchain) = self.swapchain.take() {
+                    if let Some(scene) = swapchain.scene.take() {
+                        self.destroy_scene_target(&scene);
+                    }
                     for semaphore in &swapchain.rendered {
                         vkDestroySemaphore(self.device, *semaphore, std::ptr::null());
                     }
@@ -3452,6 +3545,7 @@ mod renderer {
                 self.drop_swapchain();
                 self.drop_sync();
                 self.drop_descriptors();
+                self.drop_scene_buffers();
                 if !self.vertex_mapped.is_null() {
                     vkUnmapMemory(self.device, self.vertex_memory);
                     self.vertex_mapped = std::ptr::null_mut();
@@ -3670,7 +3764,7 @@ mod renderer {
         }
     }
 
-    fn fallback(renderer: &mut Renderer, reason: &str) {
+    fn fallback(surface: &Surface, renderer: &mut Renderer, reason: &str) {
         // SAFETY: the render thread owns these handles.
         unsafe {
             // The swapchain goes first: its teardown waits for the
@@ -3678,11 +3772,14 @@ mod renderer {
             // when the sync objects are destroyed below.
             renderer.drop_swapchain();
             renderer.drop_sync();
+            renderer.drop_scene_buffers();
         }
-        renderer.wanted = false;
+        renderer.want(false);
         ACTIVE.store(false, Ordering::SeqCst);
         clear_hud();
         renderer.log(&format!("vulkan: {reason}; Canvas fallback"));
+        // For Java, if it was taken before the failure.
+        surface.show_again();
     }
 
     // SAFETY: `renderer` is owned by the render thread calling this.
@@ -3721,7 +3818,7 @@ mod renderer {
         }
     }
 
-    fn apply_resize(renderer: &mut Option<Renderer>, width: u32, height: u32) {
+    fn apply_resize(surface: &Surface, renderer: &mut Option<Renderer>, width: u32, height: u32) {
         let Some(renderer) = renderer.as_mut() else {
             return;
         };
@@ -3730,17 +3827,22 @@ mod renderer {
             // SAFETY: the render thread reads its window.
             let ready = unsafe { recreate(renderer) };
             if !ready {
-                fallback(renderer, "no new swapchain");
+                fallback(surface, renderer, "no new swapchain");
             } else {
                 if renderer.wanted {
                     clear_hud();
                 }
                 ACTIVE.store(renderer.wanted, Ordering::SeqCst);
+                if renderer.wanted {
+                    // The new images have nothing yet.
+                    surface.show_again();
+                }
             }
         }
     }
 
     fn handle(
+        surface: &Surface,
         renderer: &mut Option<Renderer>,
         command: Command,
         session: &mut u64,
@@ -3775,25 +3877,24 @@ mod renderer {
                 // activates, whenever its answer would have come.
                 let ok = match renderer.as_mut() {
                     Some(renderer) if super::set_token_current(token) => {
-                        if on {
-                            // SAFETY: the render thread reads its window.
-                            let ready = unsafe { prepare(renderer) };
-                            if ready && super::set_token_current(token) {
-                                renderer.wanted = true;
-                                renderer.announced = false;
-                                clear_hud();
-                                ACTIVE.store(true, Ordering::SeqCst);
-                                true
-                            } else {
-                                renderer.wanted = false;
-                                ACTIVE.store(false, Ordering::SeqCst);
-                                false
-                            }
-                        } else {
-                            renderer.wanted = false;
-                            ACTIVE.store(false, Ordering::SeqCst);
-                            false
+                        // SAFETY: the render thread reads its window.
+                        let ready =
+                            on && unsafe { prepare(renderer) } && super::set_token_current(token);
+                        if ready {
+                            renderer.announced = false;
+                            clear_hud();
                         }
+                        renderer.want(ready);
+                        ACTIVE.store(ready, Ordering::SeqCst);
+                        if !ready {
+                            // SAFETY: the render thread owns the handles, and
+                            // no frame uses them after the wait.
+                            unsafe {
+                                vkDeviceWaitIdle(renderer.device);
+                                renderer.drop_scene_buffers();
+                            }
+                        }
+                        ready
                     }
                     _ => false,
                 };
@@ -3819,9 +3920,10 @@ mod renderer {
                         if ready {
                             clear_hud();
                             ACTIVE.store(true, Ordering::SeqCst);
+                            // After `ACTIVE`: Java takes no frame from here on.
+                            surface.show_again();
                         } else {
-                            renderer.wanted = false;
-                            ACTIVE.store(false, Ordering::SeqCst);
+                            fallback(surface, renderer, "no swapchain for the new window");
                         }
                     }
                 }
@@ -3869,14 +3971,14 @@ mod renderer {
                 };
                 first = false;
                 let Some(command) = message else { break };
-                handle(&mut renderer, command, &mut session, &mut resize);
+                handle(surface, &mut renderer, command, &mut session, &mut resize);
                 batch += 1;
                 if batch >= 128 {
                     break;
                 }
             }
             if let Some((width, height)) = resize {
-                apply_resize(&mut renderer, width, height);
+                apply_resize(surface, &mut renderer, width, height);
             }
             if session_now() != session {
                 break 'outer;
@@ -3911,13 +4013,22 @@ mod renderer {
                 }
                 let batch = crate::gpu::decode(&frame, [w, h]);
                 if let Some(refused) = batch.unsupported {
-                    fallback(renderer, &format!("frame refused ({refused:?})"));
+                    fallback(surface, renderer, &format!("frame refused ({refused:?})"));
                     continue 'outer;
                 }
                 // SAFETY: textures upload on this thread, between
                 // frames; a failure falls back untaken, as above.
                 if let Err(reason) = unsafe { renderer.ensure_textures(&batch, &frame.images) } {
-                    fallback(renderer, reason);
+                    fallback(surface, renderer, reason);
+                    continue 'outer;
+                }
+                // SAFETY: as above. Also in a program that goes on in 2D.
+                unsafe { renderer.drop_dead_meshes() };
+                if let Some(scene) = &frame.scene
+                    // SAFETY: as above.
+                    && let Err(reason) = unsafe { renderer.prepare_scene(scene) }
+                {
+                    fallback(surface, renderer, reason);
                     continue 'outer;
                 }
                 if session_now() != session {
@@ -3930,7 +4041,7 @@ mod renderer {
                 }
                 // SAFETY: the render thread drew the last frame; the
                 // fence inside guards reuse.
-                let outcome = unsafe { renderer.draw(&batch) };
+                let outcome = unsafe { renderer.draw(&batch, frame.scene.as_ref()) };
                 use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
                 match outcome {
                     Presented => {
@@ -3949,7 +4060,7 @@ mod renderer {
                         // here is a fallback, never a retry loop.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
-                            fallback(renderer, "no new swapchain");
+                            fallback(surface, renderer, "no new swapchain");
                         } else {
                             // Activation again: no text of the old
                             // swapchain, then this frame's own.
@@ -3957,17 +4068,21 @@ mod renderer {
                             set_hud(&batch.texts, session);
                         }
                     }
-                    Skip => {}
+                    // After the second that the acquire waited.
+                    Skip => surface.show_again(),
                     Recreate => {
                         // SAFETY: as above.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
-                            fallback(renderer, "no new swapchain");
+                            fallback(surface, renderer, "no new swapchain");
                         } else if renderer.wanted {
                             clear_hud();
+                            // About a refresh, if it goes on like this.
+                            std::thread::sleep(Duration::from_millis(16));
+                            surface.show_again();
                         }
                     }
-                    Fallback => fallback(renderer, "a frame failed to draw"),
+                    Fallback => fallback(surface, renderer, "a frame failed to draw"),
                 }
             }
         }
@@ -3990,6 +4105,7 @@ mod renderer {
         RUNNING.store(false, Ordering::SeqCst);
         if session_now() == session {
             ACTIVE.store(false, Ordering::SeqCst);
+            WANTED.store(false, Ordering::SeqCst);
             clear_hud();
         }
     }
@@ -4084,6 +4200,8 @@ mod tests {
         for bytes in [
             include_bytes!("../shaders/canvas_vert.spv") as &[u8],
             include_bytes!("../shaders/canvas_frag.spv"),
+            include_bytes!("../shaders/scene_vert.spv"),
+            include_bytes!("../shaders/scene_frag.spv"),
         ] {
             assert!(bytes.len() > 100);
             assert_eq!(bytes.len() % 4, 0);

@@ -1,6 +1,6 @@
 //! The `Scene` host module (`boards/android/scene.agc`). Its meshes go into
-//! the frame that `Canvas` makes. No renderer draws them yet: `run.rs` says
-//! so to the program.
+//! the frame that `Canvas` makes, and `vulkan.rs` draws them under the
+//! shapes: the Java painter does not know them.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -15,8 +15,8 @@ use crate::space::{Camera, Place, Vector, unit};
 
 pub const MESH_RESOURCE: &str = "Mesh";
 
-/// The most parts of a frame.
-const MAX_PARTS: usize = 1 << PART_BITS;
+/// The most parts of a frame: the renderer has room for so many.
+pub(crate) const MAX_PARTS: usize = 1 << PART_BITS;
 /// The bits of the number of a part that count it in its frame; the ones
 /// above are the number of the frame.
 const PART_BITS: u32 = 12;
@@ -65,13 +65,60 @@ struct Part {
 }
 
 /// The meshes of one frame.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Drawn {
     /// Another one for each frame, so that a number of an old frame is known.
     serial: i64,
     pub(crate) view: View,
     parts: Vec<Part>,
     pub(crate) meshes: BTreeMap<u32, Arc<Mesh>>,
+}
+
+/// What the vertex shader reads of one part: the rows of its place, and its
+/// tint as red, green, blue and alpha.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Instance {
+    pub(crate) rows: [[f32; 4]; 3],
+    pub(crate) tint: [u8; 4],
+}
+
+/// The instances of one mesh, drawn by one call.
+#[derive(Debug, PartialEq)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) struct Run {
+    pub(crate) mesh: u32,
+    pub(crate) first: u32,
+    pub(crate) count: u32,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl Drawn {
+    /// The parts by their mesh. The depth buffer makes the order free.
+    pub(crate) fn runs(&self) -> (Vec<Instance>, Vec<Run>) {
+        let visible = |part: &&Part| part.place.is_finite();
+        let mut parts: Vec<_> = self.parts.iter().filter(visible).collect();
+        parts.sort_by_key(|part| part.mesh);
+        let mut runs: Vec<Run> = Vec::new();
+        for (first, part) in (0..).zip(&parts) {
+            match runs.last_mut() {
+                Some(run) if run.mesh == part.mesh => run.count += 1,
+                _ => runs.push(Run {
+                    mesh: part.mesh,
+                    first,
+                    count: 1,
+                }),
+            }
+        }
+        let instance = |part: &&Part| {
+            let [blue, green, red, alpha] = part.tint.to_le_bytes();
+            Instance {
+                rows: part.place.0,
+                tint: [red, green, blue, alpha],
+            }
+        };
+        (parts.iter().map(instance).collect(), runs)
+    }
 }
 
 pub struct Scene<'a> {
@@ -307,9 +354,11 @@ fn with_registry<R>(
 mod tests {
     use HostValue::{Float, Int, Resource};
 
+    use std::sync::atomic::Ordering;
+
     use super::*;
     use crate::mesh::tests::bytes;
-    use crate::surface::{Frame, Surface, Taken};
+    use crate::surface::{Frame, Surface};
 
     type Host<'a> = &'a dyn Fn(&str, Vec<HostValue>) -> Call;
 
@@ -330,9 +379,8 @@ mod tests {
                 };
                 let present = || {
                     call("Canvas.present", vec![]).unwrap();
-                    let Taken::Frame(frame) = surface.take() else {
-                        panic!("no frame");
-                    };
+                    let frame = surface.peek().unwrap();
+                    surface.take_matching(&frame).unwrap();
                     assert!(canvas_of.over().is_some());
                     frame
                 };
@@ -369,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_holds_its_parts() {
+    fn a_frame_holds_its_parts_by_mesh() {
         offered(&|| true, &|| true, |present, scene, call| {
             let (one, two) = (mesh(call), mesh(call));
             assert_eq!(call("Scene.draw", at(two, 5.0, 90.0, 2.0)), number(0, 0));
@@ -383,13 +431,12 @@ mod tests {
             scene.release(1);
             let frame = present();
             let drawn = frame.scene.as_ref().unwrap();
-            let parts: Vec<_> = drawn
-                .parts
-                .iter()
-                .map(|part| (part.mesh, part.place.0[0][3]))
-                .collect();
-            assert_eq!(parts[..3], [(1, 5.0), (0, 1.0), (1, 7.0)]);
-            assert_eq!((parts.len(), drawn.parts[0].tint), (4, 0xFF10_2030));
+            let (instances, runs) = drawn.runs();
+            let run = |mesh, first, count| Run { mesh, first, count };
+            assert_eq!(runs, [run(0, 0, 1), run(1, 1, 2)]);
+            let places: Vec<_> = instances.iter().map(|part| part.rows[0][3]).collect();
+            assert_eq!(places, [1.0, 5.0, 7.0]);
+            assert_eq!(instances[0].tint, [0x10, 0x20, 0x30, 0xFF]);
             assert_eq!(drawn.meshes.len(), 2);
             // The next frame starts empty, and `clear` empties one.
             assert_eq!(present().scene, None);
@@ -488,6 +535,24 @@ mod tests {
                 let mut args = Vec::from([0.0, -1.0, 0.0].map(Float));
                 args.extend(colors.map(Int));
                 assert_eq!(call("Scene.light", args), Err(ALPHA));
+            }
+        });
+    }
+
+    /// With no `Canvas.clear` a frame has no words, only its meshes.
+    #[test]
+    fn a_frame_of_meshes_alone_takes_the_place_of_the_one_before() {
+        offered(&|| true, &|| true, |present, scene, call| {
+            call("Canvas.clear", vec![Int(0)]).unwrap();
+            for has_words in [true, false, false] {
+                let mesh = mesh(call);
+                call("Scene.draw", at(mesh, 0.0, 0.0, 1.0)).unwrap();
+                scene.release(mesh);
+                let frame = present();
+                assert!(frame.scene.is_some());
+                assert_eq!(!frame.words.is_empty(), has_words);
+                // The one before is on no screen, so its mesh is gone.
+                assert_eq!(scene.used.meshes.load(Ordering::Relaxed), 1);
             }
         });
     }

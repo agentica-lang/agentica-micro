@@ -272,11 +272,14 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         *) printf 'Unsupported Android architecture: %s\n' "{{ARCH}}" >&2; exit 1 ;;
     esac
     target={{ARCH}}-linux-android
-    # The Canvas shaders: rebuilt with the pinned NDK glslc (the checked-in
+    # The shaders: rebuilt with the pinned NDK glslc (the checked-in
     # SPIR-V is what a plain cargo build of the android target includes).
     glslc=$sdk/ndk/{{android_ndk}}/shader-tools/linux-x86_64/glslc
-    "$glslc" -fshader-stage=vert "${app}/../shaders/canvas.vert" -o "${app}/../shaders/canvas_vert.spv"
-    "$glslc" -fshader-stage=frag "${app}/../shaders/canvas.frag" -o "${app}/../shaders/canvas_frag.spv"
+    for shader in canvas scene; do
+        for stage in vert frag; do
+            "$glslc" -fshader-stage=$stage "$app/../shaders/$shader.$stage" -o "$app/../shaders/${shader}_$stage.spv"
+        done
+    done
     rustup target add "$target"
     linker="CARGO_TARGET_${target^^}_LINKER"
     env "${linker//-/_}=$ndk/${target}26-clang" \

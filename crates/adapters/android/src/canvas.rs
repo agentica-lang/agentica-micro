@@ -3,7 +3,7 @@
 //! task to the next turn, or until the UI thread has taken the one before.
 //! `wait` parks until there is an event.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
@@ -80,6 +80,7 @@ pub struct Canvas<'a> {
     surface: &'a Surface,
     pictures: Option<&'a dyn Pictures>,
     state: RefCell<State>,
+    had_vulkan: Cell<bool>,
 }
 
 /// A parked call about the screen.
@@ -613,6 +614,7 @@ impl<'a> Canvas<'a> {
             surface,
             pictures,
             state: RefCell::default(),
+            had_vulkan: Cell::default(),
         }
     }
 
@@ -667,8 +669,18 @@ impl<'a> Canvas<'a> {
                 *wanted = false;
             }
         }
-        let on = crate::vulkan::set_enabled(*on);
-        Ok(HostCall::Done(HostValue::Bool(on)))
+        Ok(HostCall::Done(self.turn_vulkan(*on)))
+    }
+
+    fn turn_vulkan(&self, on: bool) -> HostValue {
+        let on = crate::vulkan::set_enabled(on);
+        self.had_vulkan.set(self.had_vulkan.get() || on);
+        HostValue::Bool(on)
+    }
+
+    /// Whether `vulkan` was on at any time of this run.
+    pub fn had_vulkan(&self) -> bool {
+        self.had_vulkan.get()
     }
 
     fn wait(&self, args: &[HostValue]) -> Call {
@@ -718,10 +730,7 @@ impl<'a> Canvas<'a> {
                     over.then_some(HostValue::Void)
                 }
                 Asked::Vulkan(false) => Some(HostValue::Bool(false)),
-                Asked::Vulkan(true) => self
-                    .surface
-                    .frame_taken()
-                    .then(|| HostValue::Bool(crate::vulkan::set_enabled(true))),
+                Asked::Vulkan(true) => self.surface.frame_taken().then(|| self.turn_vulkan(true)),
             };
             if let Some(value) = value {
                 state.asked.pop_front();

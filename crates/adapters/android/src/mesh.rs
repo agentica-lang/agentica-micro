@@ -3,7 +3,7 @@
 //! that show them.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// The two counts.
 const HEADER: usize = 8;
@@ -25,16 +25,21 @@ const UNUSED: &str = "the byte after the color of a vertex is 255";
 const NO_VERTEX: &str = "an index of a mesh is past its last vertex";
 const TOO_MANY: &str = "the meshes are more than 256 or take more than 16 MiB";
 
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
+
 /// The meshes that live, and their bytes.
 #[derive(Debug, Default)]
 pub struct Used {
-    meshes: AtomicUsize,
+    pub(crate) meshes: AtomicUsize,
     bytes: AtomicUsize,
 }
 
 #[derive(Debug)]
 pub struct Mesh {
     bytes: Vec<u8>,
+    vertices: usize,
+    indexes: usize,
+    token: u64,
     used: Arc<Used>,
 }
 
@@ -91,8 +96,34 @@ impl Mesh {
         used.bytes.fetch_add(bytes.len(), Ordering::Relaxed);
         Ok(Self {
             bytes,
+            vertices,
+            indexes,
+            token: NEXT_TOKEN.fetch_add(1, Ordering::Relaxed),
             used: Arc::clone(used),
         })
+    }
+}
+
+/// What the renderer reads.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl Mesh {
+    /// The vertices, and the indexes after them.
+    pub fn data(&self) -> &[u8] {
+        &self.bytes[HEADER..]
+    }
+
+    /// Where the indexes start in `data`.
+    pub fn index_start(&self) -> usize {
+        self.vertices * VERTEX
+    }
+
+    pub fn indexes(&self) -> usize {
+        self.indexes
+    }
+
+    /// Never given to another mesh, as `Image::token`.
+    pub fn token(&self) -> u64 {
+        self.token
     }
 }
 
