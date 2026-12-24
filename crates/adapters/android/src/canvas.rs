@@ -654,8 +654,8 @@ impl<'a> Canvas<'a> {
         Ok(state.ask(Asked::Present { held, until_taken }))
     }
 
-    /// The renderer turns itself off at a frame it cannot draw, so it must
-    /// not meet one drawn before the program asked for it.
+    /// The renderer must not meet a frame drawn before the program asked for
+    /// it, such as one that only the Java painter draws.
     fn vulkan(&self, args: &[HostValue]) -> Call {
         let [HostValue::Bool(on)] = args else {
             return Err(ARGUMENTS);

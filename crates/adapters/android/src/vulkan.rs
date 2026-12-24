@@ -10,12 +10,12 @@
 //! overlay. No glyphs are drawn here; text keeps the
 //! spike's HUD path. A frame this backend refuses (a tree, an
 //! unknown or truncated word, a crossed polygon, a sprite whose
-//! image is not held, or one past the cap of quads) is never taken:
-//! the mode turns off and the untouched Java painter draws it.
+//! image is not held) is never taken: it is left to the Java painter,
+//! that one alone, and the next one is drawn here again.
 //! Anything failing at runtime — no Vulkan, no graphics+present
 //! queue family, no usable format, a lost surface, a texture that
-//! will not upload — does the same, so the Canvas demo is always
-//! the fallback.
+//! will not upload — turns the mode off, so the Java painter is
+//! always the fallback.
 //!
 //! The meshes of `Scene` are drawn first, under all of that, by
 //! `renderer/scene.rs`: only a frame that has some pays for them.
@@ -313,17 +313,15 @@ mod renderer {
         ACTIVE, Batch, DrawOutcome, Quad, SESSION, WANTED, classify_acquire, classify_present,
         clear_hud, set_hud,
     };
-    use crate::gpu::{
-        MAX_QUADS, MAX_TEXTURES, Screen, TextureCache, TextureKey, ThrashGuard, Turn,
-    };
+    use crate::gpu::{MAX_TEXTURES, Screen, TextureCache, TextureKey, Turn};
     use crate::image::Image;
     use crate::scene::Drawn;
-    use crate::surface::Surface;
+    use crate::surface::{Frame, Surface};
     use std::collections::BTreeMap;
     use std::ffi::c_void;
-    use std::sync::Mutex;
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::Receiver;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     type Handle = *mut c_void;
@@ -1478,6 +1476,13 @@ mod renderer {
         push_constant_bytes: u32,
     }
 
+    /// Why a frame cannot be drawn.
+    enum Trouble {
+        /// The next one may.
+        Frame(&'static str),
+        Device(&'static str),
+    }
+
     /// One uploaded texture: its image, memory, view and the
     /// descriptor set that samples it. Lives in the cache until
     /// `gpu::TextureCache` names it for eviction.
@@ -1500,12 +1505,13 @@ mod renderer {
         extent: Extent2d,
         wanted: bool,
         announced: bool,
+        /// Why frames were left to Java, each reason once.
+        refusals: Vec<String>,
         swapchain: Option<Box<Swapchain>>,
         pool: Handle,
         commands: Handle,
-        vertex_buffer: Handle,
-        vertex_memory: Handle,
-        vertex_mapped: *mut c_void,
+        /// Grows with the frames.
+        quads: Option<scene::HostBuffer>,
         image_ready: Handle,
         fence: Handle,
         upload_commands: Handle,
@@ -1514,7 +1520,6 @@ mod renderer {
         sampler: Handle,
         textures: Vec<TextureEntry>,
         cache: TextureCache,
-        thrash: ThrashGuard,
         white: Option<Box<TextureEntry>>,
         scene: scene::Buffers,
     }
@@ -1716,12 +1721,11 @@ mod renderer {
                     },
                     wanted: false,
                     announced: false,
+                    refusals: Vec::new(),
                     swapchain: None,
                     pool: NULL,
                     commands: NULL,
-                    vertex_buffer: NULL,
-                    vertex_memory: NULL,
-                    vertex_mapped: std::ptr::null_mut(),
+                    quads: None,
                     image_ready: NULL,
                     fence: NULL,
                     upload_commands: NULL,
@@ -1730,7 +1734,6 @@ mod renderer {
                     sampler: NULL,
                     textures: Vec::new(),
                     cache: TextureCache::new(),
-                    thrash: ThrashGuard::new(),
                     white: None,
                     scene: scene::Buffers::default(),
                 })
@@ -2435,7 +2438,6 @@ mod renderer {
                 if !self.pool.is_null()
                     && !self.commands.is_null()
                     && !self.upload_commands.is_null()
-                    && !self.vertex_buffer.is_null()
                     && !self.desc_pool.is_null()
                 {
                     return self.make_sync();
@@ -2447,18 +2449,6 @@ mod renderer {
                     self.pool = NULL;
                     self.commands = NULL;
                     self.upload_commands = NULL;
-                }
-                if !self.vertex_buffer.is_null() {
-                    if !self.vertex_mapped.is_null() {
-                        vkUnmapMemory(self.device, self.vertex_memory);
-                        self.vertex_mapped = std::ptr::null_mut();
-                    }
-                    vkDestroyBuffer(self.device, self.vertex_buffer, std::ptr::null());
-                    self.vertex_buffer = NULL;
-                }
-                if !self.vertex_memory.is_null() {
-                    vkFreeMemory(self.device, self.vertex_memory, std::ptr::null());
-                    self.vertex_memory = NULL;
                 }
                 let pool_info = CommandPoolCreateInfo {
                     s_type: 39,
@@ -2493,71 +2483,9 @@ mod renderer {
                     vkDestroyCommandPool(self.device, pool, std::ptr::null());
                     return false;
                 }
-                let buffer_info = BufferCreateInfo {
-                    s_type: 12,
-                    next: std::ptr::null(),
-                    flags: 0,
-                    size: (MAX_QUADS * Quad::SIZE) as u64,
-                    usage: super::USAGE_VERTEX_BUFFER,
-                    sharing_mode: 0,
-                    queue_family_index_count: 0,
-                    queue_family_indices: std::ptr::null(),
-                };
-                let mut buffer: Handle = NULL;
-                if vkCreateBuffer(self.device, &buffer_info, std::ptr::null(), &mut buffer) != OK
-                    || buffer.is_null()
-                {
-                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
-                    return false;
-                }
-                let mut requirements: MemoryRequirements = std::mem::zeroed();
-                vkGetBufferMemoryRequirements(self.device, buffer, &mut requirements);
-                let mut properties: MemoryProperties = std::mem::zeroed();
-                vkGetPhysicalDeviceMemoryProperties(self.physical, &mut properties);
-                let host = (0..properties.type_count.min(32) as usize).find(|index| {
-                    requirements.memory_type_bits & (1u32 << index) != 0
-                        && properties.types[*index].property_flags & 0x6 == 0x6
-                });
-                let Some(index) = host else {
-                    vkDestroyBuffer(self.device, buffer, std::ptr::null());
-                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
-                    return false;
-                };
-                let mem_info = MemoryAllocateInfo {
-                    s_type: 5,
-                    next: std::ptr::null(),
-                    allocation_size: requirements.size,
-                    memory_type_index: index as u32,
-                };
-                let mut memory: Handle = NULL;
-                if vkAllocateMemory(self.device, &mem_info, std::ptr::null(), &mut memory) != OK
-                    || memory.is_null()
-                {
-                    vkDestroyBuffer(self.device, buffer, std::ptr::null());
-                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
-                    return false;
-                }
-                if vkBindBufferMemory(self.device, buffer, memory, 0) != OK {
-                    vkFreeMemory(self.device, memory, std::ptr::null());
-                    vkDestroyBuffer(self.device, buffer, std::ptr::null());
-                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
-                    return false;
-                }
-                let mut mapped: *mut c_void = std::ptr::null_mut();
-                if vkMapMemory(self.device, memory, 0, u64::MAX, 0, &mut mapped) != OK
-                    || mapped.is_null()
-                {
-                    vkFreeMemory(self.device, memory, std::ptr::null());
-                    vkDestroyBuffer(self.device, buffer, std::ptr::null());
-                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
-                    return false;
-                }
                 self.pool = pool;
                 self.commands = commands;
                 self.upload_commands = upload_commands;
-                self.vertex_buffer = buffer;
-                self.vertex_memory = memory;
-                self.vertex_mapped = mapped;
                 if !self.make_textures() {
                     return false;
                 }
@@ -3244,16 +3172,12 @@ mod renderer {
         // samples resident, evicting by the pure cache's plan.
         // `false` leaves the cache consistent (evictions already
         // destroyed and forgotten, inserts only on success) and
-        // the caller falls back without taking the frame: the
-        // run loop's `fallback` turns Vulkan off for the rest of
-        // the session, it does not skip this frame alone — later
-        // frames the cache could hold also go to Java until the
-        // program asks again or a new run begins.
+        // the caller does not take the frame.
         unsafe fn ensure_textures(
             &mut self,
             batch: &Batch,
-            images: &BTreeMap<u32, std::sync::Arc<Image>>,
-        ) -> std::result::Result<(), &'static str> {
+            images: &BTreeMap<u32, Arc<Image>>,
+        ) -> std::result::Result<(), Trouble> {
             // SAFETY: uploads and evictions are the checked steps
             // above; the image map is the frame's own.
             unsafe {
@@ -3262,12 +3186,11 @@ mod renderer {
                 // the device) or upload: a frame sampling more
                 // textures than the cache holds is refused whole.
                 if protected.len() > MAX_TEXTURES {
-                    return Err("more images in a frame than the cache holds");
+                    return Err(Trouble::Frame("more images than the cache holds"));
                 }
                 if self.white.is_none() && !self.make_textures() {
-                    return Err("texture setup failed");
+                    return Err(Trouble::Device("texture setup failed"));
                 }
-                let mut churns = 0u32;
                 for key in &protected {
                     // Defensive dedupe: a resident entry is used
                     // as it stands, never uploaded a second time
@@ -3280,50 +3203,74 @@ mod renderer {
                     // key the cache holds without handles is a miss.
                     self.cache.remove(*key);
                     let Some(image) = images.get(&key.id) else {
-                        return Err("an image of the frame is missing");
+                        return Err(Trouble::Frame("an image is missing"));
                     };
                     let token = image.token();
                     if token != key.token
                         || key.columns != image.columns as u32
                         || key.rows != image.rows() as u32
                     {
-                        return Err("an image of the frame is another one");
+                        return Err(Trouble::Frame("an image is another one"));
                     }
                     let bytes = TextureCache::key_bytes(*key);
                     let Some(evict) = self.cache.plan_insert(*key, bytes, &protected) else {
-                        return Err("the images of a frame do not fit the cache");
+                        return Err(Trouble::Frame("its images do not fit the cache"));
                     };
                     for old in evict {
                         self.destroy_texture(old);
-                        churns += 1;
                     }
                     match self.make_texture_entry(*key, &image.pixels) {
                         Some(entry) => {
                             self.textures.push(entry);
                             self.cache.insert(*key, bytes);
-                            churns += 1;
                         }
-                        None => return Err("an image did not upload"),
+                        None => return Err(Trouble::Device("an image did not upload")),
                     }
-                }
-                if self.thrash.note(churns > 0) {
-                    return Err("texture cache thrashing");
                 }
                 Ok(())
             }
         }
 
-        // SAFETY: same contract as `make_swapchain`; `batch` fits the
-        // bounded vertex buffer by construction.
+        /// Room for so many quads. `false` when the device gives none.
+        // SAFETY: same contract as `make_swapchain`.
+        unsafe fn ensure_quads(&mut self, count: usize) -> bool {
+            const LEAST: usize = 256 * 1024;
+            let bytes = count * Quad::SIZE;
+            if self.quads.as_ref().is_some_and(|made| made.size >= bytes) {
+                return true;
+            }
+            // SAFETY: no frame uses the old one after the wait.
+            unsafe {
+                vkDeviceWaitIdle(self.device);
+                self.drop_quads();
+                let size = bytes.next_power_of_two().max(LEAST);
+                self.quads = self.make_host_buffer(size, super::USAGE_VERTEX_BUFFER);
+            }
+            self.quads.is_some()
+        }
+
+        // SAFETY: as `ensure_quads`, once the device is idle.
+        unsafe fn drop_quads(&mut self) {
+            if let Some(old) = self.quads.take() {
+                // SAFETY: as this function.
+                unsafe { self.destroy_host_buffer(&old) };
+            }
+        }
+
+        // SAFETY: same contract as `make_swapchain`; `ensure_quads` made
+        // room for `batch`.
         unsafe fn draw(&mut self, batch: &Batch, scene: Option<&Drawn>) -> DrawOutcome {
             // SAFETY: waits are bounded and checked; a failed command
             // path reports Fallback so the caller rebuilds sync objects
             // instead of reusing possibly-signaled semaphores.
             unsafe {
                 use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
-                if self.commands.is_null() || self.fence.is_null() || self.vertex_mapped.is_null() {
+                if self.commands.is_null() || self.fence.is_null() {
                     return Fallback;
                 }
+                let Some(quads) = self.quads.as_ref() else {
+                    return Fallback;
+                };
                 let Some(swapchain) = self.swapchain.as_deref() else {
                     return Fallback;
                 };
@@ -3376,7 +3323,7 @@ mod renderer {
                 }
                 std::ptr::copy_nonoverlapping(
                     batch.quads.as_ptr(),
-                    self.vertex_mapped.cast::<Quad>(),
+                    quads.mapped.cast::<Quad>(),
                     batch.quads.len(),
                 );
                 if vkResetCommandBuffer(self.commands, 0) != OK {
@@ -3431,7 +3378,7 @@ mod renderer {
                 }
                 vkCmdBindPipeline(self.commands, 0, pipeline);
                 let offset = 0u64;
-                vkCmdBindVertexBuffers(self.commands, 0, 1, &self.vertex_buffer, &offset);
+                vkCmdBindVertexBuffers(self.commands, 0, 1, &quads.handle, &offset);
                 for (run, set) in batch.runs.iter().zip(run_sets.iter()) {
                     vkCmdBindDescriptorSets(
                         self.commands,
@@ -3545,18 +3492,7 @@ mod renderer {
                 self.drop_sync();
                 self.drop_descriptors();
                 self.drop_scene_buffers();
-                if !self.vertex_mapped.is_null() {
-                    vkUnmapMemory(self.device, self.vertex_memory);
-                    self.vertex_mapped = std::ptr::null_mut();
-                }
-                if !self.vertex_buffer.is_null() {
-                    vkDestroyBuffer(self.device, self.vertex_buffer, std::ptr::null());
-                    self.vertex_buffer = NULL;
-                }
-                if !self.vertex_memory.is_null() {
-                    vkFreeMemory(self.device, self.vertex_memory, std::ptr::null());
-                    self.vertex_memory = NULL;
-                }
+                self.drop_quads();
                 if !self.pool.is_null() {
                     // Command buffers die with the pool.
                     vkDestroyCommandPool(self.device, self.pool, std::ptr::null());
@@ -3781,6 +3717,15 @@ mod renderer {
         surface.show_again();
     }
 
+    /// Leaves `frame` to the Java painter, and says why once.
+    fn refuse(surface: &Surface, renderer: &mut Renderer, frame: &Arc<Frame>, reason: String) {
+        surface.refuse(frame);
+        if !renderer.refusals.contains(&reason) {
+            renderer.log(&format!("vulkan: Canvas draws a frame ({reason})"));
+            renderer.refusals.push(reason);
+        }
+    }
+
     // SAFETY: `renderer` is owned by the render thread calling this.
     unsafe fn prepare(renderer: &mut Renderer) -> bool {
         // SAFETY: as the callers state.
@@ -3881,6 +3826,7 @@ mod renderer {
                             on && unsafe { prepare(renderer) } && super::set_token_current(token);
                         if ready {
                             renderer.announced = false;
+                            renderer.refusals.clear();
                             clear_hud();
                         }
                         renderer.want(ready);
@@ -3989,8 +3935,7 @@ mod renderer {
                 continue 'outer;
             }
             // Look before taking: a frame this backend refuses
-            // stays in the surface, the mode turns off, and the
-            // Java painter takes it next.
+            // stays in the surface for the Java painter.
             let Some(frame) = surface.peek() else {
                 if surface.ended() {
                     break 'outer;
@@ -4022,13 +3967,25 @@ mod renderer {
                 };
                 let batch = crate::gpu::decode(&frame, screen);
                 if let Some(refused) = batch.unsupported {
-                    fallback(surface, renderer, &format!("frame refused ({refused:?})"));
+                    refuse(surface, renderer, &frame, format!("{refused:?}"));
                     continue 'outer;
                 }
                 // SAFETY: textures upload on this thread, between
-                // frames; a failure falls back untaken, as above.
-                if let Err(reason) = unsafe { renderer.ensure_textures(&batch, &frame.images) } {
-                    fallback(surface, renderer, reason);
+                // frames; a failure leaves the frame untaken, as above.
+                match unsafe { renderer.ensure_textures(&batch, &frame.images) } {
+                    Ok(()) => {}
+                    Err(Trouble::Frame(reason)) => {
+                        refuse(surface, renderer, &frame, reason.into());
+                        continue 'outer;
+                    }
+                    Err(Trouble::Device(reason)) => {
+                        fallback(surface, renderer, reason);
+                        continue 'outer;
+                    }
+                }
+                // SAFETY: as above.
+                if !unsafe { renderer.ensure_quads(batch.quads.len()) } {
+                    fallback(surface, renderer, "no buffer for the shapes");
                     continue 'outer;
                 }
                 // SAFETY: as above. Also in a program that goes on in 2D.
@@ -4043,6 +4000,7 @@ mod renderer {
                 if session_now() != session {
                     break 'outer;
                 }
+                surface.wait_front(Duration::from_millis(100));
                 // Still the frame decoded? A new run or a failure may
                 // have replaced it while texturing: look again.
                 if surface.take_matching(&frame).is_none() {
@@ -4052,9 +4010,12 @@ mod renderer {
                 // fence inside guards reuse.
                 let outcome = unsafe { renderer.draw(&batch, frame.scene.as_ref()) };
                 use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
+                if matches!(outcome, Presented | PresentedRecreate) {
+                    set_hud(&batch.texts, session);
+                    surface.presented();
+                }
                 match outcome {
                     Presented => {
-                        set_hud(&batch.texts, session);
                         if !renderer.announced {
                             renderer.announced = true;
                             renderer.log("vulkan: presenting Canvas (FIFO)");
