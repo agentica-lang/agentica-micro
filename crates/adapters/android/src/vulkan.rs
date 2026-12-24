@@ -5,14 +5,12 @@
 //! no new dependency (`ash` was rejected for one swapchain).
 //! `unsafe` lives only here, in `vulkan/renderer/scene.rs` and in `jni.rs`.
 //!
-//! `gpu.rs` decodes a frame's words into one batch of triangles —
-//! rects (rounded ones fanned), circles, lines with round caps,
-//! polygons by ear-clipping, and textured sprite quads with their
-//! atlas rect, rotation and tint — plus the frame's texts for the
-//! Java HUD overlay. No glyphs are drawn here; text keeps the
+//! `gpu.rs` decodes a frame's words into one batch of quads, one for
+//! each shape and sprite, plus the frame's texts for the Java HUD
+//! overlay. No glyphs are drawn here; text keeps the
 //! spike's HUD path. A frame this backend refuses (a tree, an
 //! unknown or truncated word, a crossed polygon, a sprite whose
-//! image is not held, or one past the vertex cap) is never taken:
+//! image is not held, or one past the cap of quads) is never taken:
 //! the mode turns off and the untouched Java painter draws it.
 //! Anything failing at runtime — no Vulkan, no graphics+present
 //! queue family, no usable format, a lost surface, a texture that
@@ -34,7 +32,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]
-pub(crate) use crate::gpu::{Batch, HUD_BYTES, HudText, Vertex};
+pub(crate) use crate::gpu::{Batch, HUD_BYTES, HudText, Quad};
 
 /// The run the frames belong to: bumped by `reset` before the program
 /// of a new run starts, so a renderer of an old run can never take its
@@ -312,10 +310,12 @@ mod renderer {
     mod scene;
 
     use super::{
-        ACTIVE, Batch, DrawOutcome, SESSION, Vertex, WANTED, classify_acquire, classify_present,
+        ACTIVE, Batch, DrawOutcome, Quad, SESSION, WANTED, classify_acquire, classify_present,
         clear_hud, set_hud,
     };
-    use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, ThrashGuard, Turn};
+    use crate::gpu::{
+        MAX_QUADS, MAX_TEXTURES, Screen, TextureCache, TextureKey, ThrashGuard, Turn,
+    };
     use crate::image::Image;
     use crate::scene::Drawn;
     use crate::surface::Surface;
@@ -336,8 +336,8 @@ mod renderer {
     const STAGE_FRAGMENT: i32 = 0x10;
     const NULL: *mut c_void = std::ptr::null_mut();
     // VkFormat.
-    const FLOATS_2: i32 = 103;
     const FLOATS_4: i32 = 109;
+    const BYTES_4: i32 = 37;
 
     /// pCode must be 4-byte aligned; a plain &[u8] is not.
     #[repr(align(4))]
@@ -2161,8 +2161,8 @@ mod renderer {
             render_pass: Handle,
             depth: Option<&scene::DepthState>,
         ) -> Option<(Handle, Handle)> {
-            const VERTEX: Spv<1188> = Spv(*include_bytes!("../shaders/canvas_vert.spv"));
-            const FRAGMENT: Spv<724> = Spv(*include_bytes!("../shaders/canvas_frag.spv"));
+            const VERTEX: Spv<3052> = Spv(*include_bytes!("../shaders/canvas_vert.spv"));
+            const FRAGMENT: Spv<2504> = Spv(*include_bytes!("../shaders/canvas_frag.spv"));
             if self.desc_layout.is_null() {
                 return None;
             }
@@ -2178,13 +2178,14 @@ mod renderer {
                 fragment: &FRAGMENT.0,
                 bindings: &[VertexBinding {
                     binding: 0,
-                    stride: Vertex::SIZE as u32,
-                    input_rate: 0,
+                    stride: Quad::SIZE as u32,
+                    input_rate: 1,
                 }],
                 attributes: &[
-                    attribute(0, FLOATS_2, 0),
-                    attribute(1, FLOATS_4, 8),
-                    attribute(2, FLOATS_2, 24),
+                    attribute(0, FLOATS_4, 0),
+                    attribute(1, FLOATS_4, 16),
+                    attribute(2, FLOATS_4, 32),
+                    attribute(3, BYTES_4, 48),
                 ],
                 cull_mode: 0,
                 depth,
@@ -2496,7 +2497,7 @@ mod renderer {
                     s_type: 12,
                     next: std::ptr::null(),
                     flags: 0,
-                    size: (MAX_VERTICES * Vertex::SIZE) as u64,
+                    size: (MAX_QUADS * Quad::SIZE) as u64,
                     usage: super::USAGE_VERTEX_BUFFER,
                     sharing_mode: 0,
                     queue_family_index_count: 0,
@@ -2636,7 +2637,7 @@ mod renderer {
 
         // SAFETY: same contract as `make_swapchain`. Creates the
         // descriptor layout, sampler and pool plus the white
-        // texture geometry samples, in locals first: a failure
+        // texture of a run with no sprite, in locals first: a failure
         // drops what this attempt made and leaves the fields null.
         unsafe fn make_textures(&mut self) -> bool {
             // SAFETY: checked creates; handles destroyed once, here
@@ -3373,13 +3374,11 @@ mod renderer {
                 if image as usize >= swapchain.views.len() {
                     return Fallback;
                 }
-                let mapped = self.vertex_mapped.cast::<Vertex>();
-                for (at, vertex) in batch.vertices.iter().enumerate() {
-                    mapped.add(at).write(Vertex {
-                        position: swapchain.turn.place(vertex.position),
-                        ..*vertex
-                    });
-                }
+                std::ptr::copy_nonoverlapping(
+                    batch.quads.as_ptr(),
+                    self.vertex_mapped.cast::<Quad>(),
+                    batch.quads.len(),
+                );
                 if vkResetCommandBuffer(self.commands, 0) != OK {
                     return Fallback;
                 }
@@ -3444,7 +3443,7 @@ mod renderer {
                         0,
                         std::ptr::null(),
                     );
-                    vkCmdDraw(self.commands, run.count, 1, run.first, 0);
+                    vkCmdDraw(self.commands, 6, run.count, 0, run.first);
                 }
                 vkCmdEndRenderPass(self.commands);
                 if vkEndCommandBuffer(self.commands) != OK {
@@ -4011,7 +4010,17 @@ mod renderer {
                     std::thread::sleep(Duration::from_millis(1));
                     continue 'outer;
                 }
-                let batch = crate::gpu::decode(&frame, [w, h]);
+                let Some((extent, turn)) = renderer.swapchain.as_ref().map(|s| (s.extent, s.turn))
+                else {
+                    continue 'outer;
+                };
+                let [across, _] = turn.image([extent.width, extent.height]);
+                let screen = Screen {
+                    dp: [w, h],
+                    density: across as f32 / w,
+                    turn,
+                };
+                let batch = crate::gpu::decode(&frame, screen);
                 if let Some(refused) = batch.unsupported {
                     fallback(surface, renderer, &format!("frame refused ({refused:?})"));
                     continue 'outer;

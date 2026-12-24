@@ -146,16 +146,21 @@ a swapchain the Rust render thread owns. Hand FFI to the NDK
 `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
 approval and size for one swapchain); `unsafe` is allowed there and
 in `jni.rs` only. `src/gpu.rs` is the pure half: it decodes the
-frame's words into one triangle batch — clear, rects (rounded ones
-fanned about their centre), circles, lines (shaft plus round caps),
-polygons by ear-clipping, and textured sprite quads (atlas source
-rect, rotation about the destination centre, tint) — grouped into
-runs by texture, with the texture cache's bookkeeping (bounded:
-24 textures, 24 MiB, least-recently-used eviction that never names
-a texture the frame being drawn samples). One pipeline serves
-both: geometry samples a 1x1 white texture at uv (0, 0), sprites
-sample their uploaded image, and the fragment multiplies color by
-texel either way. A resize recreates the swapchain at the pixel
+frame's words into one batch of quads, the instances of one buffer: a
+shape, a sprite (atlas source rect, rotation about the destination
+centre, tint) or a triangle of a polygon (by ear-clipping) each. A
+circle, a line and a rounded rect are the same box with round corners:
+`canvas.frag` works out how much of a pixel it covers, so their edges
+are smooth, as those of the Java painter. Those of a plain rect and of
+a polygon are hard, so two that touch show no seam. The quads are
+grouped into runs by texture, with the texture cache's bookkeeping
+(bounded: 24 textures, 24 MiB, least-recently-used eviction that never
+names a texture the frame being drawn samples). One pipeline serves
+all; a shape samples nothing, so only a sprite of another image cuts a
+run, and one with no sprite binds a 1x1 white texture. To check the
+edges, `fixtures/android/edges.agcb` shows one still frame by each
+painter in turn. For the cost, `crowd.agcb` logs a line for a normal
+and for a heavy frame with each painter. A resize recreates the swapchain at the pixel
 size; the program still sees dp. On a turned screen the images keep
 the sides of the panel and the vertices are drawn turned
 (`Turn` in `src/gpu.rs`), so Android has nothing to turn or stretch.
@@ -166,8 +171,8 @@ says `DEVICE` for the surface when the GPU does not compose it.
 `Canvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
-an image the frame does not hold, one past the 65,536-vertex
-cap, one sampling more textures than the cache holds, or any
+an image the frame does not hold, one past the cap of 65,536
+quads, one sampling more textures than the cache holds, or any
 clear whose alpha is not `0xFF` — is never taken from the surface:
 the mode turns off *for the session* (it is not a per-frame skip;
 later frames go to Java too, until the program asks again or a
