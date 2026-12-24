@@ -150,10 +150,10 @@ impl Value {
         }
     }
 
-    /// `*self = value`. What holds no count is let go with no drop to run.
-    #[inline]
-    pub fn store(&mut self, value: Value) {
-        let plain = matches!(
+    /// Whether this is of a kind that holds no count.
+    #[inline(always)]
+    fn is_plain(&self) -> bool {
+        matches!(
             self.0,
             Repr::UInt64(_)
                 | Repr::Float32(_)
@@ -162,8 +162,21 @@ impl Value {
                 | Repr::Bool(_)
                 | Repr::Nil
                 | Repr::Void
-        );
-        if plain && !cfg!(feature = "profile") {
+        )
+    }
+
+    /// Lets go of what this holds. A plain value stays as it is.
+    #[inline(always)]
+    pub fn release(&mut self) {
+        if !self.is_plain() {
+            *self = Self::nil();
+        }
+    }
+
+    /// `*self = value`. What holds no count is let go with no drop to run.
+    #[inline]
+    pub fn store(&mut self, value: Value) {
+        if self.is_plain() && !cfg!(feature = "profile") {
             core::mem::forget(core::mem::replace(self, value));
         } else {
             *self = value;

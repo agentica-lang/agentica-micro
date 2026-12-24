@@ -18,6 +18,8 @@ use super::{At, Fault, Flow, HEAP_MARGIN, INTERNAL, Turn, Vm, WRONG_TAG};
 pub(super) enum Left {
     /// The last instruction read needs the rest of the VM. The pc is past it.
     Rest,
+    Call(Instr),
+    Return(Instr),
     Flow(Flow),
 }
 
@@ -314,6 +316,8 @@ impl Vm<'_> {
                         return Ok(Left::Flow(Flow::Yield));
                     }
                 }
+                Op::Call if !one => return Ok(Left::Call(i)),
+                Op::Return if !one => return Ok(Left::Return(i)),
                 _ => return Ok(Left::Rest),
             }
             if one {

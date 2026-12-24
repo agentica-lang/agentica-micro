@@ -87,7 +87,6 @@ impl Vm<'_> {
             pc: 0,
             base: window,
             result: window,
-            floor: self.state.registers.len(),
             native: true,
             tail: false,
         });
@@ -123,7 +122,6 @@ impl Vm<'_> {
                 self.state.natives.pop();
                 self.state.frames.pop();
                 *self.state.registers.get_mut(frame.base).ok_or(INTERNAL)? = value;
-                self.state.registers.truncate(frame.floor);
                 Ok(Flow::Next)
             }
             Next::Call {

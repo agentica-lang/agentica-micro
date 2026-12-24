@@ -53,9 +53,6 @@ struct Frame {
     base: usize,
     /// The absolute register that gets the result of `RETURN`.
     result: usize,
-    /// The length of the register file before this frame's call: what a frame
-    /// below may still use, and where `RETURN` cuts back to.
-    floor: usize,
     /// A native builtin's frame (`List.map` and the like): it has no
     /// instructions, its state is the top of `natives`, and it does not count
     /// toward `MAX_FRAMES`.
@@ -294,7 +291,6 @@ impl<'a> Vm<'a> {
             pc: 0,
             base: 0,
             result: 0,
-            floor: 0,
             native: false,
             tail: false,
         });
@@ -403,8 +399,18 @@ impl<'a> Vm<'a> {
         self.state.frames.last().copied().ok_or(INTERNAL.into())
     }
 
-    /// Makes the register file `len` long, new registers nil.
+    /// Makes the register file `len` long at least, new registers nil. It
+    /// stays at its longest: a frame that ends lets go of its values.
+    #[inline]
     fn grow(&mut self, len: usize) -> Result<(), Fault> {
+        if len <= self.state.registers.len() {
+            return Ok(());
+        }
+        self.lengthen(len)
+    }
+
+    #[cold]
+    fn lengthen(&mut self, len: usize) -> Result<(), Fault> {
         if len > MAX_REGISTERS {
             return Err(Code::RuntimeStackOverflow.into());
         }
@@ -444,16 +450,31 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Runs the instructions that stay in the frame and the one after them.
+    /// Runs the instructions that stay in a frame, with the calls and returns
+    /// between them, and the one after them.
     fn advance<H: Host>(&mut self, turn: &mut Turn, host: &mut H) -> Result<Flow, Diagnostic> {
-        let left = self.local(turn, host);
-        let top = self.top().map_err(|f| Diagnostic::new(f.code))?;
-        let outcome = match left {
-            Ok(local::Left::Flow(flow)) => Ok(flow),
-            Ok(local::Left::Rest) => self.exec(&top, turn, host),
-            Err(fault) => Err(fault),
-        };
-        outcome.map_err(|fault| self.failure(&top, &fault))
+        loop {
+            let left = self.local(turn, host);
+            let top = self.state.frames.last().ok_or(Diagnostic::new(INTERNAL))?;
+            let base = top.base;
+            let moved = match left {
+                Ok(local::Left::Call(i)) => self.call(base, usize::from(i.a), i.index()),
+                Ok(local::Left::Return(i)) if self.returns_to_code() => {
+                    self.leave(base, usize::from(i.a))
+                }
+                Ok(local::Left::Flow(flow)) => return Ok(flow),
+                Ok(local::Left::Rest | local::Left::Return(_)) => {
+                    let top = *top;
+                    let outcome = self.exec(&top, turn, host);
+                    return outcome.map_err(|fault| self.failure(&top, &fault));
+                }
+                Err(fault) => Err(fault),
+            };
+            if let Err(fault) = moved {
+                let top = self.top().map_err(|f| Diagnostic::new(f.code))?;
+                return Err(self.failure(&top, &fault));
+            }
+        }
     }
 
     /// The report of a fault of the last instruction that `frame` ran.
@@ -532,13 +553,12 @@ impl<'a> Vm<'a> {
         reason = "a frame slot is reserved before pushing"
     )]
     fn call(&mut self, base: usize, a: usize, function: usize) -> Result<(), Fault> {
-        let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
+        let callee = self.program.functions.get(function).ok_or(INTERNAL)?;
         if self.depth() >= MAX_FRAMES {
             return Err(Code::RuntimeStackOverflow.into());
         }
         let new_base = base.saturating_add(a);
         let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
-        let floor = self.state.registers.len();
         self.grow(new_base.saturating_add(registers))?;
         self.state
             .frames
@@ -549,7 +569,6 @@ impl<'a> Vm<'a> {
             pc: 0,
             base: new_base,
             result: new_base,
-            floor,
             native: false,
             tail: false,
         });
@@ -557,9 +576,9 @@ impl<'a> Vm<'a> {
     }
 
     /// The frame is replaced: the parameters move down to `R[0..]`, and the
-    /// registers above them that no frame below needs are freed.
+    /// registers above them let go of their values.
     fn tail_call(&mut self, base: usize, a: usize, function: usize) -> Result<(), Fault> {
-        let callee = *self.program.functions.get(function).ok_or(INTERNAL)?;
+        let callee = self.program.functions.get(function).ok_or(INTERNAL)?;
         let params = usize::try_from(callee.params).map_err(|_| INTERNAL)?;
         let registers = usize::try_from(callee.registers).map_err(|_| INTERNAL)?;
         for n in 0..params {
@@ -568,17 +587,8 @@ impl<'a> Vm<'a> {
             let value = mem::replace(self.register_mut(base, a.saturating_add(n))?, Value::nil());
             *self.register_mut(base, n)? = value;
         }
-        let (floor, old) = {
-            let frame = self.top()?;
-            (frame.floor, self.registers_of(frame.function)?)
-        };
-        self.clear(
-            base.saturating_add(params),
-            base.saturating_add(old).min(floor),
-        );
-        self.state
-            .registers
-            .truncate(floor.max(base.saturating_add(params)));
+        let old = self.registers_of(self.top()?.function)?;
+        self.clear(base.saturating_add(params), base.saturating_add(old));
         self.grow(base.saturating_add(registers))?;
         let frame = self.state.frames.last_mut().ok_or(INTERNAL)?;
         frame.function = function;
@@ -592,12 +602,31 @@ impl<'a> Vm<'a> {
         Ok(usize::try_from(callee.registers).map_err(|_| INTERNAL)?)
     }
 
-    /// Sets the registers `[from, to)` to nil: a frame that ends inside the
-    /// caller's window must not keep its values (and resources) alive there.
+    /// Lets go of the values in the registers `[from, to)`: a frame that ends
+    /// must not keep them (and their resources) alive.
     fn clear(&mut self, from: usize, to: usize) {
         if let Some(slots) = self.state.registers.get_mut(from..to) {
-            slots.fill_with(Value::nil);
+            slots.iter_mut().for_each(Value::release);
         }
+    }
+
+    /// Whether the top frame returns to one that runs instructions: not to a
+    /// native one, nor out of the task.
+    fn returns_to_code(&self) -> bool {
+        matches!(self.state.frames.as_slice(), [.., below, _] if !below.native)
+    }
+
+    /// Ends the top frame, with its result put where its caller wants it.
+    fn leave(&mut self, base: usize, a: usize) -> Result<(), Fault> {
+        // Moved out, so R[a] is nil afterwards: unlike the C VM, which copies.
+        // Not visible in compiler output.
+        let value = mem::replace(self.register_mut(base, a)?, Value::nil());
+        let done = self.state.frames.pop().ok_or(INTERNAL)?;
+        let registers = self.registers_of(done.function)?;
+        self.clear(base, base.saturating_add(registers));
+        let slot = self.state.registers.get_mut(done.result);
+        slot.ok_or(INTERNAL)?.store(value);
+        Ok(())
     }
 
     fn ret<H: Host>(
@@ -607,21 +636,13 @@ impl<'a> Vm<'a> {
         turn: &mut Turn,
         host: &mut H,
     ) -> Result<Flow, Fault> {
-        // Moved out, so R[a] is nil afterwards: unlike the C VM, which copies.
-        // Not visible in compiler output.
-        let value = mem::replace(self.register_mut(base, a)?, Value::nil());
-        let done = self.state.frames.pop().ok_or(INTERNAL)?;
-        if self.state.frames.is_empty() {
+        if self.state.frames.len() == 1 {
+            let value = mem::replace(self.register_mut(base, a)?, Value::nil());
+            self.state.frames.pop();
             self.state.result = Some(value);
             return Ok(Flow::Done);
         }
-        let registers = self.registers_of(done.function)?;
-        self.clear(
-            done.base,
-            done.base.saturating_add(registers).min(done.floor),
-        );
-        *self.state.registers.get_mut(done.result).ok_or(INTERNAL)? = value;
-        self.state.registers.truncate(done.floor);
+        self.leave(base, a)?;
         if self.state.frames.last().is_some_and(|f| f.native) {
             return self.resume_native(turn, true, host);
         }
