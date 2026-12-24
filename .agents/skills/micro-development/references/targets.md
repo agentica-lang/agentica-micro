@@ -65,7 +65,7 @@ An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
 on the screen.
 `unsafe` is allowed in `src/jni.rs` and, for the Vulkan backend,
-`src/vulkan.rs` only. `just android PROGRAM.agcb` builds
+`src/vulkan.rs` and `src/vulkan/` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
 `fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
@@ -178,6 +178,31 @@ devices and shapes always run. Polygon work is bounded too: past
 check that catches crossed polygons runs only up to 512 points —
 a crossed polygon larger than that may fill differently here
 than in Java (an ear clip over a self-crossing outline).
+
+The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
+of a mesh and the axes) travel in the frame beside its words, so the Java
+painter never sees them. `src/scene.rs` is the host module, `src/mesh.rs` checks
+the bytes, `src/space.rs` has the matrices, and `src/vulkan/renderer/scene.rs`
+draws. The first frame with a mesh makes a second render pass, with a depth
+buffer, for the images of the swapchain; it goes away with them, so it follows
+their size and turn. In that pass the meshes come first and the shapes of
+`Canvas` after them, with no depth test, by the same shaders. A frame with no
+mesh takes the pass it always had. The parts of a frame are the instances of one
+buffer, sorted by mesh, so each mesh is one draw whatever its parts. A mesh is
+uploaded at the first frame that shows it, and freed after the program and the
+frames have dropped it. `Scene.available` is true also while a hidden app has no
+window, and its frame waits for the window.
+
+To check it: `fixtures/android/scene.agcb` (turn the screen each way, leave and
+come back; a touch on the left half sends Vulkan away) and, for the cost,
+`scene-steps.agcb`, which logs a line for each step. Moto G6 Plus (Adreno 508):
+60 frames a second in all its steps, up to 1,600 parts, 150 meshes in a frame,
+or 320,000 triangles. The program takes 8 to 19 us for each part, its own loop
+included, so the parts are what fills a frame: 1,600 of them take 12.5 ms. The
+validation layers of Khronos report nothing: push the `x86_64` library to
+`/data/local/debug/vulkan` of an emulator with `adb root` and `setenforce 0`,
+and set `debug.vulkan.layers` to `VK_LAYER_KHRONOS_validation`.
+
 There is no glyph rendering in Vulkan: a frame's texts are
 captured instead and, after a frame is successfully presented,
 the transparent screen view over the surface draws only those

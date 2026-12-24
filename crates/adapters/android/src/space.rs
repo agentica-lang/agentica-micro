@@ -1,10 +1,29 @@
-//! The arithmetic of `Scene`: where a mesh is in the world. The axes and the order of the turns are in
+//! The arithmetic of `Scene`: where a mesh is in the world, and where the
+//! world is on the screen. The axes and the order of the turns are in
 //! `boards/android/scene.agc`.
+
+#[cfg_attr(not(target_os = "android"), allow(unused_imports))]
+use crate::gpu::Turn;
 
 pub(crate) type Vector = [f32; 3];
 
+/// What a camera sees; `scene.agc` has the same numbers.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const NEAR: f32 = 0.1;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+const FAR: f32 = 1000.0;
+
 fn dot(a: Vector, b: Vector) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn cross(a: Vector, b: Vector) -> Vector {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// `None` for a vector with no length, or none that a float holds.
@@ -51,6 +70,14 @@ impl Place {
             row
         }))
     }
+
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub(crate) fn is_finite(&self) -> bool {
+        self.0
+            .as_flattened()
+            .iter()
+            .all(|number| number.is_finite())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +86,37 @@ pub(crate) struct Camera {
     /// The way it looks, of length 1.
     pub(crate) ahead: Vector,
     pub(crate) degrees: f32,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl Camera {
+    /// The matrix, by columns, from the world to the clip space of Vulkan (y
+    /// goes down, z from 0 to 1) in an image of `sides` that is drawn turned.
+    pub(crate) fn matrix(&self, turn: Turn, sides: [u32; 2]) -> [[f32; 4]; 4] {
+        let ahead = self.ahead;
+        let top = if ahead[1].abs() < 0.9999 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [0.0, 0.0, ahead[1].signum()]
+        };
+        let right = unit(cross(ahead, top)).unwrap_or([1.0, 0.0, 0.0]);
+        let up = cross(right, ahead);
+        let [width, height] = turn.image(sides);
+        let scale = 1.0 / (self.degrees.to_radians() / 2.0).tan();
+        let depth = FAR / (FAR - NEAR);
+        let (x, y) = (scale * height as f32 / width as f32, -scale);
+        let column = |right: f32, up: f32, ahead: f32, near: f32| {
+            let [across, down] = turn.place([x * right, y * up]);
+            [across, down, depth * (ahead - near), ahead]
+        };
+        let eye = self.eye.map(|x| -x);
+        [
+            column(right[0], up[0], ahead[0], 0.0),
+            column(right[1], up[1], ahead[1], 0.0),
+            column(right[2], up[2], ahead[2], 0.0),
+            column(dot(right, eye), dot(up, eye), dot(ahead, eye), NEAR),
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -102,5 +160,44 @@ mod tests {
         let got = moved(&body.join(&arm), hand);
         assert!(near(&got, &moved(&body, moved(&arm, hand))), "{got:?}");
         assert!(near(&got, &[10.0, 5.0, -2.0]), "{got:?}");
+    }
+
+    /// Where a point of the world falls: across, down and the depth.
+    fn seen(camera: &Camera, turn: Turn, sides: [u32; 2], [x, y, z]: Vector) -> Vector {
+        let m = camera.matrix(turn, sides);
+        let clip: [f32; 4] =
+            std::array::from_fn(|i| m[0][i] * x + m[1][i] * y + m[2][i] * z + m[3][i]);
+        [clip[0], clip[1], clip[2]].map(|x| x / clip[3])
+    }
+
+    #[test]
+    fn the_camera_sees_y_up_and_the_near_before_the_far() {
+        let camera = Camera {
+            eye: [0.0, 0.0, 10.0],
+            ahead: [0.0, 0.0, -1.0],
+            degrees: 90.0,
+        };
+        let sides = [100, 200];
+        let see = |at| seen(&camera, Turn::None, sides, at);
+        assert!(near(&see([0.0, 0.0, 0.0])[..2], &[0.0, 0.0]));
+        // 10 away, 90 degrees see 10 up, and half as much across.
+        assert!(near(&see([5.0, 10.0, 0.0])[..2], &[1.0, -1.0]));
+        assert!(near(&see([0.0, 0.0, 10.0 - NEAR])[2..], &[0.0]));
+        assert!(near(&see([0.0, 0.0, 10.0 - FAR])[2..], &[1.0]));
+        assert!(see([0.0, 0.0, 1.0])[2] < see([0.0, 0.0, 0.0])[2]);
+        // On a turned screen the image has the sides of the panel.
+        let turned = seen(&camera, Turn::Quarter, [200, 100], [5.0, 10.0, 0.0]);
+        assert!(near(&turned[..2], &Turn::Quarter.place([1.0, -1.0])));
+    }
+
+    #[test]
+    fn a_camera_that_looks_straight_down_has_a_top() {
+        let camera = Camera {
+            eye: [0.0, 10.0, 0.0],
+            ahead: [0.0, -1.0, 0.0],
+            degrees: 90.0,
+        };
+        let got = seen(&camera, Turn::None, [100, 100], [5.0, 0.0, -10.0]);
+        assert!(near(&got[..2], &[0.5, -1.0]), "{got:?}");
     }
 }

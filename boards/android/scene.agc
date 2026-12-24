@@ -3,9 +3,6 @@
 # only, under what `Canvas` draws in the same frame, and `Canvas.present`
 # shows both.
 #
-# The app does not draw meshes yet: `available` is always `false`, and `draw`
-# and `part` are RUNTIME-HOST. The rest is the contract they will have.
-#
 # A frame: `Canvas.clear(sky)`, which drops what the frame had, then the
 # meshes, then the shapes and texts of `Canvas`, then `Canvas.present()`. The
 # camera and the light stay from one frame to the next.

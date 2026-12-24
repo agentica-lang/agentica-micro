@@ -357,7 +357,7 @@ fn run_first(
 ) -> Result<(), String> {
     let surface = &*program.surface;
     let canvas = Canvas::new(surface, pictures);
-    let scene = Scene::new(&canvas, &|| false);
+    let scene = Scene::new(&canvas, &crate::vulkan::wanted);
     let sound = sound.map(Sound::new);
     let phone = phone.map(Phone::new);
     let result = canvas.with_functions(|canvas_registry| {
@@ -924,6 +924,15 @@ pub mod tests {
         assert_eq!(said[0], ["vulkan false"]);
         assert_eq!(said[1], ["frame 2"]);
         assert_eq!(said[2], ["vulkan false", "frame 3"]);
+    }
+
+    #[test]
+    fn the_scene_fixture_goes_on_without_vulkan() {
+        let bytes = include_bytes!("../../../../fixtures/android/scene.agcb");
+        let (result, frames, log) = play(bytes, &[Event::Down(0, 1.0, 1.0), Event::Back]);
+        assert_eq!((result, log), (Ok(()), vec!["vulkan false".to_string()]));
+        // The last one has the shapes of `Canvas`, and no mesh.
+        assert_eq!(frames.last().unwrap()[..3], [1, 0xFF20_3040, 2]);
     }
 
     #[test]

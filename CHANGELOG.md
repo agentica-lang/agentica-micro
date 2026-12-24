@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- Android `Scene` (`boards/android/scene.agc`): simple 3D with Vulkan. A
+  program makes meshes from bytes, sets a camera and a light, and draws the
+  meshes, also as parts joined to other ones, under what `Canvas` draws in the
+  same frame. `Scene.available()` says whether the phone shows them. A program
+  that does not use it draws as before.
+
+### Fixed
+
+- Three values that Android `Canvas.vulkan` gave to Vulkan were wrong by its
+  specification: the kind of the view of a screen image, the stage that waits
+  for an uploaded image, and what happens to a stencil that is not there.
+
 ## [0.5.0] - 2026-12-24
 
 ### Changed

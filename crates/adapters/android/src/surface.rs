@@ -63,7 +63,7 @@ impl Event {
 }
 
 /// The words `canvas` writes and `Frame.java` reads, and the images they
-/// name. No renderer draws the scene yet.
+/// name. Only Vulkan draws the scene, under the shapes.
 #[derive(Debug, Default, PartialEq)]
 pub struct Frame {
     pub words: Vec<u32>,
