@@ -10,15 +10,16 @@ use std::ffi::c_void;
 use std::sync::{Arc, Weak};
 
 use super::{
-    AttachmentDescription, AttachmentReference, BufferCreateInfo, ClearValue, Extent3d, FLOATS_4,
-    FormatProperties, FramebufferCreateInfo, Handle, ImageCreateInfo, ImageViewCreateInfo,
-    MemoryAllocateInfo, MemoryRequirements, NULL, OK, PipelineSpec, RenderPassCreateInfo, Renderer,
-    STAGE_VERTEX, Spv, SubpassDependency, SubpassDescription, Swapchain, VertexAttribute,
-    VertexBinding, vkAllocateMemory, vkBindBufferMemory, vkBindImageMemory, vkCmdBindPipeline,
-    vkCmdBindVertexBuffers, vkCreateBuffer, vkCreateFramebuffer, vkCreateImage, vkCreateImageView,
-    vkCreateRenderPass, vkDestroyBuffer, vkDestroyFramebuffer, vkDestroyImage, vkDestroyImageView,
-    vkDestroyPipeline, vkDestroyPipelineLayout, vkDestroyRenderPass, vkDeviceWaitIdle,
-    vkFreeMemory, vkGetBufferMemoryRequirements, vkGetImageMemoryRequirements,
+    AttachmentDescription, AttachmentReference, BYTES_4, BufferCreateInfo, ClearValue, Extent3d,
+    FLOATS_4, FormatProperties, FramebufferCreateInfo, Handle, ImageCreateInfo,
+    ImageViewCreateInfo, MemoryAllocateInfo, MemoryRequirements, NULL, OK, PipelineSpec,
+    RenderPassCreateInfo, Renderer, STAGE_VERTEX, Spv, SubpassDependency, SubpassDescription,
+    Swapchain, VertexAttribute, VertexBinding, vkAllocateMemory, vkBindBufferMemory,
+    vkBindImageMemory, vkCmdBindPipeline, vkCmdBindVertexBuffers, vkCreateBuffer,
+    vkCreateFramebuffer, vkCreateImage, vkCreateImageView, vkCreateRenderPass, vkDestroyBuffer,
+    vkDestroyFramebuffer, vkDestroyImage, vkDestroyImageView, vkDestroyPipeline,
+    vkDestroyPipelineLayout, vkDestroyRenderPass, vkDeviceWaitIdle, vkFreeMemory,
+    vkGetBufferMemoryRequirements, vkGetImageMemoryRequirements,
     vkGetPhysicalDeviceFormatProperties, vkMapMemory,
 };
 use crate::mesh::{self, Mesh};
@@ -28,7 +29,6 @@ use crate::scene::{Drawn, Instance, MAX_PARTS};
 /// table of required formats of the specification).
 const DEPTH_FORMATS: [i32; 2] = [126, 125];
 const FLOATS_3: i32 = 106;
-const BYTES_4: i32 = 37;
 
 /// Everything is nearer than this.
 pub(super) const CLEAR_DEPTH: ClearValue = ClearValue {

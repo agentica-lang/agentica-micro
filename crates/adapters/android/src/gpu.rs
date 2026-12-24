@@ -1,32 +1,27 @@
 //! The pure half of the Vulkan Canvas backend: a frame's words
 //! (`canvas.rs`, read as `Frame.java` reads them) become one batch of
-//! triangles, grouped into runs by the texture they sample. There is
+//! quads, grouped into runs by the texture they sample. There is
 //! no Vulkan and no `unsafe` here, so every shape — and the texture
 //! cache's bookkeeping — is tested on the host. `vulkan.rs` uploads
 //! and draws what this builds, and anything this refuses
 //! (`Batch::unsupported`) is left for the Java painter untouched.
 //!
-//! The vertex is one shape for geometry and for sprites: geometry
-//! carries uv (0, 0) and samples the renderer's 1x1 white texture,
-//! so its color comes through alone; a sprite carries its tint as
-//! the color and its atlas rect as the uv. Index arithmetic here
-//! assumes a 64-bit `usize`: the justfile builds arm64 and x86_64 only.
+//! A circle, a line and a rounded rect are the same box with round
+//! corners, whose edge `canvas.frag` works out for each pixel. A shape
+//! samples no texture, so it stays in the run of the sprites around it.
+//! Index arithmetic here assumes a 64-bit `usize`: the justfile builds
+//! arm64 and x86_64 only.
 
 use std::sync::Arc;
 
 use crate::image::Image;
 use crate::surface::Frame;
 
+/// The most quads one frame may take: a shape, a sprite or a triangle of
+/// a polygon each. Past it the frame is not drawn partly: it falls back
+/// to the Java painter whole.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const SEGMENTS: usize = 24;
-
-/// Segments one rounded corner takes.
-const CORNER_SEGMENTS: usize = 6;
-
-/// The most vertices one frame may take. Past it the frame is not
-/// drawn partly: it falls back to the Java painter whole.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const MAX_VERTICES: usize = 65_536;
+pub(crate) const MAX_QUADS: usize = 65_536;
 
 /// The most points one polygon may take to the ear clip. The clip
 /// scans the remaining points for every candidate ear, so its
@@ -112,27 +107,53 @@ impl Turn {
     }
 }
 
-/// One vertex: a clip position, then the color as `0xAARRGGBB`
-/// floats, then the texture uv.
+/// One quad, as `canvas.vert` reads it.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub struct Vertex {
-    pub position: [f32; 2],
-    pub color: [f32; 4],
-    pub uv: [f32; 2],
+pub struct Quad {
+    /// Clip positions, clockwise from the top left one. A triangle has
+    /// its last point twice.
+    pub corners: [[f32; 2]; 4],
+    /// A sprite: the uv of the top left corner and of the bottom right
+    /// one. A shape: `FLAT`, or half of its sides and its radius in
+    /// pixels, then -1.
+    pub detail: [f32; 4],
+    /// Red, green, blue and alpha.
+    pub color: [u8; 4],
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-impl Vertex {
+impl Quad {
     pub(crate) const SIZE: usize = std::mem::size_of::<Self>();
+    /// Fills all of its corners.
+    const FLAT: [f32; 4] = [0.0, 0.0, 0.0, -1.0];
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<Vertex>() == 32);
-    assert!(std::mem::offset_of!(Vertex, color) == 8);
-    assert!(std::mem::offset_of!(Vertex, uv) == 24);
+    assert!(std::mem::size_of::<Quad>() == 52);
+    assert!(std::mem::offset_of!(Quad, detail) == 32);
+    assert!(std::mem::offset_of!(Quad, color) == 48);
 };
+
+/// Where a frame is drawn.
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) struct Screen {
+    /// The sides that the program sees.
+    pub dp: [f32; 2],
+    /// Pixels in a dp.
+    pub density: f32,
+    pub turn: Turn,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl Screen {
+    fn clip(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        self.turn
+            .place([2.0 * x / self.dp[0] - 1.0, 2.0 * y / self.dp[1] - 1.0])
+    }
+}
 
 /// One `Canvas.text` of a frame, in dp, for the Java HUD overlay:
 /// no glyphs are drawn on the GPU path, so a frame's texts travel
@@ -174,7 +195,7 @@ impl TextureKey {
         }
     }
 
-    /// The cache key of the 1x1 white texture geometry samples.
+    /// The cache key of the 1x1 white texture, bound for a run with no sprite.
     pub(crate) const WHITE: Self = Self {
         id: u32::MAX,
         token: 0,
@@ -204,8 +225,8 @@ pub enum Unsupported {
     /// A polygon the ear clip cannot triangulate (it crosses
     /// itself): the Java path fills it its own way.
     Polygon,
-    /// The frame would take more than `MAX_VERTICES` vertices.
-    TooManyVertices,
+    /// The frame would take more than `MAX_QUADS` quads.
+    TooManyQuads,
     /// A sprite names an image the frame does not hold.
     ImageMissing,
     /// Any clear whose alpha is not `0xFF`. The Java painter
@@ -221,7 +242,7 @@ pub enum Unsupported {
     TooManyTexts,
 }
 
-/// A run of vertices sampling one texture (`None`: the white one).
+/// A run of quads whose sprites sample one texture (`None`: it has none).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct DrawRun {
@@ -235,7 +256,7 @@ pub struct DrawRun {
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct Batch {
     pub clear: [f32; 4],
-    pub vertices: Vec<Vertex>,
+    pub quads: Vec<Quad>,
     pub runs: Vec<DrawRun>,
     pub texts: Vec<HudText>,
     pub unsupported: Option<Unsupported>,
@@ -270,6 +291,12 @@ fn color(word: u32) -> [f32; 4] {
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn channels(word: u32) -> [u8; 4] {
+    let [alpha, red, green, blue] = word.to_be_bytes();
+    [red, green, blue, alpha]
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn number(word: u32) -> f32 {
     f32::from_bits(word)
 }
@@ -279,164 +306,127 @@ fn finite(values: &[f32]) -> bool {
     values.iter().all(|value| value.is_finite())
 }
 
-/// Accumulates vertices, closing a run whenever the sampled
-/// texture changes, so consecutive shapes on one texture draw as
-/// one call and the draw order is the frame's own.
+/// Accumulates quads, closing a run only when a sprite samples another
+/// texture than the ones before it: the draw order is the frame's own.
 struct Builder {
-    vertices: Vec<Vertex>,
+    screen: Screen,
+    quads: Vec<Quad>,
     runs: Vec<DrawRun>,
     texture: Option<TextureKey>,
-    start: u32,
+    start: usize,
 }
 
 impl Builder {
-    fn new() -> Self {
+    fn new(screen: Screen) -> Self {
         Self {
-            vertices: Vec::new(),
+            screen,
+            quads: Vec::new(),
             runs: Vec::new(),
             texture: None,
             start: 0,
         }
     }
 
-    /// Whether `count` more vertices stay under the cap.
-    fn fits(&self, count: usize) -> bool {
-        self.vertices.len() + count <= MAX_VERTICES
+    fn restart(&mut self) {
+        self.quads.clear();
+        self.runs.clear();
+        self.texture = None;
+        self.start = 0;
     }
 
-    fn begin(&mut self, texture: Option<TextureKey>) {
-        if self.texture != texture {
+    /// Whether `count` more quads stay under the cap.
+    fn fits(&self, count: usize) -> bool {
+        self.quads.len() + count <= MAX_QUADS
+    }
+
+    fn sample(&mut self, texture: TextureKey) {
+        if self.texture.is_some_and(|other| other != texture) {
             self.close();
-            self.texture = texture;
-            self.start = self.vertices.len() as u32;
         }
+        self.texture = Some(texture);
     }
 
     fn close(&mut self) {
-        let count = self.vertices.len() as u32 - self.start;
-        if count > 0 {
+        let end = self.quads.len();
+        if end > self.start {
             self.runs.push(DrawRun {
-                first: self.start,
-                count,
+                first: self.start as u32,
+                count: (end - self.start) as u32,
                 texture: self.texture,
             });
         }
-        self.start = self.vertices.len() as u32;
+        self.start = end;
     }
 
-    fn vertex(&mut self, at: [f32; 2], rgba: [f32; 4], uv: [f32; 2]) {
-        self.vertices.push(Vertex {
-            position: at,
-            color: rgba,
-            uv,
+    /// The corners are in dp.
+    fn quad(&mut self, corners: [[f32; 2]; 4], detail: [f32; 4], color: [u8; 4]) {
+        self.quads.push(Quad {
+            corners: corners.map(|corner| self.screen.clip(corner)),
+            detail,
+            color,
         });
     }
 
-    fn tri(&mut self, a: Vertex, b: Vertex, c: Vertex) {
-        self.vertices.extend([a, b, c]);
-    }
-}
-
-fn clip(x: f32, y: f32, dp: [f32; 2]) -> [f32; 2] {
-    [2.0 * x / dp[0] - 1.0, 2.0 * y / dp[1] - 1.0]
-}
-
-fn point(x: f32, y: f32, rgba: [f32; 4], dp: [f32; 2]) -> Vertex {
-    Vertex {
-        position: clip(x, y, dp),
-        color: rgba,
-        uv: [0.0, 0.0],
-    }
-}
-
-/// The quad of corners `tl, tr, br, bl` as two triangles.
-fn quad(out: &mut Builder, corners: [Vertex; 4]) {
-    let [tl, tr, br, bl] = corners;
-    out.tri(tl, tr, br);
-    out.tri(tl, br, bl);
-}
-
-/// One filled disc as a triangle fan around its centre.
-fn disc(out: &mut Builder, x: f32, y: f32, radius: f32, rgba: [f32; 4], dp: [f32; 2]) {
-    let center = point(x, y, rgba, dp);
-    let rim = |i: usize| {
-        let angle = std::f32::consts::TAU * i as f32 / SEGMENTS as f32;
-        point(x + radius * angle.cos(), y + radius * angle.sin(), rgba, dp)
-    };
-    for i in 0..SEGMENTS {
-        out.tri(center, rim(i), rim(i + 1));
-    }
-}
-
-fn rect(out: &mut Builder, place: [f32; 4], radius: f32, rgba: [f32; 4], dp: [f32; 2]) {
-    let (x, y, w, h) = (place[0], place[1], place[2], place[3]);
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    // A NaN radius takes the plain path, like a dead one.
-    let r = if radius > 0.0 {
-        radius.min(w / 2.0).min(h / 2.0)
-    } else {
-        0.0
-    };
-    if r == 0.0 {
-        quad(
-            out,
+    /// The box around `centre` with half sides `half` and round corners,
+    /// its first side along `axis`, of length 1. All in dp.
+    fn round(
+        &mut self,
+        centre: [f32; 2],
+        axis: [f32; 2],
+        half: [f32; 2],
+        radius: f32,
+        color: [u8; 4],
+    ) {
+        let density = self.screen.density;
+        let [along, across] = half.map(|side| side + 0.5 / density);
+        let corner = |right: f32, down: f32| {
             [
-                point(x, y, rgba, dp),
-                point(x + w, y, rgba, dp),
-                point(x + w, y + h, rgba, dp),
-                point(x, y + h, rgba, dp),
+                centre[0] + right * along * axis[0] - down * across * axis[1],
+                centre[1] + right * along * axis[1] + down * across * axis[0],
+            ]
+        };
+        self.quad(
+            [
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
             ],
+            [half[0] * density, half[1] * density, radius * density, -1.0],
+            color,
         );
-        return;
-    }
-    // A rounded rect is convex: fan its sampled boundary about
-    // its centre — inside the fence, corners quarter by quarter.
-    let corners = [
-        (x + r, y + r, std::f32::consts::PI),
-        (x + w - r, y + r, -std::f32::consts::FRAC_PI_2),
-        (x + w - r, y + h - r, 0.0),
-        (x + r, y + h - r, std::f32::consts::FRAC_PI_2),
-    ];
-    let mut rim = Vec::with_capacity(4 * (CORNER_SEGMENTS + 1));
-    for (cx, cy, start) in corners {
-        for i in 0..=CORNER_SEGMENTS {
-            let angle = start + std::f32::consts::FRAC_PI_2 * i as f32 / CORNER_SEGMENTS as f32;
-            rim.push(point(cx + r * angle.cos(), cy + r * angle.sin(), rgba, dp));
-        }
-    }
-    let center = point(x + w / 2.0, y + h / 2.0, rgba, dp);
-    for i in 0..rim.len() {
-        out.tri(center, rim[i], rim[(i + 1) % rim.len()]);
     }
 }
 
-fn line(out: &mut Builder, ends: [[f32; 2]; 2], width: f32, rgba: [f32; 4], dp: [f32; 2]) {
-    let (x1, y1, x2, y2) = (ends[0][0], ends[0][1], ends[1][0], ends[1][1]);
-    if width <= 0.0 {
+fn rect(out: &mut Builder, [x, y, w, h]: [f32; 4], radius: f32, color: [u8; 4]) {
+    // A NaN radius takes the plain path, like a dead one.
+    if radius > 0.0 {
+        let half = [w / 2.0, h / 2.0];
+        let radius = radius.min(half[0]).min(half[1]);
+        out.round([x + half[0], y + half[1]], [1.0, 0.0], half, radius, color);
         return;
     }
-    // The Java painter strokes with round caps: a quad for the
-    // shaft and a disc on each end (a dot when the ends meet).
+    let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    out.quad(corners, Quad::FLAT, color);
+}
+
+/// With round ends, as the Java painter strokes: a dot when they meet.
+fn line(out: &mut Builder, [x1, y1, x2, y2]: [f32; 4], width: f32, color: [u8; 4]) {
     let (dx, dy) = (x2 - x1, y2 - y1);
     let length = dx.hypot(dy);
-    if length > 0.0 {
-        let (nx, ny) = (-dy / length * width / 2.0, dx / length * width / 2.0);
-        quad(
-            out,
-            [
-                point(x1 + nx, y1 + ny, rgba, dp),
-                point(x2 + nx, y2 + ny, rgba, dp),
-                point(x2 - nx, y2 - ny, rgba, dp),
-                point(x1 - nx, y1 - ny, rgba, dp),
-            ],
-        );
-    }
-    disc(out, x1, y1, width / 2.0, rgba, dp);
-    if length > 0.0 {
-        disc(out, x2, y2, width / 2.0, rgba, dp);
-    }
+    let axis = if length > 0.0 {
+        [dx / length, dy / length]
+    } else {
+        [1.0, 0.0]
+    };
+    let radius = width / 2.0;
+    out.round(
+        [x1 + dx / 2.0, y1 + dy / 2.0],
+        axis,
+        [length / 2.0 + radius, radius],
+        radius,
+        color,
+    );
 }
 
 /// Whether the source rect lies in a `columns` by `rows` image.
@@ -467,32 +457,18 @@ fn turn(corner: [f32; 2], centre: [f32; 2], degrees: f32) -> [f32; 2] {
     ]
 }
 
-fn sprite(
-    out: &mut Builder,
-    place: [f32; 4],
-    uvs: [[f32; 2]; 4],
-    rotation: f32,
-    tint: [f32; 4],
-    dp: [f32; 2],
-) {
-    let (x, y, w, h) = (place[0], place[1], place[2], place[3]);
+fn sprite(out: &mut Builder, place: [f32; 4], uvs: [f32; 4], rotation: f32, tint: [u8; 4]) {
+    let [x, y, w, h] = place;
     // With a negative `w` the drawn bounds are `[x, x - w]`, so
     // the centre uses the absolute size either way (as the
     // painter's). The corners carry their uvs with them, which
     // is what mirrors a negative width.
     let centre = [x + w.abs() / 2.0, y + h.abs() / 2.0];
-    let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-    let mut placed = [point(0.0, 0.0, tint, dp); 4];
-    for (vertex, (corner, uv)) in placed.iter_mut().zip(corners.iter().zip(uvs.iter())) {
-        let turned = if rotation == 0.0 {
-            *corner
-        } else {
-            turn(*corner, centre, rotation)
-        };
-        vertex.position = clip(turned[0], turned[1], dp);
-        vertex.uv = *uv;
+    let mut corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    if rotation != 0.0 {
+        corners = corners.map(|corner| turn(corner, centre, rotation));
     }
-    quad(out, placed);
+    out.quad(corners, uvs, tint);
 }
 
 fn cross(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
@@ -674,7 +650,8 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
 /// a dead size, a non-finite coordinate — skip their shape only,
 /// as the Java painter draws nothing for them either.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
+pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
+    let dp = screen.dp;
     let words = &frame.words;
     let mut batch = Batch {
         clear: [0.0, 0.0, 0.0, 1.0],
@@ -684,7 +661,7 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
         batch.unsupported = Some(Unsupported::Truncated);
         return batch;
     }
-    let mut out = Builder::new();
+    let mut out = Builder::new(screen);
     let mut hud_bytes = 0usize;
     let word = |at: usize| words.get(at).copied();
     let mut at = 0;
@@ -700,7 +677,7 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                     break 'words;
                 }
                 batch.clear = color(c);
-                out = Builder::new();
+                out.restart();
                 batch.texts.clear();
                 hud_bytes = 0;
                 at += 2;
@@ -719,18 +696,12 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                 };
                 let (x, y, w, h, r) = (number(x), number(y), number(w), number(h), number(r));
                 if finite(&[x, y, w, h]) && w > 0.0 && h > 0.0 {
-                    let radius = if r.is_finite() { r.max(0.0) } else { 0.0 };
-                    let needed = if radius > 0.0 {
-                        3 * 4 * (CORNER_SEGMENTS + 1)
-                    } else {
-                        6
-                    };
-                    if !out.fits(needed) {
-                        batch.unsupported = Some(Unsupported::TooManyVertices);
+                    let radius = if r.is_finite() { r } else { 0.0 };
+                    if !out.fits(1) {
+                        batch.unsupported = Some(Unsupported::TooManyQuads);
                         break 'words;
                     }
-                    out.begin(None);
-                    rect(&mut out, [x, y, w, h], radius, color(c), dp);
+                    rect(&mut out, [x, y, w, h], radius, channels(c));
                 }
                 at += 7;
             }
@@ -743,12 +714,11 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                 };
                 let (x, y, r) = (number(x), number(y), number(r));
                 if finite(&[x, y, r]) && r > 0.0 {
-                    if !out.fits(3 * SEGMENTS) {
-                        batch.unsupported = Some(Unsupported::TooManyVertices);
+                    if !out.fits(1) {
+                        batch.unsupported = Some(Unsupported::TooManyQuads);
                         break 'words;
                     }
-                    out.begin(None);
-                    disc(&mut out, x, y, r, color(c), dp);
+                    out.round([x, y], [1.0, 0.0], [r, r], r, channels(c));
                 }
                 at += 5;
             }
@@ -766,18 +736,12 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                 };
                 let values = [number(x1), number(y1), number(x2), number(y2), number(w)];
                 if finite(&values) && values[4] > 0.0 {
-                    if !out.fits(6 + 6 * SEGMENTS) {
-                        batch.unsupported = Some(Unsupported::TooManyVertices);
+                    if !out.fits(1) {
+                        batch.unsupported = Some(Unsupported::TooManyQuads);
                         break 'words;
                     }
-                    out.begin(None);
-                    line(
-                        &mut out,
-                        [[values[0], values[1]], [values[2], values[3]]],
-                        values[4],
-                        color(c),
-                        dp,
-                    );
+                    let [x1, y1, x2, y2, w] = values;
+                    line(&mut out, [x1, y1, x2, y2], w, channels(c));
                 }
                 at += 7;
             }
@@ -805,22 +769,18 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                     .iter()
                     .map(|pair| [number(pair[0]), number(pair[1])])
                     .collect();
-                let rgba = color(c);
                 if !points.iter().flatten().all(|value| value.is_finite()) {
                     at += 3 + count;
                     continue 'words;
                 }
                 match triangulate(&points) {
                     Some(triangles) => {
-                        if !out.fits(3 * triangles.len()) {
-                            batch.unsupported = Some(Unsupported::TooManyVertices);
+                        if !out.fits(triangles.len()) {
+                            batch.unsupported = Some(Unsupported::TooManyQuads);
                             break 'words;
                         }
-                        out.begin(None);
-                        for tri in triangles {
-                            for p in tri {
-                                out.vertex(clip(p[0], p[1], dp), rgba, [0.0, 0.0]);
-                            }
+                        for [a, b, last] in triangles {
+                            out.quad([a, b, last, last], Quad::FLAT, channels(c));
                         }
                     }
                     None => {
@@ -928,8 +888,8 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                     at += 14;
                     continue 'words;
                 }
-                if !out.fits(6) {
-                    batch.unsupported = Some(Unsupported::TooManyVertices);
+                if !out.fits(1) {
+                    batch.unsupported = Some(Unsupported::TooManyQuads);
                     break 'words;
                 }
                 let key = TextureKey::of(id, &image);
@@ -938,14 +898,13 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
                 let u1 = (source[0] + source[2]) as f32 / cols;
                 let v0 = source[1] as f32 / rows;
                 let v1 = (source[1] + source[3]) as f32 / rows;
-                out.begin(Some(key));
+                out.sample(key);
                 sprite(
                     &mut out,
                     place,
-                    [[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
+                    [u0, v0, u1, v1],
                     rotation,
-                    color(fields[13]),
-                    dp,
+                    channels(fields[13]),
                 );
                 at += 14;
             }
@@ -960,7 +919,7 @@ pub fn decode(frame: &Frame, dp: [f32; 2]) -> Batch {
         }
     }
     out.close();
-    batch.vertices = out.vertices;
+    batch.quads = out.quads;
     batch.runs = out.runs;
     batch
 }
@@ -1140,14 +1099,18 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Batch, DrawRun, HUD_BYTES, MAX_POLYGON_POINTS, MAX_TEXTS, MAX_TEXTURES, MAX_VERTICES,
-        THRASH_LIMIT, TextureCache, TextureKey, ThrashGuard, Turn, Unsupported, decode,
+        Batch, DrawRun, HUD_BYTES, MAX_POLYGON_POINTS, MAX_QUADS, MAX_TEXTS, MAX_TEXTURES, Quad,
+        Screen, THRASH_LIMIT, TextureCache, TextureKey, ThrashGuard, Turn, Unsupported, decode,
         triangulate,
     };
     use crate::image::Image;
     use crate::surface::Frame;
 
-    const DP: [f32; 2] = [100.0, 100.0];
+    const SCREEN: Screen = Screen {
+        dp: [100.0, 100.0],
+        density: 2.0,
+        turn: Turn::None,
+    };
     const RED: u32 = 0xFFFF_0000;
 
     fn word(x: f32) -> u32 {
@@ -1232,23 +1195,106 @@ mod tests {
         }
     }
 
+    fn near(corner: [f32; 2], want: [f32; 2]) -> bool {
+        (corner[0] - want[0]).abs() < 1e-5 && (corner[1] - want[1]).abs() < 1e-5
+    }
+
+    /// A corner in dp.
+    fn at(corner: [f32; 2]) -> [f32; 2] {
+        corner.map(|clip| (clip + 1.0) * 50.0)
+    }
+
     #[test]
-    fn a_plain_rect_is_a_quad_of_six() {
-        let batch = decode(&frame(rect_words(10.0, 20.0, 30.0, 40.0, 0.0)), DP);
+    fn a_plain_rect_fills_its_corners() {
+        let words = rect_words(10.0, 20.0, 30.0, 40.0, 0.0);
+        let batch = decode(&frame(words), SCREEN);
         assert_eq!(batch.unsupported, None);
-        assert_eq!(batch.vertices.len(), 6);
-        assert_eq!(runs(&batch), vec![(0, 6, None)]);
-        // (10,20)->(-0.8,-0.6) and (40,60)->(-0.2,0.2): y grows down.
-        let at = |i: usize| batch.vertices[i].position;
-        let near2 =
-            |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6;
-        assert!(near2(at(0), [-0.8, -0.6]), "{:?}", at(0));
-        assert!(near2(at(1), [-0.2, -0.6]), "{:?}", at(1));
-        assert!(near2(at(2), [-0.2, 0.2]), "{:?}", at(2));
-        assert!(near2(at(3), [-0.8, -0.6]), "{:?}", at(3));
-        assert!(near2(at(5), [-0.8, 0.2]), "{:?}", at(5));
-        assert_eq!(batch.vertices[0].color, [1.0, 0.0, 0.0, 1.0]);
-        assert_eq!(batch.vertices[0].uv, [0.0, 0.0]);
+        assert_eq!(runs(&batch), vec![(0, 1, None)]);
+        let quad = batch.quads[0];
+        let want = [[10.0, 20.0], [40.0, 20.0], [40.0, 60.0], [10.0, 60.0]];
+        for (corner, want) in quad.corners.into_iter().zip(want) {
+            assert!(near(at(corner), want), "{corner:?}");
+        }
+        assert_eq!(quad.detail, Quad::FLAT);
+        assert_eq!(quad.color, [0xFF, 0, 0, 0xFF]);
+    }
+
+    /// The box of each one, in dp and with the half pixel of its edge (a
+    /// quarter of a dp), and its half sides and radius, in pixels.
+    #[test]
+    fn round_shapes_are_one_box_with_an_edge() {
+        let circle = |r: f32| vec![3, word(50.0), word(50.0), word(r), RED];
+        let line = |[x1, y1, x2, y2]: [f32; 4], width: f32| {
+            let mut words = vec![4];
+            words.extend([x1, y1, x2, y2, width].map(word));
+            words.push(RED);
+            words
+        };
+        let rows = [
+            (
+                "circle",
+                circle(10.0),
+                [39.75, 39.75],
+                [60.25, 60.25],
+                [20.0, 20.0, 20.0],
+            ),
+            (
+                "rounded rect",
+                rect_words(10.0, 20.0, 40.0, 20.0, 4.0),
+                [9.75, 19.75],
+                [50.25, 40.25],
+                [40.0, 20.0, 8.0],
+            ),
+            (
+                "a radius past half of the short side",
+                rect_words(10.0, 20.0, 40.0, 20.0, 500.0),
+                [9.75, 19.75],
+                [50.25, 40.25],
+                [40.0, 20.0, 20.0],
+            ),
+            (
+                "line to the right",
+                line([10.0, 50.0, 90.0, 50.0], 10.0),
+                [4.75, 44.75],
+                [95.25, 55.25],
+                [90.0, 10.0, 10.0],
+            ),
+            (
+                "line up: its box is turned",
+                line([50.0, 90.0, 50.0, 10.0], 10.0),
+                [44.75, 95.25],
+                [55.25, 4.75],
+                [90.0, 10.0, 10.0],
+            ),
+            (
+                "line of length zero",
+                line([50.0, 50.0, 50.0, 50.0], 10.0),
+                [44.75, 44.75],
+                [55.25, 55.25],
+                [10.0, 10.0, 10.0],
+            ),
+        ];
+        for (name, words, first, third, [along, across, radius]) in rows {
+            let batch = decode(&frame(words), SCREEN);
+            assert_eq!(runs(&batch), vec![(0, 1, None)], "{name}");
+            let quad = batch.quads[0];
+            assert!(near(at(quad.corners[0]), first), "{name}: {quad:?}");
+            assert!(near(at(quad.corners[2]), third), "{name}: {quad:?}");
+            assert_eq!(quad.detail, [along, across, radius, -1.0], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_turned_screen_turns_the_quads() {
+        let turned = Screen {
+            turn: Turn::Quarter,
+            ..SCREEN
+        };
+        let words = rect_words(0.0, 0.0, 50.0, 100.0, 0.0);
+        let batch = decode(&frame(words), turned);
+        // The left half of the window is the top half of the image.
+        let want = [[1.0, -1.0], [1.0, 0.0], [-1.0, 0.0], [-1.0, -1.0]];
+        assert_eq!(batch.quads[0].corners, want);
     }
 
     #[test]
@@ -1259,67 +1305,22 @@ mod tests {
             rect_words(f32::NAN, 10.0, 10.0, 10.0, 0.0),
             vec![3, word(50.0), word(50.0), word(-2.0), RED],
         ] {
-            let batch = decode(&frame(words), DP);
+            let batch = decode(&frame(words), SCREEN);
             assert_eq!(batch.unsupported, None);
-            assert!(batch.vertices.is_empty());
+            assert!(batch.quads.is_empty());
             assert!(batch.runs.is_empty());
         }
     }
 
     #[test]
-    fn a_rounded_rect_fans_its_boundary_and_clamps_its_radius() {
-        let plain = decode(&frame(rect_words(0.0, 0.0, 100.0, 100.0, 0.0)), DP);
-        let rounded = decode(&frame(rect_words(10.0, 10.0, 80.0, 80.0, 500.0)), DP);
-        assert_eq!(plain.vertices.len(), 6);
-        assert!(rounded.vertices.len() > 6);
-        // Radius clamped to half the side: every fanned point stays
-        // inside the rect's clip box, and the centre is a vertex.
-        for vertex in &rounded.vertices {
-            assert!(vertex.position[0].abs() <= 0.8 + 1e-6);
-            assert!(vertex.position[1].abs() <= 0.8 + 1e-6);
-        }
-    }
-
-    #[test]
-    fn a_line_is_a_shaft_with_two_round_caps() {
-        let words = vec![
-            4,
-            word(10.0),
-            word(50.0),
-            word(90.0),
-            word(50.0),
-            word(10.0),
-            RED,
-        ];
-        let batch = decode(&frame(words), DP);
-        assert_eq!(batch.unsupported, None);
-        // Shaft quad, then a cap disc (24 triangles) on each end.
-        assert_eq!(batch.vertices.len(), 6 + 2 * 3 * 24);
-        // The first cap is centred on the line's start.
-        assert_eq!(batch.vertices[6].position, [-0.8, 0.0]);
-        // A point line is its dot.
-        let dot = vec![
-            4,
-            word(50.0),
-            word(50.0),
-            word(50.0),
-            word(50.0),
-            word(10.0),
-            RED,
-        ];
-        let batch = decode(&frame(dot), DP);
-        assert_eq!(batch.vertices.len(), 3 * 24);
-    }
-
-    #[test]
-    fn a_circle_is_a_disc_and_clear_restarts_the_frame() {
+    fn a_clear_restarts_the_frame() {
         let mut words = rect_words(0.0, 0.0, 10.0, 10.0, 0.0);
         words.extend([1, 0xFF00_00FF]);
         words.extend([3, word(50.0), word(50.0), word(25.0), RED]);
-        let batch = decode(&frame(words), DP);
+        let batch = decode(&frame(words), SCREEN);
         assert_eq!(batch.clear, [0.0, 0.0, 1.0, 1.0]);
-        assert_eq!(batch.vertices.len(), 3 * 24);
-        assert_eq!(runs(&batch), vec![(0, (3 * 24) as u32, None)]);
+        assert_eq!(runs(&batch), vec![(0, 1, None)]);
+        assert_eq!(batch.quads.len(), 1);
     }
 
     #[test]
@@ -1327,16 +1328,16 @@ mod tests {
         let poly = |points: &[f32]| {
             let mut words = vec![5, RED, points.len() as u32];
             words.extend(points.iter().map(|value| word(*value)));
-            decode(&frame(words), DP)
+            decode(&frame(words), SCREEN)
         };
         // One triangle.
         let batch = poly(&[10.0, 10.0, 90.0, 10.0, 10.0, 90.0]);
-        assert_eq!(batch.vertices.len(), 3);
+        assert_eq!(batch.quads.len(), 1);
         // A concave chevron: 5 points -> 3 triangles, none lost.
         let chevron = [10.0, 10.0, 90.0, 10.0, 50.0, 50.0, 90.0, 90.0, 10.0, 90.0];
         let batch = poly(&chevron);
         assert_eq!(batch.unsupported, None);
-        assert_eq!(batch.vertices.len(), 9);
+        assert_eq!(batch.quads.len(), 3);
         // The triangles' dp area is the polygon's (shoelace).
         let area = |points: &[[f32; 2]]| {
             let mut sum = 0.0;
@@ -1345,15 +1346,11 @@ mod tests {
             }
             sum.abs() / 2.0
         };
-        let to_dp = |vertices: &[super::Vertex]| -> Vec<[f32; 2]> {
-            vertices
-                .iter()
-                .map(|v| [(v.position[0] + 1.0) * 50.0, (v.position[1] + 1.0) * 50.0])
-                .collect()
-        };
         let mut total = 0.0;
-        for tri in to_dp(&batch.vertices).as_chunks::<3>().0 {
-            total += area(&[tri[0], tri[1], tri[2], tri[0]]);
+        for quad in &batch.quads {
+            let [a, b, c, last] = quad.corners.map(at);
+            assert_eq!(c, last);
+            total += area(&[a, b, c, a]);
         }
         let mut outline: Vec<[f32; 2]> = chevron
             .as_chunks::<2>()
@@ -1382,7 +1379,7 @@ mod tests {
         );
         let crossed = poly(&[10.0, 10.0, 90.0, 90.0, 90.0, 10.0, 10.0, 90.0]);
         assert_eq!(crossed.unsupported, Some(Unsupported::Polygon));
-        assert_eq!(poly(&[0.0, 0.0, 5.0, 0.0, 10.0, 0.0]).vertices.len(), 0);
+        assert_eq!(poly(&[0.0, 0.0, 5.0, 0.0, 10.0, 0.0]).quads.len(), 0);
     }
 
     fn convex_points(count: usize) -> Vec<[f32; 2]> {
@@ -1410,19 +1407,19 @@ mod tests {
     fn a_polygon_past_the_point_cap_is_javas_at_once() {
         let points = convex_points(10_000);
         assert_eq!(triangulate(&points), None);
-        let batch = decode(&frame(polygon_words(&points)), DP);
+        let batch = decode(&frame(polygon_words(&points)), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::Polygon));
-        assert!(batch.vertices.is_empty());
+        assert!(batch.quads.is_empty());
     }
 
     #[test]
     fn a_polygon_at_the_point_cap_triangulates_fully() {
         let points = convex_points(MAX_POLYGON_POINTS);
-        let batch = decode(&frame(polygon_words(&points)), DP);
+        let batch = decode(&frame(polygon_words(&points)), SCREEN);
         assert_eq!(batch.unsupported, None);
         assert_eq!(
-            batch.vertices.len(),
-            (MAX_POLYGON_POINTS - 2) * 3,
+            batch.quads.len(),
+            MAX_POLYGON_POINTS - 2,
             "every ear but the last triangle"
         );
     }
@@ -1431,7 +1428,7 @@ mod tests {
     fn a_pentagram_crosses_itself_so_it_is_javas() {
         let ring = convex_points(5);
         let star: Vec<[f32; 2]> = [0, 2, 4, 1, 3].map(|i| ring[i]).to_vec();
-        let batch = decode(&frame(polygon_words(&star)), DP);
+        let batch = decode(&frame(polygon_words(&star)), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::Polygon));
     }
 
@@ -1443,18 +1440,18 @@ mod tests {
         // clear replaces it.
         let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
         words.extend([1, 0x80FF_0000]);
-        let batch = decode(&frame(words), DP);
+        let batch = decode(&frame(words), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::TranslucentClear));
         let mut words = vec![1, 0x80FF_0000];
         words.extend(rect_words(10.0, 10.0, 20.0, 20.0, 0.0));
-        let batch = decode(&frame(words), DP);
+        let batch = decode(&frame(words), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::TranslucentClear));
         // An opaque clear mid-frame still restarts the frame.
         let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
         words.extend([1, 0xFF00_00FF]);
-        let batch = decode(&frame(words), DP);
+        let batch = decode(&frame(words), SCREEN);
         assert_eq!(batch.unsupported, None);
-        assert!(batch.vertices.is_empty());
+        assert!(batch.quads.is_empty());
         assert_eq!(batch.clear, [0.0, 0.0, 1.0, 1.0]);
     }
 
@@ -1498,7 +1495,7 @@ mod tests {
             for length in &lengths {
                 crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &"x".repeat(*length));
             }
-            let batch = decode(&frame(words), DP);
+            let batch = decode(&frame(words), SCREEN);
             assert_eq!(batch.unsupported, want, "{name}");
             assert!(
                 want.is_some() || batch.texts.len() == lengths.len(),
@@ -1526,7 +1523,7 @@ mod tests {
         let huge = 3e38f32;
         let points = [[0.0, 0.0], [huge, 0.0], [0.0, huge]];
         assert_eq!(triangulate(&points), None);
-        let batch = decode(&frame(polygon_words(&points)), DP);
+        let batch = decode(&frame(polygon_words(&points)), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::Polygon));
     }
 
@@ -1565,24 +1562,12 @@ mod tests {
             90.0,
             0xFFFF_FFFF,
         );
-        let batch = decode(&frame_with(words, &[(7, image)]), DP);
+        let batch = decode(&frame_with(words, &[(7, image)]), SCREEN);
         assert_eq!(batch.unsupported, None);
-        let near = |vertex: &super::Vertex, want: [f32; 2]| {
-            (vertex.position[0] - want[0]).abs() < 1e-5
-                && (vertex.position[1] - want[1]).abs() < 1e-5
-        };
-        assert!(
-            near(&batch.vertices[0], [0.0, -0.8]),
-            "{:?}",
-            batch.vertices[0]
-        );
-        assert_eq!(batch.vertices[0].uv, [0.0, 0.0]);
-        assert!(
-            near(&batch.vertices[1], [0.0, -1.2]),
-            "{:?}",
-            batch.vertices[1]
-        );
-        assert_eq!(batch.vertices[1].uv, [1.0, 0.0]);
+        let quad = batch.quads[0];
+        assert!(near(at(quad.corners[0]), [50.0, 10.0]), "{quad:?}");
+        assert!(near(at(quad.corners[1]), [50.0, -10.0]), "{quad:?}");
+        assert_eq!(quad.detail, [0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]
@@ -1608,9 +1593,9 @@ mod tests {
                 0xFFFF_FFFF,
             ),
         ] {
-            let batch = decode(&frame_with(words, &[(7, image.clone())]), DP);
+            let batch = decode(&frame_with(words, &[(7, image.clone())]), SCREEN);
             assert_eq!(batch.unsupported, None);
-            assert!(batch.vertices.is_empty());
+            assert!(batch.quads.is_empty());
         }
     }
 
@@ -1618,11 +1603,11 @@ mod tests {
     fn text_is_captured_for_the_hud_not_drawn() {
         let mut words = vec![6, word(1.0), word(2.0), word(3.0), word(0.5), RED, 2];
         words.push(u32::from_le_bytes([b'h', b'i', 0, 0]));
-        let batch = decode(&frame(words), DP);
+        let batch = decode(&frame(words), SCREEN);
         assert_eq!(batch.unsupported, None);
         assert_eq!(batch.texts.len(), 1);
         assert_eq!(batch.texts[0].text, "hi");
-        assert!(batch.vertices.is_empty());
+        assert!(batch.quads.is_empty());
     }
 
     #[test]
@@ -1630,28 +1615,16 @@ mod tests {
         let image = image(4, &[0xFFFF_FFFF; 8]);
         let words = sprite_words(7, 4, 2, [1, 0, 2, 2], [10.0, 10.0, 20.0, 20.0], 90.0, RED);
         let want = TextureKey::of(7, &image);
-        let batch = decode(&frame_with(words, &[(7, image)]), DP);
+        let batch = decode(&frame_with(words, &[(7, image)]), SCREEN);
         assert_eq!(batch.unsupported, None, "{batch:?}");
-        assert_eq!(batch.vertices.len(), 6);
-        let key = want;
-        assert_eq!(runs(&batch), vec![(0, 6, Some(key))]);
+        assert_eq!(runs(&batch), vec![(0, 1, Some(want))]);
+        let quad = batch.quads[0];
         // Source rect (1,0,2,2) of a 4x2 image: u 0.25..0.75, v 0..1.
-        assert_eq!(batch.vertices[0].uv, [0.25, 0.0]);
-        assert_eq!(batch.vertices[1].uv, [0.75, 0.0]);
-        assert_eq!(batch.vertices[2].uv, [0.75, 1.0]);
-        // Tint rides as the vertex color.
-        assert_eq!(batch.vertices[0].color, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(quad.detail, [0.25, 0.0, 0.75, 1.0]);
+        assert_eq!(quad.color, [0xFF, 0, 0, 0xFF]);
         // A quarter turn clockwise about (20,20) dp sends the rect's
-        // top-left (10,10) to its top-right (30,10): clip ( -0.4, -0.8 ).
-        let near = |vertex: &super::Vertex, want: [f32; 2]| {
-            (vertex.position[0] - want[0]).abs() < 1e-5
-                && (vertex.position[1] - want[1]).abs() < 1e-5
-        };
-        assert!(
-            near(&batch.vertices[0], [-0.4, -0.8]),
-            "{:?}",
-            batch.vertices[0]
-        );
+        // top-left (10,10) to its top-right (30,10).
+        assert!(near(at(quad.corners[0]), [30.0, 10.0]), "{quad:?}");
     }
 
     #[test]
@@ -1677,18 +1650,41 @@ mod tests {
             0.0,
             0xFFFF_FFFF,
         ));
-        let batch = decode(&frame_with(words, &[(7, image.clone())]), DP);
+        let batch = decode(&frame_with(words, &[(7, image.clone())]), SCREEN);
         assert_eq!(batch.unsupported, None);
         let want = key(7, token, 4, 2);
-        assert_eq!(runs(&batch), vec![(0, 12, Some(want))]);
-        // Negative width mirrors: the first corner sits at x=30 dp
-        // (clip -0.4) carrying u=0, its neighbour at x=10 (clip -0.8)
-        // carrying u=1.
-        assert!((batch.vertices[0].position[0] + 0.4).abs() < 1e-6);
-        assert!((batch.vertices[0].position[1] + 0.8).abs() < 1e-6);
-        assert_eq!(batch.vertices[0].uv, [0.0, 0.0]);
-        assert!((batch.vertices[1].position[0] + 0.8).abs() < 1e-6);
-        assert_eq!(batch.vertices[1].uv, [1.0, 0.0]);
+        assert_eq!(runs(&batch), vec![(0, 2, Some(want))]);
+        // Negative width mirrors: the first corner, with the left of the
+        // image, is the right one.
+        let quad = batch.quads[0];
+        assert!(near(at(quad.corners[0]), [30.0, 10.0]), "{quad:?}");
+        assert!(near(at(quad.corners[1]), [10.0, 10.0]), "{quad:?}");
+        assert_eq!(quad.detail, [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn only_another_image_cuts_a_run() {
+        let images = [
+            (7, image(4, &[0xFFFF_FFFF; 8])),
+            (8, image(4, &[0xFFFF_FFFF; 8])),
+        ];
+        let [first, second] = [0, 1].map(|i| Some(TextureKey::of(images[i].0, &images[i].1)));
+        let mut words = Vec::new();
+        // `None` is a shape.
+        for id in [None, Some(7), None, Some(7), Some(8), None, Some(7)] {
+            words.extend(match id {
+                None => rect_words(0.0, 0.0, 10.0, 10.0, 2.0),
+                Some(id) => {
+                    let place = [10.0, 10.0, 20.0, 20.0];
+                    sprite_words(id, 4, 2, [0, 0, 4, 2], place, 0.0, RED)
+                }
+            });
+        }
+        let batch = decode(&frame_with(words, &images), SCREEN);
+        assert_eq!(
+            runs(&batch),
+            vec![(0, 4, first), (4, 2, second), (6, 1, first)]
+        );
     }
 
     #[test]
@@ -1715,9 +1711,9 @@ mod tests {
             0.0,
             0xFFFF_FFFF,
         );
-        let batch = decode(&frame_with(words, &[(7, image.clone())]), DP);
+        let batch = decode(&frame_with(words, &[(7, image.clone())]), SCREEN);
         assert_eq!(batch.unsupported, None);
-        assert!(batch.vertices.is_empty());
+        assert!(batch.quads.is_empty());
         let words = sprite_words(
             9,
             4,
@@ -1727,38 +1723,45 @@ mod tests {
             0.0,
             0xFFFF_FFFF,
         );
-        let batch = decode(&frame_with(words, &[(7, image)]), DP);
+        let batch = decode(&frame_with(words, &[(7, image)]), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::ImageMissing));
     }
 
     #[test]
     fn unsupported_words_and_truncation_are_named() {
         assert_eq!(
-            decode(&frame(vec![8, 0]), DP).unsupported,
+            decode(&frame(vec![8, 0]), SCREEN).unsupported,
             Some(Unsupported::Tree)
         );
         assert_eq!(
-            decode(&frame(vec![99]), DP).unsupported,
+            decode(&frame(vec![99]), SCREEN).unsupported,
             Some(Unsupported::Unknown(99))
         );
         assert_eq!(
-            decode(&frame(vec![2, word(1.0)]), DP).unsupported,
+            decode(&frame(vec![2, word(1.0)]), SCREEN).unsupported,
             Some(Unsupported::Truncated)
         );
         assert_eq!(
-            decode(&frame(rect_words(0.0, 0.0, 1.0, 1.0, 0.0)), [0.0, 10.0]).unsupported,
+            decode(
+                &frame(rect_words(0.0, 0.0, 1.0, 1.0, 0.0)),
+                Screen {
+                    dp: [0.0, 10.0],
+                    ..SCREEN
+                }
+            )
+            .unsupported,
             Some(Unsupported::Truncated)
         );
     }
 
     #[test]
-    fn a_frame_past_the_vertex_cap_is_java_s_whole() {
+    fn a_frame_past_the_cap_of_quads_is_java_s_whole() {
         let mut words = Vec::new();
-        while words.len() < 3 * (MAX_VERTICES) {
+        for _ in 0..=MAX_QUADS {
             words.extend(rect_words(0.0, 0.0, 1.0, 1.0, 0.0));
         }
-        let batch = decode(&frame(words), DP);
-        assert_eq!(batch.unsupported, Some(Unsupported::TooManyVertices));
+        let batch = decode(&frame(words), SCREEN);
+        assert_eq!(batch.unsupported, Some(Unsupported::TooManyQuads));
     }
 
     #[test]
