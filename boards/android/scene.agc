@@ -7,7 +7,7 @@
 # meshes, then the shapes and texts of `Canvas`, then `Canvas.present()`. The
 # camera and the light stay from one frame to the next, and those of a frame
 # are the last ones set before its `present`, also for what was drawn before.
-# A frame of `Canvas.tree` takes no mesh.
+# With no `clear` the sky is black. A frame of `Canvas.tree` takes no mesh.
 #
 # Colors are 0xAARRGGBB with an alpha of 0xFF: a mesh is solid. Another alpha
 # is RUNTIME-HOST, as it may get a meaning later.

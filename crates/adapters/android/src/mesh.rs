@@ -30,7 +30,7 @@ static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
 /// The meshes that live, and their bytes.
 #[derive(Debug, Default)]
 pub struct Used {
-    meshes: AtomicUsize,
+    pub(crate) meshes: AtomicUsize,
     bytes: AtomicUsize,
 }
 

@@ -793,14 +793,16 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
         // The render thread is gone; hand the screen back to Java.
         crate::vulkan::set_enabled(false);
     }
-    if crate::vulkan::hold(SURFACE.peek().is_some_and(|frame| frame.scene.is_some())) {
-        return 0;
-    }
-    let frame = match SURFACE.take() {
+    let frame = match SURFACE.take_unless(crate::vulkan::active) {
         Taken::Frame(frame) => frame,
         Taken::Nothing => return 0,
         Taken::Ended => return -1,
     };
+    // Back from the background, before the window. Java does not draw meshes,
+    // and the renderer shows the last frame again when it has its window.
+    if frame.scene.is_some() && crate::vulkan::wanted() {
+        return 0;
+    }
     let frame = &frame.words;
     let words = frame.len().min(MAX_WORDS);
     // SAFETY: both sides hold `words` words, and bytes need no alignment.
@@ -863,6 +865,15 @@ unsafe extern "C" {
     fn ANativeWindow_fromSurface(env: Env, surface: Object) -> *mut c_void;
 }
 
+/// The program goes on with Java, from its last frame.
+#[cfg(target_os = "android")]
+fn no_window() {
+    if crate::vulkan::wanted() {
+        crate::vulkan::set_enabled(false);
+        SURFACE.show_again();
+    }
+}
+
 /// # Safety
 /// Called by the JVM with the SurfaceView's surface and its pixel size.
 #[unsafe(no_mangle)]
@@ -882,7 +893,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
         let window = unsafe { ANativeWindow_fromSurface(env, surface) };
         if window.is_null() {
             log("vulkan: no native window; Canvas fallback");
-            crate::vulkan::set_enabled(false);
+            no_window();
             return;
         }
         let queued = crate::vulkan::gpu_window(
@@ -892,7 +903,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
             &SURFACE,
         );
         if !queued {
-            crate::vulkan::set_enabled(false);
+            no_window();
         }
     }
     #[cfg(not(target_os = "android"))]

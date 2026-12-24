@@ -201,6 +201,12 @@ impl State {
         self.last = Some(Arc::clone(&frame));
         self.next = Some(frame);
     }
+
+    fn show_again(&mut self) {
+        if self.next.is_none() {
+            self.next = self.last.clone();
+        }
+    }
 }
 
 impl Default for Surface {
@@ -242,9 +248,7 @@ impl Surface {
     pub fn begin(&self, session: u64) -> bool {
         let mut state = self.lock();
         if state.phase == Phase::Running {
-            if state.next.is_none() {
-                state.next = state.last.clone();
-            }
+            state.show_again();
             state.keyboard_asked |= state.keyboard;
             return false;
         }
@@ -405,6 +409,12 @@ impl Surface {
         None
     }
 
+    /// Leaves the last frame to be taken once more, unless another one waits.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn show_again(&self) {
+        self.lock().show_again();
+    }
+
     /// The frame that was presented last in this run.
     pub fn last(&self) -> Option<Arc<Frame>> {
         self.lock().last.clone()
@@ -432,9 +442,8 @@ impl Surface {
             return None;
         }
         let frame = state.next.take()?;
-        if !frame.words.is_empty() {
-            state.shown = Some(Arc::clone(&frame));
-        }
+        // Also with no words: it may have meshes, and is drawn on black.
+        state.shown = Some(Arc::clone(&frame));
         self.changed.notify_all();
         Some(frame)
     }
@@ -471,6 +480,19 @@ impl Surface {
         Taken::Frame(frame)
     }
 
+    /// The next frame for Java, unless `renderer` has them: asked under the
+    /// lock, as `show_again` comes after the renderer has turned on.
+    pub fn take_unless(&self, renderer: impl FnOnce() -> bool) -> Taken {
+        let mut state = self.lock();
+        if renderer() {
+            return Taken::Nothing;
+        }
+        let taken = Self::take_from(&mut state, &[]);
+        self.changed.notify_all();
+        taken
+    }
+
+    #[cfg(test)]
     fn take_with(&self, events: &[Event]) -> Taken {
         let mut state = self.lock();
         let taken = Self::take_from(&mut state, events);
@@ -480,6 +502,7 @@ impl Surface {
         taken
     }
 
+    #[cfg(test)]
     pub fn take(&self) -> Taken {
         self.take_with(&[])
     }
@@ -637,6 +660,26 @@ mod tests {
         assert!(Arc::ptr_eq(&taken, &current));
         assert!(surface.frame_taken());
         assert_eq!(surface.take_matching(&current), None);
+    }
+
+    #[test]
+    fn a_frame_that_java_could_not_draw_is_there_again_for_the_renderer() {
+        let surface = Surface::new();
+        assert!(surface.begin(0));
+        surface.show_again();
+        assert!(surface.frame_taken());
+        surface.present(Frame::from(vec![1, 2]));
+        let Taken::Frame(first) = surface.take_unless(|| false) else {
+            panic!("no frame");
+        };
+        surface.show_again();
+        assert_eq!(surface.take_unless(|| true), Taken::Nothing);
+        assert!(Arc::ptr_eq(&surface.peek().unwrap(), &first));
+        surface.take_matching(&first).unwrap();
+        // It does not take the place of one that waits.
+        surface.present(Frame::from(vec![1, 3]));
+        surface.show_again();
+        assert_eq!(surface.peek().unwrap().words, [1, 3]);
     }
 
     #[test]

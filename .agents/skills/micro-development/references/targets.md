@@ -192,12 +192,16 @@ buffer, sorted by mesh, so each mesh is one draw whatever its parts. A mesh is
 uploaded at the first frame that shows it, and freed at a frame after the
 program and the frames have dropped it, or when Vulkan fails. One that the
 program keeps stays while it draws in 2D, as it may show it again; so does the
-depth buffer, until the swapchain goes. `Scene.available` is true also while a
-hidden app has no window. Its frame waits for the window, and after 120 calls of
-the UI thread Vulkan goes off and Java takes it (`hold` in `src/vulkan.rs`).
-Until then the Java painter has the last words that it took, which may be an
-old 2D screen. On the Moto G6 Plus a film of three returns does not show it, as
-the picture that the system keeps of the app is over it.
+depth buffer, until the swapchain goes. `Canvas.vulkan(false)` frees all the meshes.
+
+`Scene.available` is true also while a hidden app has no window. Back from
+there, Java takes the frames until the renderer has its window, so the program
+never waits for it. Java drops those with meshes, and the renderer then draws
+the last one again (`Surface::show_again`). A window that fails turns Vulkan
+off, and Java draws that last one. Meanwhile the Java painter has the last words
+that it drew, which may be an old 2D screen. On the Moto G6 Plus a film of three
+returns does not show it, as the picture that the system keeps of the app is
+over it.
 
 To check it: `fixtures/android/scene.agcb` (turn the screen each way, leave and
 come back; a touch on the left half sends Vulkan away) and, for the cost,

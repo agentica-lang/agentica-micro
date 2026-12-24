@@ -200,6 +200,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         Native.event(Native.BACK, 0, 0, 0);
     }
 
+    /** The one whose surface Vulkan has. */
+    private static Gpu latest;
+
     /** The GPU surface: under the screen, handed to Vulkan in pixels. */
     private final class Gpu extends SurfaceView implements SurfaceHolder.Callback {
         Gpu(Context context) {
@@ -209,6 +212,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
         @Override
         public void surfaceCreated(SurfaceHolder holder) {
+            latest = this;
             Native.gpuSurface(holder.getSurface(), getWidth(), getHeight());
         }
 
@@ -219,7 +223,11 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
         @Override
         public void surfaceDestroyed(SurfaceHolder holder) {
-            Native.gpuGone();
+            // The old activity may go after the new one came, with its surface.
+            if (latest == this) {
+                latest = null;
+                Native.gpuGone();
+            }
         }
     }
 

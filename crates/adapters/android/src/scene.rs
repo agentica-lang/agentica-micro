@@ -354,9 +354,11 @@ fn with_registry<R>(
 mod tests {
     use HostValue::{Float, Int, Resource};
 
+    use std::sync::atomic::Ordering;
+
     use super::*;
     use crate::mesh::tests::bytes;
-    use crate::surface::{Frame, Surface, Taken};
+    use crate::surface::{Frame, Surface};
 
     type Host<'a> = &'a dyn Fn(&str, Vec<HostValue>) -> Call;
 
@@ -377,9 +379,8 @@ mod tests {
                 };
                 let present = || {
                     call("Canvas.present", vec![]).unwrap();
-                    let Taken::Frame(frame) = surface.take() else {
-                        panic!("no frame");
-                    };
+                    let frame = surface.peek().unwrap();
+                    surface.take_matching(&frame).unwrap();
                     assert!(canvas_of.over().is_some());
                     frame
                 };
@@ -534,6 +535,24 @@ mod tests {
                 let mut args = Vec::from([0.0, -1.0, 0.0].map(Float));
                 args.extend(colors.map(Int));
                 assert_eq!(call("Scene.light", args), Err(ALPHA));
+            }
+        });
+    }
+
+    /// With no `Canvas.clear` a frame has no words, only its meshes.
+    #[test]
+    fn a_frame_of_meshes_alone_takes_the_place_of_the_one_before() {
+        offered(&|| true, &|| true, |present, scene, call| {
+            call("Canvas.clear", vec![Int(0)]).unwrap();
+            for has_words in [true, false, false] {
+                let mesh = mesh(call);
+                call("Scene.draw", at(mesh, 0.0, 0.0, 1.0)).unwrap();
+                scene.release(mesh);
+                let frame = present();
+                assert!(frame.scene.is_some());
+                assert_eq!(!frame.words.is_empty(), has_words);
+                // The one before is on no screen, so its mesh is gone.
+                assert_eq!(scene.used.meshes.load(Ordering::Relaxed), 1);
             }
         });
     }

@@ -365,9 +365,11 @@ impl Renderer {
                 queue_family_indices: std::ptr::null(),
                 initial_layout: 0,
             };
-            if vkCreateImage(device, &image, std::ptr::null(), &mut target.depth) != OK {
+            let mut made = NULL;
+            if vkCreateImage(device, &image, std::ptr::null(), &mut made) != OK {
                 return None;
             }
+            target.depth = made;
             let mut needs: MemoryRequirements = std::mem::zeroed();
             vkGetImageMemoryRequirements(device, target.depth, &mut needs);
             target.depth_memory = self.allocate(&needs, &[LAZILY_ALLOCATED, DEVICE_LOCAL, 0]);
@@ -386,9 +388,11 @@ impl Renderer {
                 components: [0; 4],
                 subresource_range: [0x2, 0, 1, 0, 1],
             };
-            if vkCreateImageView(device, &view, std::ptr::null(), &mut target.depth_view) != OK {
+            let mut made = NULL;
+            if vkCreateImageView(device, &view, std::ptr::null(), &mut made) != OK {
                 return None;
             }
+            target.depth_view = made;
             target.pass = self.make_scene_pass(swapchain.format, format)?;
             for (color_view, _) in &swapchain.views {
                 let attachments = [*color_view, target.depth_view];
