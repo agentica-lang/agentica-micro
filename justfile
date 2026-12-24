@@ -280,7 +280,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     fi
     label=${MICRO_APP_LABEL:-}
     # aapt2 reads such a value as the name of a resource.
-    if [[ $label == [@?]* ]]; then
+    if [[ $label =~ ^[[:space:]]*[@?] ]]; then
         printf 'MICRO_APP_LABEL cannot start with @ or ?: %s\n' "$label" >&2
         exit 2
     fi
