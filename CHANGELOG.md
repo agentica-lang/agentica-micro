@@ -12,6 +12,7 @@
 - `MICRO_APP_ID` and `MICRO_APP_LABEL` give the app of `just android`,
   `android-run` and `profile-android` another id and name, so two programs can
   be on one phone, each with its own `Store`.
+- `MICRO_APP_RES` gives that app a `res` folder of its own, with its icon.
 
 ### Fixed
 

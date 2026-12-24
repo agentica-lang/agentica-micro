@@ -144,17 +144,21 @@ jobs:
       - name: Build the app and check the frame round trip
         run: just android fixtures/android/canvas.agcb
 
-      - name: Check an app with another id and name
+      - name: Check an app with another id, name and icon
         env:
           MICRO_APP_ID: com.example.other
           MICRO_APP_LABEL: Other & more
+          MICRO_APP_RES: res
         run: |
-          just android fixtures/android/canvas.agcb
-          "$ANDROID_HOME/build-tools/$(just --evaluate android_build_tools)/aapt2" \
-            dump badging target/android/agentica-micro.apk > badging.txt
+          # MICRO_APP_RES starts at the folder of the call, the program at the root.
+          (cd fixtures/android && just android fixtures/android/canvas.agcb)
+          aapt2="$ANDROID_HOME/build-tools/$(just --evaluate android_build_tools)/aapt2"
+          "$aapt2" dump badging target/android/agentica-micro.apk > badging.txt
           grep "^package: name='com.example.other'" badging.txt
           grep "^application-label:'Other & more'" badging.txt
           grep "^launchable-activity: name='com.agenticalang.micro.MainActivity'" badging.txt
+          "$aapt2" dump xmltree --file res/drawable/icon.xml target/android/agentica-micro.apk \
+            | grep 'E: adaptive-icon'
 
       - name: Check the profile of the app
         run: just android-profile-check

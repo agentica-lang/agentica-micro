@@ -256,7 +256,8 @@ android-check: _agentica-pin
 # signed with the debug key of the Android tools, made if there is none. Needs
 # a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
 # FEATURES are Cargo features of micro-android. MICRO_APP_ID and
-# MICRO_APP_LABEL give the app another id and name than its manifest.
+# MICRO_APP_LABEL give the app another id and name than its manifest, and
+# MICRO_APP_RES is a res folder of its own, with its icon, over the one here.
 android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -283,6 +284,15 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     if [[ $label =~ ^[[:space:]]*[@?] ]]; then
         printf 'MICRO_APP_LABEL cannot start with @ or ?: %s\n' "$label" >&2
         exit 2
+    fi
+    res=${MICRO_APP_RES:-}
+    if [ -n "$res" ]; then
+        res=$(cd {{quote(invocation_directory())}} && realpath -m -- "$res")
+        [ -d "$res" ] || { printf 'MICRO_APP_RES is not a folder: %s\n' "$res" >&2; exit 2; }
+        # The manifest names this one. Only one with no qualifier takes the
+        # place of the icon here on every screen.
+        [ -f "$res/drawable/icon.xml" ] || [ -f "$res/drawable/icon.png" ] ||
+            { printf 'MICRO_APP_RES has no drawable/icon.xml or drawable/icon.png: %s\n' "$res" >&2; exit 2; }
     fi
     # The shaders: rebuilt with the pinned NDK glslc (the checked-in
     # SPIR-V is what a plain cargo build of the android target includes).
@@ -334,6 +344,11 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         exit 1
     fi
     "$tools/aapt2" compile --dir "$app/res" -o "$out/build/res.zip"
+    overlay=()
+    if [ -n "$res" ]; then
+        "$tools/aapt2" compile --dir "$res" -o "$out/build/app-res.zip"
+        overlay=(--auto-add-overlay -R "$out/build/app-res.zip")
+    fi
     manifest=$app/AndroidManifest.xml
     if [ -n "$label" ]; then
         old='android:label="Agentica Micro"'
@@ -346,7 +361,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     "$tools/aapt2" link -I "$platform" --manifest "$manifest" \
         ${MICRO_APP_ID:+--rename-manifest-package "$MICRO_APP_ID"} \
         --version-code 1 --version-name "$(cargo pkgid -p micro-android | sed 's/.*[#@]//')" \
-        -A "$out/build/assets" -o "$out/build/app.apk" "$out/build/res.zip"
+        -A "$out/build/assets" -o "$out/build/app.apk" "${overlay[@]}" "$out/build/res.zip"
     javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/build/classes" \
         $(find "$app/java" -name '*.java')
     # The round trip of a frame: cargo test checks that Rust writes the words
@@ -399,6 +414,11 @@ profile-android PROGRAM FORMAT="report" SECONDS="10":
     [[ $2 =~ ^(report|folded(:[1-9][0-9]*)?)$ ]] ||
         { echo "unknown format $2: report, folded or folded:STEPS" >&2; exit 2; }
     [[ $3 =~ ^[1-9][0-9]*$ ]] || { echo "bad number of seconds: $3" >&2; exit 2; }
+    # The other `just` starts here, and not where this one did.
+    if [ -n "${MICRO_APP_RES:-}" ]; then
+        MICRO_APP_RES=$(cd {{quote(invocation_directory())}} && realpath -m -- "$MICRO_APP_RES")
+        export MICRO_APP_RES
+    fi
     just android "$1" aarch64 profile
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
     app=${MICRO_APP_ID:-com.agenticalang.micro}
