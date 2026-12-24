@@ -357,7 +357,7 @@ fn run_first(
 ) -> Result<(), String> {
     let surface = &*program.surface;
     let canvas = Canvas::new(surface, pictures);
-    let scene = Scene::new(&canvas, &|| false);
+    let scene = Scene::new(&canvas, &|| false, &|| false);
     let sound = sound.map(Sound::new);
     let phone = phone.map(Phone::new);
     let result = canvas.with_functions(|canvas_registry| {
@@ -924,6 +924,15 @@ pub mod tests {
         assert_eq!(said[0], ["vulkan false"]);
         assert_eq!(said[1], ["frame 2"]);
         assert_eq!(said[2], ["vulkan false", "frame 3"]);
+    }
+
+    #[test]
+    fn a_program_calls_all_of_scene_and_draws_nothing_without_vulkan() {
+        let bytes = include_bytes!("../../../../fixtures/android/scene-calls.agcb");
+        let (result, _, log) = play(bytes, &[]);
+        assert_eq!(log, ["available false"]);
+        let error = result.unwrap_err();
+        assert!(error.contains("RUNTIME-HOST") && error.contains("3D needs Vulkan"));
     }
 
     #[test]

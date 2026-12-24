@@ -1,5 +1,5 @@
-//! The arithmetic of `Scene`: where a mesh is in the world. The axes and the order of the turns are in
-//! `boards/android/scene.agc`.
+//! The arithmetic of `Scene`: where a mesh is in the world. The axes and the
+//! order of the turns are in `boards/android/scene.agc`.
 
 pub(crate) type Vector = [f32; 3];
 
