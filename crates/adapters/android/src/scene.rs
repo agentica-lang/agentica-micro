@@ -65,7 +65,7 @@ struct Part {
 }
 
 /// The meshes of one frame.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Drawn {
     /// Another one for each frame, so that a number of an old frame is known.
     serial: i64,

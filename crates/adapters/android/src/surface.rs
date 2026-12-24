@@ -422,8 +422,8 @@ impl Surface {
 
     /// The frame waiting to be taken, without taking it. The
     /// Vulkan renderer looks before it takes: a frame it cannot
-    /// draw stays here for the Java painter, whose `take` below
-    /// is the only other taker and runs only while the GPU path
+    /// draw stays here for the Java painter, whose `take_for_java`
+    /// is the only other taker and takes only while the GPU path
     /// is off.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn peek(&self) -> Option<Arc<Frame>> {
@@ -449,7 +449,8 @@ impl Surface {
     }
 
     /// Whether the program is over and its last frame was taken. Unlike
-    /// `take`, it leaves alone a frame that came since the caller looked.
+    /// `take_for_java`, it leaves alone a frame that came since the
+    /// caller looked.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn ended(&self) -> bool {
         let state = self.lock();
@@ -480,15 +481,24 @@ impl Surface {
         Taken::Frame(frame)
     }
 
-    /// The next frame for Java, unless `renderer` has them: asked under the
-    /// lock, as `show_again` comes after the renderer has turned on.
-    pub fn take_unless(&self, renderer: impl FnOnce() -> bool) -> Taken {
+    /// The next frame for Java. `vulkan` says whether the renderer is on, and
+    /// so has the frames, and whether it will be once it has a window: then a
+    /// frame with meshes, which Java does not draw, is taken and dropped, and
+    /// `show_again` brings the last one back. Both are asked under the lock, as
+    /// `show_again` comes after the renderer is on.
+    pub fn take_for_java(&self, vulkan: impl FnOnce() -> (bool, bool)) -> Taken {
         let mut state = self.lock();
-        if renderer() {
+        let (active, wanted) = vulkan();
+        if active {
             return Taken::Nothing;
         }
         let taken = Self::take_from(&mut state, &[]);
-        self.changed.notify_all();
+        if let Taken::Frame(frame) = &taken {
+            self.changed.notify_all();
+            if wanted && frame.scene.is_some() {
+                return Taken::Nothing;
+            }
+        }
         taken
     }
 
@@ -669,17 +679,39 @@ mod tests {
         surface.show_again();
         assert!(surface.frame_taken());
         surface.present(Frame::from(vec![1, 2]));
-        let Taken::Frame(first) = surface.take_unless(|| false) else {
-            panic!("no frame");
-        };
+        let first = surface.peek().unwrap();
+        surface.take();
         surface.show_again();
-        assert_eq!(surface.take_unless(|| true), Taken::Nothing);
         assert!(Arc::ptr_eq(&surface.peek().unwrap(), &first));
         surface.take_matching(&first).unwrap();
         // It does not take the place of one that waits.
         surface.present(Frame::from(vec![1, 3]));
         surface.show_again();
         assert_eq!(surface.peek().unwrap().words, [1, 3]);
+    }
+
+    #[test]
+    fn java_takes_what_the_renderer_does_not_draw() {
+        for (active, wanted, meshes, gets, waits) in [
+            (false, false, false, true, false),
+            (false, false, true, true, false),
+            (false, true, false, true, false),
+            (false, true, true, false, false),
+            (true, true, false, false, true),
+            (true, true, true, false, true),
+        ] {
+            let surface = Surface::new();
+            assert!(surface.begin(0));
+            surface.present(Frame {
+                words: vec![1, 2],
+                scene: meshes.then(Drawn::default),
+                ..Frame::default()
+            });
+            let taken = surface.take_for_java(|| (active, wanted));
+            let row = (active, wanted, meshes);
+            assert_eq!(matches!(taken, Taken::Frame(_)), gets, "{row:?}");
+            assert_eq!(!surface.frame_taken(), waits, "{row:?}");
+        }
     }
 
     #[test]

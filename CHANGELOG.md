@@ -15,6 +15,12 @@
 - Three values that Android `Canvas.vulkan` gave to Vulkan were wrong by its
   specification: the kind of the view of a screen image, the stage that waits
   for an uploaded image, and what happens to a stencil that is not there.
+- With Android `Canvas.vulkan`, the last frame is drawn again after the app
+  comes back or its size changes, and when Vulkan did not show it. A program
+  that draws only when something happens had an empty screen.
+- An Android program that goes on in a new activity, such as after a change of
+  the font size, keeps Vulkan. The old activity, which may end later, no longer
+  takes the window of the new one away.
 
 ## [0.5.0] - 2026-12-24
 

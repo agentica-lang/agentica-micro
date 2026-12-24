@@ -36,9 +36,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]
 pub(crate) use crate::gpu::{Batch, HUD_BYTES, HudText, Vertex};
 
-/// The run the frames belong to: bumped by `reset` before a new run
-/// begins, so a renderer of an old run can never take its frames, even
-/// if a command of theirs is still queued or timed out.
+/// The run the frames belong to: bumped by `reset` before the program
+/// of a new run starts, so a renderer of an old run can never take its
+/// frames, even if a command of theirs is still queued or timed out.
 static SESSION: AtomicU64 = AtomicU64::new(0);
 
 /// Every `Canvas.vulkan` call takes the next token. A timed-out or
@@ -283,8 +283,8 @@ pub(crate) fn gpu_gone() {
 }
 
 /// A new run in this process starts with the Java painter. Called from
-/// `Native.begin` before the surface begins its new run, so no frame
-/// of the new run can be taken by the old renderer. The old renderer
+/// `Native.begin` before its program starts, so no frame of the new
+/// run can be taken by the old renderer. The old renderer
 /// exits and releases its window; the next run presents only when a
 /// fresh `Gpu` surface is handed over again (a new activity does).
 pub(crate) fn reset() {
@@ -312,8 +312,8 @@ mod renderer {
     mod scene;
 
     use super::{
-        ACTIVE, Batch, DrawOutcome, SESSION, Vertex, WANTED, active, classify_acquire,
-        classify_present, clear_hud, set_hud,
+        ACTIVE, Batch, DrawOutcome, SESSION, Vertex, WANTED, classify_acquire, classify_present,
+        clear_hud, set_hud,
     };
     use crate::gpu::{MAX_TEXTURES, MAX_VERTICES, TextureCache, TextureKey, ThrashGuard, Turn};
     use crate::image::Image;
@@ -3764,7 +3764,7 @@ mod renderer {
         }
     }
 
-    fn fallback(renderer: &mut Renderer, reason: &str) {
+    fn fallback(surface: &Surface, renderer: &mut Renderer, reason: &str) {
         // SAFETY: the render thread owns these handles.
         unsafe {
             // The swapchain goes first: its teardown waits for the
@@ -3778,6 +3778,8 @@ mod renderer {
         ACTIVE.store(false, Ordering::SeqCst);
         clear_hud();
         renderer.log(&format!("vulkan: {reason}; Canvas fallback"));
+        // For Java, if it was taken before the failure.
+        surface.show_again();
     }
 
     // SAFETY: `renderer` is owned by the render thread calling this.
@@ -3816,7 +3818,7 @@ mod renderer {
         }
     }
 
-    fn apply_resize(renderer: &mut Option<Renderer>, width: u32, height: u32) {
+    fn apply_resize(surface: &Surface, renderer: &mut Option<Renderer>, width: u32, height: u32) {
         let Some(renderer) = renderer.as_mut() else {
             return;
         };
@@ -3825,12 +3827,16 @@ mod renderer {
             // SAFETY: the render thread reads its window.
             let ready = unsafe { recreate(renderer) };
             if !ready {
-                fallback(renderer, "no new swapchain");
+                fallback(surface, renderer, "no new swapchain");
             } else {
                 if renderer.wanted {
                     clear_hud();
                 }
                 ACTIVE.store(renderer.wanted, Ordering::SeqCst);
+                if renderer.wanted {
+                    // The new images have nothing yet.
+                    surface.show_again();
+                }
             }
         }
     }
@@ -3871,31 +3877,24 @@ mod renderer {
                 // activates, whenever its answer would have come.
                 let ok = match renderer.as_mut() {
                     Some(renderer) if super::set_token_current(token) => {
-                        if on {
-                            // SAFETY: the render thread reads its window.
-                            let ready = unsafe { prepare(renderer) };
-                            if ready && super::set_token_current(token) {
-                                renderer.want(true);
-                                renderer.announced = false;
-                                clear_hud();
-                                ACTIVE.store(true, Ordering::SeqCst);
-                                true
-                            } else {
-                                renderer.want(false);
-                                ACTIVE.store(false, Ordering::SeqCst);
-                                false
-                            }
-                        } else {
-                            renderer.want(false);
-                            ACTIVE.store(false, Ordering::SeqCst);
+                        // SAFETY: the render thread reads its window.
+                        let ready =
+                            on && unsafe { prepare(renderer) } && super::set_token_current(token);
+                        if ready {
+                            renderer.announced = false;
+                            clear_hud();
+                        }
+                        renderer.want(ready);
+                        ACTIVE.store(ready, Ordering::SeqCst);
+                        if !ready {
                             // SAFETY: the render thread owns the handles, and
                             // no frame uses them after the wait.
                             unsafe {
                                 vkDeviceWaitIdle(renderer.device);
                                 renderer.drop_scene_buffers();
                             }
-                            false
                         }
+                        ready
                     }
                     _ => false,
                 };
@@ -3921,12 +3920,11 @@ mod renderer {
                         if ready {
                             clear_hud();
                             ACTIVE.store(true, Ordering::SeqCst);
+                            // After `ACTIVE`: Java takes no frame from here on.
+                            surface.show_again();
                         } else {
-                            renderer.want(false);
-                            ACTIVE.store(false, Ordering::SeqCst);
+                            fallback(surface, renderer, "no swapchain for the new window");
                         }
-                        // After `ACTIVE`: Java takes no frame from here on.
-                        surface.show_again();
                     }
                 }
             }
@@ -3980,11 +3978,7 @@ mod renderer {
                 }
             }
             if let Some((width, height)) = resize {
-                apply_resize(&mut renderer, width, height);
-                // The new images have nothing yet.
-                if active() {
-                    surface.show_again();
-                }
+                apply_resize(surface, &mut renderer, width, height);
             }
             if session_now() != session {
                 break 'outer;
@@ -4019,13 +4013,13 @@ mod renderer {
                 }
                 let batch = crate::gpu::decode(&frame, [w, h]);
                 if let Some(refused) = batch.unsupported {
-                    fallback(renderer, &format!("frame refused ({refused:?})"));
+                    fallback(surface, renderer, &format!("frame refused ({refused:?})"));
                     continue 'outer;
                 }
                 // SAFETY: textures upload on this thread, between
                 // frames; a failure falls back untaken, as above.
                 if let Err(reason) = unsafe { renderer.ensure_textures(&batch, &frame.images) } {
-                    fallback(renderer, reason);
+                    fallback(surface, renderer, reason);
                     continue 'outer;
                 }
                 // SAFETY: as above. Also in a program that goes on in 2D.
@@ -4034,7 +4028,7 @@ mod renderer {
                     // SAFETY: as above.
                     && let Err(reason) = unsafe { renderer.prepare_scene(scene) }
                 {
-                    fallback(renderer, reason);
+                    fallback(surface, renderer, reason);
                     continue 'outer;
                 }
                 if session_now() != session {
@@ -4066,7 +4060,7 @@ mod renderer {
                         // here is a fallback, never a retry loop.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
-                            fallback(renderer, "no new swapchain");
+                            fallback(surface, renderer, "no new swapchain");
                         } else {
                             // Activation again: no text of the old
                             // swapchain, then this frame's own.
@@ -4074,17 +4068,21 @@ mod renderer {
                             set_hud(&batch.texts, session);
                         }
                     }
-                    Skip => {}
+                    // After the second that the acquire waited.
+                    Skip => surface.show_again(),
                     Recreate => {
                         // SAFETY: as above.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
-                            fallback(renderer, "no new swapchain");
+                            fallback(surface, renderer, "no new swapchain");
                         } else if renderer.wanted {
                             clear_hud();
+                            // About a refresh, if it goes on like this.
+                            std::thread::sleep(Duration::from_millis(16));
+                            surface.show_again();
                         }
                     }
-                    Fallback => fallback(renderer, "a frame failed to draw"),
+                    Fallback => fallback(surface, renderer, "a frame failed to draw"),
                 }
             }
         }

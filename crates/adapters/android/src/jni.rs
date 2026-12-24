@@ -731,8 +731,13 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_begin(
     _: Object,
     session: i64,
 ) -> u8 {
-    crate::vulkan::reset();
-    SURFACE.begin(session as u64).into()
+    let new = SURFACE.begin(session as u64);
+    // A program that goes on in a new activity keeps its renderer, which gets
+    // the new window.
+    if new {
+        crate::vulkan::reset();
+    }
+    new.into()
 }
 
 #[unsafe(no_mangle)]
@@ -793,16 +798,11 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
         // The render thread is gone; hand the screen back to Java.
         crate::vulkan::set_enabled(false);
     }
-    let frame = match SURFACE.take_unless(crate::vulkan::active) {
+    let frame = match SURFACE.take_for_java(|| (crate::vulkan::active(), crate::vulkan::wanted())) {
         Taken::Frame(frame) => frame,
         Taken::Nothing => return 0,
         Taken::Ended => return -1,
     };
-    // Back from the background, before the window. Java does not draw meshes,
-    // and the renderer shows the last frame again when it has its window.
-    if frame.scene.is_some() && crate::vulkan::wanted() {
-        return 0;
-    }
     let frame = &frame.words;
     let words = frame.len().min(MAX_WORDS);
     // SAFETY: both sides hold `words` words, and bytes need no alignment.
