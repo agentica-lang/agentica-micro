@@ -42,7 +42,7 @@ def crossed() -> Void
 end
 
 def texts() -> Void
-  for i in 0..69
-    Canvas.text(20.0, 420.0 + 5.0 * i.to_f, 10.0, 0.0, 0xFF60E060, "a text #{i}")
+  for i in 0..9
+    Canvas.text(20.0, 560.0 + 20.0 * i.to_f, 140.0 + i.to_f, 0.0, 0xFF60E060, "a text")
   end
 end

@@ -172,7 +172,7 @@ says `DEVICE` for the surface when the GPU does not compose it.
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
 an image the frame does not hold, one sampling more textures than
-the cache holds, more texts than the overlay, or any clear whose
+the cache holds, texts that do not fit in their image, or any clear whose
 alpha is not `0xFF` — is never taken from the surface: it is marked
 there (`Surface::refuse`) for the untouched Java painter, that very
 frame alone, and the renderer draws the next one. The buffer of the
@@ -193,9 +193,10 @@ frame one look after the last one of Vulkan; Vulkan draws two looks
 after a frame of Java, the view clears once there is a new frame under
 it, and the next one waits until that was seen. To check it, film
 `fixtures/android/refused.agcb` with `screenrecord`: each frame has its
-number in bars. On the Moto G6 Plus the film has no black, no frame out
-of order, none lost at 20 frames a second and 2 of 800 at full speed.
-Without the waits it was one at each change.
+number in bars. On the Moto G6 Plus the film has no black, and one or two of the
+1,000 frames are lost. The looks do not know how long Java paints: a frame that
+takes it more than two refreshes, as the first refused ones do there, shows
+after the next one of Vulkan. Without the waits one was lost at each change.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
 of a mesh and the axes) travel in the frame beside its words, so the Java
@@ -231,26 +232,26 @@ validation layers of Khronos report nothing: push the `x86_64` library to
 `/data/local/debug/vulkan` of an emulator with `adb root` and `setenforce 0`,
 and set `debug.vulkan.layers` to `VK_LAYER_KHRONOS_validation`.
 
-There is no glyph rendering in Vulkan: a frame's texts are
-captured instead and, after a frame is successfully presented,
-the transparent screen view over the surface draws only those
-texts, at their places and colors (title, ball count, hub fps) —
-the header bar itself, panel and chevron, is frame geometry the
-backend draws; no other HUD. So the texts lie over all the shapes,
-whatever the order of the calls. A frame with more than 64 texts, or
-whose captured lines pass the 8 KiB HUD payload, is refused
-whole instead of dropping texts, and the log gives the reason of
-each reason once. Leaving
-the case, a fallback, a pause or a new run clears it, so none
-outlasts its frame. With no Vulkan (or the intent extra off)
-`Canvas.vulkan(true)` answers false and the next case is the
-untouched Canvas demo. Two known limits: an acquire timeout drops
-that frame silently (the program has already presented), and after
-a relaunch the backend needs the fresh `Gpu` surface of the new
-activity — until it arrives, the Canvas demo is what runs. The
-shapes program below is the geometry-and-sprite evidence; the
-arcade fixture never calls `vulkan(true)`, so it is no evidence
-for this backend either way. The spike's circles QA follows.
+The texts are quads too, in the order of the calls. `Letters.java` writes each
+new one, white, with the same `Paint` settings as the Java painter, and
+`src/letters.rs` keeps it by its bytes and size in one image of 2048 by 1024,
+which the quads sample with the color as the tint. One with an emoji, which has
+colors of its own, is written again for each color. Each digit is apart, so a
+counter needs nothing new; a text with letters past U+02FF is one part, as they
+may join or go from right to left. A frame copies only its new texts, in its own
+commands. When there is no room the image starts again with the texts of that
+frame, and one whose own do not fit is refused. A text starts on a whole pixel,
+so one that moves slowly goes a pixel at a time. The view of Java over the
+surface draws nothing meanwhile: on the Moto G6 Plus one text that changed there
+in each frame cost 4 ms of `RenderThread` and 1.6 of the UI thread.
+
+With no Vulkan (or the intent extra off) `Canvas.vulkan(true)` answers false and
+the next case is the untouched Canvas demo. Two known limits: an acquire timeout
+drops that frame silently (the program has already presented), and after a
+relaunch the backend needs the fresh `Gpu` surface of the new activity — until
+it arrives, the Canvas demo is what runs. The shapes program below is the
+geometry-and-sprite evidence; the arcade fixture never calls `vulkan(true)`, so
+it is no evidence for this backend either way. The spike's circles QA follows.
 Recorded manual QA:
 
 - Moto G6 Plus (Snapdragon 660, Adreno 508, AdrenoVK, Vulkan

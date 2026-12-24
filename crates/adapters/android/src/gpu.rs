@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use crate::image::Image;
+use crate::letters::{self, Measure, Written};
 use crate::surface::Frame;
 
 /// The most points one polygon may take to the ear clip. The clip
@@ -39,16 +40,6 @@ const CROSS_CHECK_MAX: usize = 512;
 pub(crate) const MAX_TEXTURES: usize = 1024;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
-
-/// Bytes of HUD text the Java overlay buffer holds (`HUD_BYTES` of
-/// `Native.java`): `MAX_TEXTS` texts of about 70 bytes each, as a
-/// place, a size and a color usually take up to about 57. A frame whose
-/// captured text lines would pass it is refused whole.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const HUD_BYTES: usize = 8192;
-
-/// The most texts one frame may carry to the HUD overlay.
-const MAX_TEXTS: usize = 64;
 
 const CLEAR: u32 = 1;
 const RECT: u32 = 2;
@@ -150,20 +141,6 @@ impl Screen {
     }
 }
 
-/// One `Canvas.text` of a frame, in dp, for the Java HUD overlay:
-/// no glyphs are drawn on the GPU path, so a frame's texts travel
-/// this way instead (the spike's path, kept).
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub struct HudText {
-    pub x: f32,
-    pub y: f32,
-    pub size: f32,
-    pub anchor: f32,
-    pub color: u32,
-    pub text: String,
-}
-
 /// Which image a sprite samples: the id the program holds it by,
 /// the token minted when that `Image` was built (monotonic and
 /// never reused, so an id reused by a later run — or a new image
@@ -198,6 +175,14 @@ impl TextureKey {
         rows: 1,
     };
 
+    /// The key of the image with the texts, which is not in the cache.
+    pub(crate) const LETTERS: Self = Self {
+        id: u32::MAX,
+        token: 1,
+        columns: letters::COLUMNS as u32,
+        rows: letters::ROWS as u32,
+    };
+
     fn bytes(self) -> usize {
         (self.columns as usize)
             .saturating_mul(self.rows as usize)
@@ -227,11 +212,9 @@ pub enum Unsupported {
     /// render pass clear replaces it, so such a frame is the
     /// Java painter's whole. Opaque clears draw here.
     TranslucentClear,
-    /// More than `MAX_TEXTS` texts in one frame, or captured
-    /// text lines past the `HUD_BYTES` overlay budget. The
-    /// overlay path would silently drop the excess; refusing
-    /// keeps the frame whole in Java instead.
-    TooManyTexts,
+    /// The image has no room for all the texts of the frame, or Java
+    /// did not write one.
+    Texts,
 }
 
 /// A run of quads whose sprites sample one texture (`None`: it has none).
@@ -250,13 +233,12 @@ pub struct Batch {
     pub clear: [f32; 4],
     pub quads: Vec<Quad>,
     pub runs: Vec<DrawRun>,
-    pub texts: Vec<HudText>,
     pub unsupported: Option<Unsupported>,
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Batch {
-    /// The textures the runs sample, each once, in first use order.
+    /// The images the runs sample, each once, in first use order.
     /// Stops as soon as the count passes `MAX_TEXTURES`: the caller
     /// refuses such a frame before evicting anything, so counting
     /// further would only lengthen the list it then throws away.
@@ -264,6 +246,7 @@ impl Batch {
         let mut keys = Vec::new();
         for run in &self.runs {
             if let Some(key) = run.texture
+                && key != TextureKey::LETTERS
                 && !keys.contains(&key)
             {
                 keys.push(key);
@@ -458,6 +441,62 @@ fn sprite(out: &mut Builder, place: [f32; 4], uvs: [f32; 4], rotation: f32, tint
     out.quad(corners, uvs, tint);
 }
 
+/// The parts of a text that are written apart: each digit, so that a counter
+/// needs nothing new, and what is between them. A text with letters that may
+/// join or go from right to left is one part.
+fn parts(text: &str) -> impl Iterator<Item = &str> {
+    let whole = text.chars().any(|letter| letter >= '\u{300}');
+    let digit = |letter: char| letter.is_ascii_digit();
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let end = match rest.find(digit) {
+            Some(0) if !whole => 1,
+            Some(at) if !whole => at,
+            _ => rest.len(),
+        };
+        let (part, after) = rest.split_at(end);
+        rest = after;
+        (!part.is_empty()).then_some(part)
+    })
+}
+
+/// A text as Java draws it, but with each part from a whole pixel on: `anchor`
+/// is how much of the text is before `x`, and `y` its baseline.
+fn text(out: &mut Builder, [x, y, anchor]: [f32; 3], parts: &[Written], color: u32) {
+    let density = out.screen.density;
+    let advance: f32 = parts.iter().map(|part| part.measure.advance).sum();
+    let mut start = x * density - advance * anchor;
+    let base = (y * density).round();
+    for part in parts {
+        let Measure {
+            left,
+            top,
+            width,
+            height,
+            advance,
+        } = part.measure;
+        let (x, y) = (start.round() + left as f32, base + top as f32);
+        start += advance;
+        if width == 0 || height == 0 {
+            continue;
+        }
+        let (w, h) = (width as f32, height as f32);
+        let corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+        let [u, v] = part.at.map(|at| at as f32);
+        let (columns, rows) = (letters::COLUMNS as f32, letters::ROWS as f32);
+        let mut tint = channels(color);
+        if part.colored {
+            tint[..3].fill(0xFF);
+        }
+        out.sample(TextureKey::LETTERS);
+        out.quad(
+            corners.map(|corner| corner.map(|side| side / density)),
+            [u / columns, v / rows, (u + w) / columns, (v + h) / rows],
+            tint,
+        );
+    }
+}
+
 fn cross(a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
@@ -635,9 +674,14 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
 /// why it is Java's frame instead (kept, with what came before it,
 /// for the caller to leave untouched). Depths that draw nothing —
 /// a dead size, a non-finite coordinate — skip their shape only,
-/// as the Java painter draws nothing for them either.
+/// as the Java painter draws nothing for them either. `write` gives the place
+/// of a text of a size in pixels and a color.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
+pub(crate) fn decode(
+    frame: &Frame,
+    screen: Screen,
+    mut write: impl FnMut(&str, f32, u32) -> Option<Written>,
+) -> Batch {
     let dp = screen.dp;
     let words = &frame.words;
     let mut batch = Batch {
@@ -649,7 +693,8 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
         return batch;
     }
     let mut out = Builder::new(screen);
-    let mut hud_bytes = 0usize;
+    let mut bytes = Vec::new();
+    let mut written = Vec::new();
     let word = |at: usize| words.get(at).copied();
     let mut at = 0;
     'words: while let Some(op) = word(at) {
@@ -665,8 +710,6 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
                 }
                 batch.clear = color(c);
                 out.restart();
-                batch.texts.clear();
-                hud_bytes = 0;
                 at += 2;
             }
             RECT => {
@@ -781,39 +824,23 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
                     break 'words;
                 }
                 let (x, y, size, anchor) = (number(x), number(y), number(size), number(anchor));
-                if finite(&[x, y, size, anchor]) {
-                    if batch.texts.len() >= MAX_TEXTS {
-                        batch.unsupported = Some(Unsupported::TooManyTexts);
-                        break 'words;
-                    }
-                    let mut bytes = Vec::with_capacity(len);
-                    for chunk in words[at + 7..end].iter() {
-                        bytes.extend_from_slice(&chunk.to_le_bytes());
-                    }
+                if finite(&[x, y, size, anchor]) && size > 0.0 && len > 0 {
+                    bytes.clear();
+                    bytes.extend(
+                        words[at + 7..end]
+                            .iter()
+                            .flat_map(|word| word.to_le_bytes()),
+                    );
                     bytes.truncate(len);
-                    let text = String::from_utf8_lossy(&bytes).into_owned();
-                    // The overlay payload line for this text, as
-                    // `vulkan.rs` formats it (newlines become
-                    // spaces, same length): past the budget the
-                    // whole frame is Java's, not a cut-off HUD.
-                    let clean: String = text
-                        .chars()
-                        .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
-                        .collect();
-                    let line = format!("{} {} {} {} {} {}\n", x, y, size, anchor, c as i32, clean);
-                    if hud_bytes + line.len() > HUD_BYTES {
-                        batch.unsupported = Some(Unsupported::TooManyTexts);
+                    let whole = String::from_utf8_lossy(&bytes);
+                    let size = size * screen.density;
+                    written.clear();
+                    written.extend(parts(&whole).map_while(|part| write(part, size, c)));
+                    if written.len() < parts(&whole).count() {
+                        batch.unsupported = Some(Unsupported::Texts);
                         break 'words;
                     }
-                    hud_bytes += line.len();
-                    batch.texts.push(HudText {
-                        x,
-                        y,
-                        size,
-                        anchor,
-                        color: c,
-                        text,
-                    });
+                    text(&mut out, [x, y, anchor], &written, c);
                 }
                 at = end;
             }
@@ -1032,10 +1059,11 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Batch, DrawRun, HUD_BYTES, MAX_POLYGON_POINTS, MAX_TEXTS, MAX_TEXTURES, Quad, Screen,
-        TextureCache, TextureKey, Turn, Unsupported, decode, triangulate,
+        Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, Quad, Screen, TextureCache, TextureKey,
+        Turn, Unsupported, triangulate,
     };
     use crate::image::Image;
+    use crate::letters::{Measure, Written};
     use crate::surface::Frame;
 
     const SCREEN: Screen = Screen {
@@ -1047,6 +1075,10 @@ mod tests {
 
     fn word(x: f32) -> u32 {
         x.to_bits()
+    }
+
+    fn decode(frame: &Frame, screen: Screen) -> Batch {
+        super::decode(frame, screen, |_, _, _| None)
     }
 
     fn frame(words: Vec<u32>) -> Frame {
@@ -1404,39 +1436,6 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_past_the_overlay_is_javas_whole() {
-        // The bytes that the overlay takes besides each text.
-        let line = "1 2 3 0 -65536 \n".len();
-        let half = HUD_BYTES / 2 - line;
-        let rows = [
-            ("the last count", vec![5; MAX_TEXTS], None),
-            (
-                "a text more",
-                vec![5; MAX_TEXTS + 1],
-                Some(Unsupported::TooManyTexts),
-            ),
-            ("the last byte", vec![half, half], None),
-            (
-                "a byte more",
-                vec![half, half + 1],
-                Some(Unsupported::TooManyTexts),
-            ),
-        ];
-        for (name, lengths, want) in rows {
-            let mut words = Vec::new();
-            for length in &lengths {
-                crate::canvas::text(&mut words, [1.0, 2.0, 3.0, 0.0], RED, &"x".repeat(*length));
-            }
-            let batch = decode(&frame(words), SCREEN);
-            assert_eq!(batch.unsupported, want, "{name}");
-            assert!(
-                want.is_some() || batch.texts.len() == lengths.len(),
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
     fn a_crossed_polygon_past_the_cross_check_still_clips() {
         // 600 points: past CROSS_CHECK_MAX the crossing check is
         // skipped (documented divergence), so this one's single
@@ -1512,14 +1511,84 @@ mod tests {
     }
 
     #[test]
-    fn text_is_captured_for_the_hud_not_drawn() {
-        let mut words = vec![6, word(1.0), word(2.0), word(3.0), word(0.5), RED, 2];
-        words.push(u32::from_le_bytes([b'h', b'i', 0, 0]));
+    fn the_digits_of_a_text_are_apart() {
+        let rows = [
+            ("wave", vec!["wave"]),
+            ("x 105, y", vec!["x ", "1", "0", "5", ", y"]),
+            ("7", vec!["7"]),
+            ("\u{E1}9", vec!["\u{E1}", "9"]),
+            ("1\u{20E3} 25", vec!["1\u{20E3} 25"]),
+            ("", vec![]),
+        ];
+        for (text, want) in rows {
+            assert_eq!(super::parts(text).collect::<Vec<_>>(), want);
+        }
+        // Each one starts where the last one ends, at the nearest pixel.
+        let mut words = Vec::new();
+        crate::canvas::text(&mut words, [50.0, 50.0, 8.0, 1.0], RED, "105");
+        let batch = super::decode(&frame(words), SCREEN, |_, _, _| {
+            Some(Written {
+                at: [0, 0],
+                measure: Measure {
+                    width: 8,
+                    height: 12,
+                    advance: 9.4,
+                    ..Measure::default()
+                },
+                colored: false,
+            })
+        });
+        let starts: Vec<_> = batch.quads.iter().map(|q| at(q.corners[0])[0]).collect();
+        // From 71.8 on: 72, 81 and 91 of the pixels, two in a dp.
+        assert_eq!(starts.len(), 3);
+        for (start, want) in starts.iter().zip([36.0, 40.5, 45.5]) {
+            assert!((start - want).abs() < 0.01, "{starts:?}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_drawn_in_its_turn_from_a_whole_pixel() {
+        let text = |x, y, anchor, color| {
+            let mut words = Vec::new();
+            crate::canvas::text(&mut words, [x, y, 8.0, anchor], color, "hi");
+            words
+        };
+        let written = Written {
+            at: [512, 256],
+            measure: Measure {
+                left: 1,
+                top: -10,
+                width: 20,
+                height: 12,
+                advance: 24.0,
+            },
+            colored: false,
+        };
+        let mut words = rect_words(0.0, 0.0, 10.0, 10.0, 0.0);
+        words.extend(text(50.1, 50.0, 0.5, 0x80FF_0000));
+        words.extend(rect_words(0.0, 0.0, 10.0, 10.0, 0.0));
+        let batch = super::decode(&frame(words), SCREEN, |text, size, _| {
+            assert_eq!((text, size), ("hi", 16.0));
+            Some(written)
+        });
+        assert_eq!(runs(&batch), vec![(0, 3, Some(TextureKey::LETTERS))]);
+        assert!(batch.texture_keys().is_empty());
+        let quad = batch.quads[1];
+        // 100.2 - 12 is pixel 88, and there are two in a dp.
+        assert!(near(at(quad.corners[0]), [44.5, 45.0]), "{quad:?}");
+        assert!(near(at(quad.corners[2]), [54.5, 51.0]), "{quad:?}");
+        assert_eq!(quad.detail, [0.25, 0.25, 532.0 / 2048.0, 268.0 / 1024.0]);
+        assert_eq!(quad.color, [0xFF, 0, 0, 0x80]);
+        // An emoji keeps its colors, and one with no room is Java's frame.
+        let words = text(50.0, 50.0, 0.0, 0x80FF_0000);
+        let colored = Written {
+            colored: true,
+            ..written
+        };
+        let batch = super::decode(&frame(words.clone()), SCREEN, |_, _, _| Some(colored));
+        assert_eq!(batch.quads[0].color, [0xFF, 0xFF, 0xFF, 0x80]);
         let batch = decode(&frame(words), SCREEN);
-        assert_eq!(batch.unsupported, None);
-        assert_eq!(batch.texts.len(), 1);
-        assert_eq!(batch.texts[0].text, "hi");
-        assert!(batch.quads.is_empty());
+        assert_eq!(batch.unsupported, Some(Unsupported::Texts));
     }
 
     #[test]
