@@ -188,14 +188,12 @@ host module Canvas
   # device may draw the frame's shapes and sprites on Vulkan instead of
   # the Java painter, and answers `false` (nothing changes) when it may
   # not. `vulkan(false)` hands the screen back. Clears, rects, circles,
-  # lines, polygons and sprites draw there; text does not: the texts of a
-  # frame are drawn over all its shapes and sprites, whatever the order of
-  # the calls. There is room for 64 texts in a frame and 8 KiB of them, where
-  # each one takes its UTF-8 bytes and usually up to about 57 more (a
-  # coordinate that is almost zero may take some 23 of them by itself).
+  # lines, polygons, sprites and texts draw there, in the order of the calls.
+  # A text is written once for each size and then costs as a sprite. The
+  # texts of one frame share an image of 2,048 by 1,024 pixels.
   #
   # Some frames are left to the Java painter, whole, and Vulkan draws the next
-  # one again: a tree, one with more texts than that, with more than 1,024
+  # one again: a tree, one whose texts do not fit there, with more than 1,024
   # images, with a polygon that crosses itself or has more than 2,048 points,
   # or with a clear that is not opaque. `adb logcat -s agentica` says why, once
   # for each reason. Going to Java and back takes about two refreshes

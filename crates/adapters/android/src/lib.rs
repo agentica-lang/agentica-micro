@@ -2,8 +2,8 @@
 //! program on its own thread, `surface` is what it shares with the UI
 //! thread, `canvas` the `Canvas` host module, `store` the `Store` one,
 //! `sound` the `Sound` one, `scene` the `Scene` one with its `mesh` format and
-//! the arithmetic of `space`, `vulkan` the renderer, and `gpu` its pure
-//! batching, `jni` the calls from Java.
+//! the arithmetic of `space`, `vulkan` the renderer, `gpu` its pure
+//! batching and `letters` its texts, and `jni` the calls from Java.
 
 #![deny(unsafe_code)]
 
@@ -13,6 +13,7 @@ mod gpu;
 mod image;
 #[allow(unsafe_code)]
 mod jni;
+mod letters;
 mod mesh;
 mod net;
 #[cfg(feature = "profile")]

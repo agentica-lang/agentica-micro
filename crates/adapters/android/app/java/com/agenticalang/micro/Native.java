@@ -21,9 +21,6 @@ final class Native {
     /** As MAX_WORDS in src/canvas.rs. */
     static final int FRAME_BYTES = (1 << 18) * 4;
 
-    /** As HUD_BYTES in src/gpu.rs. */
-    static final int HUD_BYTES = 8192;
-
     static {
         System.loadLibrary("micro_android");
     }
@@ -73,7 +70,7 @@ final class Native {
     // destroyed its swapchain. The intent extra "vulkan" (default true) is
     // read by MainActivity: with it false, no surface is ever handed over
     // and Canvas.vulkan keeps answering false (the forced-failure QA path).
-    static native void gpuSurface(Surface surface, int width, int height);
+    static native void gpuSurface(Surface surface, int width, int height, Letters letters);
 
     static native void gpuSize(int width, int height);
 
@@ -81,9 +78,6 @@ final class Native {
 
     static native boolean gpuActive();
 
-    /** Copies the last presented Vulkan frame's texts into `out` (`HUD_BYTES`
-     *  bytes) and returns the count; 0 when Vulkan is off. */
-    static native int gpuHud(ByteBuffer out);
     /** Unregisters or re-registers the motion sensors, as the activity pauses. */
     static void extrasPaused(boolean paused) {
         Extras phone = extras;

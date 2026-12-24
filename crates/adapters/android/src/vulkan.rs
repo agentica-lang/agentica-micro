@@ -3,12 +3,11 @@
 //!
 //! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`,
 //! no new dependency (`ash` was rejected for one swapchain).
-//! `unsafe` lives only here, in `vulkan/renderer/scene.rs` and in `jni.rs`.
+//! `unsafe` lives only here, in `vulkan/renderer/` and in `jni.rs`.
 //!
 //! `gpu.rs` decodes a frame's words into one batch of quads, one for
-//! each shape and sprite, plus the frame's texts for the Java HUD
-//! overlay. No glyphs are drawn here; text keeps the
-//! spike's HUD path. A frame this backend refuses (a tree, an
+//! each shape, sprite and text. Java writes the letters (`letters.rs`),
+//! each new text once. A frame this backend refuses (a tree, an
 //! unknown or truncated word, a crossed polygon, a sprite whose
 //! image is not held) is never taken: it is left to the Java painter,
 //! that one alone, and the next one is drawn here again.
@@ -28,11 +27,10 @@
 //! it fills the one place of the surface, so a program that draws
 //! faster waits in its next `present`.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]
-pub(crate) use crate::gpu::{Batch, HUD_BYTES, HudText, Quad};
+pub(crate) use crate::gpu::{Batch, Quad};
 
 /// The run the frames belong to: bumped by `reset` before the program
 /// of a new run starts, so a renderer of an old run can never take its
@@ -144,69 +142,6 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// and also while a hidden app has no window.
 static WANTED: AtomicBool = AtomicBool::new(false);
 
-/// The last successfully presented frame's texts, one line each as
-/// `x y size anchor color text` (dp, color `0xAARRGGBB`):
-/// `gpuHud` hands it to the transparent Java view over the surface,
-/// which draws only these texts there, at their places and colors:
-/// the header's panel and chevron are shapes in the frame itself
-/// now, drawn by Vulkan geometry like everything else.
-/// Set only on a presented outcome; cleared on fallback, on
-/// `Canvas.vulkan(false)`, on a new run, and when the render
-/// thread ends, so no stale HUD survives leaving the case.
-/// The run number travels with it: `reset` bumps it under this
-/// lock, and a render thread that drew across the reset finds
-/// its session stale under the same lock and writes nothing.
-static HUD: Mutex<(u64, String)> = Mutex::new((0, String::new()));
-
-fn lock_hud() -> std::sync::MutexGuard<'static, (u64, String)> {
-    HUD.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Adopts `session` (the run `reset` just numbered) with no text.
-fn reset_hud(session: u64) {
-    *lock_hud() = (session, String::new());
-}
-
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-fn set_hud(texts: &[HudText], session: u64) {
-    // Only complete lines: a text that would pass the budget, and
-    // every one after it, is left out whole, never cut mid-line.
-    let mut hud = String::new();
-    for text in texts {
-        let clean: String = text
-            .text
-            .chars()
-            .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
-            .collect();
-        let line = format!(
-            "{} {} {} {} {} {}\n",
-            text.x, text.y, text.size, text.anchor, text.color as i32, clean
-        );
-        if hud.len() + line.len() > HUD_BYTES {
-            break;
-        }
-        hud.push_str(&line);
-    }
-    let mut guard = lock_hud();
-    if guard.0 == session {
-        guard.1 = hud;
-    }
-}
-
-fn clear_hud() {
-    lock_hud().1.clear();
-}
-
-/// The HUD text for Java, or empty when the GPU path is off.
-pub(crate) fn hud() -> String {
-    if active() {
-        lock_hud().1.clone()
-    } else {
-        String::new()
-    }
-}
-
 /// Turns the GPU path on or off at the program's request (`Canvas.vulkan`).
 /// `true` is answered only once a renderer runs and its probe passed; a
 /// failure later is silent and the Java painter resumes by itself. This
@@ -215,7 +150,6 @@ pub(crate) fn hud() -> String {
 /// answer is `false` and the caller keeps the Java painter.
 pub fn set_enabled(on: bool) -> bool {
     if !on {
-        clear_hud();
         WANTED.store(false, Ordering::SeqCst);
     }
     #[cfg(target_os = "android")]
@@ -276,7 +210,6 @@ pub(crate) fn gpu_resize(width: u32, height: u32) {
 /// teardown, never here on a timeout.
 #[cfg(target_os = "android")]
 pub(crate) fn gpu_gone() {
-    clear_hud();
     renderer::gone();
 }
 
@@ -286,10 +219,9 @@ pub(crate) fn gpu_gone() {
 /// exits and releases its window; the next run presents only when a
 /// fresh `Gpu` surface is handed over again (a new activity does).
 pub(crate) fn reset() {
-    let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+    SESSION.fetch_add(1, Ordering::SeqCst);
     ACTIVE.store(false, Ordering::SeqCst);
     WANTED.store(false, Ordering::SeqCst);
-    reset_hud(session);
 }
 
 /// Whether the render thread is alive to take frames.
@@ -307,14 +239,15 @@ pub(crate) fn alive() -> bool {
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod renderer {
+    mod letters;
     mod scene;
 
     use super::{
         ACTIVE, Batch, DrawOutcome, Quad, SESSION, WANTED, classify_acquire, classify_present,
-        clear_hud, set_hud,
     };
-    use crate::gpu::{MAX_TEXTURES, Screen, TextureCache, TextureKey, Turn};
+    use crate::gpu::{MAX_TEXTURES, Screen, TextureCache, TextureKey, Turn, Unsupported};
     use crate::image::Image;
+    use crate::letters::Letters;
     use crate::scene::Drawn;
     use crate::surface::{Frame, Surface};
     use std::collections::BTreeMap;
@@ -1522,6 +1455,7 @@ mod renderer {
         cache: TextureCache,
         white: Option<Box<TextureEntry>>,
         scene: scene::Buffers,
+        texts: letters::Texts,
     }
 
     impl Renderer {
@@ -1736,6 +1670,7 @@ mod renderer {
                     cache: TextureCache::new(),
                     white: None,
                     scene: scene::Buffers::default(),
+                    texts: letters::Texts::default(),
                 })
             }
         }
@@ -2629,17 +2564,19 @@ mod renderer {
                     return false;
                 }
                 self.sampler = sampler;
+                // The textures, the white one and the texts.
+                const SETS: u32 = MAX_TEXTURES as u32 + 2;
                 // FREE_DESCRIPTOR_SET: an evicted texture releases
                 // its set back to the pool.
                 let sizes = [DescriptorPoolSize {
                     descriptor_type: 1,
-                    descriptor_count: (MAX_TEXTURES + 1) as u32,
+                    descriptor_count: SETS,
                 }];
                 let pool_info = DescriptorPoolCreateInfo {
                     s_type: 33,
                     next: std::ptr::null(),
                     flags: 0x1,
-                    max_sets: (MAX_TEXTURES + 1) as u32,
+                    max_sets: SETS,
                     pool_size_count: 1,
                     pool_sizes: sizes.as_ptr(),
                 };
@@ -2684,6 +2621,7 @@ mod renderer {
                 if let Some(white) = self.white.take() {
                     self.destroy_entry_handles(&white);
                 }
+                self.drop_texts();
                 self.cache.clear();
                 if !self.desc_pool.is_null() {
                     vkDestroyDescriptorPool(self.device, self.desc_pool, std::ptr::null());
@@ -3234,18 +3172,9 @@ mod renderer {
         /// Room for so many quads. `false` when the device gives none.
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn ensure_quads(&mut self, count: usize) -> bool {
-            const LEAST: usize = 256 * 1024;
-            let bytes = count * Quad::SIZE;
-            if self.quads.as_ref().is_some_and(|made| made.size >= bytes) {
-                return true;
-            }
-            // SAFETY: no frame uses the old one after the wait.
-            unsafe {
-                vkDeviceWaitIdle(self.device);
-                self.drop_quads();
-                let size = bytes.next_power_of_two().max(LEAST);
-                self.quads = self.make_host_buffer(size, super::USAGE_VERTEX_BUFFER);
-            }
+            let old = self.quads.take();
+            // SAFETY: as this function.
+            self.quads = unsafe { self.grown(old, count * Quad::SIZE, super::USAGE_VERTEX_BUFFER) };
             self.quads.is_some()
         }
 
@@ -3295,6 +3224,10 @@ mod renderer {
                 for run in &batch.runs {
                     let set = match run.texture {
                         None => white,
+                        Some(TextureKey::LETTERS) => match self.texts.set() {
+                            Some(set) => set,
+                            None => return Fallback,
+                        },
                         Some(key) => match self.textures.iter().find(|e| e.key == key) {
                             Some(entry) => entry.set,
                             None => return Fallback,
@@ -3338,6 +3271,7 @@ mod renderer {
                 if vkBeginCommandBuffer(self.commands, &begin) != OK {
                     return Fallback;
                 }
+                self.record_texts(self.commands);
                 let (render_pass, framebuffer, pipeline, layout) = match target {
                     None => (
                         swapchain.render_pass,
@@ -3415,6 +3349,7 @@ mod renderer {
                 if vkQueueSubmit(self.queue, 1, &submit, self.fence) != OK {
                     return Fallback;
                 }
+                self.texts.letters.uploaded();
                 let present = PresentInfo {
                     s_type: 1000001001,
                     next: std::ptr::null(),
@@ -3688,7 +3623,6 @@ mod renderer {
     /// released here: the window belongs to the renderer, which
     /// releases it when its teardown finishes.
     pub(crate) fn gone() {
-        clear_hud();
         ACTIVE.store(false, Ordering::SeqCst);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         if send(Command::Gone {
@@ -3711,7 +3645,6 @@ mod renderer {
         }
         renderer.want(false);
         ACTIVE.store(false, Ordering::SeqCst);
-        clear_hud();
         renderer.log(&format!("vulkan: {reason}; Canvas fallback"));
         // For Java, if it was taken before the failure.
         surface.show_again();
@@ -3773,9 +3706,6 @@ mod renderer {
             if !ready {
                 fallback(surface, renderer, "no new swapchain");
             } else {
-                if renderer.wanted {
-                    clear_hud();
-                }
                 ACTIVE.store(renderer.wanted, Ordering::SeqCst);
                 if renderer.wanted {
                     // The new images have nothing yet.
@@ -3827,7 +3757,6 @@ mod renderer {
                         if ready {
                             renderer.announced = false;
                             renderer.refusals.clear();
-                            clear_hud();
                         }
                         renderer.want(ready);
                         ACTIVE.store(ready, Ordering::SeqCst);
@@ -3863,7 +3792,6 @@ mod renderer {
                         // SAFETY: as above.
                         let ready = unsafe { prepare(renderer) };
                         if ready {
-                            clear_hud();
                             ACTIVE.store(true, Ordering::SeqCst);
                             // After `ACTIVE`: Java takes no frame from here on.
                             surface.show_again();
@@ -3878,7 +3806,6 @@ mod renderer {
                 *resize = Some((width, height));
             }
             Command::Gone { ack, .. } => {
-                clear_hud();
                 ACTIVE.store(false, Ordering::SeqCst);
                 if let Some(renderer) = renderer.as_mut() {
                     // SAFETY: waits idle before destroying.
@@ -3894,6 +3821,7 @@ mod renderer {
     fn run(surface: &'static Surface, commands: Receiver<Command>, generation: u64) {
         RUNNING.store(true, Ordering::SeqCst);
         let mut session = session_now();
+        let pen = crate::jni::pen();
         let mut renderer = Renderer::new();
         if renderer.is_none() {
             crate::jni::log_line("vulkan: no instance or device; Canvas fallback");
@@ -3959,20 +3887,37 @@ mod renderer {
                 else {
                     continue 'outer;
                 };
-                let [across, _] = turn.image([extent.width, extent.height]);
+                let [across, down] = turn.image([extent.width, extent.height]);
+                let density = across as f32 / w;
                 let screen = Screen {
-                    dp: [w, h],
-                    density: across as f32 / w,
+                    // A keyboard takes some of `h`, not of the surface.
+                    dp: [w, down as f32 / density],
+                    density,
                     turn,
                 };
-                let batch = crate::gpu::decode(&frame, screen);
+                let decode = |letters: &mut Letters| {
+                    crate::gpu::decode(&frame, screen, |text, size, color| {
+                        letters.write(pen.as_ref()?, text, size, color)
+                    })
+                };
+                let mut batch = decode(&mut renderer.texts.letters);
+                if batch.unsupported == Some(Unsupported::Texts) {
+                    // The image is full: with the texts of this frame alone.
+                    renderer.texts.letters.clear();
+                    batch = decode(&mut renderer.texts.letters);
+                }
                 if let Some(refused) = batch.unsupported {
                     refuse(surface, renderer, &frame, format!("{refused:?}"));
                     continue 'outer;
                 }
                 // SAFETY: textures upload on this thread, between
                 // frames; a failure leaves the frame untaken, as above.
-                match unsafe { renderer.ensure_textures(&batch, &frame.images) } {
+                let textures = unsafe {
+                    renderer
+                        .ensure_textures(&batch, &frame.images)
+                        .and_then(|()| renderer.prepare_texts(&batch))
+                };
+                match textures {
                     Ok(()) => {}
                     Err(Trouble::Frame(reason)) => {
                         refuse(surface, renderer, &frame, reason.into());
@@ -4011,7 +3956,6 @@ mod renderer {
                 let outcome = unsafe { renderer.draw(&batch, frame.scene.as_ref()) };
                 use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
                 if matches!(outcome, Presented | PresentedRecreate) {
-                    set_hud(&batch.texts, session);
                     surface.presented();
                 }
                 match outcome {
@@ -4031,11 +3975,6 @@ mod renderer {
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
                             fallback(surface, renderer, "no new swapchain");
-                        } else {
-                            // Activation again: no text of the old
-                            // swapchain, then this frame's own.
-                            clear_hud();
-                            set_hud(&batch.texts, session);
                         }
                     }
                     // After the second that the acquire waited.
@@ -4046,7 +3985,6 @@ mod renderer {
                         if !ready {
                             fallback(surface, renderer, "no new swapchain");
                         } else if renderer.wanted {
-                            clear_hud();
                             // About a refresh, if it goes on like this.
                             std::thread::sleep(Duration::from_millis(16));
                             surface.show_again();
@@ -4076,7 +4014,6 @@ mod renderer {
         if session_now() == session {
             ACTIVE.store(false, Ordering::SeqCst);
             WANTED.store(false, Ordering::SeqCst);
-            clear_hud();
         }
     }
 }
@@ -4087,54 +4024,6 @@ mod tests {
         DrawOutcome, active, classify_acquire, classify_present, current_session, reset,
         set_enabled,
     };
-
-    #[test]
-    fn hud_payload_rows() {
-        use super::HudText;
-        let text = |body: &str| HudText {
-            x: 44.0,
-            y: 39.0,
-            size: 20.0,
-            anchor: 0.0,
-            color: 0xFFFFFFFF,
-            text: body.to_string(),
-        };
-        let big = "b".repeat(super::HUD_BYTES);
-        let rows: Vec<(&str, Vec<HudText>, String)> = vec![
-            (
-                "one line per text",
-                vec![text("Balls (Vulkan)")],
-                "44 39 20 0 -1 Balls (Vulkan)\n".to_string(),
-            ),
-            (
-                "newline and CR become spaces",
-                vec![text("a\nb\rc")],
-                "44 39 20 0 -1 a b c\n".to_string(),
-            ),
-            (
-                "over-budget line dropped whole, and all after it",
-                vec![text("hi"), text(&big), text("later")],
-                "44 39 20 0 -1 hi\n".to_string(),
-            ),
-            (
-                "first line over budget: empty",
-                vec![text(&big)],
-                String::new(),
-            ),
-        ];
-        let session = current_session();
-        for (name, texts, want) in rows {
-            super::reset_hud(session);
-            super::set_hud(&texts, session);
-            assert_eq!(super::lock_hud().1, want, "{name}");
-        }
-        // A draw that finished across a reset (stale session) writes nothing.
-        super::reset_hud(session);
-        super::set_hud(&[text("stale")], session + 1);
-        assert!(super::lock_hud().1.is_empty());
-        super::clear_hud();
-        assert!(super::lock_hud().1.is_empty());
-    }
 
     #[test]
     fn results_classify() {
