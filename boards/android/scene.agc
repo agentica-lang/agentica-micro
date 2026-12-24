@@ -25,6 +25,9 @@ host module Scene
   # program with something else to show asks at each frame. A run may start
   # before its window is there, so ask Vulkan again for some frames.
   #
+  # When a hidden app comes back it has no window for some frames. The program
+  # goes on, and of the frames with meshes from then only the last one shows.
+  #
   # `draw` and `part` are RUNTIME-HOST in a run where it was never `true`. If
   # Vulkan goes away later they go on with no error, and the frames show only
   # what `Canvas` drew.
