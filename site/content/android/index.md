@@ -113,6 +113,17 @@ MICRO_APP_ID=com.example.counter MICRO_APP_LABEL="Counter" just android-run coun
 `just android` and `just profile-android` take the two variables too. An id is
 two or more parts joined by dots, each a letter and then letters, digits or `_`.
 
+`MICRO_APP_RES`, for the same three commands, is a `res` folder of Android with
+the icon of the app, `drawable/icon.xml` or `drawable/icon.png`. Its files take
+the place of those of the VM with the same name, and it can have more, such as
+the two layers of an adaptive icon:
+
+```sh
+MICRO_APP_RES=res just android-run counter.agcb
+```
+
+A relative path starts at the folder where you run `just`.
+
 ## How the loop works
 
 This is the Elm loop of
