@@ -357,7 +357,8 @@ fn run_first(
 ) -> Result<(), String> {
     let surface = &*program.surface;
     let canvas = Canvas::new(surface, pictures);
-    let scene = Scene::new(&canvas, &crate::vulkan::wanted);
+    let had_vulkan = || canvas.had_vulkan();
+    let scene = Scene::new(&canvas, &crate::vulkan::wanted, &had_vulkan);
     let sound = sound.map(Sound::new);
     let phone = phone.map(Phone::new);
     let result = canvas.with_functions(|canvas_registry| {
@@ -933,6 +934,15 @@ pub mod tests {
         assert_eq!((result, log), (Ok(()), vec!["vulkan false".to_string()]));
         // The last one has the shapes of `Canvas`, and no mesh.
         assert_eq!(frames.last().unwrap()[..3], [1, 0xFF20_3040, 2]);
+    }
+
+    #[test]
+    fn a_program_calls_all_of_scene_and_draws_nothing_without_vulkan() {
+        let bytes = include_bytes!("../../../../fixtures/android/scene-calls.agcb");
+        let (result, _, log) = play(bytes, &[]);
+        assert_eq!(log, ["available false"]);
+        let error = result.unwrap_err();
+        assert!(error.contains("RUNTIME-HOST") && error.contains("3D needs Vulkan"));
     }
 
     #[test]

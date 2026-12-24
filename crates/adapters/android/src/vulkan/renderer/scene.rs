@@ -179,7 +179,6 @@ impl Renderer {
                 let made = self.make_host_buffer(size, super::super::USAGE_VERTEX_BUFFER);
                 self.scene.instances = Some(made.ok_or("no buffer for the meshes")?);
             }
-            self.drop_dead_meshes();
             for mesh in scene.meshes.values() {
                 let there = |made: &Uploaded| made.token == mesh.token();
                 if !self.scene.meshes.iter().any(there) {
@@ -192,7 +191,7 @@ impl Renderer {
     }
 
     // SAFETY: as `prepare_scene`.
-    unsafe fn drop_dead_meshes(&mut self) {
+    pub(super) unsafe fn drop_dead_meshes(&mut self) {
         let dead = |made: &mut Uploaded| made.mesh.strong_count() == 0;
         let dead: Vec<_> = self.scene.meshes.extract_if(.., dead).collect();
         if dead.is_empty() {
@@ -264,25 +263,29 @@ impl Renderer {
         Some(made)
     }
 
-    /// Memory with the first of the `wanted` properties that there is, or null.
+    /// Memory with the first of the `wanted` properties that the device has
+    /// and gives, or null.
     // SAFETY: as `prepare_scene`.
     unsafe fn allocate(&self, needs: &MemoryRequirements, wanted: &[u32]) -> Handle {
-        let found = wanted
-            .iter()
-            .find_map(|want| self.find_memory(needs, *want));
-        let Some(memory_type_index) = found else {
-            return NULL;
-        };
-        let info = MemoryAllocateInfo {
-            s_type: 5,
-            next: std::ptr::null(),
-            allocation_size: needs.size,
-            memory_type_index,
-        };
-        let mut memory = NULL;
-        // SAFETY: the result is checked: what failed gives no handle.
-        let made = unsafe { vkAllocateMemory(self.device, &info, std::ptr::null(), &mut memory) };
-        if made == OK { memory } else { NULL }
+        for want in wanted {
+            let Some(memory_type_index) = self.find_memory(needs, *want) else {
+                continue;
+            };
+            let info = MemoryAllocateInfo {
+                s_type: 5,
+                next: std::ptr::null(),
+                allocation_size: needs.size,
+                memory_type_index,
+            };
+            let mut memory = NULL;
+            // SAFETY: the result is checked: what failed gives no handle.
+            let made =
+                unsafe { vkAllocateMemory(self.device, &info, std::ptr::null(), &mut memory) };
+            if made == OK {
+                return memory;
+            }
+        }
+        NULL
     }
 
     // SAFETY: as `prepare_scene`; the caller gives the handles up.

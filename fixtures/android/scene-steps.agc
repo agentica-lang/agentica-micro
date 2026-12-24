@@ -1,7 +1,8 @@
 # What 3D costs: more and more parts of one mesh, then parts that have a mesh
-# each, then more and more triangles, each step for 4 seconds. The log (`adb logcat -s agentica`) has a line for each: the
-# milliseconds that the program worked on a frame, the longest time from one
-# frame to the next, and the frames a second.
+# each, then more and more triangles, each step for 4 seconds. The log
+# (`adb logcat -s agentica`) has a line for each: the milliseconds that the
+# program worked on a frame, the longest time from one frame to the next, and
+# the frames a second.
 import {Canvas} from "../../boards/android/canvas"
 import {Scene} from "../../boards/android/scene"
 import Shapes from "shapes"

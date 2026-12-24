@@ -3,7 +3,7 @@
 //!
 //! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`,
 //! no new dependency (`ash` was rejected for one swapchain).
-//! `unsafe` lives only here and in `jni.rs`.
+//! `unsafe` lives only here, in `vulkan/renderer/scene.rs` and in `jni.rs`.
 //!
 //! `gpu.rs` decodes a frame's words into one batch of triangles —
 //! rects (rounded ones fanned), circles, lines with round caps,
@@ -31,7 +31,7 @@
 //! faster waits in its next `present`.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]
 pub(crate) use crate::gpu::{Batch, HUD_BYTES, HudText, Vertex};
@@ -242,6 +242,31 @@ pub fn active() -> bool {
 /// Whether the renderer draws the frames, or will once it has a window.
 pub fn wanted() -> bool {
     WANTED.load(Ordering::SeqCst)
+}
+
+/// The calls of the UI thread that a frame with meshes waits for its window:
+/// a second or two, by the refresh rate.
+const MOST_HELD: u32 = 120;
+
+/// Those of the frame that waits now.
+static HELD: AtomicU32 = AtomicU32::new(0);
+
+fn holds(wanted: bool, has_scene: bool, held: u32) -> bool {
+    wanted && has_scene && held < MOST_HELD
+}
+
+/// Whether the UI thread leaves the next frame for the renderer, which has no
+/// window yet: only it draws meshes. A window that never comes turns Vulkan
+/// off, so that the program goes on.
+pub(crate) fn hold(has_scene: bool) -> bool {
+    let held = HELD.swap(0, Ordering::SeqCst);
+    let holds = holds(wanted(), has_scene, held);
+    if holds {
+        HELD.store(held + 1, Ordering::SeqCst);
+    } else if wanted() && has_scene {
+        set_enabled(false);
+    }
+    holds
 }
 
 /// The current run number, for tests.
@@ -3772,6 +3797,7 @@ mod renderer {
             // when the sync objects are destroyed below.
             renderer.drop_swapchain();
             renderer.drop_sync();
+            renderer.drop_scene_buffers();
         }
         renderer.want(false);
         ACTIVE.store(false, Ordering::SeqCst);
@@ -4014,6 +4040,8 @@ mod renderer {
                     fallback(renderer, reason);
                     continue 'outer;
                 }
+                // SAFETY: as above. Also in a program that goes on in 2D.
+                unsafe { renderer.drop_dead_meshes() };
                 if let Some(scene) = &frame.scene
                     // SAFETY: as above.
                     && let Err(reason) = unsafe { renderer.prepare_scene(scene) }
@@ -4100,8 +4128,8 @@ mod renderer {
 #[cfg(test)]
 mod tests {
     use super::{
-        DrawOutcome, active, classify_acquire, classify_present, current_session, reset,
-        set_enabled,
+        DrawOutcome, MOST_HELD, active, classify_acquire, classify_present, current_session, holds,
+        reset, set_enabled,
     };
 
     #[test]
@@ -4226,6 +4254,20 @@ mod tests {
         // completion of the issued request is stale and dropped.
         let _cancel = next_set_token();
         assert!(!set_token_current(issued));
+    }
+
+    #[test]
+    fn a_frame_with_meshes_waits_for_a_window_but_not_for_ever() {
+        for (wanted, has_scene, held, want) in [
+            (true, true, 0, true),
+            (true, true, MOST_HELD - 1, true),
+            (true, true, MOST_HELD, false),
+            (true, false, 0, false),
+            (false, true, 0, false),
+        ] {
+            let got = holds(wanted, has_scene, held);
+            assert_eq!(got, want, "{wanted} {has_scene} {held}");
+        }
     }
 
     #[test]

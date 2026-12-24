@@ -21,6 +21,7 @@ const COUNTS: &str = "a mesh needs 3 to 65536 vertices and 3 to 196608 indexes, 
 const LENGTH: &str = "the bytes of a mesh do not have the length that its counts give";
 const NOT_FINITE: &str = "a number of a mesh is not finite";
 const NO_NORMAL: &str = "a normal of a mesh has no length";
+const UNUSED: &str = "the byte after the color of a vertex is 255";
 const NO_VERTEX: &str = "an index of a mesh is past its last vertex";
 const TOO_MANY: &str = "the meshes are more than 256 or take more than 16 MiB";
 
@@ -43,7 +44,7 @@ pub struct Mesh {
 }
 
 impl Mesh {
-    pub fn new(bytes: Vec<u8>, used: &Arc<Used>) -> Result<Self, &'static str> {
+    pub fn new(bytes: &[u8], used: &Arc<Used>) -> Result<Self, &'static str> {
         let [vertices, indexes, ..] = bytes.as_chunks().0 else {
             return Err(LENGTH);
         };
@@ -64,26 +65,32 @@ impl Mesh {
         {
             return Err(TOO_MANY);
         }
-        for vertex in bytes[HEADER..split].as_chunks::<VERTEX>().0 {
-            let [x, y, z, normal @ .., _] = vertex.as_chunks::<4>().0 else {
+        let past = |index: &[u8; INDEX]| usize::from(u16::from_le_bytes(*index)) >= vertices;
+        if bytes[split..].as_chunks().0.iter().any(past) {
+            return Err(NO_VERTEX);
+        }
+        // Checked and changed in a copy, which is not of the program's heap.
+        let mut bytes = bytes.to_vec();
+        for vertex in bytes[HEADER..split].as_chunks_mut::<VERTEX>().0 {
+            let [x, y, z, normal @ .., [_, _, _, unused]] = vertex.as_chunks_mut().0 else {
                 return Err(LENGTH);
             };
             let number = |bytes: &[u8; 4]| f32::from_le_bytes(*bytes);
-            let mut numbers = [x, y, z].into_iter().chain(normal).map(number);
-            if !numbers.all(f32::is_finite) {
+            let finite = |bytes: &[u8; 4]| number(bytes).is_finite();
+            if ![*x, *y, *z].iter().chain(&*normal).all(finite) {
                 return Err(NOT_FINITE);
             }
-            let length: f32 = normal.iter().map(number).map(|n| n * n).sum();
-            if !length.is_normal() {
+            if *unused != 255 {
+                return Err(UNUSED);
+            }
+            let square = |bytes| f64::from(number(bytes)).powi(2);
+            let length = normal.iter().map(square).sum::<f64>().sqrt();
+            if length == 0.0 {
                 return Err(NO_NORMAL);
             }
-        }
-        let indexed = bytes[split..].as_chunks::<INDEX>().0;
-        if indexed
-            .iter()
-            .any(|index| usize::from(u16::from_le_bytes(*index)) >= vertices)
-        {
-            return Err(NO_VERTEX);
+            for part in normal {
+                *part = ((f64::from(number(part)) / length) as f32).to_le_bytes();
+            }
         }
         used.meshes.fetch_add(1, Ordering::Relaxed);
         used.bytes.fetch_add(bytes.len(), Ordering::Relaxed);
@@ -196,6 +203,7 @@ pub(crate) mod tests {
                 Some(NOT_FINITE),
             ),
             ("no normal", with(28, [0; 4]), Some(NO_NORMAL)),
+            ("a used byte", with(32, [255, 128, 0, 254]), Some(UNUSED)),
             (
                 "a vertex that is not there",
                 bytes(3, &[0, 1, 3]),
@@ -204,16 +212,25 @@ pub(crate) mod tests {
         ];
         let used = Arc::default();
         for (name, bytes, want) in rows {
-            assert_eq!(Mesh::new(bytes, &used).err(), want, "{name}");
+            assert_eq!(Mesh::new(&bytes, &used).err(), want, "{name}");
         }
         assert_eq!(used.meshes.load(Ordering::Relaxed), 0);
         assert_eq!(used.bytes.load(Ordering::Relaxed), 0);
     }
 
     #[test]
+    fn normals_get_a_length_of_one() {
+        for (z, length) in [(1.0_f32, 1.0), (-1e30, -1.0), (1e-40, 1.0)] {
+            let mesh = Mesh::new(&with(28, z.to_le_bytes()), &Arc::default()).unwrap();
+            let normal = mesh.bytes[HEADER..].as_chunks::<4>().0[5];
+            assert_eq!(f32::from_le_bytes(normal), length, "{z}");
+        }
+    }
+
+    #[test]
     fn the_meshes_that_live_have_a_limit() {
         let used = Arc::default();
-        let small = || Mesh::new(bytes(3, &[0, 1, 2]), &used);
+        let small = || Mesh::new(&bytes(3, &[0, 1, 2]), &used);
         let mut held: Vec<_> = (0..MAX_MESHES).map(|_| small().unwrap()).collect();
         assert_eq!(small().err(), Some(TOO_MANY));
         held.pop();
@@ -221,11 +238,9 @@ pub(crate) mod tests {
         held.clear();
         let big = bytes(65_536, &[0, 1, 2]);
         let fits = MAX_BYTES / big.len();
-        let held: Vec<_> = (0..fits)
-            .map(|_| Mesh::new(big.clone(), &used).unwrap())
-            .collect();
-        assert_eq!(Mesh::new(big.clone(), &used).err(), Some(TOO_MANY));
+        let held: Vec<_> = (0..fits).map(|_| Mesh::new(&big, &used).unwrap()).collect();
+        assert_eq!(Mesh::new(&big, &used).err(), Some(TOO_MANY));
         drop(held);
-        assert!(Mesh::new(big, &used).is_ok());
+        assert!(Mesh::new(&big, &used).is_ok());
     }
 }

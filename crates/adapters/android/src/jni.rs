@@ -793,8 +793,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
         // The render thread is gone; hand the screen back to Java.
         crate::vulkan::set_enabled(false);
     }
-    // Back from the background, before the window: the meshes wait for it.
-    if crate::vulkan::wanted() && SURFACE.peek().is_some_and(|frame| frame.scene.is_some()) {
+    if crate::vulkan::hold(SURFACE.peek().is_some_and(|frame| frame.scene.is_some())) {
         return 0;
     }
     let frame = match SURFACE.take() {
@@ -883,14 +882,18 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
         let window = unsafe { ANativeWindow_fromSurface(env, surface) };
         if window.is_null() {
             log("vulkan: no native window; Canvas fallback");
+            crate::vulkan::set_enabled(false);
             return;
         }
-        crate::vulkan::gpu_window(
+        let queued = crate::vulkan::gpu_window(
             crate::vulkan::NativeWindow(window),
             width.max(0) as u32,
             height.max(0) as u32,
             &SURFACE,
         );
+        if !queued {
+            crate::vulkan::set_enabled(false);
+        }
     }
     #[cfg(not(target_os = "android"))]
     {
