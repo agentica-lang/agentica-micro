@@ -60,8 +60,8 @@ host module Scene
   # from the bottom of the screen to its top, 1.0 to 170.0. A run starts with
   # 0, 5, 10, looking at 0, 0, 0, and 60 degrees. A camera that looks straight
   # down has -z at the top of the screen. RUNTIME-HOST for a camera that is at
-  # the point it looks at, for other degrees, or for a number that is not
-  # finite.
+  # the point it looks at, for other degrees, for a number that is not
+  # finite, or for x, y, z past what a 32-bit float holds.
   def camera(x: Float, y: Float, z: Float, at_x: Float, at_y: Float, at_z: Float, degrees: Float) -> Void
 
   # The way the light of the sun goes, such as 0.0, -1.0, 0.0 at noon, its
@@ -71,7 +71,8 @@ host module Scene
   def light(x: Float, y: Float, z: Float, sun: Int, ambient: Int) -> Void
 
   # Draws the mesh at x, y, z and gives the number of what it drew, for `part`
-  # in this frame: it says nothing else, and is of no use in the next one.
+  # in this frame: it says nothing else but that it is never 0, and is of no
+  # use in the next one.
   # The turns are in degrees: `yaw` around y, `pitch` around x and `roll`
   # around z, each counterclockwise as seen from the positive end of its axis.
   # `roll` is done first, then `pitch`, then `yaw`, so something that looks to
