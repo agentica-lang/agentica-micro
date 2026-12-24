@@ -416,7 +416,8 @@ profile-android PROGRAM FORMAT="report" SECONDS="10":
     [[ $3 =~ ^[1-9][0-9]*$ ]] || { echo "bad number of seconds: $3" >&2; exit 2; }
     # The other `just` starts here, and not where this one did.
     if [ -n "${MICRO_APP_RES:-}" ]; then
-        export MICRO_APP_RES=$(cd {{quote(invocation_directory())}} && realpath -m -- "$MICRO_APP_RES")
+        MICRO_APP_RES=$(cd {{quote(invocation_directory())}} && realpath -m -- "$MICRO_APP_RES")
+        export MICRO_APP_RES
     fi
     just android "$1" aarch64 profile
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb

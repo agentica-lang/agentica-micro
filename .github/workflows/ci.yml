@@ -148,9 +148,10 @@ jobs:
         env:
           MICRO_APP_ID: com.example.other
           MICRO_APP_LABEL: Other & more
-          MICRO_APP_RES: fixtures/android/res
+          MICRO_APP_RES: res
         run: |
-          just android fixtures/android/canvas.agcb
+          # MICRO_APP_RES starts at the folder of the call, the program at the root.
+          (cd fixtures/android && just android fixtures/android/canvas.agcb)
           aapt2="$ANDROID_HOME/build-tools/$(just --evaluate android_build_tools)/aapt2"
           "$aapt2" dump badging target/android/agentica-micro.apk > badging.txt
           grep "^package: name='com.example.other'" badging.txt

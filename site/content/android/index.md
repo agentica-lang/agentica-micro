@@ -114,15 +114,18 @@ MICRO_APP_ID=com.example.counter MICRO_APP_LABEL="Counter" just android-run coun
 two or more parts joined by dots, each a letter and then letters, digits or `_`.
 
 `MICRO_APP_RES`, for the same three commands, is a `res` folder of Android with
-the icon of the app, `drawable/icon.xml` or `drawable/icon.png`. Its files take
-the place of those of the VM with the same name, and it can have more, such as
-the two layers of an adaptive icon:
+the icon of the app, `drawable/icon.xml` or `drawable/icon.png`. A resource
+takes the place of the one of the VM with the same name, whatever its file is
+called. A style is merged: it keeps the items of the VM that it does not set.
+The folder can have more, such as the two layers of an adaptive icon:
 
 ```sh
 MICRO_APP_RES=res just android-run counter.agcb
 ```
 
-A relative path starts at the folder where you run `just`.
+A relative `MICRO_APP_RES` starts at the folder where you run `just`, but the
+program at the root of the repository. From another folder, give the program
+with its full path.
 
 ## How the loop works
 
