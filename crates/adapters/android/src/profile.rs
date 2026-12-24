@@ -4,14 +4,12 @@
 
 use std::fmt::Write;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use micro_hosted::heap;
 use micro_ports::Clock;
 use micro_vm::{Status, Vm, Wait};
 
-/// `adb pull` reads this folder, which the shell makes before a window.
-pub const FOLDER: &str = "/sdcard/Android/data/com.agenticalang.micro/files/profile";
 const SAMPLE_STEPS: u64 = 1000;
 /// Between two reads of the property. A VM that waits longer wakes for it.
 const POLL_NS: u64 = 100_000_000;
@@ -35,6 +33,14 @@ impl Format {
             _ => None,
         }
     }
+}
+
+/// The folder that `adb pull` reads and the shell makes before a window. The
+/// app id of a build is the name of its process, the first word of `cmdline`.
+pub fn folder(cmdline: &[u8]) -> PathBuf {
+    let id = cmdline.split(|&b| b == 0).next().unwrap_or_default();
+    let id = String::from_utf8_lossy(id);
+    format!("/sdcard/Android/data/{id}/files/profile").into()
 }
 
 struct Window {
@@ -185,7 +191,6 @@ impl<'a> Profiler<'a> {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::path::PathBuf;
 
     use micro_vm::TURN_STEPS;
 
@@ -259,6 +264,14 @@ mod tests {
         let weights = folded.lines().map(|l| l.rsplit_once(' ').unwrap().1);
         let sum: u64 = weights.map(|w| w.parse::<u64>().unwrap()).sum();
         assert_eq!(sum, steps);
+    }
+
+    #[test]
+    fn the_folder_is_of_the_app_id() {
+        assert_eq!(
+            folder(b"com.example.other\0\0"),
+            Path::new("/sdcard/Android/data/com.example.other/files/profile")
+        );
     }
 
     #[test]

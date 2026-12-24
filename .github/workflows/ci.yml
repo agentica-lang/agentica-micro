@@ -144,6 +144,18 @@ jobs:
       - name: Build the app and check the frame round trip
         run: just android fixtures/android/canvas.agcb
 
+      - name: Check an app with another id and name
+        env:
+          MICRO_APP_ID: com.example.other
+          MICRO_APP_LABEL: Other & more
+        run: |
+          just android fixtures/android/canvas.agcb
+          "$ANDROID_HOME/build-tools/$(just --evaluate android_build_tools)/aapt2" \
+            dump badging target/android/agentica-micro.apk > badging.txt
+          grep "^package: name='com.example.other'" badging.txt
+          grep "^application-label:'Other & more'" badging.txt
+          grep "^launchable-activity: name='com.agenticalang.micro.MainActivity'" badging.txt
+
       - name: Check the profile of the app
         run: just android-profile-check
 
