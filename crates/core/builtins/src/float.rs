@@ -1,6 +1,6 @@
 //! `Float.*` and `Math.*` of the profile (§18.5.1), with the errors of
-//! `vm/numbers.c`. `trunc` and `sqrt` are exact. `exp`, `log`, `log10`, `sin`
-//! and `cos` use `libm`.
+//! `vm/numbers.c`. `trunc` is exact. `sqrt`, which is correctly rounded,
+//! `exp`, `log`, `log10`, `sin` and `cos` use `libm`.
 
 use micro_diag::Code;
 use micro_value::Value;
@@ -98,63 +98,6 @@ fn round(x: f64) -> f64 {
     }
 }
 
-/// The correctly rounded square root of a finite `x > 0`: the integer square
-/// root of the mantissa shifted to 127 bits, rounded to 53 bits to nearest
-/// even with the remainder as the sticky bit.
-#[allow(clippy::arithmetic_side_effects)] // every operand is bounded by the 128 bits and the 11-bit exponent
-fn sqrt_positive(x: f64) -> f64 {
-    let bits = x.to_bits();
-    let biased = (bits >> FRACTION_BITS) & EXPONENT_MASK;
-    let (mut mantissa, mut exponent) = if biased == 0 {
-        (bits & FRACTION_MASK, -1074_i64)
-    } else {
-        (
-            (bits & FRACTION_MASK) | (1 << FRACTION_BITS),
-            i64::try_from(biased).unwrap_or(0) - 1075,
-        )
-    };
-    while mantissa < 1 << FRACTION_BITS {
-        mantissa <<= 1;
-        exponent -= 1;
-    }
-    if exponent % 2 != 0 {
-        mantissa <<= 1;
-        exponent -= 1;
-    }
-    // value = mantissa * 2^exponent, mantissa in [2^52, 2^54), exponent even.
-    let wide = u128::from(mantissa) << 72;
-    let (mut root, mut rest, mut bit) = (0_u128, wide, 1_u128 << 126);
-    while bit > wide {
-        bit >>= 2;
-    }
-    while bit != 0 {
-        if rest >= root + bit {
-            rest -= root + bit;
-            root = (root >> 1) + bit;
-        } else {
-            root >>= 1;
-        }
-        bit >>= 2;
-    }
-    // sqrt = root * 2^((exponent - 72) / 2), root has 63 bits (drop = 10).
-    let sticky = rest != 0;
-    let width = 128 - root.leading_zeros();
-    let drop = width - 53;
-    let low = root & ((1 << drop) - 1);
-    let half = 1_u128 << (drop - 1);
-    let mut kept = root >> drop;
-    if low > half || (low == half && (sticky || kept & 1 == 1)) {
-        kept += 1;
-    }
-    // `kept` cannot reach 2^53: the doubles just below 4^k are 2^(2k-53)
-    // apart, and the root of the largest one is under the halfway point
-    // below 2^k, so a root never rounds up to a power of two.
-    let scale = (exponent - 72) / 2 + i64::from(drop);
-    let biased = u64::try_from(scale + 1075).unwrap_or(0);
-    let fraction = u64::try_from(kept).unwrap_or(0) & FRACTION_MASK;
-    f64::from_bits((biased << FRACTION_BITS) | fraction)
-}
-
 fn sqrt(x: f64) -> Outcome {
     if x < 0.0 {
         return Outcome::FailAtWithMessage(
@@ -163,10 +106,10 @@ fn sqrt(x: f64) -> Outcome {
             "Math.sqrt of a negative number",
         );
     }
-    if x == 0.0 || !x.is_finite() {
+    if x.is_nan() {
         return float(x);
     }
-    float(sqrt_positive(x))
+    float(libm::sqrt(x))
 }
 
 fn log(x: f64, compute: fn(f64) -> f64, message: &'static str) -> Outcome {
