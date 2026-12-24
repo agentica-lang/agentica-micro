@@ -15,6 +15,7 @@ use micro_ports::{
 };
 
 use crate::image::{Image, SIZE, TOO_MANY};
+use crate::scene::Drawn;
 use crate::surface::{Event, Frame, Surface, Wish};
 use crate::tree::Tree;
 
@@ -613,6 +614,15 @@ impl<'a> Canvas<'a> {
             pictures,
             state: RefCell::default(),
         }
+    }
+
+    /// `Scene` puts its meshes here, once `can_draw` let it.
+    pub fn scene<R>(&self, op: impl FnOnce(&mut Option<Drawn>) -> R) -> R {
+        op(&mut self.state.borrow_mut().frame.scene)
+    }
+
+    pub fn can_draw(&self) -> Result<(), &'static str> {
+        self.state.borrow_mut().reserve(0)
     }
 
     fn load(&self, args: &[HostValue]) -> Call {

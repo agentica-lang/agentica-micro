@@ -1,0 +1,474 @@
+//! The `Scene` host module (`boards/android/scene.agc`). Its meshes go into
+//! the frame that `Canvas` makes. No renderer draws them yet: `run.rs` says so to
+//! the program.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use micro_hosted::heap;
+use micro_ports::{HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue};
+
+use crate::canvas::Canvas;
+use crate::mesh::{Mesh, Used};
+use crate::space::{Camera, Place, Vector, unit};
+
+pub const MESH_RESOURCE: &str = "Mesh";
+
+/// The most parts of a frame.
+const MAX_PARTS: usize = 4096;
+
+const ARGUMENTS: &str = "unexpected arguments";
+const NO_3D: &str = "3D needs Vulkan: draw only when `Scene.available()` is true";
+const NO_SCENE: &str = "only the first VM has the screen";
+const TOO_MANY: &str = "the frame has more than 4096 meshes";
+const NO_PARENT: &str = "the parent is not a mesh of this frame";
+const CAMERA: &str = "a camera needs finite numbers and to look at a point away from it";
+const DEGREES: &str = "a camera sees 1.0 to 170.0 degrees";
+const LIGHT: &str = "a light needs a direction with a length";
+
+type Call = Result<HostCall, &'static str>;
+
+/// The camera and the light, which stay from one frame to the next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct View {
+    pub(crate) camera: Camera,
+    pub(crate) to_sun: Vector,
+    pub(crate) sun: u32,
+    pub(crate) ambient: u32,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            camera: Camera {
+                eye: [0.0, 5.0, 10.0],
+                ahead: unit([0.0, -5.0, -10.0]).unwrap_or_default(),
+                degrees: 60.0,
+            },
+            to_sun: unit([1.0, 3.0, 2.0]).unwrap_or_default(),
+            sun: 0xFFB0_B0B0,
+            ambient: 0xFF60_6060,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Part {
+    mesh: u32,
+    place: Place,
+    tint: u32,
+}
+
+/// The meshes of one frame.
+#[derive(Debug, PartialEq)]
+pub struct Drawn {
+    pub(crate) view: View,
+    parts: Vec<Part>,
+    pub(crate) meshes: BTreeMap<u32, Arc<Mesh>>,
+}
+
+pub struct Scene<'a> {
+    canvas: &'a Canvas<'a>,
+    /// Whether the renderer is there to draw meshes.
+    ready: &'a dyn Fn() -> bool,
+    was_ready: Cell<bool>,
+    view: Cell<View>,
+    meshes: RefCell<BTreeMap<u32, Arc<Mesh>>>,
+    next_mesh: Cell<u32>,
+    used: Arc<Used>,
+}
+
+fn floats<const N: usize>(args: &[HostValue]) -> Result<[f64; N], &'static str> {
+    let mut numbers = [0.0; N];
+    if args.len() != N {
+        return Err(ARGUMENTS);
+    }
+    for (number, arg) in numbers.iter_mut().zip(args) {
+        let HostValue::Float(value) = arg else {
+            return Err(ARGUMENTS);
+        };
+        *number = *value;
+    }
+    Ok(numbers)
+}
+
+fn done(value: HostValue) -> Call {
+    Ok(HostCall::Done(value))
+}
+
+impl<'a> Scene<'a> {
+    pub fn new(canvas: &'a Canvas<'a>, ready: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            canvas,
+            ready,
+            was_ready: Cell::default(),
+            view: Cell::default(),
+            meshes: RefCell::default(),
+            next_mesh: Cell::default(),
+            used: Arc::default(),
+        }
+    }
+
+    fn available(&self) -> bool {
+        let ready = (self.ready)();
+        self.was_ready.set(self.was_ready.get() || ready);
+        ready
+    }
+
+    fn mesh(&self, args: Vec<HostValue>) -> Call {
+        let Ok([HostValue::Bytes(bytes)]) = <[HostValue; 1]>::try_from(args) else {
+            return Err(ARGUMENTS);
+        };
+        let mesh = Mesh::new(bytes, &self.used)?;
+        let id = self.next_mesh.get();
+        self.next_mesh.set(id.wrapping_add(1));
+        self.meshes.borrow_mut().insert(id, Arc::new(mesh));
+        done(HostValue::Resource(id.into()))
+    }
+
+    /// Forgets a mesh that the program has dropped; a frame that shows it
+    /// keeps it.
+    pub fn release(&self, id: u64) {
+        self.meshes.borrow_mut().remove(&(id as u32));
+    }
+
+    fn look(&self, view: View) -> Call {
+        self.view.set(view);
+        self.canvas.scene(|scene| {
+            if let Some(scene) = scene {
+                scene.view = view;
+            }
+        });
+        done(HostValue::Void)
+    }
+
+    fn camera(&self, args: &[HostValue]) -> Call {
+        let [x, y, z, at_x, at_y, at_z, degrees] = floats(args)?;
+        if !(1.0..=170.0).contains(&degrees) {
+            return Err(DEGREES);
+        }
+        let eye = [x, y, z].map(|number| number as f32);
+        let ahead = [at_x - x, at_y - y, at_z - z].map(|number| number as f32);
+        let ahead = unit(ahead).ok_or(CAMERA)?;
+        if !eye.iter().chain(&ahead).all(|number| number.is_finite()) {
+            return Err(CAMERA);
+        }
+        let camera = Camera {
+            eye,
+            ahead,
+            degrees: degrees as f32,
+        };
+        self.look(View {
+            camera,
+            ..self.view.get()
+        })
+    }
+
+    fn light(&self, args: &[HostValue]) -> Call {
+        let [way @ .., HostValue::Int(sun), HostValue::Int(ambient)] = args else {
+            return Err(ARGUMENTS);
+        };
+        let way: [f64; 3] = floats(way)?;
+        self.look(View {
+            to_sun: unit(way.map(|number| -number as f32)).ok_or(LIGHT)?,
+            sun: *sun as u32,
+            ambient: *ambient as u32,
+            ..self.view.get()
+        })
+    }
+
+    fn part(&self, args: &[HostValue]) -> Call {
+        let [HostValue::Int(parent), args @ ..] = args else {
+            return Err(ARGUMENTS);
+        };
+        self.add(Some(*parent), args)
+    }
+
+    fn add(&self, parent: Option<i64>, args: &[HostValue]) -> Call {
+        let [HostValue::Resource(id), place @ .., HostValue::Int(tint)] = args else {
+            return Err(ARGUMENTS);
+        };
+        let [x, y, z, yaw, pitch, roll, size] = floats(place)?;
+        if !self.was_ready.get() && !self.available() {
+            return Err(NO_3D);
+        }
+        let id = *id as u32;
+        let meshes = self.meshes.borrow();
+        let mesh = meshes.get(&id).ok_or(ARGUMENTS)?;
+        let place = Place::new([x, y, z], [yaw, pitch, roll], size);
+        self.canvas.can_draw()?;
+        self.canvas.scene(|scene| {
+            let place = match parent {
+                None => place,
+                Some(parent) => usize::try_from(parent)
+                    .ok()
+                    .and_then(|parent| scene.as_ref()?.parts.get(parent))
+                    .ok_or(NO_PARENT)?
+                    .place
+                    .join(&place),
+            };
+            let scene = scene.get_or_insert_with(|| Drawn {
+                view: self.view.get(),
+                parts: Vec::new(),
+                meshes: BTreeMap::new(),
+            });
+            let number = scene.parts.len();
+            if number == MAX_PARTS {
+                return Err(TOO_MANY);
+            }
+            scene.meshes.entry(id).or_insert_with(|| Arc::clone(mesh));
+            scene.parts.push(Part {
+                mesh: id,
+                place,
+                tint: *tint as u32,
+            });
+            done(HostValue::Int(number as i64))
+        })
+    }
+
+    /// Runs `body` with the registry of the module; the VM that uses it
+    /// lives inside `body`.
+    pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+        with_registry(
+            [
+                &|_| done(HostValue::Bool(self.available())),
+                &|args| heap::host_io(|| self.mesh(args)),
+                &|args| self.camera(&args),
+                &|args| self.light(&args),
+                &|args| heap::host_io(|| self.add(None, &args)),
+                &|args| heap::host_io(|| self.part(&args)),
+            ],
+            body,
+        )
+    }
+}
+
+/// Runs `body` with a `Scene` registry whose calls all fail, for child VMs.
+pub fn without_scene<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+    with_registry([&|_| Err(NO_SCENE); 6], body)
+}
+
+fn with_registry<R>(
+    calls: [&dyn Fn(Vec<HostValue>) -> Call; 6],
+    body: impl FnOnce(HostRegistry<'_>) -> R,
+) -> R {
+    use HostType::{Bool, Bytes, Float, Int, Void};
+    const MESH: HostType = HostType::Resource(MESH_RESOURCE);
+    let [available, mesh, camera, light, draw, part] = calls;
+    let function = |key, params, returns, call| HostFunction {
+        key,
+        params,
+        returns: HostReturn::Value(returns),
+        call,
+    };
+    body(HostRegistry::new(&[
+        function("Scene.available", &[], Bool, available),
+        function("Scene.mesh", &[Bytes], MESH, mesh),
+        function("Scene.camera", &[Float; 7], Void, camera),
+        function("Scene.light", &[Float, Float, Float, Int, Int], Void, light),
+        function(
+            "Scene.draw",
+            &[MESH, Float, Float, Float, Float, Float, Float, Float, Int],
+            Int,
+            draw,
+        ),
+        function(
+            "Scene.part",
+            &[
+                Int, MESH, Float, Float, Float, Float, Float, Float, Float, Int,
+            ],
+            Int,
+            part,
+        ),
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use HostValue::{Float, Int, Resource};
+
+    use super::*;
+    use crate::mesh::tests::bytes;
+    use crate::surface::{Frame, Surface, Taken};
+
+    type Host<'a> = &'a dyn Fn(&str, Vec<HostValue>) -> Call;
+
+    fn offered(
+        ready: &dyn Fn() -> bool,
+        body: impl FnOnce(&dyn Fn() -> Arc<Frame>, &Scene<'_>, Host<'_>),
+    ) {
+        let surface = Surface::new();
+        let canvas = Canvas::new(&surface, None);
+        let scene = Scene::new(&canvas, ready);
+        let canvas_of = &canvas;
+        canvas.with_functions(|canvas| {
+            scene.with_functions(|functions| {
+                let call = |key: &str, args| {
+                    let mut all = canvas.functions().iter().chain(functions.functions());
+                    (all.find(|function| function.key == key).unwrap().call)(args)
+                };
+                let present = || {
+                    call("Canvas.present", vec![]).unwrap();
+                    let Taken::Frame(frame) = surface.take() else {
+                        panic!("no frame");
+                    };
+                    assert!(canvas_of.over().is_some());
+                    frame
+                };
+                body(&present, &scene, &call);
+            });
+        });
+    }
+
+    fn mesh(call: Host<'_>) -> u64 {
+        let made = call("Scene.mesh", vec![HostValue::Bytes(bytes(3, &[0, 1, 2]))]);
+        let Ok(HostCall::Done(Resource(mesh))) = made else {
+            panic!("no mesh: {made:?}");
+        };
+        mesh
+    }
+
+    /// The arguments of `draw`, for a mesh at `x` with a pitch and a size.
+    fn at(mesh: u64, x: f64, pitch: f64, size: f64) -> Vec<HostValue> {
+        let numbers = [x, 0.0, 0.0, 0.0, pitch, 0.0, size].map(Float);
+        let mut args = vec![Resource(mesh)];
+        args.extend(numbers);
+        args.push(Int(0xFF10_2030));
+        args
+    }
+
+    fn on(parent: i64, mut args: Vec<HostValue>) -> Vec<HostValue> {
+        args.insert(0, Int(parent));
+        args
+    }
+
+    fn number(number: i64) -> Call {
+        done(Int(number))
+    }
+
+    #[test]
+    fn a_frame_holds_its_parts() {
+        offered(&|| true, |present, scene, call| {
+            let (one, two) = (mesh(call), mesh(call));
+            assert_eq!(call("Scene.draw", at(two, 5.0, 90.0, 2.0)), number(0));
+            assert_eq!(call("Scene.draw", at(one, 1.0, 0.0, 1.0)), number(1));
+            let joined = on(0, at(two, 1.0, 0.0, 1.0));
+            assert_eq!(call("Scene.part", joined), number(2));
+            assert_eq!(call("Scene.draw", at(one, f64::NAN, 0.0, 1.0)), number(3));
+            scene.release(1);
+            let frame = present();
+            let drawn = frame.scene.as_ref().unwrap();
+            let parts: Vec<_> = drawn
+                .parts
+                .iter()
+                .map(|part| (part.mesh, part.place.0[0][3]))
+                .collect();
+            assert_eq!(parts[..3], [(1, 5.0), (0, 1.0), (1, 7.0)]);
+            assert_eq!((parts.len(), drawn.parts[0].tint), (4, 0xFF10_2030));
+            assert_eq!(drawn.meshes.len(), 2);
+            // The next frame starts empty, and `clear` empties one.
+            assert_eq!(present().scene, None);
+            assert_eq!(call("Scene.draw", at(one, 1.0, 0.0, 1.0)), number(0));
+            call("Canvas.clear", vec![Int(0)]).unwrap();
+            assert_eq!(present().scene, None);
+        });
+    }
+
+    #[test]
+    fn the_camera_and_the_light_stay() {
+        offered(&|| true, |present, _, call| {
+            let mesh = mesh(call);
+            let camera = |x: f64, degrees: f64| {
+                let numbers = [x, 0.0, 9.0, 0.0, 0.0, 9.0, degrees];
+                call("Scene.camera", numbers.map(Float).into())
+            };
+            let light = |y: f64| {
+                let mut args = Vec::from([0.0, y, 0.0].map(Float));
+                args.extend([Int(1), Int(2)]);
+                call("Scene.light", args)
+            };
+            assert_eq!(light(0.0), Err(LIGHT));
+            assert_eq!(light(-2.0), done(HostValue::Void));
+            for (x, degrees, want) in [
+                (0.0, 60.0, Err(CAMERA)),
+                (f64::NAN, 60.0, Err(CAMERA)),
+                (1e39, 60.0, Err(CAMERA)),
+                (4.0, 0.9, Err(DEGREES)),
+                (4.0, 170.1, Err(DEGREES)),
+                (4.0, f64::NAN, Err(DEGREES)),
+                (4.0, 170.0, done(HostValue::Void)),
+            ] {
+                assert_eq!(camera(x, degrees), want, "{x} {degrees}");
+            }
+            for _ in 0..2 {
+                call("Scene.draw", at(mesh, 0.0, 0.0, 1.0)).unwrap();
+                let frame = present();
+                let view = frame.scene.as_ref().unwrap().view;
+                assert_eq!(view.camera.ahead, [-1.0, 0.0, 0.0]);
+                assert_eq!((view.to_sun[1], view.sun, view.ambient), (1.0, 1, 2));
+            }
+            // Also for a frame that has its meshes already.
+            call("Scene.draw", at(mesh, 0.0, 0.0, 1.0)).unwrap();
+            camera(-4.0, 60.0).unwrap();
+            let frame = present();
+            assert_eq!(frame.scene.as_ref().unwrap().view.camera.eye[0], -4.0);
+        });
+    }
+
+    #[test]
+    fn a_part_needs_a_parent_in_the_frame_and_room() {
+        offered(&|| true, |present, _, call| {
+            let mesh = mesh(call);
+            let part = |parent| call("Scene.part", on(parent, at(mesh, 0.0, 0.0, 1.0)));
+            assert_eq!(part(0), Err(NO_PARENT));
+            for number_of in 0..MAX_PARTS {
+                let got = call("Scene.draw", at(mesh, 0.0, 0.0, 1.0));
+                assert_eq!(got, number(number_of as i64));
+            }
+            assert_eq!(part(0), Err(TOO_MANY));
+            assert_eq!(part(-1), Err(NO_PARENT));
+            assert_eq!(part(MAX_PARTS as i64), Err(NO_PARENT));
+            present();
+            assert_eq!(part(0), Err(NO_PARENT));
+        });
+    }
+
+    #[test]
+    fn child_vms_have_no_scene() {
+        without_scene(|registry| {
+            for function in registry.functions() {
+                assert_eq!((function.call)(vec![]), Err(NO_SCENE), "{}", function.key);
+            }
+        });
+    }
+
+    #[test]
+    fn a_tree_takes_no_mesh() {
+        offered(&|| true, |_, _, call| {
+            let mesh = mesh(call);
+            call("Canvas.tree", vec![Int(0)]).unwrap();
+            assert!(call("Scene.draw", at(mesh, 0.0, 0.0, 1.0)).is_err());
+        });
+    }
+
+    #[test]
+    fn without_vulkan_a_draw_fails_and_after_it_was_lost_it_does_not() {
+        let ready = Cell::new(false);
+        offered(&|| ready.get(), |_, _, call| {
+            let mesh = mesh(call);
+            let draw = || call("Scene.draw", at(mesh, 0.0, 0.0, 1.0));
+            let available = |is| {
+                assert_eq!(call("Scene.available", vec![]), done(HostValue::Bool(is)));
+            };
+            available(false);
+            assert_eq!(draw(), Err(NO_3D));
+            ready.set(true);
+            assert_eq!(draw(), number(0));
+            ready.set(false);
+            available(false);
+            assert_eq!(draw(), number(1));
+            assert_eq!(call("Scene.draw", at(9, 0.0, 0.0, 1.0)), Err(ARGUMENTS));
+        });
+    }
+}

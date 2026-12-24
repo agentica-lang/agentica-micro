@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use micro_hosted::threads::Wake;
 
 use crate::image::Image;
+use crate::scene::Drawn;
 
 /// Input the program has not read. Past this the oldest move is dropped, or
 /// the oldest touch or back. Typed input goes last, the newest first, so
@@ -62,17 +63,19 @@ impl Event {
 }
 
 /// The words `canvas` writes and `Frame.java` reads, and the images they
-/// name.
+/// name. No renderer draws the scene yet.
 #[derive(Debug, Default, PartialEq)]
 pub struct Frame {
     pub words: Vec<u32>,
     pub images: BTreeMap<u32, Arc<Image>>,
+    pub scene: Option<Drawn>,
 }
 
 impl Frame {
     pub fn clear(&mut self) {
         self.words.clear();
         self.images.clear();
+        self.scene = None;
     }
 }
 
@@ -80,7 +83,7 @@ impl From<Vec<u32>> for Frame {
     fn from(words: Vec<u32>) -> Self {
         Self {
             words,
-            images: BTreeMap::new(),
+            ..Self::default()
         }
     }
 }
