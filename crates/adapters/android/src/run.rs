@@ -382,6 +382,9 @@ fn run_first(
                         if release.name == canvas::IMAGE_RESOURCE {
                             canvas.release(release.id);
                         }
+                        if release.name == canvas::SHEET_RESOURCE {
+                            canvas.release_sheet(release.id);
+                        }
                         if release.name == scene::MESH_RESOURCE {
                             scene.release(release.id);
                         }
@@ -850,6 +853,27 @@ pub mod tests {
         assert_eq!(frames[0][6], 1, "src_w of the first sprite");
         assert_eq!(frames[0][14 + 4], 0, "src_x of the second sprite");
         assert_eq!(frames[0][14 + 6], u32::MAX, "src_w of the second sprite");
+    }
+
+    /// `cell` gives the words that the same `sprite_atlas` does, also when the
+    /// program has dropped the image; the frame of what shows nothing is empty.
+    #[test]
+    fn a_cell_is_a_part_of_its_sheet() {
+        let bytes = include_bytes!("../../../../fixtures/android/cells.agcb");
+        let (result, frames, log) = play(bytes, &[]);
+        let [sprites, cells, nothing] = &frames[..] else {
+            panic!("{log:?}");
+        };
+        assert_eq!(cells.len(), 2 + 6 * 14);
+        assert_eq!(cells, sprites);
+        assert_eq!(nothing.len(), 2);
+        let errors = log.iter().filter(|line| line.starts_with("error("));
+        let refused = errors.filter(|line| line.contains("RUNTIME-HOST"));
+        assert_eq!(refused.count(), 14);
+        assert_eq!(log.last().map(String::as_str), Some("held 1024"));
+        let failure = result.unwrap_err();
+        assert!(failure.contains("RUNTIME-HOST"), "{failure}");
+        assert!(failure.contains("up to 1024 sheets"), "{failure}");
     }
 
     #[test]

@@ -450,6 +450,13 @@ Positions and sizes are in dp from the top left corner, and colors are
 | `Canvas.text(x, y, size, anchor, color, text)` | One line on the baseline `y`; `anchor` is where `x` falls in it: 0.0 start, 0.5 middle, 1.0 end. |
 | `Canvas.sprite(image, x, y, w, h)` | An image over the rectangle, with sharp pixels; a negative `w` mirrors it. |
 | `Canvas.sprite_atlas(image, x, y, w, h, src_x, src_y, src_w, src_h, rotation, tint)` | Part of the image over the rectangle, turned by `rotation` degrees and multiplied by the tint `0xAARRGGBB` (`0xFFFFFFFF` is the image as it is). |
+| `Canvas.cell(sheet, index, x, y, scale, turn, tint)` | A cell of a sheet by its number, from 0, at the point; a negative `scale` mirrors it. An index out of the sheet draws nothing. |
+
+`Canvas.sheet(image, columns, cell, inset, size, foot)` describes once an image
+with many square cells, such as the steps of a walk or the tiles of a map:
+`cell` pixels a side, drawn `size` dp a side, with `foot` the part of it above
+the point (0.5 for its middle). A cell then costs the program less than
+`sprite_atlas`, which matters with hundreds of them.
 
 ### Pixel art
 
