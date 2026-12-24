@@ -17,12 +17,6 @@ use std::sync::Arc;
 use crate::image::Image;
 use crate::surface::Frame;
 
-/// The most quads one frame may take: a shape, a sprite or a triangle of
-/// a polygon each. Past it the frame is not drawn partly: it falls back
-/// to the Java painter whole.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const MAX_QUADS: usize = 65_536;
-
 /// The most points one polygon may take to the ear clip. The clip
 /// scans the remaining points for every candidate ear, so its
 /// work grows with the cube of the point count: past this bound
@@ -39,9 +33,10 @@ pub(crate) const MAX_POLYGON_POINTS: usize = 2048;
 /// differently here than in Java (see `targets.md`).
 const CROSS_CHECK_MAX: usize = 512;
 
-/// How many textures the GPU cache holds at most, and their bytes.
+/// How many textures the GPU cache holds at most, and their bytes: more
+/// than all the images of a program may take (`image.rs`).
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const MAX_TEXTURES: usize = 24;
+pub(crate) const MAX_TEXTURES: usize = 1024;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
 
@@ -211,8 +206,7 @@ impl TextureKey {
 }
 
 /// What made a frame not this backend's to draw. The renderer
-/// leaves such a frame in the surface for the Java painter and
-/// turns the GPU path off; it never takes the frame first.
+/// leaves that one frame to the Java painter; it never takes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub enum Unsupported {
@@ -225,8 +219,6 @@ pub enum Unsupported {
     /// A polygon the ear clip cannot triangulate (it crosses
     /// itself): the Java path fills it its own way.
     Polygon,
-    /// The frame would take more than `MAX_QUADS` quads.
-    TooManyQuads,
     /// A sprite names an image the frame does not hold.
     ImageMissing,
     /// Any clear whose alpha is not `0xFF`. The Java painter
@@ -332,11 +324,6 @@ impl Builder {
         self.runs.clear();
         self.texture = None;
         self.start = 0;
-    }
-
-    /// Whether `count` more quads stay under the cap.
-    fn fits(&self, count: usize) -> bool {
-        self.quads.len() + count <= MAX_QUADS
     }
 
     fn sample(&mut self, texture: TextureKey) {
@@ -697,10 +684,6 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
                 let (x, y, w, h, r) = (number(x), number(y), number(w), number(h), number(r));
                 if finite(&[x, y, w, h]) && w > 0.0 && h > 0.0 {
                     let radius = if r.is_finite() { r } else { 0.0 };
-                    if !out.fits(1) {
-                        batch.unsupported = Some(Unsupported::TooManyQuads);
-                        break 'words;
-                    }
                     rect(&mut out, [x, y, w, h], radius, channels(c));
                 }
                 at += 7;
@@ -714,10 +697,6 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
                 };
                 let (x, y, r) = (number(x), number(y), number(r));
                 if finite(&[x, y, r]) && r > 0.0 {
-                    if !out.fits(1) {
-                        batch.unsupported = Some(Unsupported::TooManyQuads);
-                        break 'words;
-                    }
                     out.round([x, y], [1.0, 0.0], [r, r], r, channels(c));
                 }
                 at += 5;
@@ -736,10 +715,6 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
                 };
                 let values = [number(x1), number(y1), number(x2), number(y2), number(w)];
                 if finite(&values) && values[4] > 0.0 {
-                    if !out.fits(1) {
-                        batch.unsupported = Some(Unsupported::TooManyQuads);
-                        break 'words;
-                    }
                     let [x1, y1, x2, y2, w] = values;
                     line(&mut out, [x1, y1, x2, y2], w, channels(c));
                 }
@@ -775,10 +750,6 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
                 }
                 match triangulate(&points) {
                     Some(triangles) => {
-                        if !out.fits(triangles.len()) {
-                            batch.unsupported = Some(Unsupported::TooManyQuads);
-                            break 'words;
-                        }
                         for [a, b, last] in triangles {
                             out.quad([a, b, last, last], Quad::FLAT, channels(c));
                         }
@@ -888,10 +859,6 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
                     at += 14;
                     continue 'words;
                 }
-                if !out.fits(1) {
-                    batch.unsupported = Some(Unsupported::TooManyQuads);
-                    break 'words;
-                }
                 let key = TextureKey::of(id, &image);
                 let (cols, rows) = (columns as f32, rows as f32);
                 let u0 = source[0] as f32 / cols;
@@ -922,40 +889,6 @@ pub(crate) fn decode(frame: &Frame, screen: Screen) -> Batch {
     batch.quads = out.quads;
     batch.runs = out.runs;
     batch
-}
-
-/// Consecutive churned frames allowed before the GPU path gives
-/// up for the session. A frame churns when it evicts a texture
-/// and uploads a new one; a run of churned frames means the
-/// working set does not fit the cache, and re-uploading every
-/// frame would thrash the device instead of drawing.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const THRASH_LIMIT: u32 = 8;
-
-/// Counts consecutive churned frames (see `THRASH_LIMIT`).
-/// `note` answers whether the limit was reached with this frame;
-/// a clean frame resets the count.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-#[derive(Default)]
-pub struct ThrashGuard {
-    consecutive: u32,
-}
-
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-impl ThrashGuard {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn note(&mut self, churned: bool) -> bool {
-        if churned {
-            self.consecutive += 1;
-            self.consecutive >= THRASH_LIMIT
-        } else {
-            self.consecutive = 0;
-            false
-        }
-    }
 }
 
 /// The renderer's texture bookkeeping, pure: which keys are held,
@@ -1099,9 +1032,8 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Batch, DrawRun, HUD_BYTES, MAX_POLYGON_POINTS, MAX_QUADS, MAX_TEXTS, MAX_TEXTURES, Quad,
-        Screen, THRASH_LIMIT, TextureCache, TextureKey, ThrashGuard, Turn, Unsupported, decode,
-        triangulate,
+        Batch, DrawRun, HUD_BYTES, MAX_POLYGON_POINTS, MAX_TEXTS, MAX_TEXTURES, Quad, Screen,
+        TextureCache, TextureKey, Turn, Unsupported, decode, triangulate,
     };
     use crate::image::Image;
     use crate::surface::Frame;
@@ -1457,7 +1389,7 @@ mod tests {
 
     #[test]
     fn texture_keys_stop_one_past_the_cache_cap() {
-        let runs: Vec<DrawRun> = (0..30)
+        let runs: Vec<DrawRun> = (0..MAX_TEXTURES as u32 + 6)
             .map(|i| DrawRun {
                 first: 0,
                 count: 6,
@@ -1525,26 +1457,6 @@ mod tests {
         assert_eq!(triangulate(&points), None);
         let batch = decode(&frame(polygon_words(&points)), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::Polygon));
-    }
-
-    #[test]
-    fn the_thrash_guard_trips_on_consecutive_churn_and_resets_clean() {
-        let mut guard = ThrashGuard::new();
-        for _ in 0..THRASH_LIMIT - 1 {
-            assert!(!guard.note(true));
-        }
-        assert!(
-            guard.note(true),
-            "the {THRASH_LIMIT}th churned frame in a row"
-        );
-        let mut guard = ThrashGuard::new();
-        for _ in 0..3 {
-            assert!(!guard.note(true));
-        }
-        assert!(!guard.note(false), "a clean frame resets the count");
-        for _ in 0..THRASH_LIMIT - 1 {
-            assert!(!guard.note(true));
-        }
     }
 
     #[test]
@@ -1755,13 +1667,14 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_past_the_cap_of_quads_is_java_s_whole() {
+    fn a_frame_of_all_its_words_is_drawn() {
         let mut words = Vec::new();
-        for _ in 0..=MAX_QUADS {
-            words.extend(rect_words(0.0, 0.0, 1.0, 1.0, 0.0));
+        while words.len() + 5 <= crate::canvas::MAX_WORDS {
+            words.extend([3, word(50.0), word(50.0), word(25.0), RED]);
         }
         let batch = decode(&frame(words), SCREEN);
-        assert_eq!(batch.unsupported, Some(Unsupported::TooManyQuads));
+        assert_eq!(batch.unsupported, None);
+        assert_eq!(runs(&batch), vec![(0, 52_428, None)]);
     }
 
     #[test]
@@ -1777,7 +1690,7 @@ mod tests {
         }
         // Touch the oldest: the next insert must take the new oldest.
         assert!(cache.touch(keys[0]));
-        let extra = key(99, 99, 10, 10);
+        let extra = key(5099, 5099, 10, 10);
         let evict = cache.plan_insert(extra, 400, &[keys[1]]).unwrap();
         assert_eq!(evict, vec![keys[2]]);
         for evicted in &evict {
@@ -1791,13 +1704,13 @@ mod tests {
             .filter(|entry| cache.contains(*entry))
             .chain([extra])
             .collect();
-        assert_eq!(cache.plan_insert(key(100, 100, 10, 10), 400, &held), None);
+        assert_eq!(cache.plan_insert(key(5100, 5100, 10, 10), 400, &held), None);
         // One texture past the byte cap is refused before it is held.
         assert_eq!(
-            cache.plan_insert(key(101, 101, 10, 10), super::MAX_TEXTURE_BYTES + 4, &[]),
+            cache.plan_insert(key(5101, 5101, 10, 10), super::MAX_TEXTURE_BYTES + 4, &[]),
             None
         );
-        assert_eq!(cache.plan_insert(key(102, 102, 10, 10), 0, &[]), None);
+        assert_eq!(cache.plan_insert(key(5102, 5102, 10, 10), 0, &[]), None);
         cache.clear();
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.total_bytes(), 0);

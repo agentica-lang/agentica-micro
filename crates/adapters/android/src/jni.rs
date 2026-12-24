@@ -791,10 +791,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
     _: Object,
     out: Object,
 ) -> i32 {
-    if crate::vulkan::active() {
-        if crate::vulkan::alive() {
-            return 0;
-        }
+    if crate::vulkan::active() && !crate::vulkan::alive() {
         // The render thread is gone; hand the screen back to Java.
         crate::vulkan::set_enabled(false);
     }
@@ -934,12 +931,13 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_gpuGone(_: Env, _: Obj
         // The renderer owns the window and releases it after teardown,
         // even if the bounded ack wait here times out.
         crate::vulkan::gpu_gone();
+        SURFACE.vulkan_gone();
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_agenticalang_micro_Native_gpuActive(_: Env, _: Object) -> u8 {
-    crate::vulkan::active().into()
+    SURFACE.vulkan_in_front().into()
 }
 
 /// Copies the HUD text of the last presented Vulkan frame into `out`
@@ -997,7 +995,8 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
 //   gpuGone()         bounded wait for the device to go idle and the
 //     swapchain to be destroyed; the renderer then releases the window
 //     itself, never this side on a timeout.
-//   gpuActive()       whether frames go to Vulkan instead of Java.
+//   gpuActive()       whether the user has to see the surface: a frame of
+//     Vulkan is there and no later one of Java. Asked once a refresh.
 //   gpuHud(out)       the presented frame's texts for the Java HUD
 //                     overlay over the surface (0 when off).
 

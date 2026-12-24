@@ -154,8 +154,9 @@ host module Canvas
   #   the end of the program, while the one before still waits; one that
   #   waits when the program fails, as the failure takes its place; and with
   #   `vulkan`, one taken while the size changes, the app is being hidden,
-  #   the GPU gives no image in time, or Vulkan fails while it draws it, and
-  #   one presented just before `vulkan(false)`: turn it off, then draw.
+  #   the GPU gives no image in time, or Vulkan fails while it draws it,
+  #   one presented just before `vulkan(false)` (turn it off, then draw), and
+  #   seldom one that is next to a frame which Vulkan leaves to Java.
   # - The frame that waits holds its images, beside the one on the screen.
   def present() -> Void
 
@@ -191,14 +192,18 @@ host module Canvas
   # frame are drawn over all its shapes and sprites, whatever the order of
   # the calls. There is room for 64 texts in a frame and 8 KiB of them, where
   # each one takes its UTF-8 bytes and usually up to about 57 more (a
-  # coordinate that is almost zero may take some 23 of them by itself). A tree,
-  # or a frame the backend refuses, such as one with more texts, turns Vulkan
-  # off for the session and the Java painter draws that frame whole and the
-  # ones after it; `adb logcat -s agentica` says why.
+  # coordinate that is almost zero may take some 23 of them by itself).
   #
-  # `vulkan(true)` waits until the screen has taken the frames from before it,
-  # so they are never refused: ask once, as a call for each frame waits for
-  # the screen each time. A `vulkan(false)` from another task meanwhile makes
+  # Some frames are left to the Java painter, whole, and Vulkan draws the next
+  # one again: a tree, one with more texts than that, with more than 1,024
+  # images, with a polygon that crosses itself or has more than 2,048 points,
+  # or with a clear that is not opaque. `adb logcat -s agentica` says why, once
+  # for each reason. Going to Java and back takes about two refreshes
+  # more: a program with many such frames is better with `vulkan(false)`.
+  # Vulkan goes off for good only when the device fails.
+  #
+  # `vulkan(true)` waits until the screen has taken the frames from before it:
+  # ask once, as a call for each frame waits for the screen each time. A `vulkan(false)` from another task meanwhile makes
   # it answer `false`.
   def vulkan(on: Bool) -> Bool
 end

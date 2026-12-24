@@ -154,8 +154,8 @@ circle, a line and a rounded rect are the same box with round corners:
 are smooth, as those of the Java painter. Those of a plain rect and of
 a polygon are hard, so two that touch show no seam. The quads are
 grouped into runs by texture, with the texture cache's bookkeeping
-(bounded: 24 textures, 24 MiB, least-recently-used eviction that never
-names a texture the frame being drawn samples). One pipeline serves
+(bounded: 1,024 textures, 24 MiB, least-recently-used eviction that
+never names a texture the frame being drawn samples). One pipeline serves
 all; a shape samples nothing, so only a sprite of another image cuts a
 run, and one with no sprite binds a 1x1 white texture. To check the
 edges, `fixtures/android/edges.agcb` shows one still frame by each
@@ -171,19 +171,31 @@ says `DEVICE` for the surface when the GPU does not compose it.
 `Canvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
-an image the frame does not hold, one past the cap of 65,536
-quads, one sampling more textures than the cache holds, or any
-clear whose alpha is not `0xFF` — is never taken from the surface:
-the mode turns off *for the session* (it is not a per-frame skip;
-later frames go to Java too, until the program asks again or a
-new run begins) and the untouched Java painter draws that very
-frame. The same happens on any runtime failure (no Vulkan, no
-usable format, a texture that will not upload), so unsupported
-devices and shapes always run. Polygon work is bounded too: past
-2,048 points a polygon is refused whole, and the segment-crossing
-check that catches crossed polygons runs only up to 512 points —
-a crossed polygon larger than that may fill differently here
-than in Java (an ear clip over a self-crossing outline).
+an image the frame does not hold, one sampling more textures than
+the cache holds, more texts than the overlay, or any clear whose
+alpha is not `0xFF` — is never taken from the surface: it is marked
+there (`Surface::refuse`) for the untouched Java painter, that very
+frame alone, and the renderer draws the next one. The buffer of the
+quads grows, so no number of shapes is refused. A runtime failure (no
+Vulkan, no usable format, no memory, a texture that will not upload)
+turns the mode off until the program asks again or a new run begins,
+so unsupported devices always run.
+Polygon work is bounded too: past 2,048 points a polygon is refused,
+and the segment-crossing check that catches crossed polygons runs only
+up to 512 points — a crossed polygon larger than that may fill
+differently here than in Java (an ear clip over a self-crossing
+outline).
+
+The view of Java lies over the surface of Vulkan, so a change of
+painter is a matter of when that view is clear: `Front` in
+`src/surface.rs` counts its looks, one a refresh. Java takes a refused
+frame one look after the last one of Vulkan; Vulkan draws two looks
+after a frame of Java, the view clears once there is a new frame under
+it, and the next one waits until that was seen. To check it, film
+`fixtures/android/refused.agcb` with `screenrecord`: each frame has its
+number in bars. On the Moto G6 Plus the film has no black, no frame out
+of order, none lost at 20 frames a second and 2 of 800 at full speed.
+Without the waits it was one at each change.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
 of a mesh and the axes) travel in the frame beside its words, so the Java
@@ -228,7 +240,7 @@ backend draws; no other HUD. So the texts lie over all the shapes,
 whatever the order of the calls. A frame with more than 64 texts, or
 whose captured lines pass the 8 KiB HUD payload, is refused
 whole instead of dropping texts, and the log gives the reason of
-each fallback. Leaving
+each reason once. Leaving
 the case, a fallback, a pause or a new run clears it, so none
 outlasts its frame. With no Vulkan (or the intent extra off)
 `Canvas.vulkan(true)` answers false and the next case is the

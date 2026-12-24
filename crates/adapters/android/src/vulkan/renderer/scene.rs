@@ -128,10 +128,11 @@ impl Target {
 }
 
 /// A buffer in memory that the processor writes; `mapped` is its bytes.
-struct HostBuffer {
-    handle: Handle,
+pub(super) struct HostBuffer {
+    pub(super) handle: Handle,
     memory: Handle,
-    mapped: *mut u8,
+    pub(super) mapped: *mut u8,
+    pub(super) size: usize,
 }
 
 struct Uploaded {
@@ -225,7 +226,7 @@ impl Renderer {
     /// A buffer in memory that is mapped until it is destroyed, and coherent:
     /// a submit makes what was written before it visible to the device.
     // SAFETY: as `prepare_scene`.
-    unsafe fn make_host_buffer(&self, size: usize, usage: u32) -> Option<HostBuffer> {
+    pub(super) unsafe fn make_host_buffer(&self, size: usize, usage: u32) -> Option<HostBuffer> {
         const VISIBLE_AND_COHERENT: u32 = 0x2 | 0x4;
         let info = BufferCreateInfo {
             s_type: 12,
@@ -241,6 +242,7 @@ impl Renderer {
             handle: NULL,
             memory: NULL,
             mapped: std::ptr::null_mut(),
+            size,
         };
         // SAFETY: each step is checked, and a failure destroys the ones before.
         unsafe {
@@ -289,7 +291,7 @@ impl Renderer {
     }
 
     // SAFETY: as `prepare_scene`; the caller gives the handles up.
-    unsafe fn destroy_host_buffer(&self, buffer: &HostBuffer) {
+    pub(super) unsafe fn destroy_host_buffer(&self, buffer: &HostBuffer) {
         // SAFETY: to free memory unmaps it, and a null handle is ignored.
         unsafe {
             vkDestroyBuffer(self.device, buffer.handle, std::ptr::null());

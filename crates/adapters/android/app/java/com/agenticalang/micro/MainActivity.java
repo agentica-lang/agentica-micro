@@ -167,9 +167,12 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         }
         boolean gpu = Native.gpuActive();
         screen.setGpu(gpu);
+        if (gpu) {
+            widgets.clear();
+        }
         // The overlay shows the last presented frame's own header words
         // (title, ball count, hub fps); off goes empty, so none outlasts
-        // leaving the Vulkan case or a fallback.
+        // leaving the Vulkan case, or a frame that Java draws.
         screen.setHud(gpu ? hudText() : "");
         int asked = Native.keyboard();
         if (asked >= 0) {
@@ -232,7 +235,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     }
 
     private final class Screen extends View {
-        /** Vulkan is presenting: this view is transparent but for the HUD. */
+        /** The user sees Vulkan: this view is transparent but for the HUD. */
         private boolean gpu;
 
         /** The header words of the last presented Vulkan frame; empty draws none. */
@@ -343,7 +346,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             return keyboard.key(code, event) || super.onKeyDown(code, event);
         }
 
-        /** Whether Vulkan (under this view) is presenting the frames. */
+        /** Whether the user has to see Vulkan, under this view. */
         void setGpu(boolean on) {
             if (gpu != on) {
                 gpu = on;
