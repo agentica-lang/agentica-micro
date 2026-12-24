@@ -250,6 +250,32 @@ impl Builtin {
         self.call_metered(args, host, env, &mut 0)
     }
 
+    /// The short way for the small entries that need only their arguments:
+    /// `window` is the arguments, and its first register gets the result.
+    /// Gives the turn units, or `None` with the window as it was: for the
+    /// other entries, and when there is no value to give. Then `call_metered`
+    /// runs the call and says why. None of them is `cost::sized`.
+    pub fn call_in_place(self, window: &mut [Value]) -> Option<usize> {
+        let mut units = 0;
+        let outcome = match self {
+            Builtin::Int(entry) => int::call(entry, window),
+            Builtin::Float(entry) => float::call(entry, window),
+            Builtin::UInt64(entry) => uint64::call(entry, window),
+            Builtin::List(entry @ (Lst::Size | Lst::At | Lst::Append | Lst::Set)) => {
+                list::call(entry, window)
+            }
+            Builtin::Coll(entry @ (Coll::Size | Coll::HasKey | Coll::Get | Coll::Put)) => {
+                map::call(entry, window, &mut units)
+            }
+            _ => return None,
+        };
+        let Outcome::Done(value) = outcome else {
+            return None;
+        };
+        window.first_mut()?.store(value);
+        Some(units)
+    }
+
     pub fn call_metered<H: Host>(
         self,
         args: &[Value],

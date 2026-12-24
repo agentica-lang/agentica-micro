@@ -33,7 +33,7 @@ pub use error::{
 };
 pub use functions::Function;
 pub use header::Header;
-pub use opcode::{Instr, Op};
+pub use opcode::{Instr, Op, Word};
 pub use program::Program;
 pub use reader::MAX_FILE_BYTES;
 pub use sources::Source;

@@ -13,7 +13,7 @@ use micro_format::{Instr, Op, Program};
 use micro_ports::{Clock, Host, Memory};
 use micro_value::clones_and_drops;
 
-use super::{Fault, Flow, Frame, HEAP_MARGIN, Vm};
+use super::{Flow, Frame, HEAP_MARGIN, Vm};
 
 /// The most frames of a stack; a deeper one keeps its two ends around `...`.
 const STACK_FRAMES: usize = 512;
@@ -304,13 +304,20 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn before(&self, instr: Instr, clock: &impl Clock) -> Option<Before> {
+    /// The state before the instruction that runs next.
+    pub(super) fn before(&self, clock: &impl Clock) -> Option<Before> {
         self.profile.as_ref()?;
+        let top = self.state.frames.last()?;
+        let instr = self
+            .program
+            .functions
+            .get(top.function)?
+            .instruction(top.pc)?;
         let (clones, drops) = clones_and_drops();
         Some(Before {
             instr,
             frames: self.state.frames.len(),
-            steps: self.steps,
+            steps: self.meter.steps,
             clones,
             drops,
             ns: if instr.op == Op::CallBuiltin {
@@ -324,7 +331,7 @@ impl Vm<'_> {
     pub(super) fn count<H: Host>(
         &mut self,
         before: Option<Before>,
-        outcome: &Result<Flow, Fault>,
+        outcome: &Result<Flow, Diagnostic>,
         host: &H,
     ) {
         let (Some(before), Some(profile)) = (before, &mut self.profile) else {
@@ -356,7 +363,7 @@ impl Vm<'_> {
         profile.stepped(
             &self.program,
             running,
-            self.steps.saturating_sub(before.steps),
+            self.meter.steps.saturating_sub(before.steps),
             host,
         );
         // Only a call leaves a frame at its first instruction: that one is a
