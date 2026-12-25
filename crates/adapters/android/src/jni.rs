@@ -5,8 +5,9 @@ use std::ffi::{c_char, c_void};
 use std::sync::OnceLock;
 use std::{panic, ptr, slice};
 
-use crate::canvas::{MAX_WORDS, Pictures};
+use crate::canvas::Pictures;
 use crate::extras::Ops as PhoneOps;
+use crate::frame::MAX_WORDS;
 use crate::letters::Measure;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};

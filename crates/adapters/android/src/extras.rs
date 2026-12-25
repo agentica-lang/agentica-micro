@@ -2,8 +2,8 @@
 //! sharing text, the clipboard, a vibration and the motion sensors,
 //! through the `Ops` bridge that `Extras.java` answers. Every call is
 //! charged to the limits of `phone.agc` before the bridge is touched.
-//! The sensors themselves come back as `Event.Sensor` (see `surface.rs`);
-//! this module only turns them on and off.
+//! The sensors themselves come back as `Event.Sensor` (see `event.rs` of
+//! `micro-canvas`); this module only turns them on and off.
 
 use micro_hosted::heap;
 use micro_ports::{

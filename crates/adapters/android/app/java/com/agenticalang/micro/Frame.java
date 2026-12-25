@@ -2,7 +2,7 @@ package com.agenticalang.micro;
 
 import java.nio.ByteBuffer;
 
-/** Reads a frame: the words that src/canvas.rs writes. */
+/** Reads a frame: the words that canvas.rs of micro-canvas writes. */
 final class Frame {
     private static final int CLEAR = 1;
     private static final int RECT = 2;
@@ -95,7 +95,7 @@ final class Frame {
                     // v2 (14 words): id, columns, rows, the source rect in pixels, x, y, w, h,
                     // the rotation in degrees clockwise around the destination centre, and
                     // the tint 0xAARRGGBB multiplied into the image (0xFFFFFFFF is the image
-                    // as it is). src/canvas.rs writes the same words.
+                    // as it is). canvas.rs of micro-canvas writes the same words.
                     out.sprite(
                             in.getInt(),
                             in.getInt(),

@@ -1,44 +1,38 @@
-//! The host modules `Canvas` (`canvas/src/canvas.agc`) and `AndroidCanvas`
-//! (`canvas-android/src/canvas.agc`). Drawing writes
-//! words into a list; `present` hands the list to the surface, and parks the
-//! task to the next turn, or until the UI thread has taken the one before.
+//! The host module `Canvas` (`canvas/src/canvas.agc`) over a `Screen`. Drawing
+//! writes words into a list; `present` hands the list to the screen, and parks
+//! the task to the next turn, or until the screen has taken the one before.
 //! `wait` parks until there is an event.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-pub use micro_canvas::frame::{CIRCLE, MAX_WORDS, SPRITE, clear, text};
-use micro_canvas::frame::{CLEAR, LINE, POLYGON, RECT, TREE, number, string};
 use micro_hosted::heap;
 use micro_ports::{
-    HostCall, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType, HostValue,
+    Clock, HostCall, HostCancel, HostFunction, HostNode, HostRegistry, HostReturn, HostTree,
+    HostType, HostValue,
 };
 
+use crate::asset;
+use crate::event::Event;
+use crate::frame::{CIRCLE, CLEAR, Frame, LINE, MAX_WORDS, POLYGON, RECT, SPRITE, number, text};
 use crate::image::{Image, SIZE, TOO_MANY};
 use crate::layer::{Layer, MAX_LAYER_WORDS, Place};
-use crate::scene::Drawn;
-use crate::surface::{Event, Frame, Surface, Wish};
-use crate::tree::Tree;
 
 const ARGUMENTS: &str = "unexpected arguments";
 const TOO_BIG: &str = "the frame has too many shapes";
 const PRESENTING: &str = "a frame waits for the screen already: only one task may present";
 
-const ONLY_WIDGETS: &str = "a tree takes widgets and no shapes";
-const NO_TREE: &str = "a widget needs a tree: call `tree` first";
-const NO_LAST: &str = "the last frame was no tree";
-const NOT_WHOLE: &str = "the tree lacks some of its widgets";
-
-type Call = Result<HostCall, &'static str>;
+pub type Call = Result<HostCall, &'static str>;
 
 const WAITING: &str = "another task waits for an event already";
 const NEGATIVE: &str = "a wait cannot be negative";
 
 /// The longest wait; a program that gets nothing waits again.
 const MAX_WAIT_MS: u64 = 24 * 60 * 60 * 1000;
+const MS: u64 = 1_000_000;
 
 const SHEET: &str = "a sheet needs whole cells that are in the image, with an inset \
      under half of one, and a size above zero";
@@ -54,8 +48,8 @@ const NOT_PNG: &str = "that asset is not a PNG picture";
 const NO_ASSET: &str = "there is no bundled asset under that name";
 const LOAD_FAILED: &str = "the picture could not be loaded";
 
-/// The bridge to Java for `Canvas.load` (`Pictures.java`). `bounds`
-/// reads only the header of the asset through `name` and gives its
+/// What decodes the PNGs for `Canvas.load`. `bounds` reads
+/// only the header of the asset through `name` and gives its
 /// size packed as `width << 12 | height`, each side at most 2048, or
 /// -1 when there is no asset under `name`, -2 when it is not a PNG,
 /// -4 when a side is past 2048 and -3 for any other failure.
@@ -77,33 +71,82 @@ fn picture_refusal(code: i32) -> &'static str {
     }
 }
 
-pub struct Canvas<'a> {
-    surface: &'a Surface,
+/// Where the frames go and the input comes from.
+pub trait Screen {
+    /// What an adapter draws under the shapes, or `()`.
+    type Scene: Default;
+
+    /// The width and the height that the program sees.
+    fn size(&self) -> (f32, f32);
+
+    /// The same with no keyboard over it: a drawing out of it never shows.
+    fn full_size(&self) -> (f32, f32);
+
+    /// Takes the frame, or gives it back while another one waits there.
+    fn present(&self, frame: Frame<Self::Scene>) -> Option<Frame<Self::Scene>>;
+
+    /// No frame waits to be shown.
+    fn frame_taken(&self) -> bool;
+
+    fn has_event(&self) -> bool;
+
+    fn pop(&self) -> Option<Event>;
+}
+
+/// What the parked calls wait for: the first of the two.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wish {
+    /// No frame waits to be shown.
+    pub frame: bool,
+    /// There is an event to read, or so much time is over.
+    pub event: Option<Duration>,
+}
+
+/// A frame that an adapter makes in place of shapes, by why it refuses them.
+pub struct Other {
+    pub shape: &'static str,
+    /// Why it cannot be shown yet.
+    pub present: Option<&'static str>,
+}
+
+pub struct Canvas<'a, S: Screen> {
+    screen: &'a S,
+    clock: &'a dyn Clock,
     pictures: Option<&'a dyn Pictures>,
-    state: RefCell<State>,
-    had_vulkan: Cell<bool>,
+    state: RefCell<State<S::Scene>>,
 }
 
 /// A parked call about the screen.
-enum Asked {
-    /// The frame, while the surface has no room for it.
+enum Asked<S> {
+    /// The frame, while the screen has no room for it.
     Present {
-        held: Option<Frame>,
+        held: Option<Frame<S>>,
         until_taken: bool,
     },
-    /// `vulkan(true)`, or `false` once a later `vulkan(false)` took it back.
-    Vulkan(bool),
+    /// A call of the adapter (`when_idle`), taken back or not.
+    Idle { taken_back: bool },
+}
+
+/// A parked call that is over.
+#[derive(Debug, PartialEq)]
+pub enum Over {
+    Done(u64),
+    /// One of `when_idle`, which the adapter answers.
+    Idle {
+        ticket: u64,
+        taken_back: bool,
+    },
 }
 
 /// A call parked in `wait`.
 struct Waiting {
     ticket: u64,
-    until: Instant,
+    until_ns: u64,
 }
 
 #[derive(Default)]
-struct State {
-    frame: Frame,
+struct State<S> {
+    frame: Frame<S>,
     /// The images that the program holds.
     images: BTreeMap<u32, Arc<Image>>,
     next_image: u32,
@@ -112,18 +155,14 @@ struct State {
     layers: BTreeMap<u32, Layer>,
     next_layer: u32,
     /// The frame, while `frame` is a layer that the program records.
-    under: Option<Frame>,
+    under: Option<Frame<S>>,
     image_bytes: Arc<AtomicUsize>,
-    /// The frame is a tree in place of shapes.
-    tree: Option<Tree>,
-    /// The version of the last tree; a run has each one once.
-    version: i32,
-    /// The last value that the run answered.
-    heard: i32,
+    /// The frame has no shapes.
+    other: Option<Other>,
     next_ticket: u64,
     present_waits: bool,
-    /// Served in order: only the first one may use the surface.
-    asked: VecDeque<(u64, Asked)>,
+    /// Served in order: only the first one may use the screen.
+    asked: VecDeque<(u64, Asked<S>)>,
     waiting: Option<Waiting>,
 }
 
@@ -174,14 +213,14 @@ fn words(args: &[HostValue]) -> Result<Vec<u32>, &'static str> {
         .collect()
 }
 
-impl State {
+impl<S: Default> State<S> {
     fn ticket(&mut self) -> u64 {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         ticket
     }
 
-    fn ask(&mut self, asked: Asked) -> HostCall {
+    fn ask(&mut self, asked: Asked<S>) -> HostCall {
         let ticket = self.ticket();
         self.asked.push_back((ticket, asked));
         HostCall::Pending(ticket)
@@ -220,7 +259,7 @@ impl State {
         Ok(HostCall::Done(HostValue::Resource(id.into())))
     }
 
-    /// `Canvas.load`: a PNG bundled as an asset, decoded by Java, as an
+    /// `Canvas.load`: a PNG bundled as an asset, decoded by `Pictures`, as an
     /// image like `image` makes. The size is asked for and charged
     /// before a pixel is decoded, so a picture past the caps of
     /// `Image` is refused without being decoded.
@@ -228,7 +267,7 @@ impl State {
         let [HostValue::String(name)] = args else {
             return Err(ARGUMENTS);
         };
-        crate::sound::path(name)?;
+        asset::path(name)?;
         let Some(pictures) = pictures else {
             return Err(NO_PICTURES);
         };
@@ -532,50 +571,11 @@ impl State {
         Ok(HostCall::Done(HostValue::Void))
     }
 
-    /// `words` are those of the widgets that `tree` has already.
-    fn start_tree(&mut self, args: &[HostValue], tree: Tree, words: &[u32]) -> Call {
-        let [HostValue::Int(heard)] = args else {
-            return Err(ARGUMENTS);
-        };
-        self.not_recording()?;
-        self.heard = self.heard.max(*heard as i32);
-        self.version = self.version.wrapping_add(1);
-        self.frame.clear();
-        self.frame
-            .words
-            .extend([TREE, self.version as u32, self.heard as u32]);
-        self.frame.words.extend(words);
-        self.tree = Some(tree);
-        Ok(HostCall::Done(HostValue::Int(self.version.into())))
-    }
-
-    /// Four numbers, how many texts, and those: the limits of `Tree` keep it under
-    /// `MAX_WORDS`.
-    fn widget(&mut self, args: &[HostValue]) -> Call {
-        use HostValue::{Compound, Int, String};
-        let [numbers @ .., Compound(texts)] = args else {
-            return Err(ARGUMENTS);
-        };
-        let [Int(kind), Int(_), Int(_), Int(children)] = numbers else {
-            return Err(ARGUMENTS);
-        };
-        let texts = texts.nodes().iter().filter_map(|node| match node {
-            HostNode::Scalar(String(text)) => Some(text.as_str()),
-            _ => None,
-        });
-        let tree = self.tree.as_mut().ok_or(NO_TREE)?;
-        tree.add(*kind, *children, texts.clone())?;
-        self.frame.words.extend(words(numbers)?);
-        self.frame.words.push(texts.clone().count() as u32);
-        texts.for_each(|text| string(&mut self.frame.words, text));
-        Ok(HostCall::Done(HostValue::Void))
-    }
-
     /// Refuses a shape of `count` words that does not fit, before any of it
     /// is written, so the list always holds whole shapes.
     fn reserve(&mut self, count: usize) -> Result<(), &'static str> {
-        if self.tree.is_some() {
-            return Err(ONLY_WIDGETS);
+        if let Some(other) = &self.other {
+            return Err(other.shape);
         }
         if count > MAX_WORDS - self.frame.words.len() {
             return Err(TOO_BIG);
@@ -677,13 +677,9 @@ pub const EVENT_VARIANTS: usize = match EVENT {
 
 const NO_SCREEN: &str = "only the first VM has the screen";
 
-type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
+type Handler<'a> = dyn Fn(Vec<HostValue>) -> Call + 'a;
 
-fn with_registry<R>(
-    calls: [Handler<'_>; 26],
-    cancel: Option<&dyn Fn(micro_ports::HostCancel)>,
-    body: impl FnOnce(HostRegistry<'_>) -> R,
-) -> R {
+fn table<'a>(calls: [&'a Handler<'a>; 21]) -> [HostFunction<'a>; 21] {
     use HostType::{Bool, Bytes, Float, Int, String, Void};
     const IMAGE: HostType = HostType::Resource(IMAGE_RESOURCE);
     const SHEET: HostType = HostType::Resource(SHEET_RESOURCE);
@@ -694,7 +690,7 @@ fn with_registry<R>(
         returns: HostReturn::Value(returns),
         call,
     };
-    let functions = [
+    [
         function("Canvas.width", &[], Float, calls[0]),
         function("Canvas.height", &[], Float, calls[1]),
         function("Canvas.clear", &[Int], Void, calls[2]),
@@ -743,67 +739,71 @@ fn with_registry<R>(
             Void,
             calls[10],
         ),
-        function("AndroidCanvas.tree", &[Int], Int, calls[11]),
-        function("AndroidCanvas.same_tree", &[Int], Int, calls[12]),
-        function(
-            "AndroidCanvas.widget",
-            &[Int, Int, Int, Int, HostType::List(&String)],
-            Void,
-            calls[13],
-        ),
-        function("Canvas.present", &[], Void, calls[14]),
-        function("Canvas.wait", &[Int], Void, calls[15]),
-        function("Canvas.event", &[], EVENT, calls[16]),
-        function("AndroidCanvas.keyboard", &[Bool], Void, calls[17]),
-        function("Canvas.load", &[String], IMAGE, calls[18]),
-        function("AndroidCanvas.vulkan", &[Bool], Bool, calls[19]),
-        function("Canvas.present_waits", &[Bool], Void, calls[20]),
+        function("Canvas.present", &[], Void, calls[11]),
+        function("Canvas.wait", &[Int], Void, calls[12]),
+        function("Canvas.event", &[], EVENT, calls[13]),
+        function("Canvas.load", &[String], IMAGE, calls[14]),
+        function("Canvas.present_waits", &[Bool], Void, calls[15]),
         function(
             "Canvas.sheet",
             &[IMAGE, Int, Int, Int, Float, Float],
             SHEET,
-            calls[21],
+            calls[16],
         ),
         function(
             "Canvas.cell",
             &[SHEET, Int, Float, Float, Float, Float, Int],
             Void,
-            calls[22],
+            calls[17],
         ),
-        function("Canvas.record", &[], Void, calls[23]),
-        function("Canvas.keep", &[], LAYER, calls[24]),
+        function("Canvas.record", &[], Void, calls[18]),
+        function("Canvas.keep", &[], LAYER, calls[19]),
         function(
             "Canvas.layer",
             &[LAYER, Float, Float, Float],
             Void,
-            calls[25],
+            calls[20],
         ),
-    ];
-    let registry = HostRegistry::new(&functions);
-    body(match cancel {
-        Some(hook) => registry.on_cancel(hook),
-        None => registry,
-    })
+    ]
+}
+
+/// What the functions of a `Canvas` do. It may live as long as the canvas, for
+/// an adapter that cannot keep its VM inside a call.
+pub struct Calls<'a> {
+    functions: [Box<Handler<'a>>; 21],
+    cancel: Box<dyn Fn(HostCancel) + 'a>,
+}
+
+impl Calls<'_> {
+    pub fn functions(&self) -> [HostFunction<'_>; 21] {
+        table(self.functions.each_ref().map(|call| &**call))
+    }
+
+    /// The hook for the `functions`: an adapter that makes its own registry
+    /// attaches it, or a cancelled call stays parked.
+    pub fn cancel(&self) -> &dyn Fn(HostCancel) {
+        &*self.cancel
+    }
 }
 
 /// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
 pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-    let no_screen = |_: Vec<HostValue>| Err(NO_SCREEN);
-    with_registry([&no_screen; 26], None, body)
+    body(HostRegistry::new(&table([&|_| Err(NO_SCREEN); 21])))
 }
 
-impl<'a> Canvas<'a> {
-    pub fn new(surface: &'a Surface, pictures: Option<&'a dyn Pictures>) -> Self {
+impl<'a, S: Screen> Canvas<'a, S> {
+    pub fn new(screen: &'a S, clock: &'a dyn Clock, pictures: Option<&'a dyn Pictures>) -> Self {
         Self {
-            surface,
+            screen,
+            clock,
             pictures,
             state: RefCell::default(),
-            had_vulkan: Cell::default(),
         }
     }
 
-    /// `Scene` puts its meshes here, once `can_draw` let it.
-    pub fn scene<R>(&self, op: impl FnOnce(&mut Option<Drawn>) -> R) -> R {
+    /// An adapter puts here what it draws under the shapes, once `can_draw`
+    /// let it.
+    pub fn scene<R>(&self, op: impl FnOnce(&mut Option<S::Scene>) -> R) -> R {
         op(&mut self.state.borrow_mut().frame.scene)
     }
 
@@ -813,6 +813,29 @@ impl<'a> Canvas<'a> {
         state.reserve(0)
     }
 
+    /// Starts a frame that an adapter makes in place of shapes.
+    pub fn start_other(&self, other: Other, words: &[&[u32]]) -> Result<(), &'static str> {
+        let mut state = self.state.borrow_mut();
+        state.not_recording()?;
+        state.frame.clear();
+        for part in words {
+            state.frame.words.extend_from_slice(part);
+        }
+        state.other = Some(other);
+        Ok(())
+    }
+
+    /// The frame that `start_other` began, while it is the one that is made.
+    pub fn other<R>(&self, op: impl FnOnce(&mut Other, &mut Vec<u32>) -> R) -> Option<R> {
+        let state = &mut *self.state.borrow_mut();
+        let other = state.other.as_mut()?;
+        Some(op(other, &mut state.frame.words))
+    }
+
+    fn draw(&self, op: impl FnOnce(&mut State<S::Scene>) -> Call) -> Call {
+        heap::host_io(|| op(&mut self.state.borrow_mut()))
+    }
+
     fn load(&self, args: &[HostValue]) -> Call {
         self.state.borrow_mut().load(args, self.pictures)
     }
@@ -820,18 +843,18 @@ impl<'a> Canvas<'a> {
     fn present(&self) -> Call {
         let mut state = self.state.borrow_mut();
         state.not_recording()?;
-        let presents = |(_, asked): &(_, Asked)| matches!(asked, Asked::Present { .. });
+        let presents = |(_, asked): &(_, Asked<_>)| matches!(asked, Asked::Present { .. });
         if state.asked.iter().any(presents) {
             return Err(PRESENTING);
         }
-        if state.tree.take().is_some_and(|tree| !tree.is_whole()) {
+        if let Some(error) = state.other.take().and_then(|other| other.present) {
             state.frame.clear();
-            return Err(NOT_WHOLE);
+            return Err(error);
         }
         let frame = std::mem::take(&mut state.frame);
         state.frame.words.reserve(frame.words.len());
         let held = if state.asked.is_empty() {
-            self.surface.present(frame)
+            self.screen.present(frame)
         } else {
             Some(frame)
         };
@@ -841,33 +864,29 @@ impl<'a> Canvas<'a> {
         Ok(state.ask(Asked::Present { held, until_taken }))
     }
 
-    /// The renderer must not meet a frame drawn before the program asked for
-    /// it, such as one that only the Java painter draws.
-    fn vulkan(&self, args: &[HostValue]) -> Call {
+    fn present_waits(&self, args: &[HostValue]) -> Call {
         let [HostValue::Bool(on)] = args else {
             return Err(ARGUMENTS);
         };
+        self.state.borrow_mut().present_waits = *on;
+        Ok(HostCall::Done(HostValue::Void))
+    }
+
+    /// Parks a call of the adapter until the screen has taken the frames from
+    /// before it: `over` gives it back. `None` when it has them already.
+    pub fn when_idle(&self) -> Option<HostCall> {
         let mut state = self.state.borrow_mut();
-        if *on && !(state.asked.is_empty() && self.surface.frame_taken()) {
-            return Ok(state.ask(Asked::Vulkan(true)));
-        }
-        for (_, asked) in &mut state.asked {
-            if let Asked::Vulkan(wanted) = asked {
-                *wanted = false;
+        let idle = state.asked.is_empty() && self.screen.frame_taken();
+        (!idle).then(|| state.ask(Asked::Idle { taken_back: false }))
+    }
+
+    /// Ends the calls that `when_idle` parked.
+    pub fn take_back(&self) {
+        for (_, asked) in &mut self.state.borrow_mut().asked {
+            if let Asked::Idle { taken_back } = asked {
+                *taken_back = true;
             }
         }
-        Ok(HostCall::Done(self.turn_vulkan(*on)))
-    }
-
-    fn turn_vulkan(&self, on: bool) -> HostValue {
-        let on = crate::vulkan::set_enabled(on);
-        self.had_vulkan.set(self.had_vulkan.get() || on);
-        HostValue::Bool(on)
-    }
-
-    /// Whether `vulkan` was on at any time of this run.
-    pub fn had_vulkan(&self) -> bool {
-        self.had_vulkan.get()
     }
 
     fn wait(&self, args: &[HostValue]) -> Call {
@@ -882,7 +901,7 @@ impl<'a> Canvas<'a> {
         let ticket = state.ticket();
         state.waiting = Some(Waiting {
             ticket,
-            until: Instant::now() + Duration::from_millis(ms.min(MAX_WAIT_MS)),
+            until_ns: self.clock.now_ns() + ms.min(MAX_WAIT_MS) * MS,
         });
         Ok(HostCall::Pending(ticket))
     }
@@ -893,160 +912,116 @@ impl<'a> Canvas<'a> {
         let asked = state.asked.front().map(|(_, asked)| asked);
         let event = match asked {
             Some(
-                Asked::Vulkan(false)
+                Asked::Idle { taken_back: true }
                 | Asked::Present {
                     held: None,
                     until_taken: false,
                 },
-            ) => Some(Instant::now()),
-            _ => state.waiting.as_ref().map(|wait| wait.until),
+            ) => Some(Duration::ZERO),
+            _ => state.waiting.as_ref().map(|wait| {
+                Duration::from_nanos(wait.until_ns.saturating_sub(self.clock.now_ns()))
+            }),
         };
         let frame = asked.is_some();
         (frame || event.is_some()).then_some(Wish { frame, event })
     }
 
-    /// The ticket of a parked call that is over, and what it returns.
-    pub fn over(&self) -> Option<(u64, HostValue)> {
+    /// A parked call that is over.
+    pub fn over(&self) -> Option<Over> {
         let mut state = self.state.borrow_mut();
         if let Some((ticket, asked)) = state.asked.front_mut() {
             let ticket = *ticket;
-            let value = match asked {
+            let over = match asked {
                 Asked::Present { held, until_taken } => {
-                    *held = held.take().and_then(|frame| self.surface.present(frame));
-                    let over = held.is_none() && (!*until_taken || self.surface.frame_taken());
-                    over.then_some(HostValue::Void)
+                    *held = held.take().and_then(|frame| self.screen.present(frame));
+                    let over = held.is_none() && (!*until_taken || self.screen.frame_taken());
+                    over.then_some(Over::Done(ticket))
                 }
-                Asked::Vulkan(false) => Some(HostValue::Bool(false)),
-                Asked::Vulkan(true) => self.surface.frame_taken().then(|| self.turn_vulkan(true)),
+                Asked::Idle { taken_back } => {
+                    let taken_back = *taken_back;
+                    (taken_back || self.screen.frame_taken())
+                        .then_some(Over::Idle { ticket, taken_back })
+                }
             };
-            if let Some(value) = value {
+            if over.is_some() {
                 state.asked.pop_front();
-                return Some((ticket, value));
+                return over;
             }
         }
         let over = state
             .waiting
-            .take_if(|wait| Instant::now() >= wait.until || self.surface.has_event());
-        over.map(|wait| (wait.ticket, HostValue::Void))
+            .take_if(|wait| self.clock.now_ns() >= wait.until_ns || self.screen.has_event());
+        over.map(|wait| Over::Done(wait.ticket))
     }
 
-    /// Forgets an image that the program has dropped; a frame that shows it,
+    /// Forgets what the program has dropped; a frame that shows an image,
     /// a sheet of it and a layer with it keep it.
-    pub fn release(&self, id: u64) {
-        self.state.borrow_mut().images.remove(&(id as u32));
+    pub fn release(&self, name: &str, id: u64) {
+        let mut state = self.state.borrow_mut();
+        let id = id as u32;
+        match name {
+            IMAGE_RESOURCE => drop(state.images.remove(&id)),
+            SHEET_RESOURCE => drop(state.sheets.remove(&id)),
+            LAYER_RESOURCE => drop(state.layers.remove(&id)),
+            _ => {}
+        }
     }
 
-    pub fn release_sheet(&self, id: u64) {
-        self.state.borrow_mut().sheets.remove(&(id as u32));
+    fn cancel(&self, ticket: u64) {
+        let mut state = self.state.borrow_mut();
+        state.asked.retain(|(asked, _)| *asked != ticket);
+        state.waiting.take_if(|wait| wait.ticket == ticket);
     }
 
-    pub fn release_layer(&self, id: u64) {
-        self.state.borrow_mut().layers.remove(&(id as u32));
+    pub fn calls(&'a self) -> Calls<'a> {
+        let float = |x: f32| Ok(HostCall::Done(HostValue::Float(x.into())));
+        let functions: [Box<Handler<'a>>; 21] = [
+            Box::new(move |_| float(self.screen.size().0)),
+            Box::new(move |_| float(self.screen.size().1)),
+            Box::new(move |args| {
+                self.draw(|state| {
+                    state.not_recording()?;
+                    state.frame.clear();
+                    state.other = None;
+                    state.shape(CLEAR, &args)
+                })
+            }),
+            Box::new(move |args| self.draw(|state| state.shape(RECT, &args))),
+            Box::new(move |args| self.draw(|state| state.shape(CIRCLE, &args))),
+            Box::new(move |args| self.draw(|state| state.shape(LINE, &args))),
+            Box::new(move |args| self.draw(|state| state.polygon(&args))),
+            Box::new(move |args| self.draw(|state| state.text(&args))),
+            Box::new(move |args| self.draw(|state| state.image(&args))),
+            Box::new(move |args| self.draw(|state| state.sprite(&args))),
+            Box::new(move |args| self.draw(|state| state.sprite_atlas(&args))),
+            Box::new(move |_| heap::host_io(|| self.present())),
+            Box::new(move |args| self.wait(&args)),
+            Box::new(move |_| heap::host_io(|| event_value(self.screen.pop()))),
+            Box::new(move |args| heap::host_io(|| self.load(&args))),
+            Box::new(move |args| self.present_waits(&args)),
+            Box::new(move |args| self.draw(|state| state.sheet(&args))),
+            Box::new(move |args| {
+                let screen = self.screen.full_size();
+                self.draw(|state| state.cell(&args, screen))
+            }),
+            Box::new(move |_| self.draw(|state| state.record())),
+            Box::new(move |_| self.draw(|state| state.keep())),
+            Box::new(move |args| {
+                let screen = self.screen.full_size();
+                self.draw(|state| state.layer(&args, screen))
+            }),
+        ];
+        Calls {
+            functions,
+            cancel: Box::new(|cancel| self.cancel(cancel.ticket)),
+        }
     }
 
     /// Runs `body` with the registry of the module; the VM that uses it
     /// lives inside `body`.
     pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-        let float = |x: f32| Ok(HostCall::Done(HostValue::Float(x.into())));
-        let draw =
-            |op: &dyn Fn(&mut State) -> Call| heap::host_io(|| op(&mut self.state.borrow_mut()));
-        let width = |_: Vec<HostValue>| float(self.surface.size().0);
-        let height = |_: Vec<HostValue>| float(self.surface.size().1);
-        let clear = |args: Vec<HostValue>| {
-            draw(&|state| {
-                state.not_recording()?;
-                state.frame.clear();
-                state.tree = None;
-                state.shape(CLEAR, &args)
-            })
-        };
-        let tree =
-            |args: Vec<HostValue>| draw(&|state| state.start_tree(&args, Tree::default(), &[]));
-        let same_tree = |args: Vec<HostValue>| {
-            let last = self.surface.last();
-            match last.as_ref().map(|frame| frame.words.as_slice()) {
-                Some([TREE, _, _, words @ ..]) => {
-                    draw(&|state| state.start_tree(&args, Tree::whole(), words))
-                }
-                _ => Err(NO_LAST),
-            }
-        };
-        let widget = |args: Vec<HostValue>| draw(&|state| state.widget(&args));
-        let rect = |args: Vec<HostValue>| draw(&|state| state.shape(RECT, &args));
-        let circle = |args: Vec<HostValue>| draw(&|state| state.shape(CIRCLE, &args));
-        let line = |args: Vec<HostValue>| draw(&|state| state.shape(LINE, &args));
-        let polygon = |args: Vec<HostValue>| draw(&|state| state.polygon(&args));
-        let text = |args: Vec<HostValue>| draw(&|state| state.text(&args));
-        let image = |args: Vec<HostValue>| draw(&|state| state.image(&args));
-        let load = |args: Vec<HostValue>| heap::host_io(|| self.load(&args));
-        let sprite = |args: Vec<HostValue>| draw(&|state| state.sprite(&args));
-        let sprite_atlas = |args: Vec<HostValue>| draw(&|state| state.sprite_atlas(&args));
-        let present = |_: Vec<HostValue>| heap::host_io(|| self.present());
-        let wait = |args: Vec<HostValue>| self.wait(&args);
-        let event = |_: Vec<HostValue>| heap::host_io(|| event_value(self.surface.pop()));
-        let keyboard = |args: Vec<HostValue>| {
-            let [HostValue::Bool(open)] = args[..] else {
-                return Err(ARGUMENTS);
-            };
-            self.surface.ask_keyboard(open);
-            Ok(HostCall::Done(HostValue::Void))
-        };
-        let vulkan = |args: Vec<HostValue>| heap::host_io(|| self.vulkan(&args));
-        let present_waits = |args: Vec<HostValue>| {
-            let [HostValue::Bool(on)] = args[..] else {
-                return Err(ARGUMENTS);
-            };
-            self.state.borrow_mut().present_waits = on;
-            Ok(HostCall::Done(HostValue::Void))
-        };
-        let sheet = |args: Vec<HostValue>| draw(&|state| state.sheet(&args));
-        let cell = |args: Vec<HostValue>| {
-            let screen = self.surface.full_size();
-            draw(&|state| state.cell(&args, screen))
-        };
-        let record = |_: Vec<HostValue>| draw(&|state| state.record());
-        let keep = |_: Vec<HostValue>| draw(&|state| state.keep());
-        let layer = |args: Vec<HostValue>| {
-            let screen = self.surface.full_size();
-            draw(&|state| state.layer(&args, screen))
-        };
-        let cancel = |cancel: micro_ports::HostCancel| {
-            let mut state = self.state.borrow_mut();
-            state.asked.retain(|(ticket, _)| *ticket != cancel.ticket);
-            state.waiting.take_if(|wait| wait.ticket == cancel.ticket);
-        };
-        with_registry(
-            [
-                &width,
-                &height,
-                &clear,
-                &rect,
-                &circle,
-                &line,
-                &polygon,
-                &text,
-                &image,
-                &sprite,
-                &sprite_atlas,
-                &tree,
-                &same_tree,
-                &widget,
-                &present,
-                &wait,
-                &event,
-                &keyboard,
-                &load,
-                &vulkan,
-                &present_waits,
-                &sheet,
-                &cell,
-                &record,
-                &keep,
-                &layer,
-            ],
-            Some(&cancel),
-            body,
-        )
+        let calls = self.calls();
+        body(HostRegistry::new(&calls.functions()).on_cancel(calls.cancel()))
     }
 }
 
@@ -1055,7 +1030,53 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::surface::Taken;
+
+    /// A screen in memory, with the frame that waits there.
+    #[derive(Default)]
+    struct Glass {
+        next: RefCell<Option<Frame>>,
+        event: Cell<bool>,
+        now_ns: Cell<u64>,
+    }
+
+    impl Screen for Glass {
+        type Scene = ();
+
+        fn size(&self) -> (f32, f32) {
+            (400.0, 800.0)
+        }
+
+        fn full_size(&self) -> (f32, f32) {
+            self.size()
+        }
+
+        fn present(&self, frame: Frame) -> Option<Frame> {
+            let mut next = self.next.borrow_mut();
+            if next.is_some() {
+                return Some(frame);
+            }
+            *next = Some(frame);
+            None
+        }
+
+        fn frame_taken(&self) -> bool {
+            self.next.borrow().is_none()
+        }
+
+        fn has_event(&self) -> bool {
+            self.event.get()
+        }
+
+        fn pop(&self) -> Option<Event> {
+            self.event.take().then_some(Event::Back)
+        }
+    }
+
+    impl Clock for Glass {
+        fn now_ns(&self) -> u64 {
+            self.now_ns.get()
+        }
+    }
 
     /// The bridge in memory: `packed` is what `bounds` answers, and
     /// `pixels` fills the buffer it is given, short when `short`.
@@ -1100,13 +1121,13 @@ mod tests {
     }
 
     /// Runs `body` with the registry over `pictures`, a caller by key,
-    /// and the surface the frames land on.
+    /// and the screen the frames land on.
     fn offered(
         pictures: Option<&Fake>,
-        body: impl FnOnce(&Surface, &dyn Fn(&str, Vec<HostValue>) -> Call),
+        body: impl FnOnce(&Glass, &dyn Fn(&str, Vec<HostValue>) -> Call),
     ) {
-        let surface = Surface::new();
-        let canvas = Canvas::new(&surface, pictures.map(|fake| fake as &dyn Pictures));
+        let glass = Glass::default();
+        let canvas = Canvas::new(&glass, &glass, pictures.map(|fake| fake as &dyn Pictures));
         canvas.with_functions(|registry| {
             let call = |key: &str, args: Vec<HostValue>| {
                 let function = registry
@@ -1116,7 +1137,7 @@ mod tests {
                     .unwrap();
                 (function.call)(args)
             };
-            body(&surface, &call);
+            body(&glass, &call);
         });
     }
 
@@ -1130,7 +1151,7 @@ mod tests {
     #[test]
     fn loads_a_png_and_draws_part_of_it_with_its_alpha() {
         let fake = Fake::new((2 << 12) | 2);
-        offered(Some(&fake), |surface, call| {
+        offered(Some(&fake), |glass, call| {
             let loaded = call("Canvas.load", vec![HostValue::String("tiles.png".into())]);
             assert_eq!(loaded, Ok(HostCall::Done(HostValue::Resource(0))));
             let mut args = vec![HostValue::Resource(0)];
@@ -1151,9 +1172,7 @@ mod tests {
                 call("Canvas.present", vec![]),
                 Ok(HostCall::Pending(_))
             ));
-            let Taken::Frame(frame) = surface.take() else {
-                panic!("the frame was not presented");
-            };
+            let frame = glass.next.take().unwrap();
             let image = frame.images.get(&0).unwrap();
             assert_eq!(image.columns, 2);
             assert_eq!(image.rows(), 2);
@@ -1175,8 +1194,8 @@ mod tests {
                 out.len() as i32
             }
         }
-        let surface = Surface::new();
-        let canvas = Canvas::new(&surface, Some(&Distinct as &dyn Pictures));
+        let glass = Glass::default();
+        let canvas = Canvas::new(&glass, &glass, Some(&Distinct));
         canvas.with_functions(|registry| {
             let load = registry
                 .functions()
@@ -1286,102 +1305,11 @@ mod tests {
         assert_eq!(fake.bounds_calls.get(), 1);
     }
 
-    /// The committed fixture (`fixtures/android/tiles.agc` over
-    /// `assets/tiles.png`, 64x48) runs over the bridge: the atlas is
-    /// loaded once and its ten filled cells draw as sprites.
-    #[test]
-    fn the_tiles_fixture_runs_over_the_bridge() {
-        use std::sync::{Arc, Mutex};
-
-        let fake = Fake::new((64 << 12) | 48);
-        let surface = Arc::new(Surface::new());
-        assert!(surface.begin(0));
-        surface.resize(400.0, 800.0, 800.0);
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let words = Arc::new(Mutex::new(Vec::new()));
-        let (result, _) = std::thread::scope(|scope| {
-            let ui_surface = Arc::clone(&surface);
-            let words_out = Arc::clone(&words);
-            let ui = scope.spawn(move || {
-                loop {
-                    match ui_surface.take() {
-                        Taken::Frame(frame) => {
-                            words_out
-                                .lock()
-                                .unwrap()
-                                .extend(frame.words.iter().copied());
-                        }
-                        Taken::Ended => break,
-                        Taken::Nothing => std::thread::yield_now(),
-                    }
-                }
-            });
-            let out = Arc::clone(&log);
-            let result = crate::run::run(
-                include_bytes!("../../../../fixtures/android/tiles.agcb"),
-                Arc::clone(&surface),
-                None,
-                None,
-                None,
-                Some(&fake as &dyn Pictures),
-                None,
-                Arc::new(move |line| out.lock().unwrap().push(line.to_string())),
-            );
-            surface.end();
-            (result, ui.join().unwrap())
-        });
-        assert_eq!(result, Ok(()));
-        assert_eq!(*log.lock().unwrap(), ["tiles ok"]);
-        assert_eq!(fake.bounds_calls.get(), 1);
-        assert_eq!(fake.pixels_calls.get(), 1);
-        let words = words.lock().unwrap();
-        assert_eq!(words.len(), 2 + 10 * 14);
-        assert_eq!(words[0], CLEAR);
-        for cell in 0..10 {
-            assert_eq!(words[2 + cell * 14], SPRITE, "cell {cell}");
-            assert_eq!(words[2 + cell * 14 + 1], 0, "cell {cell} image");
-            assert_eq!(words[2 + cell * 14 + 2], 64, "cell {cell} columns");
-            assert_eq!(words[2 + cell * 14 + 3], 48, "cell {cell} rows");
-        }
-    }
-
-    /// The screen takes each frame before the program draws the next one, so
-    /// `present` never has to wait for it. The pictures would be past the
-    /// limit at the seventeenth frame if the turn went on.
-    #[test]
-    fn each_present_ends_a_turn() {
-        use std::sync::mpsc::channel;
-
-        let fake = Fake::new((512 << 12) | 512);
-        let surface = Arc::new(Surface::new());
-        assert!(surface.begin(0));
-        surface.resize(400.0, 800.0, 800.0);
-        let screen = Arc::clone(&surface);
-        let (lines, said) = channel();
-        let result = crate::run::run(
-            include_bytes!("../../../../fixtures/android/turns.agcb"),
-            Arc::clone(&surface),
-            None,
-            None,
-            None,
-            Some(&fake as &dyn Pictures),
-            None,
-            Arc::new(move |line| {
-                screen.take();
-                let _ = lines.send(line.to_string());
-            }),
-        );
-        let said: Vec<_> = said.iter().collect();
-        assert_eq!((result, said.len()), (Ok(()), 41));
-        assert!(said[..2].contains(&"other".to_string()), "{said:?}");
-    }
-
     #[test]
     fn a_layer_holds_its_images_and_takes_no_scene() {
         let fake = Fake::new((2048 << 12) | 2048);
-        let surface = Surface::new();
-        surface.resize(400.0, 800.0, 800.0);
-        let canvas = Canvas::new(&surface, Some(&fake as &dyn Pictures));
+        let glass = Glass::default();
+        let canvas = Canvas::new(&glass, &glass, Some(&fake));
         canvas.with_functions(|registry| {
             let call = |key: &str, args: Vec<HostValue>| {
                 let functions = registry.functions();
@@ -1403,12 +1331,12 @@ mod tests {
             assert!(call("Canvas.record", vec![]).is_ok());
             assert!(call("Canvas.sprite", place(&[0.0, 0.0, 9.0, 9.0])).is_ok());
             assert!(call("Canvas.keep", vec![]).is_ok());
-            canvas.release(0);
+            canvas.release(IMAGE_RESOURCE, 0);
             assert_eq!(load(), Err(TOO_MANY));
             assert!(call("Canvas.layer", place(&[5.0, 5.0, 1.0])).is_ok());
             assert!(canvas.state.borrow().frame.images.contains_key(&0));
             assert!(call("Canvas.clear", vec![HostValue::Int(0)]).is_ok());
-            canvas.release_layer(0);
+            canvas.release(LAYER_RESOURCE, 0);
             assert!(load().is_ok());
         });
     }
@@ -1441,7 +1369,7 @@ mod tests {
             letters,
         ];
         for shape in shapes {
-            let layer = Layer::new(Frame::from(shape.clone()));
+            let layer = Layer::new(Frame::<()>::from(shape.clone()));
             for (x, y, shows) in [
                 (0.0, 0.0, true),
                 (-9.0, 0.0, true),
@@ -1451,7 +1379,7 @@ mod tests {
                 (0.0, -60.0, false),
                 (0.0, 250.0, false),
             ] {
-                let mut out = Frame::default();
+                let mut out: Frame = Frame::default();
                 let screen = Some((100.0, 200.0));
                 let scale = 1.0;
                 assert!(layer.draw(
@@ -1481,5 +1409,68 @@ mod tests {
             assert_eq!(call("Canvas.load", name()), Err(TOO_MANY));
             assert_eq!(fake.pixels_calls.get(), 1);
         });
+    }
+
+    /// An adapter such as a page keeps the table for good, and gives the time.
+    #[test]
+    fn a_table_that_stays_waits_for_the_screen_an_event_and_the_time() {
+        let glass: &'static Glass = Box::leak(Box::default());
+        let canvas: &'static _ = Box::leak(Box::new(Canvas::new(glass, glass, None)));
+        let calls: &'static Calls<'_> = Box::leak(Box::new(canvas.calls()));
+        let functions: &'static [HostFunction<'_>] = Box::leak(Box::new(calls.functions()));
+        let call = |key: &str, args| {
+            let function = functions.iter().find(|function| function.key == key);
+            match (function.unwrap().call)(args).unwrap() {
+                HostCall::Pending(ticket) => ticket,
+                done => panic!("{done:?}"),
+            }
+        };
+        let wish = |frame, event: Option<u64>| {
+            let event = event.map(Duration::from_millis);
+            Some(Wish { frame, event })
+        };
+
+        let wait = call("Canvas.wait", vec![HostValue::Int(20)]);
+        glass.now_ns.set(15 * MS);
+        assert_eq!((canvas.wish(), canvas.over()), (wish(false, Some(5)), None));
+        glass.now_ns.set(20 * MS);
+        assert_eq!(canvas.over(), Some(Over::Done(wait)));
+
+        let first = call("Canvas.present", vec![]);
+        assert_eq!(canvas.wish(), wish(true, Some(0)));
+        assert_eq!(canvas.over(), Some(Over::Done(first)));
+        let second = call("Canvas.present", vec![]);
+        let HostCall::Pending(idle) = canvas.when_idle().unwrap() else {
+            panic!("it did not park");
+        };
+        let wait = call("Canvas.wait", vec![HostValue::Int(20)]);
+        assert_eq!((canvas.wish(), canvas.over()), (wish(true, Some(20)), None));
+        glass.event.set(true);
+        assert_eq!(canvas.over(), Some(Over::Done(wait)));
+        glass.next.take();
+        assert_eq!(canvas.over(), Some(Over::Done(second)));
+        assert_eq!(canvas.over(), None);
+        glass.next.take();
+        let (ticket, taken_back) = (idle, false);
+        assert_eq!(canvas.over(), Some(Over::Idle { ticket, taken_back }));
+        assert_eq!((canvas.wish(), canvas.over()), (None, None));
+
+        let third = call("Canvas.present", vec![]);
+        assert_eq!(canvas.over(), Some(Over::Done(third)));
+        let HostCall::Pending(ticket) = canvas.when_idle().unwrap() else {
+            panic!("it did not park");
+        };
+        canvas.take_back();
+        assert_eq!(canvas.wish(), wish(true, Some(0)));
+        let taken_back = true;
+        assert_eq!(canvas.over(), Some(Over::Idle { ticket, taken_back }));
+        assert!(!glass.frame_taken());
+
+        glass.event.set(false);
+        let ticket = call("Canvas.wait", vec![HostValue::Int(20)]);
+        let outcome = None;
+        calls.cancel()(HostCancel { ticket, outcome });
+        assert_eq!(canvas.wish(), None);
+        call("Canvas.wait", vec![HostValue::Int(20)]);
     }
 }

@@ -306,7 +306,7 @@ mod renderer {
         ACTIVE, Batch, DrawOutcome, Pace, Quad, SESSION, WANTED, classify_acquire,
         classify_present, ticks,
     };
-    use crate::gpu::{MAX_TEXTURES, Part, Screen, TextureCache, TextureKey, Turn, Unsupported};
+    use crate::gpu::{Area, MAX_TEXTURES, Part, TextureCache, TextureKey, Turn, Unsupported};
     use crate::image::Image;
     use crate::letters::{Letters, Unwritten};
     use crate::scene::Drawn;
@@ -4067,7 +4067,7 @@ mod renderer {
                 };
                 let [across, down] = turn.image([extent.width, extent.height]);
                 let density = across as f32 / w;
-                let screen = Screen {
+                let screen = Area {
                     // A keyboard takes some of `h`, not of the surface.
                     dp: [w, down as f32 / density],
                     density,

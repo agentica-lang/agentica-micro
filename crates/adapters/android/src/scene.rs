@@ -12,6 +12,7 @@ use micro_ports::{HostCall, HostFunction, HostRegistry, HostReturn, HostType, Ho
 use crate::canvas::Canvas;
 use crate::mesh::{Mesh, Used};
 use crate::space::{Camera, Place, Vector, unit};
+use crate::surface::Surface;
 
 pub const MESH_RESOURCE: &str = "Mesh";
 
@@ -122,7 +123,7 @@ impl Drawn {
 }
 
 pub struct Scene<'a> {
-    canvas: &'a Canvas<'a>,
+    canvas: &'a Canvas<'a, Surface>,
     /// Whether the renderer is there to draw meshes.
     ready: &'a dyn Fn() -> bool,
     /// Whether it was in this run, also when nobody asked `available`.
@@ -163,7 +164,7 @@ fn done(value: HostValue) -> Call {
 
 impl<'a> Scene<'a> {
     pub fn new(
-        canvas: &'a Canvas<'a>,
+        canvas: &'a Canvas<'a, Surface>,
         ready: &'a dyn Fn() -> bool,
         was_ready: &'a dyn Fn() -> bool,
     ) -> Self {
@@ -357,8 +358,9 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
+    use crate::android_canvas::AndroidCanvas;
     use crate::mesh::tests::bytes;
-    use crate::surface::{Frame, Surface};
+    use crate::surface::Frame;
 
     type Host<'a> = &'a dyn Fn(&str, Vec<HostValue>) -> Call;
 
@@ -368,8 +370,9 @@ mod tests {
         body: impl FnOnce(&dyn Fn() -> Arc<Frame>, &Scene<'_>, Host<'_>),
     ) {
         let surface = Surface::new();
-        let canvas = Canvas::new(&surface, None);
-        let scene = Scene::new(&canvas, ready, was_ready);
+        let clock = micro_hosted::StdClock::new();
+        let canvas = AndroidCanvas::new(&surface, &clock, None);
+        let scene = Scene::new(&canvas.canvas, ready, was_ready);
         let canvas_of = &canvas;
         canvas.with_functions(|canvas| {
             scene.with_functions(|functions| {

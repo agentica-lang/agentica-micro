@@ -76,8 +76,8 @@ loses none. A new size is an event too (`Resize`), kept until the program reads
 it: one that comes between a read of the size and the wait is not missed.
 The host modules `Canvas` and `AndroidCanvas` (the packages `canvas/` and
 `canvas-android/` of this repository) write each frame as a list of words
-(`src/canvas.rs`, and `frame.rs` of `crates/adapters/canvas/`) that `Frame.java`
-draws: change both together.
+(`canvas.rs` and `frame.rs` of `crates/adapters/canvas/`, and
+`src/android_canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
 on the screen. `Canvas.cell` writes the words of `sprite_atlas`, so the painters

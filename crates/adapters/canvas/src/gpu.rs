@@ -116,7 +116,7 @@ const _: () = {
 
 /// Where a frame is drawn.
 #[derive(Debug, Clone, Copy)]
-pub struct Screen {
+pub struct Area {
     /// The sides that the program sees.
     pub dp: [f32; 2],
     /// Pixels in a dp.
@@ -124,7 +124,7 @@ pub struct Screen {
     pub turn: Turn,
 }
 
-impl Screen {
+impl Area {
     fn clip(&self, [x, y]: [f32; 2]) -> [f32; 2] {
         self.turn
             .place([2.0 * x / self.dp[0] - 1.0, 2.0 * y / self.dp[1] - 1.0])
@@ -304,7 +304,7 @@ fn finite(values: &[f32]) -> bool {
 /// Accumulates quads, closing a run only when a sprite samples another
 /// texture than the ones before it: the draw order is the frame's own.
 struct Builder {
-    screen: Screen,
+    screen: Area,
     quads: Vec<Quad>,
     runs: Vec<DrawRun>,
     texture: Option<TextureKey>,
@@ -312,7 +312,7 @@ struct Builder {
 }
 
 impl Builder {
-    fn new(screen: Screen) -> Self {
+    fn new(screen: Area) -> Self {
         Self {
             screen,
             quads: Vec::new(),
@@ -740,7 +740,7 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
 /// of a text of a size in pixels and a color.
 pub fn decode<S>(
     frame: &Frame<S>,
-    screen: Screen,
+    screen: Area,
     mut write: impl FnMut(&str, f32, u32) -> Result<Written, Unwritten>,
 ) -> Batch {
     let dp = screen.dp;
@@ -1121,14 +1121,14 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, Part, Quad, Screen, TextureCache,
+        Area, Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, Part, Quad, TextureCache,
         TextureKey, Turn, Unsupported, triangulate,
     };
     use crate::frame::{Frame, MAX_WORDS, text};
     use crate::image::Image;
     use crate::letters::{Measure, Unwritten, Written};
 
-    const SCREEN: Screen = Screen {
+    const SCREEN: Area = Area {
         dp: [100.0, 100.0],
         density: 2.0,
         turn: Turn::None,
@@ -1139,7 +1139,7 @@ mod tests {
         x.to_bits()
     }
 
-    fn decode(frame: &Frame, screen: Screen) -> Batch {
+    fn decode(frame: &Frame, screen: Area) -> Batch {
         super::decode(frame, screen, |_, _, _| Err(Unwritten::Full))
     }
 
@@ -1312,7 +1312,7 @@ mod tests {
 
     #[test]
     fn a_turned_screen_turns_the_quads() {
-        let turned = Screen {
+        let turned = Area {
             turn: Turn::Quarter,
             ..SCREEN
         };
@@ -1343,7 +1343,7 @@ mod tests {
 
     #[test]
     fn what_a_large_shape_covers_whole_is_drawn_apart() {
-        let screen = Screen {
+        let screen = Area {
             dp: [500.0, 500.0],
             ..SCREEN
         };
@@ -1387,7 +1387,7 @@ mod tests {
 
     #[test]
     fn a_large_shape_leaves_the_sprites_around_it_their_image() {
-        let screen = Screen {
+        let screen = Area {
             dp: [500.0, 500.0],
             ..SCREEN
         };
@@ -1866,7 +1866,7 @@ mod tests {
         assert_eq!(
             decode(
                 &frame(rect_words(0.0, 0.0, 1.0, 1.0, 0.0)),
-                Screen {
+                Area {
                     dp: [0.0, 10.0],
                     ..SCREEN
                 }

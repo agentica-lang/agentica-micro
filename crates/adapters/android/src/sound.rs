@@ -8,11 +8,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
+use micro_canvas::asset::path;
 use micro_hosted::heap;
 use micro_ports::{HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue};
 
-/// The longest loaded asset name, in UTF-8 bytes.
-pub const MAX_NAME: usize = 256;
 /// The longest asset a clip may be loaded from, in bytes. The pool
 /// side charges it; here it only names the shared limit.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -54,8 +53,6 @@ pub trait Ops {
 }
 
 const ARGUMENTS: &str = "unexpected arguments";
-const BAD_NAME: &str = "a name is 1 to 256 bytes";
-const BAD_PATH: &str = "a name is a relative path: no empty, \".\" or \"..\" part and no backslash";
 const TOO_MANY_CLIPS: &str = "at most 16 clips may be loaded at a time";
 const NOT_THERE: &str = "there is no bundled asset under that name";
 const TOO_BIG: &str = "a clip is at most 1 MiB";
@@ -79,24 +76,6 @@ struct State {
     /// and the clip it plays.
     streams: VecDeque<(i32, u32)>,
     next_clip: u32,
-}
-
-/// A bundled asset path: relative, and inside the assets, as in
-/// `Store`. A part is at most 255 bytes, the most a filesystem name
-/// can hold.
-pub(crate) fn path(name: &str) -> Result<(), &'static str> {
-    if name.is_empty() || name.len() > MAX_NAME || name.contains('\0') {
-        return Err(BAD_NAME);
-    }
-    if name.starts_with('/')
-        || name.contains('\\')
-        || name
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == ".." || part.len() > 255)
-    {
-        return Err(BAD_PATH);
-    }
-    Ok(())
 }
 
 fn done(value: HostValue) -> Call {
@@ -426,6 +405,8 @@ pub fn without_sound<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    use micro_canvas::asset::{BAD_NAME, BAD_PATH, MAX_NAME};
 
     use super::*;
     use crate::surface::{Surface, Taken};
