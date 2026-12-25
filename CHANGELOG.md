@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-25
+
 ### Changed
 
 - With `AndroidCanvas.vulkan`, a frame that takes almost a refresh, or a bit
@@ -424,7 +426,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.6.1...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.6.2...HEAD
+[0.6.2]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.6.1...0.6.2
 [0.6.1]:
   https://github.com/agentica-lang/agentica-micro/compare/0.6.0...0.6.1
 [0.6.0]:
