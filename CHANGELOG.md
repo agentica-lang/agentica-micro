@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25
+
 ### Fixed
 
 - With `AndroidCanvas.vulkan`, large shapes cost the GPU less than half as
@@ -414,7 +416,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.6.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.6.1...HEAD
+[0.6.1]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.6.0...0.6.1
 [0.6.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.5.0...0.6.0
 [0.5.0]:
