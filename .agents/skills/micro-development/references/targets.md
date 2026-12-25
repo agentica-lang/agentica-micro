@@ -11,7 +11,7 @@ belongs in the core or a port.
 |---|---|---|---|
 | `native` (desktop, CI) | host | `thread::sleep` or poll | system allocator, counting wrapper |
 | `wasi` (first spike target; run under wasmtime) | `wasm32-wasip1` | `poll_oneoff` | same |
-| `browser` | `wasm32-unknown-unknown` | JS event loop: one turn, then `setTimeout` | same |
+| `browser` | `wasm32-unknown-unknown` | JS event loop: turns for 8 ms, then a message or `setTimeout` | same |
 | `esp32s3` (the AVM badge) | `xtensa-esp32s3-none-elf` (the `esp` toolchain) | spin until the deadline | static array under counting `TlsfHeap` |
 | `pico` | `thumbv6m-none-eabi` (RP2040), `thumbv8m.main-none-eabihf` (RP2350) | `wfe` until the deadline | same |
 | `qemu` (local emulation) | `thumbv6m-none-eabi` on `mps2-an385` (Cortex-M3) | semihosting clock / virtual advance | static array under counting `TlsfHeap` |
@@ -37,6 +37,21 @@ flashing here.
 Every PR: `micro-vm` and `micro-value` build for `wasm32-wasip1` and for
 `thumbv6m-none-eabi` (no `std`: it proves the core is `no_std`). A core crate
 that `micro-vm` does not use yet is added to this list with its first code.
+
+## Browser
+
+`crates/adapters/browser/` is a module that `page/micro.js` loads: plain
+JavaScript with no package, and no crate such as `wasm-bindgen`. The two sides
+call each other with numbers and places in the memory of the module, in
+`src/page.rs`, the only file with `unsafe`. A new call changes both files. The
+memory moves when it grows, so JavaScript makes its views again after each call.
+`Instant` and `SystemTime` panic on this target: the time comes from the page.
+
+`just browser PROGRAM.agcb` serves a page with the program to the local network,
+and `just browser-check` compares what the page shows in a headless Chrome. The
+output is in the page, its last 1 MiB, and the exit code in `data-exit` of
+`#output`, or `failed` when the page or the module stopped. The program has 256
+MiB, no stdin and no network.
 
 ## ESP32-S3
 

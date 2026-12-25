@@ -22,8 +22,8 @@ checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
 fixtures/         test programs and rows by area: format, value, builtins, cli,
-                  board, android, net, link, profile, bench and conformance (the
-                  goldens, manifest and skip list)
+                  board, browser, android, net, link, profile, bench and
+                  conformance (the goldens, manifest and skip list)
 .agents/skills/   micro-development: recipes in references/
                   micro-release: version PR, binaries and release checks
 ```

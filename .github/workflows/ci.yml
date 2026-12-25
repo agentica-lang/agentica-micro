@@ -60,6 +60,10 @@ jobs:
       - name: Build the core for wasm32-wasip1 and without std
         run: just targets
 
+      # With the Chrome of the runner image.
+      - name: Run a program in a page
+        run: just browser-check
+
       - name: Docs
         run: just doc
 

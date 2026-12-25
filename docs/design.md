@@ -60,10 +60,11 @@ them.
 | `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks, JSON values and their parser. | diag |
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
-| `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
+| `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi`, `android` and `browser`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
 | `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
 | `micro-android` (`adapters/android`) | The host modules `Canvas` and `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). `Scene` puts its meshes in the same frame, and only Vulkan draws them (`boards/android/scene.agc`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. | hosted, link, vm, ports |
+| `micro-browser` (`adapters/browser`) | The VM as a module that a page loads: `turns` runs a program for a slice of time and says when to go on, and `page/micro.js`, written by hand, makes the calls. No crate or tool ties Rust to JavaScript. | hosted, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -472,18 +473,19 @@ normal end a port or pin still open is a leak.
 `run_to_end(vm, host, budget, wait)` is the one loop over `Vm::run`. `wait` is
 the one place that waits. It uses `poll_oneoff` on WASI (a call that waits for
 an event or a time), a light sleep on a board, and `thread::sleep` on a desktop.
-The browser cannot block. So its adapter runs one turn and schedules the next
-with `setTimeout`. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves
-the clock, and it fails the test after too many waits. In a test, a program that
-sleeps for an hour runs in microseconds, because `wait_for` moves the clock.
-Waiting for nothing (no deadline and no input) gives `Err(Stuck)`. The VM
-rounds `Clock::now_ns` down to milliseconds for sleep and wait deadlines.
-On Linux a deferred channel wait of at least 1000 ms starts at the coarse
-sample plus two ticks and 2 ms when available. WASI and QEMU use exact time.
-It returns deadlines in nanoseconds. Equal deadlines fire in insertion order.
-The scheduler checks timers after a turn and when it runs out of ready tasks.
-A channel timeout starts at the end of the next turn, at the next channel wait,
-or when the scheduler goes idle.
+The browser cannot block. So its adapter runs turns for 8 ms at most and gives
+control back to the page, which goes on with a message to itself, or with
+`setTimeout` when the program waits. A test's `wait` is
+`FakeHost::wait_for(until_ns)`. It moves the clock, and it fails the test after
+too many waits. In a test, a program that sleeps for an hour runs in
+microseconds, because `wait_for` moves the clock. Waiting for nothing (no
+deadline and no input) gives `Err(Stuck)`. The VM rounds `Clock::now_ns` down to
+milliseconds for sleep and wait deadlines. On Linux a deferred channel wait of
+at least 1000 ms starts at the coarse sample plus two ticks and 2 ms when
+available. WASI and QEMU use exact time. It returns deadlines in nanoseconds.
+Equal deadlines fire in insertion order. The scheduler checks timers after a
+turn and when it runs out of ready tasks. A channel timeout starts at the end of
+the next turn, at the next channel wait, or when the scheduler goes idle.
 
 `Task.cancel` ends descendants before their parent. It removes parked tasks
 from their wait queues and disarms their timers. Ready and stdin queues use
@@ -1035,6 +1037,8 @@ than from this page. The conventions a listing cannot show:
   (net and link also `.stdout`); android also has `canvas.frame` + `.shapes`,
   `widgets.frame` + `.tree`, `values.frame` + `.tree` (words in, Java reading
   out) and `storybook.agc`, one page per widget, played to its end by a test.
+- `fixtures/browser/` has the program that runs in a real page, with its
+  `.stdout`.
 - `fixtures/profile/` is what the test of the profile runs; `counts.folded` is
   what the pinned C VM writes.
 - `fixtures/bench/` holds the benchmark programs: short, each with one kind of

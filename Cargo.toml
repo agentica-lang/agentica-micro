@@ -9,6 +9,7 @@ members = [
     "crates/core/vm",
     "crates/adapters/android",
     "crates/adapters/board",
+    "crates/adapters/browser",
     "crates/adapters/hosted",
     "crates/adapters/link",
     "crates/adapters/native",

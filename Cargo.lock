@@ -28,6 +28,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "micro-browser"
+version = "0.6.2"
+dependencies = [
+ "micro-hosted",
+ "micro-ports",
+ "micro-testkit",
+ "micro-vm",
+]
+
+[[package]]
 name = "micro-builtins"
 version = "0.6.2"
 dependencies = [
