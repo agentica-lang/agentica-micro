@@ -174,16 +174,17 @@ impl<'a> AndroidCanvas<'a> {
     }
 
     /// The ticket of a parked call that is over, and what it returns.
-    pub fn over(&self) -> Option<(u64, HostValue)> {
+    pub fn over(&self) -> Option<(u64, Result<HostValue, &'static str>)> {
         Some(match self.canvas.over()? {
-            Over::Done(ticket) => (ticket, HostValue::Void),
+            Over::Done(ticket) => (ticket, Ok(HostValue::Void)),
+            Over::Loaded { ticket, outcome } => (ticket, outcome),
             Over::Idle { ticket, taken_back } => {
                 let value = if taken_back {
                     HostValue::Bool(false)
                 } else {
                     self.turn_vulkan(true)
                 };
-                (ticket, value)
+                (ticket, Ok(value))
             }
         })
     }

@@ -12,6 +12,12 @@
 280 30 70c020 the cell with its tint
 30 80 00ffff the layer
 70 80 ff00ff
+120 70 8040c0 the picture that it loads
+140 70 00c864
+120 90 203040 its clear pixel
+140 90 ffffff
+200 81 ffff00 the bar of the H
+200 70 203040 between its sides
 5 115 101820 the large rect
 22 122 101820 past the corner of the large box
 150 121 ffffff its rim

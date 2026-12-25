@@ -1,5 +1,7 @@
 // Loads `program.agcb` and runs it in slices, so the page stays alive.
 // `src/page.rs` has the other side of these calls.
+import { measureText, textPixels } from "./texts.js";
+import { pictures } from "./pictures.js";
 import { webgl } from "./webgl.js";
 
 // `?slice=0` gives control back to the page after each turn.
@@ -38,29 +40,39 @@ function show() {
   output.scrollTop = output.scrollHeight;
 }
 
+const bytes = (at, length) => new Uint8Array(micro.memory.buffer, at, length);
+const text = (at, length) => new TextDecoder().decode(bytes(at, length));
+const album = pictures(goOn);
+
 const page = {
   now: () => performance.now(),
   wall: () => Date.now(),
-  write(stream, text, length) {
-    const bytes = new Uint8Array(micro.memory.buffer, text, length);
-    written += readers[stream].decode(bytes, { stream: true });
+  write(stream, at, length) {
+    written += readers[stream].decode(bytes(at, length), { stream: true });
     if (written.length > 2 * KEPT) cut();
   },
-  warn(text, length) {
-    const bytes = new Uint8Array(micro.memory.buffer, text, length);
-    console.warn(new TextDecoder().decode(bytes));
-  },
-  keep(texture, width, height, pixels) {
-    const bytes = new Uint8Array(micro.memory.buffer, pixels, 4 * width * height);
-    gpu.keep(texture, width, height, bytes);
+  warn: (at, length) => console.warn(text(at, length)),
+  keep: (texture, width, height) => gpu.keep(texture, width, height),
+  copy(texture, x, y, width, height, pixels) {
+    gpu.copy(texture, x, y, width, height, bytes(pixels, 4 * width * height));
   },
   forget: (texture) => gpu.forget(texture),
   draw(red, green, blue, quads, quadCount, runs, runCount) {
     const { draw, QUAD_BYTES, RUN_WORDS } = gpu;
-    const bytes = new Uint8Array(micro.memory.buffer, quads, QUAD_BYTES * quadCount);
     const words = new Uint32Array(micro.memory.buffer, runs, RUN_WORDS * runCount);
-    draw(red, green, blue, bytes, words);
+    draw(red, green, blue, bytes(quads, QUAD_BYTES * quadCount), words);
   },
+  measure_text(at, length, size, color, out) {
+    const { sides, advance } = measureText(text(at, length), size, color);
+    new Int32Array(micro.memory.buffer, out, 4).set(sides);
+    return advance;
+  },
+  text_pixels: (out, count) => textPixels(bytes(out, 4 * count)),
+  picture_ready: (at, length) => album.ready(text(at, length)),
+  picture_forget: (at, length) => album.forget(text(at, length)),
+  picture_bounds: (at, length) => album.bounds(text(at, length)),
+  picture_pixels: (at, length, out, count) =>
+    album.pixels(text(at, length), bytes(out, 4 * count)),
 };
 
 // The canvas has the pixels that the screen has for it: `exact`, where the
@@ -124,6 +136,12 @@ soon.port1.onmessage = () => {
   step();
 };
 let posted = false;
+
+function goOn() {
+  if (!posted) soon.port2.postMessage(null);
+  posted = true;
+}
+
 let timer;
 let refreshing;
 
@@ -140,8 +158,7 @@ function step() {
   if (wait < 0) {
     output.dataset.exit = micro.exit_code();
   } else if (wait === 0) {
-    if (!posted) soon.port2.postMessage(null);
-    posted = true;
+    goOn();
   } else {
     timer = setTimeout(step, Math.min(Math.ceil(wait), LONGEST_MS));
   }
@@ -158,6 +175,14 @@ function refresh() {
   micro.paint();
   step();
 }
+
+// A phone takes the GPU from a page that is not seen, and gives another one.
+view.addEventListener("webglcontextlost", (event) => event.preventDefault());
+view.addEventListener("webglcontextrestored", () => {
+  gpu = webgl(view);
+  micro.start_again();
+  micro.paint();
+});
 
 // What the module wrote last says why it stopped.
 function fail(error) {

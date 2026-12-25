@@ -376,8 +376,8 @@ fn run_first(
                     registry,
                     |vm, host| {
                         surface.wait_visible();
-                        while let Some((ticket, value)) = heap::host_io(|| screen.over()) {
-                            if let Err(d) = vm.complete_host(ticket, Ok(value)) {
+                        while let Some((ticket, outcome)) = heap::host_io(|| screen.over()) {
+                            if let Err(d) = vm.complete_host(ticket, outcome) {
                                 return Status::Finished(Exit::Failed(d));
                             }
                         }

@@ -72,8 +72,9 @@ writes through semihosting, reads EOF on stdin and sets QEMU's exit status.
 too. It needs the pinned Agentica release as `agentica` (or in `AGENTICA`).
 
 `just browser prog.agcb` serves a page that runs the program, to this machine
-and to the local network: what it prints and draws is in the page. `Canvas` has
-no texts, `load` or input there yet ([#226]).
+and to the local network: what it prints and draws is in the page. The pictures
+of `Canvas.load` are in the folder `assets` beside the program. There is no
+input yet ([#226]).
 
 The roadmap is [#1]. The plan and the owner's decisions are in [#6].
 

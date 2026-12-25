@@ -5,8 +5,9 @@
 use std::cell::{Cell, RefCell};
 use std::num::NonZeroUsize;
 
-use micro_canvas::canvas::Canvas;
+use micro_canvas::canvas::{Canvas, Pictures};
 use micro_canvas::gpu::Quad;
+use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::heap::{self, RunLimit};
 use micro_ports::{Clock, Console, HostRegistry, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
@@ -28,8 +29,9 @@ unsafe extern "C" {
     safe fn wall() -> f64;
     fn write(stream: u32, text: *const u8, length: usize);
     fn warn(text: *const u8, length: usize);
-    /// Keeps an image of `width` by `height` pixels as `texture`.
-    fn keep(texture: u32, width: u32, height: u32, pixels: *const [u8; 4]);
+    /// Makes a clear image of `width` by `height` pixels, `texture`.
+    safe fn keep(texture: u32, width: u32, height: u32);
+    fn copy(texture: u32, x: u32, y: u32, width: u32, height: u32, pixels: *const [u8; 4]);
     safe fn forget(texture: u32);
     fn draw(
         red: f32,
@@ -40,6 +42,16 @@ unsafe extern "C" {
         runs: *const Run,
         run_count: usize,
     );
+    /// Puts the left, the top, the width and the height of the pixels of a text
+    /// in `sides`, and gives how far it goes.
+    fn measure_text(text: *const u8, length: usize, size: f32, color: u32, sides: *mut i32) -> f32;
+    /// The pixels of the one measured last, as `0xAARRGGBB`.
+    fn text_pixels(out: *mut u32, count: usize);
+    /// The calls of `Pictures`.
+    fn picture_ready(name: *const u8, length: usize) -> bool;
+    fn picture_forget(name: *const u8, length: usize);
+    fn picture_bounds(name: *const u8, length: usize) -> i32;
+    fn picture_pixels(name: *const u8, length: usize, out: *mut u32, count: usize) -> i32;
 }
 
 fn say(stream: u32, text: &[u8]) {
@@ -49,11 +61,69 @@ fn say(stream: u32, text: &[u8]) {
 
 struct WebGl;
 
+impl Pen for WebGl {
+    fn measure(&self, text: &str, size: f32, color: u32) -> Option<Measure> {
+        let mut sides = [0; 4];
+        // SAFETY: the page reads the text and writes four numbers, before it
+        // returns.
+        let advance =
+            unsafe { measure_text(text.as_ptr(), text.len(), size, color, sides.as_mut_ptr()) };
+        let [left, top, width, height] = sides;
+        Some(Measure {
+            left,
+            top,
+            width: width as usize,
+            height: height as usize,
+            advance,
+        })
+    }
+
+    fn pixels(&self, out: &mut [u32]) -> bool {
+        // SAFETY: the page writes so many pixels at most, before it returns.
+        unsafe { text_pixels(out.as_mut_ptr(), out.len()) }
+        true
+    }
+}
+
+struct Assets;
+
+impl Pictures for Assets {
+    fn ready(&self, name: &str) -> bool {
+        // SAFETY: the page only reads the name, before it returns.
+        unsafe { picture_ready(name.as_ptr(), name.len()) }
+    }
+
+    fn forget(&self, name: &str) {
+        // SAFETY: as in `ready`.
+        unsafe { picture_forget(name.as_ptr(), name.len()) }
+    }
+
+    fn bounds(&self, name: &str) -> i32 {
+        // SAFETY: as in `ready`.
+        unsafe { picture_bounds(name.as_ptr(), name.len()) }
+    }
+
+    fn pixels(&self, name: &str, out: &mut [u32]) -> i32 {
+        // SAFETY: as in `ready`, and the page writes so many pixels at most.
+        unsafe { picture_pixels(name.as_ptr(), name.len(), out.as_mut_ptr(), out.len()) }
+    }
+}
+
 impl Gpu for WebGl {
-    fn keep(&mut self, texture: u32, [width, height]: [u32; 2], pixels: &[[u8; 4]]) {
+    fn keep(&mut self, texture: u32, [width, height]: [u32; 2]) {
+        keep(texture, width, height);
+    }
+
+    fn copy(
+        &mut self,
+        texture: u32,
+        [x, y]: [u32; 2],
+        [width, height]: [u32; 2],
+        pixels: &[[u8; 4]],
+    ) {
         // SAFETY: the page reads `width` times `height` pixels before it
-        // returns, and an image has them all.
-        unsafe { keep(texture, width, height, pixels.as_ptr()) }
+        // returns, and the painter gives them all.
+        unsafe { copy(texture, x, y, width, height, pixels.as_ptr()) }
     }
 
     fn drop(&mut self, texture: u32) {
@@ -139,7 +209,7 @@ extern "C" fn start(width: f32, height: f32, density: f32) {
     std::panic::set_hook(Box::new(|info| say(STDERR, format!("{info}\n").as_bytes())));
     let window: &Window = Box::leak(Box::new(Window::new([width, height], density)));
     WINDOW.set(Some(window));
-    let canvas: &Canvas<'_, _> = Box::leak(Box::new(Canvas::new(window, &Page, None)));
+    let canvas: &Canvas<'_, _> = Box::leak(Box::new(Canvas::new(window, &Page, Some(&Assets))));
     let calls = Box::leak(Box::new(canvas.calls()));
     let functions = Box::leak(Box::new(calls.functions()));
     let registry = HostRegistry::new(functions).on_cancel(calls.cancel());
@@ -190,6 +260,12 @@ extern "C" fn resize(width: f32, height: f32, density: f32) {
 #[unsafe(no_mangle)]
 extern "C" fn frame_waits() -> bool {
     WINDOW.get().is_some_and(Window::waits)
+}
+
+/// The page has a new GPU: the images of the last one are gone.
+#[unsafe(no_mangle)]
+extern "C" fn start_again() {
+    PAINTER.with_borrow_mut(Painter::start_again);
 }
 
 /// Draws the frame that waits, or the last one again: also when the program is

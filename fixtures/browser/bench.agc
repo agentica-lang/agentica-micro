@@ -13,6 +13,7 @@ struct Crowd
   sprites: Int
   circles: Int
   lines: Int
+  texts: Int
 end
 
 def main() -> Void
@@ -21,8 +22,8 @@ def main() -> Void
   [100, 250, 500, 1000, 2000].each(->(count) { measure("#{count} cells", ->(time) { cells(sheet, count, time) }) })
   images = (0..7).to_a.map(&tile)
   [
-    Crowd(name: "normal", sprites: 60, circles: 60, lines: 40),
-    Crowd(name: "heavy", sprites: 600, circles: 900, lines: 225),
+    Crowd(name: "normal", sprites: 60, circles: 60, lines: 40, texts: 10),
+    Crowd(name: "heavy", sprites: 600, circles: 900, lines: 225, texts: 20),
   ].each(->(crowd) { measure(crowd.name, ->(time) { mix(crowd, images, time) }) })
 
   puts("measured")
@@ -78,6 +79,10 @@ def mix(crowd: Crowd, images: List[Canvas.Image], time: Float) -> Void
     if i < crowd.lines
       Canvas.line(x - 8.0, y - 13.0, x + 8.0, y - 13.0, 2.0, 0xFF60E060)
     end
+  end
+
+  for i in 0..(crowd.texts - 1)
+    Canvas.text(20.0, 40.0 + 20.0 * i.to_f, 16.0, 0.0, 0xFFFFFFFF, "line #{i}: #{(time * 1000.0).floor}")
   end
 end
 

@@ -1,14 +1,14 @@
 <!doctype html>
 <!-- check.html?PAGE: opens the page in a small window, which gets larger once
-     the program is over, and has a copy of its output. Chrome looks at a page
-     that is loaded, and `server.py` holds `wait` until this one asks for
-     `over`. -->
+     the program is over, and has a copy of its output. With `&lost` the page
+     loses its GPU too, and gets it back. Chrome looks at a page that is loaded,
+     and `server.py` holds `wait` until this one asks for `over`. -->
 <title>check</title>
 <iframe width="300" height="200" style="position: fixed; inset: 0; border: 0"></iframe>
 <script>
-  const page = location.search.slice(1);
+  const [page, lost] = location.search.slice(1).split("&");
   const held = new Image();
-  held.src = `wait?${page}`;
+  held.src = `wait${location.search}`;
   const frame = document.querySelector("iframe");
   frame.src = `${page}/?slice=0`;
   const next = () => new Promise(requestAnimationFrame);
@@ -20,6 +20,23 @@
     frame.height = 300;
     await next();
     await next();
-    fetch(`over?${page}`);
+    if (lost) {
+      const view = frame.contentDocument.querySelector("canvas");
+      const gpu = view.getContext("webgl2").getExtension("WEBGL_lose_context");
+      const has = (event) => new Promise((go) => view.addEventListener(event, go));
+      // It loses the next one too, before the page makes its programs.
+      const again = { capture: true, once: true };
+      frame.contentWindow.addEventListener("webglcontextrestored", () => gpu.loseContext(), again);
+      gpu.loseContext();
+      for (const _ of [1, 2]) {
+        await has("webglcontextlost");
+        await next();
+        gpu.restoreContext();
+      }
+      await has("webglcontextrestored");
+      // An error of the page is no picture.
+      if (over().dataset.exit === "failed") frame.remove();
+    }
+    fetch(`over${location.search}`);
   })();
 </script>

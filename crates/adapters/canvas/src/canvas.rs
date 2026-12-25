@@ -48,15 +48,25 @@ const NOT_PNG: &str = "that asset is not a PNG picture";
 const NO_ASSET: &str = "there is no bundled asset under that name";
 const LOAD_FAILED: &str = "the picture could not be loaded";
 
-/// What decodes the PNGs for `Canvas.load`. `bounds` reads
-/// only the header of the asset through `name` and gives its
-/// size packed as `width << 12 | height`, each side at most 2048, or
-/// -1 when there is no asset under `name`, -2 when it is not a PNG,
-/// -4 when a side is past 2048 and -3 for any other failure.
-/// `pixels` decodes the asset into `out`, which holds exactly the
-/// pixels of the size `bounds` gave, and gives their count, or the
-/// same refusals. Nothing is decoded before the size is known.
+/// What decodes the PNGs for `Canvas.load`. `bounds` gives the size of the
+/// asset `name` packed as `width << 12 | height`, each side at most 2048, or -1
+/// when there is no asset under `name`, -2 when it is not a PNG, -4 when a side
+/// is past 2048 and -3 for any other failure. `pixels` puts the picture in
+/// `out`, which holds exactly the pixels of that size, and gives their count, or
+/// the same refusals. The sides are known before anything is decoded. Android
+/// decodes in `pixels`, once `Image` has room for the picture, and a page before
+/// it is `ready`.
 pub trait Pictures {
+    /// Whether the two calls have their answers for `name`. A page cannot wait
+    /// for a picture, so there the first call sends for it, and `Canvas.load`
+    /// is parked until this is true.
+    fn ready(&self, _name: &str) -> bool {
+        true
+    }
+
+    /// No call needs `name` any more: a page drops what it has of it.
+    fn forget(&self, _name: &str) {}
+
     fn bounds(&self, name: &str) -> i32;
     fn pixels(&self, name: &str, out: &mut [u32]) -> i32;
 }
@@ -131,6 +141,10 @@ enum Asked<S> {
 #[derive(Debug, PartialEq)]
 pub enum Over {
     Done(u64),
+    Loaded {
+        ticket: u64,
+        outcome: Result<HostValue, &'static str>,
+    },
     /// One of `when_idle`, which the adapter answers.
     Idle {
         ticket: u64,
@@ -164,6 +178,8 @@ struct State<S> {
     /// Served in order: only the first one may use the screen.
     asked: VecDeque<(u64, Asked<S>)>,
     waiting: Option<Waiting>,
+    /// The calls parked in `load`, with the name of the picture.
+    loading: Vec<(u64, String)>,
 }
 
 /// The cells of an image, in rows. It holds the image too, so the program may
@@ -249,20 +265,16 @@ impl<S: Default> State<S> {
         });
         let palette: Vec<u32> = colors.collect();
         let image = Image::new(*columns, pixels, &palette, &self.image_bytes)?;
-        self.insert(image)
+        Ok(HostCall::Done(self.insert(image)))
     }
 
-    fn insert(&mut self, image: Image) -> Call {
+    fn insert(&mut self, image: Image) -> HostValue {
         let id = self.next_image;
         self.next_image = id.wrapping_add(1);
         self.images.insert(id, Arc::new(image));
-        Ok(HostCall::Done(HostValue::Resource(id.into())))
+        HostValue::Resource(id.into())
     }
 
-    /// `Canvas.load`: a PNG bundled as an asset, decoded by `Pictures`, as an
-    /// image like `image` makes. The size is asked for and charged
-    /// before a pixel is decoded, so a picture past the caps of
-    /// `Image` is refused without being decoded.
     fn load(&mut self, args: &[HostValue], pictures: Option<&dyn Pictures>) -> Call {
         let [HostValue::String(name)] = args else {
             return Err(ARGUMENTS);
@@ -271,6 +283,35 @@ impl<S: Default> State<S> {
         let Some(pictures) = pictures else {
             return Err(NO_PICTURES);
         };
+        if !pictures.ready(name) {
+            let ticket = self.ticket();
+            self.loading.push((ticket, name.to_string()));
+            return Ok(HostCall::Pending(ticket));
+        }
+        self.ready_picture(name, pictures).map(HostCall::Done)
+    }
+
+    fn ready_picture(
+        &mut self,
+        name: &str,
+        pictures: &dyn Pictures,
+    ) -> Result<HostValue, &'static str> {
+        let outcome = self.picture(name, pictures);
+        self.forget(name, pictures);
+        outcome
+    }
+
+    /// Unless another parked load has that name.
+    fn forget(&self, name: &str, pictures: &dyn Pictures) {
+        if !self.loading.iter().any(|(_, other)| other == name) {
+            pictures.forget(name);
+        }
+    }
+
+    /// A PNG bundled as an asset, decoded by `Pictures`, as an image like
+    /// `image` makes. The size is asked for and charged before the pixels are,
+    /// so a picture past the caps of `Image` is refused without them.
+    fn picture(&mut self, name: &str, pictures: &dyn Pictures) -> Result<HostValue, &'static str> {
         let packed = pictures.bounds(name);
         if packed < 0 {
             return Err(picture_refusal(packed));
@@ -301,7 +342,7 @@ impl<S: Default> State<S> {
             });
         }
         let image = Image::from_argb(columns as i64, rows as i64, pixels, &self.image_bytes)?;
-        self.insert(image)
+        Ok(self.insert(image))
     }
 
     /// SPRITE v2 words (14): `SPRITE`, image id, columns, rows, the source
@@ -923,7 +964,8 @@ impl<'a, S: Screen> Canvas<'a, S> {
             }),
         };
         let frame = asked.is_some();
-        (frame || event.is_some()).then_some(Wish { frame, event })
+        let waits = frame || event.is_some() || !state.loading.is_empty();
+        waits.then_some(Wish { frame, event })
     }
 
     /// A parked call that is over.
@@ -948,6 +990,14 @@ impl<'a, S: Screen> Canvas<'a, S> {
                 return over;
             }
         }
+        if let Some(pictures) = self.pictures {
+            let ready = |(_, name): &(u64, String)| pictures.ready(name);
+            if let Some(at) = state.loading.iter().position(ready) {
+                let (ticket, name) = state.loading.remove(at);
+                let outcome = state.ready_picture(&name, pictures);
+                return Some(Over::Loaded { ticket, outcome });
+            }
+        }
         let over = state
             .waiting
             .take_if(|wait| self.clock.now_ns() >= wait.until_ns || self.screen.has_event());
@@ -970,6 +1020,11 @@ impl<'a, S: Screen> Canvas<'a, S> {
     fn cancel(&self, ticket: u64) {
         let mut state = self.state.borrow_mut();
         state.asked.retain(|(asked, _)| *asked != ticket);
+        let loading = state.loading.iter().position(|(load, _)| *load == ticket);
+        if let (Some(at), Some(pictures)) = (loading, self.pictures) {
+            let (_, name) = state.loading.remove(at);
+            state.forget(&name, pictures);
+        }
         state.waiting.take_if(|wait| wait.ticket == ticket);
     }
 
@@ -1088,6 +1143,8 @@ mod tests {
         fail_pixels: i32,
         bounds_calls: Cell<i32>,
         pixels_calls: Cell<i32>,
+        on_its_way: Cell<bool>,
+        forgotten: RefCell<Vec<String>>,
     }
 
     impl Fake {
@@ -1099,11 +1156,21 @@ mod tests {
                 fail_pixels: 0,
                 bounds_calls: Cell::new(0),
                 pixels_calls: Cell::new(0),
+                on_its_way: Cell::new(false),
+                forgotten: RefCell::default(),
             }
         }
     }
 
     impl Pictures for Fake {
+        fn ready(&self, _name: &str) -> bool {
+            !self.on_its_way.get()
+        }
+
+        fn forget(&self, name: &str) {
+            self.forgotten.borrow_mut().push(name.into());
+        }
+
         fn bounds(&self, _name: &str) -> i32 {
             self.bounds_calls.set(self.bounds_calls.get() + 1);
             self.packed
@@ -1178,6 +1245,34 @@ mod tests {
             assert_eq!(image.rows(), 2);
             assert_eq!(fake.pixels_calls.get(), 1);
         });
+    }
+
+    #[test]
+    fn a_picture_on_its_way_parks_its_load() {
+        // Two of them are more than the images may take.
+        let fake = Fake::new((2048 << 12) | 2048);
+        fake.on_its_way.set(true);
+        let glass = Glass::default();
+        let canvas = Canvas::new(&glass, &glass, Some(&fake));
+        let load = |name: &str| canvas.load(&[HostValue::String(name.into())]);
+        assert_eq!(load("a.png"), Ok(HostCall::Pending(0)));
+        assert_eq!(load("b.png"), Ok(HostCall::Pending(1)));
+        assert_eq!(load("b.png"), Ok(HostCall::Pending(2)));
+        let forgotten = || fake.forgotten.take();
+        let (frame, event) = (false, None);
+        let wish = Some(Wish { frame, event });
+        assert_eq!((canvas.wish(), canvas.over()), (wish, None));
+        canvas.cancel(0);
+        assert_eq!(forgotten(), ["a.png"]);
+        fake.on_its_way.set(false);
+        let (ticket, outcome) = (1, Ok(HostValue::Resource(0)));
+        assert_eq!(canvas.over(), Some(Over::Loaded { ticket, outcome }));
+        // The other load has the same name.
+        assert_eq!(forgotten(), Vec::<String>::new());
+        let (ticket, outcome) = (2, Err(TOO_MANY));
+        assert_eq!(canvas.over(), Some(Over::Loaded { ticket, outcome }));
+        assert_eq!(forgotten(), ["b.png"]);
+        assert_eq!((canvas.wish(), canvas.over()), (None, None));
     }
 
     #[test]

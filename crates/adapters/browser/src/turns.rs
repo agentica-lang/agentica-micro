@@ -9,7 +9,7 @@ use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
     /// Goes on after the other work of the page, in so many nanoseconds, or
-    /// when a frame was painted.
+    /// when a frame was painted or a picture came.
     After(u64),
     /// The program ended with this exit code.
     Over(i32),
@@ -30,11 +30,13 @@ pub fn run<H: Host, S: Screen>(
             canvas.release(release.name, release.id);
         }
         let mut done = false;
-        while let Some(Over::Done(ticket) | Over::Idle { ticket, .. }) =
-            heap::host_io(|| canvas.over())
-        {
+        while let Some(ended) = heap::host_io(|| canvas.over()) {
             done = true;
-            if let Err(diagnostic) = vm.complete_host(ticket, Ok(HostValue::Void)) {
+            let (ticket, outcome) = match ended {
+                Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
+                Over::Loaded { ticket, outcome } => (ticket, outcome),
+            };
+            if let Err(diagnostic) = vm.complete_host(ticket, outcome) {
                 return over(vm, host, Exit::Failed(diagnostic));
             }
         }
@@ -75,6 +77,7 @@ fn over<H: Host>(vm: &Vm<'_>, host: &mut H, exit: Exit) -> Next {
 mod tests {
     use std::cell::Cell;
 
+    use micro_canvas::canvas::Pictures;
     use micro_ports::Clock;
     use micro_testkit::FakeHost;
 
@@ -97,6 +100,24 @@ mod tests {
 
         fn wall_ms(&self) -> Option<i64> {
             None
+        }
+    }
+
+    /// Has its picture when it is asked for the second time.
+    #[derive(Default)]
+    struct Late(Cell<bool>);
+
+    impl Pictures for Late {
+        fn ready(&self, _: &str) -> bool {
+            self.0.replace(true)
+        }
+
+        fn bounds(&self, _: &str) -> i32 {
+            (2 << 12) | 2
+        }
+
+        fn pixels(&self, _: &str, out: &mut [u32]) -> i32 {
+            out.len() as i32
         }
     }
 
@@ -149,7 +170,8 @@ mod tests {
     #[test]
     fn a_program_goes_on_when_its_frame_is_painted_and_the_last_one_stays() {
         let (window, time) = (Window::new([300.0, 200.0], 2.0), Time::default());
-        let canvas = Canvas::new(&window, &time, None);
+        let picture = Late::default();
+        let canvas = Canvas::new(&window, &time, Some(&picture));
         let words = || {
             let mut words = Vec::new();
             window.show(|frame, area| words = [&[area.dp[0] as u32], &*frame.words].concat());

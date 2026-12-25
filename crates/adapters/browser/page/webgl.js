@@ -109,7 +109,8 @@ export function webgl(view) {
       gl.attachShader(made, shader);
     }
     gl.linkProgram(made);
-    if (!gl.getProgramParameter(made, gl.LINK_STATUS)) {
+    // With the GPU lost again nothing links: the page gets one more, and calls.
+    if (!gl.getProgramParameter(made, gl.LINK_STATUS) && !gl.isContextLost()) {
       const logs = gl.getAttachedShaders(made).map((shader) => gl.getShaderInfoLog(shader));
       throw new Error(`WebGL2: ${gl.getProgramInfoLog(made)} ${logs.join(" ")}`);
     }
@@ -123,6 +124,7 @@ export function webgl(view) {
     program(largeVertex, canvasFragment),
   ];
   const textures = new Map();
+  const texture = (number) => gl.bindTexture(gl.TEXTURE_2D, textures.get(number));
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   for (let place = 0; place < 4; place++) {
     gl.enableVertexAttribArray(place);
@@ -131,12 +133,10 @@ export function webgl(view) {
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-  function keep(number, width, height, pixels) {
-    const texture = gl.createTexture();
-    textures.set(number, texture);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
+  function keep(number, width, height) {
+    textures.set(number, gl.createTexture());
+    texture(number);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     for (const [name, value] of [
       [gl.TEXTURE_MIN_FILTER, gl.NEAREST],
       [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
@@ -146,8 +146,13 @@ export function webgl(view) {
       gl.texParameteri(gl.TEXTURE_2D, name, value);
     }
   }
+
+  function copy(number, x, y, width, height, pixels) {
+    texture(number);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  }
   // What a run with no image has.
-  keep(0, 1, 1, new Uint8Array(4).fill(255));
+  keep(0, 1, 1);
 
   function forget(number) {
     gl.deleteTexture(textures.get(number));
@@ -160,9 +165,9 @@ export function webgl(view) {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bufferData(gl.ARRAY_BUFFER, quads, gl.STREAM_DRAW);
     for (let at = 0; at < runs.length; at += RUN_WORDS) {
-      const [first, count, texture, program, vertex, vertices] = runs.subarray(at, at + RUN_WORDS);
+      const [first, count, number, program, vertex, vertices] = runs.subarray(at, at + RUN_WORDS);
       gl.useProgram(programs[program]);
-      gl.bindTexture(gl.TEXTURE_2D, textures.get(texture));
+      texture(number);
       const start = first * QUAD_BYTES;
       for (let place = 0; place < 3; place++) {
         gl.vertexAttribPointer(place, 4, gl.FLOAT, false, QUAD_BYTES, start + 16 * place);
@@ -172,5 +177,5 @@ export function webgl(view) {
     }
   }
 
-  return { keep, forget, draw, QUAD_BYTES, RUN_WORDS };
+  return { keep, copy, forget, draw, QUAD_BYTES, RUN_WORDS };
 }
