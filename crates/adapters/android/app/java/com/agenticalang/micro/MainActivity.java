@@ -7,13 +7,16 @@ import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.view.Choreographer;
+import android.view.FrameMetrics;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -35,6 +38,24 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
     private Screen screen;
     private Widgets widgets;
+
+    /** The refresh of the last frame that Vulkan waits for. */
+    private long awaited;
+
+    /** Set while the window tells of its frames. */
+    private boolean telling;
+
+    /**
+     * Called for each frame of the window once it is on the screen. Before Android 12 it comes when
+     * the GPU has the frame, so one that is slow there may still show late.
+     */
+    private final Window.OnFrameMetricsAvailableListener told =
+            (window, metrics, dropped) -> {
+                if (telling && metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP) >= awaited) {
+                    tell(false);
+                    Native.painted();
+                }
+            };
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -159,6 +180,11 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 widgets.clear();
                 screen.invalidate();
             }
+            if (Native.painting()) {
+                awaited = time;
+                screen.invalidate();
+                tell(true);
+            }
         }
         boolean gpu = Native.gpuActive();
         screen.setGpu(gpu);
@@ -175,6 +201,18 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         screen.settle(typing);
         widgets.fit();
         Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    /** Listens to the frames of the window only while Vulkan waits for one, as each has a cost. */
+    private void tell(boolean on) {
+        if (telling != on) {
+            telling = on;
+            if (on) {
+                getWindow().addOnFrameMetricsAvailableListener(told, new Handler(getMainLooper()));
+            } else {
+                getWindow().removeOnFrameMetricsAvailableListener(told);
+            }
+        }
     }
 
     @Override

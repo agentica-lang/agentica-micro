@@ -78,6 +78,11 @@ final class Native {
 
     static native boolean gpuActive();
 
+    /** Whether Vulkan waits for the frame just read: `painted` says that the window shows it. */
+    static native boolean painting();
+
+    static native void painted();
+
     /** Unregisters or re-registers the motion sensors, as the activity pauses. */
     static void extrasPaused(boolean paused) {
         Extras phone = extras;

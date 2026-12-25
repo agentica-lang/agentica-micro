@@ -40,6 +40,9 @@
 - An Android program that goes on in a new activity, such as after a change of
   the font size, keeps Vulkan. The old activity, which may end later, no longer
   takes the window of the new one away.
+- With Android `Canvas.vulkan`, a frame that goes to the Java painter and takes
+  it long no longer shows after the next one of Vulkan, which now waits for it,
+  a second at most. Before Android 12 that is so only for the time of the CPU.
 
 ## [0.5.0] - 2026-12-24
 

@@ -191,14 +191,15 @@ outline).
 The view of Java lies over the surface of Vulkan, so a change of
 painter is a matter of when that view is clear: `Front` in
 `src/surface.rs` counts its looks, one a refresh. Java takes a refused
-frame one look after the last one of Vulkan; Vulkan draws two looks
-after a frame of Java, the view clears once there is a new frame under
-it, and the next one waits until that was seen. To check it, film
+frame one look after the last one of Vulkan. Vulkan then waits until the
+metrics of the window (`MainActivity.told`) say that the frame is on the screen,
+or for a second, and one look more. The view clears once there is a new frame
+under it, and the next one waits until that was seen. To check it, film
 `fixtures/android/refused.agcb` with `screenrecord`: each frame has its
 number in bars. On the Moto G6 Plus the film has no black, and one or two of the
-1,000 frames are lost. The looks do not know how long Java paints: a frame that
-takes it more than two refreshes, as the first refused ones do there, shows
-after the next one of Vulkan. Without the waits one was lost at each change.
+1,000 frames are lost, and none shows after a later one, also when Java takes
+several refreshes to paint it. `registerFrameCommitCallback` is too early for
+that: it comes before the GPU ends, and so do the metrics before Android 12.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
 of a mesh and the axes) travel in the frame beside its words, so the Java

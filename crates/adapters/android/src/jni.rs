@@ -1054,6 +1054,16 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_gpuActive(_: Env, _: O
     SURFACE.vulkan_in_front().into()
 }
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_painting(_: Env, _: Object) -> u8 {
+    SURFACE.painting().into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_painted(_: Env, _: Object) {
+    SURFACE.painted();
+}
+
 /// `kind` is one of the constants of `Native.java`. For a touch, `pointer`
 /// is the id Android gives the finger; for the other kinds it is unused
 /// and `x` is how many for a backspace.
@@ -1089,6 +1099,8 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
 //     itself, never this side on a timeout.
 //   gpuActive()       whether the user has to see the surface: a frame of
 //     Vulkan is there and no later one of Java. Asked once a refresh.
+//   painting()        whether Vulkan waits for the view to show the frame that
+//     Java just took: `painted()` says that it does.
 
 /// # Safety
 /// Called by the JVM; `text` is a direct buffer of at least `length` bytes.

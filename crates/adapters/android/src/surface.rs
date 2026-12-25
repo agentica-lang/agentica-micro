@@ -121,6 +121,9 @@ enum Phase {
 /// before the one ahead of it.
 #[derive(Clone, Copy, PartialEq)]
 enum Front {
+    /// Java took a frame that Vulkan refused, and its view does not show it
+    /// yet: a slow one takes many looks, so Java says when (`painted`).
+    Painting,
     /// So many looks since Java took its last frame.
     Java(u8),
     /// Vulkan has a frame, and the view is clear from the first of so many
@@ -130,6 +133,10 @@ enum Front {
 }
 
 const LOOKS: u8 = 2;
+
+/// The longest that Vulkan waits for Java to paint a frame. The view may never
+/// paint it, as when it is no more on the screen.
+const PAINTING: Duration = Duration::from_secs(1);
 
 pub struct Surface {
     state: Mutex<State>,
@@ -228,6 +235,11 @@ impl State {
             self.next = self.last.clone();
             self.refused = None;
         }
+    }
+
+    /// A hidden app may never paint the frame.
+    fn waits_for_java(&self) -> bool {
+        self.front == Front::Painting && !self.paused
     }
 
     fn vulkan_in_front(&mut self) {
@@ -473,8 +485,21 @@ impl Surface {
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn presented(&self) {
         let mut state = self.lock();
-        if matches!(state.front, Front::Java(_)) {
+        if matches!(state.front, Front::Painting | Front::Java(_)) {
             state.front = Front::Leaving(LOOKS + 1);
+        }
+    }
+
+    /// Whether Java has to say when its view shows the frame that it took.
+    pub fn painting(&self) -> bool {
+        self.lock().front == Front::Painting
+    }
+
+    /// The view of Java shows the frame from the next refresh.
+    pub fn painted(&self) {
+        let mut state = self.lock();
+        if state.front == Front::Painting {
+            state.front = Front::Java(LOOKS - 1);
         }
     }
 
@@ -482,6 +507,7 @@ impl Surface {
     pub fn vulkan_in_front(&self) -> bool {
         let mut state = self.lock();
         match state.front {
+            Front::Painting => false,
             Front::Java(looks) => {
                 state.front = Front::Java(LOOKS.min(looks + 1));
                 self.changed.notify_all();
@@ -502,15 +528,21 @@ impl Surface {
 
     /// Blocks until the user saw the frame before the next one of Vulkan,
     /// where one of the two is next to a frame of Java. A hidden app does not
-    /// look, so `limit` ends it too.
+    /// look, so `limit` ends it too. A frame that Java still paints has a limit
+    /// of its own, as it would come after the one of Vulkan.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn wait_front(&self, limit: Duration) {
+        let waited = self
+            .changed
+            .wait_timeout_while(self.lock(), PAINTING, |state| state.waits_for_java());
+        let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
         let unseen = |state: &mut State| match state.front {
+            Front::Painting => false,
             Front::Java(looks) => looks < LOOKS,
             Front::Leaving(_) => true,
             Front::Vulkan => false,
         };
-        let waited = self.changed.wait_timeout_while(self.lock(), limit, unseen);
+        let waited = self.changed.wait_timeout_while(state, limit, unseen);
         drop(waited);
     }
 
@@ -595,7 +627,11 @@ impl Surface {
                 return Taken::Nothing;
             }
             if !frame.words.is_empty() {
-                state.front = Front::Java(0);
+                state.front = if active {
+                    Front::Painting
+                } else {
+                    Front::Java(0)
+                };
             }
         }
         taken
@@ -850,8 +886,19 @@ mod tests {
         let refused = surface.peek().unwrap();
         surface.refuse(&refused);
         assert_eq!(java(), Taken::Frame(refused));
+        // However long the view takes, Vulkan waits for it.
+        assert_eq!([0; 9].map(|_| surface.vulkan_in_front()), [false; 9]);
+        assert!(surface.painting());
+        surface.painted();
+        assert!(!surface.painting());
+        assert!(surface.lock().front == Front::Java(LOOKS - 1));
+        assert!(!surface.vulkan_in_front());
+        assert!(surface.lock().front == Front::Java(LOOKS));
         draw(&[1, 4]);
         assert_eq!([0; 3].map(|_| surface.vulkan_in_front()), [true; 3]);
+        assert!(only_vulkan());
+        // What Java says late, after the wait had its limit, changes nothing.
+        surface.painted();
         assert!(only_vulkan());
 
         // A refusal is for the frame that it saw.
@@ -860,6 +907,21 @@ mod tests {
         surface.fail(vec![1, 6]);
         surface.refuse(&old);
         assert_eq!(surface.peek().unwrap().words, [1, 6]);
+    }
+
+    #[test]
+    fn a_pause_ends_the_wait_for_the_view_of_java() {
+        let surface = Surface::new();
+        assert!(surface.begin(0));
+        surface.present(Frame::from(vec![1, 2]));
+        surface.refuse(&surface.peek().unwrap());
+        assert!(matches!(
+            surface.take_for_java(|| (true, true)),
+            Taken::Frame(_)
+        ));
+        assert!(surface.lock().waits_for_java());
+        surface.pause(true);
+        assert!(!surface.lock().waits_for_java());
     }
 
     #[test]
