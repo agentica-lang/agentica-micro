@@ -512,6 +512,12 @@ impl Surface {
         }
     }
 
+    /// Whether the last frames were of Vulkan, and no view of Java is over them.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn is_vulkan_in_front(&self) -> bool {
+        self.lock().front == Front::Vulkan
+    }
+
     /// Whether the view of Java has to be clear. It asks once a refresh.
     pub fn vulkan_in_front(&self) -> bool {
         let mut state = self.lock();
@@ -875,14 +881,12 @@ mod tests {
             surface.take_matching(&frame).unwrap();
             surface.presented();
         };
-        let only_vulkan = || {
-            let state = surface.lock();
-            state.front == Front::Vulkan && state.shown.is_none()
-        };
+        let only_vulkan = || surface.is_vulkan_in_front() && surface.lock().shown.is_none();
         assert!(surface.begin(0));
         // The view of Java is there until Vulkan has a frame.
         assert!(!surface.vulkan_in_front());
         draw(&[1, 1]);
+        assert!(!surface.is_vulkan_in_front(), "that view is still over it");
         assert_eq!([0; 3].map(|_| surface.vulkan_in_front()), [true; 3]);
         assert!(only_vulkan());
 

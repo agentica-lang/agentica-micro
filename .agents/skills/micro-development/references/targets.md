@@ -185,6 +185,14 @@ another shape in each corner, both landscape sides and upside down: a
 symmetric one hides a turn. The log has the size and the turn of the images,
 and `dumpsys SurfaceFlinger` says `DEVICE` for the surface when the GPU does
 not compose it.
+
+A program whose frames take almost a refresh gets a second frame in flight
+(`Pace` in `src/vulkan.rs`, `renderer/flight.rs`): the next one is made while
+the GPU ends the last. It is not for all, as a light frame would then show 13
+ms later, and the choice has to last: made for each frame, the program goes in
+steps of 3 and 31 ms at a steady 60 frames a second, which no count of frames
+shows. To see it, give each present an id with `VK_GOOGLE_display_timing`, and
+compare the times of the program with those of the screen.
 `AndroidCanvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming

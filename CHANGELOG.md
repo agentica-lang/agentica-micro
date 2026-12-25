@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- With `AndroidCanvas.vulkan`, a frame that takes almost a refresh, or a bit
+  more, no longer leaves the GPU idle until the next one is made. Such a program
+  went at 40 to 57 frames a second on the phone tested and now goes at 60. Its
+  frames then come to the screen as late as those of a light program: before, a
+  touch showed some 15 ms sooner in them. A light program changes nothing.
+
 ## [0.6.1] - 2026-12-25
 
 ### Fixed

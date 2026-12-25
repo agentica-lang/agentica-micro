@@ -20,10 +20,11 @@
 //! `renderer/scene.rs`: only a frame that has some pays for them.
 //!
 //! One physical device, its first graphics queue family (present
-//! support rechecked against the surface). One frame in flight:
-//! the fence is waited before the command and vertex buffers or a
-//! cached texture are reused or evicted. The renderer takes a frame
-//! only after it decoded and textured it, one at a time; until then
+//! support rechecked against the surface). One frame in flight, or
+//! two when one takes almost a refresh (`Pace`, `renderer/flight.rs`):
+//! a fence is waited before the command and vertex buffers are reused,
+//! and the device before a cached texture is evicted. The renderer takes
+//! a frame only after it decoded and textured it, one at a time; until then
 //! it fills the one place of the surface, so a program that draws
 //! faster waits in its next `present`.
 
@@ -93,12 +94,76 @@ pub(crate) fn choose_format(formats: &[(i32, i32)]) -> Option<(i32, i32)> {
     None
 }
 
+/// Whether a second frame may be in flight. It keeps a program at each refresh
+/// when its frames take almost all of one, but they then wait longer for the
+/// screen. Each change of mind makes a step of the program too short or too
+/// long, so it takes several frames to go on and many to go back.
+#[derive(Debug)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) struct Pace {
+    two: bool,
+    /// How many of the last frames in a row spoke for the other way.
+    against: u32,
+    /// The mean time that a frame takes here and in the GPU, and from one frame
+    /// to the next, in milliseconds.
+    work: f32,
+    step: f32,
+    /// How long the next frame waits to be taken, in microseconds: made too
+    /// early, it only gets old in the queue.
+    pause: u64,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl Pace {
+    /// The share of a step that is work: over it a second frame helps, and
+    /// under the other one is enough.
+    const FULL: f32 = 0.88;
+    const LIGHT: f32 = 0.8;
+
+    pub(crate) const fn new() -> Self {
+        Self {
+            two: false,
+            against: 0,
+            work: 0.0,
+            step: 100.0,
+            pause: 0,
+        }
+    }
+
+    pub(crate) const fn pause(&self) -> std::time::Duration {
+        std::time::Duration::from_micros(self.pause)
+    }
+
+    /// Says it for the frame just presented. `idle`: the GPU had already ended
+    /// the one before.
+    pub(crate) fn second(&mut self, work: f32, step: f32, idle: bool) -> bool {
+        self.work += (work.min(100.0) - self.work) / 16.0;
+        self.step += (step.min(100.0) - self.step) / 16.0;
+        let (against, enough) = if self.two {
+            (self.work < self.step * Self::LIGHT, 60)
+        } else {
+            (self.work > self.step * Self::FULL, 8)
+        };
+        self.against = if against { self.against + 1 } else { 0 };
+        if self.against == enough {
+            self.two = !self.two;
+            self.against = 0;
+        }
+        self.pause = match (self.two, idle) {
+            (false, _) => 0,
+            (true, true) => self.pause.saturating_sub(1000),
+            (true, false) => (self.pause + 100).min(10_000),
+        };
+        self.two
+    }
+}
+
 /// How one draw ended, classified where the result is read so the
 /// policy can be tested without a device.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) enum DrawOutcome {
-    /// Presented, and the fence settled: sync objects may be reused.
+    /// Presented. The GPU may still draw it.
     Presented,
     /// Presented, but the swapchain should be rebuilt next frame.
     PresentedRecreate,
@@ -239,23 +304,25 @@ pub(crate) fn alive() -> bool {
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod renderer {
+    mod flight;
     mod letters;
     mod scene;
 
     use super::{
-        ACTIVE, Batch, DrawOutcome, Quad, SESSION, WANTED, classify_acquire, classify_present,
+        ACTIVE, Batch, DrawOutcome, Pace, Quad, SESSION, WANTED, classify_acquire, classify_present,
     };
     use crate::gpu::{MAX_TEXTURES, Part, Screen, TextureCache, TextureKey, Turn, Unsupported};
     use crate::image::Image;
     use crate::letters::{Letters, Unwritten};
     use crate::scene::Drawn;
     use crate::surface::{Frame, Surface};
+    use flight::Flight;
     use std::collections::BTreeMap;
     use std::ffi::c_void;
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::Receiver;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     type Handle = *mut c_void;
     type Result = i32;
@@ -353,6 +420,35 @@ mod renderer {
     struct SurfaceFormat {
         format: i32,
         color_space: i32,
+    }
+
+    /// `VkPhysicalDeviceProperties`, of which only `timestampPeriod` is read.
+    #[repr(C, align(8))]
+    struct DeviceProperties {
+        before: [u8; 720],
+        /// The nanoseconds of a step of the clock of the GPU.
+        tick: f32,
+        after: [u8; 100],
+    }
+
+    impl DeviceProperties {
+        const EMPTY: Self = Self {
+            before: [0; 720],
+            tick: 0.0,
+            after: [0; 100],
+        };
+    }
+
+    const _: () = assert!(size_of::<DeviceProperties>() == 824);
+
+    #[repr(C)]
+    struct QueryPoolCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        kind: i32,
+        count: u32,
+        statistics: u32,
     }
 
     #[repr(C)]
@@ -1019,6 +1115,26 @@ mod renderer {
             count: *mut u32,
             properties: *mut QueueFamily,
         );
+        fn vkGetPhysicalDeviceProperties(device: Handle, properties: *mut DeviceProperties);
+        fn vkCreateQueryPool(
+            device: Handle,
+            info: *const QueryPoolCreateInfo,
+            alloc: *const c_void,
+            pool: *mut Handle,
+        ) -> Result;
+        fn vkDestroyQueryPool(device: Handle, pool: Handle, alloc: *const c_void);
+        fn vkCmdResetQueryPool(commands: Handle, pool: Handle, first: u32, count: u32);
+        fn vkCmdWriteTimestamp(commands: Handle, stage: u32, pool: Handle, query: u32);
+        fn vkGetQueryPoolResults(
+            device: Handle,
+            pool: Handle,
+            first: u32,
+            count: u32,
+            size: usize,
+            data: *mut c_void,
+            stride: u64,
+            flags: u32,
+        ) -> Result;
         fn vkGetPhysicalDeviceMemoryProperties(device: Handle, properties: *mut MemoryProperties);
         fn vkGetPhysicalDeviceFormatProperties(
             device: Handle,
@@ -1182,6 +1298,7 @@ mod renderer {
             wait_all: u32,
             timeout: u64,
         ) -> Result;
+        fn vkGetFenceStatus(device: Handle, fence: Handle) -> Result;
         fn vkResetFences(device: Handle, count: u32, fences: *const Handle) -> Result;
         fn vkCreateImage(
             device: Handle,
@@ -1484,11 +1601,21 @@ mod renderer {
         refusals: Vec<String>,
         swapchain: Option<Box<Swapchain>>,
         pool: Handle,
-        commands: Handle,
-        /// Grows with the frames.
-        quads: Option<scene::HostBuffer>,
-        image_ready: Handle,
-        fence: Handle,
+        /// The frame to draw next, and the last one, which the GPU may still
+        /// read.
+        now: Flight,
+        before: Flight,
+        pace: Pace,
+        submitted: Instant,
+        /// What the frame took before `draw`.
+        decoded: Duration,
+        /// The milliseconds of the GPU for a frame, as last read: 0 with no clock.
+        gpu: f32,
+        frames: u32,
+        /// The milliseconds of a step of the clock of the GPU, and the bits of
+        /// it that count: none when it has no clock.
+        tick: f32,
+        clock_bits: u32,
         upload_commands: Handle,
         desc_layout: Handle,
         desc_pool: Handle,
@@ -1561,7 +1688,7 @@ mod renderer {
                 if vkEnumeratePhysicalDevices(instance, &mut count, devices.as_mut_ptr()) != OK {
                     return None;
                 }
-                let mut chosen: Option<(Handle, u32)> = None;
+                let mut chosen: Option<(Handle, u32, u32)> = None;
                 for physical in devices {
                     if physical.is_null() {
                         continue;
@@ -1586,11 +1713,11 @@ mod renderer {
                         &mut families,
                         properties.as_mut_ptr(),
                     );
-                    let Some(family) = properties
+                    let Some((family, bits)) = properties
                         .iter()
                         .enumerate()
                         .find(|(_, q)| q.flags & 0x1 != 0 && q.queue_count > 0)
-                        .map(|(index, _)| index as u32)
+                        .map(|(index, q)| (index as u32, q.timestamp_bits))
                     else {
                         continue;
                     };
@@ -1610,10 +1737,12 @@ mod renderer {
                     // A present-capable family needs a surface; without a
                     // window the graphics family is the probe's answer, and
                     // the window step re-checks present support.
-                    chosen = Some((physical, family));
+                    chosen = Some((physical, family, bits));
                     break;
                 }
-                let (physical, family) = chosen?;
+                let (physical, family, clock_bits) = chosen?;
+                let mut limits = DeviceProperties::EMPTY;
+                vkGetPhysicalDeviceProperties(physical, &mut limits);
                 let mut device: Handle = NULL;
                 let priority = 1.0f32;
                 let queue_info = DeviceQueueCreateInfo {
@@ -1713,10 +1842,15 @@ mod renderer {
                     refusals: Vec::new(),
                     swapchain: None,
                     pool: NULL,
-                    commands: NULL,
-                    quads: None,
-                    image_ready: NULL,
-                    fence: NULL,
+                    now: Flight::NONE,
+                    before: Flight::NONE,
+                    pace: Pace::new(),
+                    submitted: Instant::now(),
+                    decoded: Duration::ZERO,
+                    gpu: 0.0,
+                    frames: 0,
+                    tick: limits.tick / 1e6,
+                    clock_bits,
                     upload_commands: NULL,
                     desc_layout: NULL,
                     desc_pool: NULL,
@@ -2457,7 +2591,7 @@ mod renderer {
             // prepare retries from nothing.
             unsafe {
                 if !self.pool.is_null()
-                    && !self.commands.is_null()
+                    && !self.now.commands.is_null()
                     && !self.upload_commands.is_null()
                     && !self.desc_pool.is_null()
                 {
@@ -2468,7 +2602,8 @@ mod renderer {
                 if !self.pool.is_null() {
                     vkDestroyCommandPool(self.device, self.pool, std::ptr::null());
                     self.pool = NULL;
-                    self.commands = NULL;
+                    self.now.commands = NULL;
+                    self.before.commands = NULL;
                     self.upload_commands = NULL;
                 }
                 let pool_info = CommandPoolCreateInfo {
@@ -2483,88 +2618,15 @@ mod renderer {
                 {
                     return false;
                 }
-                let alloc = CommandBufferAllocateInfo {
-                    s_type: 40,
-                    next: std::ptr::null(),
-                    command_pool: pool,
-                    level: 0,
-                    count: 1,
-                };
-                let mut commands: Handle = NULL;
-                if vkAllocateCommandBuffers(self.device, &alloc, &mut commands) != OK
-                    || commands.is_null()
-                {
-                    vkDestroyCommandPool(self.device, pool, std::ptr::null());
-                    return false;
-                }
-                let mut upload_commands: Handle = NULL;
-                if vkAllocateCommandBuffers(self.device, &alloc, &mut upload_commands) != OK
-                    || upload_commands.is_null()
-                {
+                if !self.make_commands(pool) {
                     vkDestroyCommandPool(self.device, pool, std::ptr::null());
                     return false;
                 }
                 self.pool = pool;
-                self.commands = commands;
-                self.upload_commands = upload_commands;
                 if !self.make_textures() {
                     return false;
                 }
                 self.make_sync()
-            }
-        }
-
-        // SAFETY: same contract as `make_swapchain`.
-        unsafe fn make_sync(&mut self) -> bool {
-            // SAFETY: locals first, assigned only when all three exist;
-            // the fence starts signaled so the first wait passes.
-            unsafe {
-                if !self.image_ready.is_null() && !self.fence.is_null() {
-                    return true;
-                }
-                self.drop_sync();
-                let info = SemaphoreCreateInfo {
-                    s_type: 9,
-                    next: std::ptr::null(),
-                    flags: 0,
-                };
-                let mut image_ready: Handle = NULL;
-                let mut fence: Handle = NULL;
-                if vkCreateSemaphore(self.device, &info, std::ptr::null(), &mut image_ready) != OK
-                    || image_ready.is_null()
-                {
-                    return false;
-                }
-                let fence_info = FenceCreateInfo {
-                    s_type: 8,
-                    next: std::ptr::null(),
-                    flags: 0x1,
-                };
-                if vkCreateFence(self.device, &fence_info, std::ptr::null(), &mut fence) != OK
-                    || fence.is_null()
-                {
-                    vkDestroySemaphore(self.device, image_ready, std::ptr::null());
-                    return false;
-                }
-                self.image_ready = image_ready;
-                self.fence = fence;
-                true
-            }
-        }
-
-        // SAFETY: same contract as `make_swapchain`.
-        unsafe fn drop_sync(&mut self) {
-            // SAFETY: nulls are skipped; handles are nulled after use so
-            // a second call (or Drop after a failure) is a no-op.
-            unsafe {
-                if !self.image_ready.is_null() {
-                    vkDestroySemaphore(self.device, self.image_ready, std::ptr::null());
-                    self.image_ready = NULL;
-                }
-                if !self.fence.is_null() {
-                    vkDestroyFence(self.device, self.fence, std::ptr::null());
-                    self.fence = NULL;
-                }
             }
         }
 
@@ -3256,32 +3318,40 @@ mod renderer {
         /// Room for so many quads. `false` when the device gives none.
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn ensure_quads(&mut self, count: usize) -> bool {
-            let old = self.quads.take();
+            let old = self.now.quads.take();
             // SAFETY: as this function.
-            self.quads = unsafe { self.grown(old, count * Quad::SIZE, super::USAGE_VERTEX_BUFFER) };
-            self.quads.is_some()
+            self.now.quads =
+                unsafe { self.grown(old, count * Quad::SIZE, super::USAGE_VERTEX_BUFFER) };
+            self.now.quads.is_some()
         }
 
         // SAFETY: as `ensure_quads`, once the device is idle.
         unsafe fn drop_quads(&mut self) {
-            if let Some(old) = self.quads.take() {
+            for old in [self.now.quads.take(), self.before.quads.take()] {
                 // SAFETY: as this function.
-                unsafe { self.destroy_host_buffer(&old) };
+                old.inspect(|old| unsafe { self.destroy_host_buffer(old) });
             }
         }
 
-        // SAFETY: same contract as `make_swapchain`; `ensure_quads` made
-        // room for `batch`.
-        unsafe fn draw(&mut self, batch: &Batch, scene: Option<&Drawn>) -> DrawOutcome {
+        /// `may_overlap`: whether the next frame may be made before this one
+        /// ends.
+        // SAFETY: same contract as `make_swapchain`; `settle` was true and
+        // `ensure_quads` made room for `batch`.
+        unsafe fn draw(
+            &mut self,
+            batch: &Batch,
+            scene: Option<&Drawn>,
+            may_overlap: bool,
+        ) -> DrawOutcome {
             // SAFETY: waits are bounded and checked; a failed command
             // path reports Fallback so the caller rebuilds sync objects
             // instead of reusing possibly-signaled semaphores.
             unsafe {
                 use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
-                if self.commands.is_null() || self.fence.is_null() {
+                if !self.now.is_ready() {
                     return Fallback;
                 }
-                let Some(quads) = self.quads.as_ref() else {
+                let Some(quads) = self.now.quads.as_ref() else {
                     return Fallback;
                 };
                 let Some(swapchain) = self.swapchain.as_deref() else {
@@ -3292,9 +3362,6 @@ mod renderer {
                     (Some(scene), Some(target)) => Some((scene, target)),
                     (Some(_), None) => return Fallback,
                 };
-                if vkWaitForFences(self.device, 1, &self.fence, 1, WAIT_NS) != OK {
-                    return Fallback;
-                }
                 // Every run's set must be resident before acquiring an
                 // image: pure bookkeeping, and a miss here has spent
                 // nothing yet. The caller ensured them pre-take; a
@@ -3324,7 +3391,7 @@ mod renderer {
                     self.device,
                     swapchain.handle,
                     WAIT_NS,
-                    self.image_ready,
+                    self.now.image_ready,
                     NULL,
                     &mut image,
                 ));
@@ -3338,12 +3405,16 @@ mod renderer {
                 if image as usize >= swapchain.views.len() {
                     return Fallback;
                 }
+                let acquired = Instant::now();
+                if let Some(gpu) = self.gpu_time() {
+                    self.gpu = gpu;
+                }
                 std::ptr::copy_nonoverlapping(
                     batch.quads.as_ptr(),
                     quads.mapped.cast::<Quad>(),
                     batch.quads.len(),
                 );
-                if vkResetCommandBuffer(self.commands, 0) != OK {
+                if vkResetCommandBuffer(self.now.commands, 0) != OK {
                     return Fallback;
                 }
                 let begin = CommandBufferBeginInfo {
@@ -3352,10 +3423,16 @@ mod renderer {
                     flags: 0,
                     inheritance: std::ptr::null(),
                 };
-                if vkBeginCommandBuffer(self.commands, &begin) != OK {
+                if vkBeginCommandBuffer(self.now.commands, &begin) != OK {
                     return Fallback;
                 }
-                let copied = self.record_texts(self.commands);
+                // To read the clock takes some of the time that it saves.
+                self.frames = self.frames.wrapping_add(1);
+                let timed = self.frames.is_multiple_of(4) && !self.now.clock.is_null();
+                if timed {
+                    self.start_clock();
+                }
+                let copied = self.record_texts(self.now.commands);
                 let (render_pass, framebuffer, canvas) = match target {
                     None => (
                         swapchain.render_pass,
@@ -3378,7 +3455,7 @@ mod renderer {
                     clear_value_count: if target.is_some() { 2 } else { 1 },
                     clear_values: clears.as_ptr(),
                 };
-                vkCmdBeginRenderPass(self.commands, &begin_pass, 0);
+                vkCmdBeginRenderPass(self.now.commands, &begin_pass, 0);
                 let viewport = Viewport {
                     x: 0.0,
                     y: 0.0,
@@ -3387,35 +3464,38 @@ mod renderer {
                     min_depth: 0.0,
                     max_depth: 1.0,
                 };
-                vkCmdSetViewport(self.commands, 0, 1, &viewport);
+                vkCmdSetViewport(self.now.commands, 0, 1, &viewport);
                 let scissor = Rect2d {
                     offset: [0, 0],
                     extent: swapchain.extent,
                 };
-                vkCmdSetScissor(self.commands, 0, 1, &scissor);
+                vkCmdSetScissor(self.now.commands, 0, 1, &scissor);
                 if let Some((scene, target)) = target {
                     self.draw_scene(scene, target, swapchain);
                 }
                 let offset = 0u64;
-                vkCmdBindVertexBuffers(self.commands, 0, 1, &quads.handle, &offset);
+                vkCmdBindVertexBuffers(self.now.commands, 0, 1, &quads.handle, &offset);
                 // A change of either has its cost in each tile of the GPU.
                 let (mut pipeline, mut set) = (NULL, NULL);
                 for (run, own) in batch.runs.iter().zip(run_sets.iter()) {
                     let (wanted, layout) = canvas.of(run.part);
                     if pipeline != wanted {
                         pipeline = wanted;
-                        vkCmdBindPipeline(self.commands, 0, pipeline);
+                        vkCmdBindPipeline(self.now.commands, 0, pipeline);
                     }
                     if !run.part.plain() && set != *own {
                         set = *own;
                         let none = std::ptr::null();
-                        vkCmdBindDescriptorSets(self.commands, 0, layout, 0, 1, &set, 0, none);
+                        vkCmdBindDescriptorSets(self.now.commands, 0, layout, 0, 1, &set, 0, none);
                     }
                     let (first, vertices) = run.part.vertices();
-                    vkCmdDraw(self.commands, vertices, run.count, first, run.first);
+                    vkCmdDraw(self.now.commands, vertices, run.count, first, run.first);
                 }
-                vkCmdEndRenderPass(self.commands);
-                if vkEndCommandBuffer(self.commands) != OK {
+                vkCmdEndRenderPass(self.now.commands);
+                if timed {
+                    self.stop_clock();
+                }
+                if vkEndCommandBuffer(self.now.commands) != OK {
                     return Fallback;
                 }
                 let rendered = swapchain.rendered[image as usize];
@@ -3424,20 +3504,22 @@ mod renderer {
                     s_type: 4,
                     next: std::ptr::null(),
                     wait_count: 1,
-                    waits: &self.image_ready,
+                    waits: &self.now.image_ready,
                     wait_stages: &stage,
                     command_count: 1,
-                    commands: &self.commands,
+                    commands: &self.now.commands,
                     signal_count: 1,
                     signals: &rendered,
                 };
-                if vkResetFences(self.device, 1, &self.fence) != OK {
+                let recorded = acquired.elapsed();
+                if vkResetFences(self.device, 1, &self.now.done) != OK {
                     return Fallback;
                 }
-                if vkQueueSubmit(self.queue, 1, &submit, self.fence) != OK {
+                if vkQueueSubmit(self.queue, 1, &submit, self.now.done) != OK {
                     return Fallback;
                 }
                 self.texts.letters.submitted(copied);
+                self.now.timed = timed;
                 let present = PresentInfo {
                     s_type: 1000001001,
                     next: std::ptr::null(),
@@ -3452,15 +3534,20 @@ mod renderer {
                     (self.extensions.queue_present)(self.queue, &present),
                     suboptimal,
                 );
-                // One frame in flight: settle before anything is reused.
-                // A timeout here means the sync objects are in an
-                // unknown state, so they are rebuilt, never reused.
-                // The outcome is discarded with it: the frame was
-                // presented, but reporting Fallback turns Vulkan
-                // off, this superseded frame is the one lost to
-                // the timeout, and the next frame Java draws
+                // A program in time waits for the end of its frame, as a second
+                // one would only be shown later. A timeout here means the
+                // sync objects are in an unknown state, so they are
+                // rebuilt, never reused. The outcome is discarded with
+                // it: the frame was presented, but reporting Fallback
+                // turns Vulkan off, this superseded frame is the one
+                // lost to the timeout, and the next frame Java draws
                 // replaces it on the screen.
-                if vkWaitForFences(self.device, 1, &self.fence, 1, WAIT_NS) != OK {
+                let step = std::mem::replace(&mut self.submitted, Instant::now()).elapsed();
+                let work = (self.decoded + recorded).as_secs_f32() * 1e3 + self.gpu;
+                let idle = self.pace.two && self.is_idle();
+                let second = self.pace.second(work, step.as_secs_f32() * 1e3, idle) && may_overlap;
+                std::mem::swap(&mut self.now, &mut self.before);
+                if !second && !self.settle_both() {
                     return Fallback;
                 }
                 outcome
@@ -3519,7 +3606,8 @@ mod renderer {
                     // Command buffers die with the pool.
                     vkDestroyCommandPool(self.device, self.pool, std::ptr::null());
                     self.pool = NULL;
-                    self.commands = NULL;
+                    self.now.commands = NULL;
+                    self.before.commands = NULL;
                 }
                 if !self.device.is_null() {
                     // A null one, too.
@@ -3742,6 +3830,9 @@ mod renderer {
 
     /// Leaves `frame` to the Java painter, and says why once.
     fn refuse(surface: &Surface, renderer: &mut Renderer, frame: &Arc<Frame>, reason: String) {
+        // The frames before it end first.
+        // SAFETY: the render thread owns these handles.
+        let _ = unsafe { renderer.settle_both() };
         surface.refuse(frame);
         if !renderer.refusals.contains(&reason) {
             renderer.log(&format!("vulkan: Canvas draws a frame ({reason})"));
@@ -3991,6 +4082,7 @@ mod renderer {
                         letters.write(pen, text, size, color)
                     })
                 };
+                let began = Instant::now();
                 let mut batch = decode(&mut renderer.texts.letters);
                 if batch.unsupported == Some(Unsupported::Texts) {
                     // The image is full: with the texts of this frame alone.
@@ -4001,8 +4093,16 @@ mod renderer {
                     refuse(surface, renderer, &frame, format!("{refused:?}"));
                     continue 'outer;
                 }
-                // SAFETY: textures upload on this thread, between
-                // frames; a failure leaves the frame untaken, as above.
+                renderer.decoded = began.elapsed();
+                // Longer than `settle` would, or that is one more sleep.
+                std::thread::sleep(renderer.pace.pause());
+                // SAFETY: the render thread owns the handles.
+                if !unsafe { renderer.settle() } {
+                    fallback(surface, renderer, "a frame does not end");
+                    continue 'outer;
+                }
+                // SAFETY: textures upload on this thread, and wait for the
+                // device; a failure leaves the frame untaken, as above.
                 let textures = unsafe {
                     renderer
                         .ensure_textures(&batch, &frame.images)
@@ -4042,9 +4142,10 @@ mod renderer {
                 if surface.take_matching(&frame).is_none() {
                     continue 'outer;
                 }
-                // SAFETY: the render thread drew the last frame; the
-                // fence inside guards reuse.
-                let outcome = unsafe { renderer.draw(&batch, frame.scene.as_ref()) };
+                let steady = surface.is_vulkan_in_front();
+                // SAFETY: the render thread drew the last frame, and
+                // `settle` guards the reuse.
+                let outcome = unsafe { renderer.draw(&batch, frame.scene.as_ref(), steady) };
                 use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
                 if matches!(outcome, Presented | PresentedRecreate) {
                     surface.presented();
@@ -4112,7 +4213,7 @@ mod renderer {
 #[cfg(test)]
 mod tests {
     use super::{
-        DrawOutcome, active, classify_acquire, classify_present, current_session, reset,
+        DrawOutcome, Pace, active, classify_acquire, classify_present, current_session, reset,
         set_enabled,
     };
 
@@ -4132,6 +4233,41 @@ mod tests {
         assert_eq!(classify_present(1000001003, false), PresentedRecreate);
         assert_eq!(classify_present(-1000001004, false), Recreate);
         assert_eq!(classify_present(-1000000000, false), Fallback);
+    }
+
+    #[test]
+    fn a_second_frame_comes_when_one_takes_a_whole_step_and_stays() {
+        let mut pace = Pace::new();
+        // After so many frames, of so much work and so far apart.
+        let mut says = |frames: u32, work: f32, step: f32| {
+            (0..frames).fold(false, |_, _| pace.second(work, step, false))
+        };
+        assert!(!says(200, 6.0, 16.7), "light");
+        assert!(!says(200, 5.0, 60.0), "late for another reason");
+        assert!(!says(200, 13.5, 16.7));
+        assert!(!says(1, 100.0, 100.0), "one long frame");
+        assert!(!says(200, 13.5, 16.7));
+        assert!(says(60, 16.0, 17.7));
+        assert!(says(500, 16.0, 16.7));
+        assert!(says(500, 13.5, 16.7), "between the two limits");
+        assert!(says(1, 5.0, 500.0), "one long step");
+        assert!(says(500, 13.5, 16.7));
+        assert!(says(50, 6.0, 16.7));
+        assert!(!says(50, 6.0, 16.7));
+    }
+
+    #[test]
+    fn a_frame_waits_only_as_long_as_the_gpu_is_busy() {
+        let mut pace = Pace::new();
+        let mut waits = |frames: u32, work: f32, idle: bool| {
+            (0..frames).for_each(|_| _ = pace.second(work, 16.7, idle));
+            pace.pause().as_micros()
+        };
+        assert_eq!(waits(200, 6.0, false), 0);
+        assert_eq!(waits(200, 16.0, false), 10_000);
+        assert_eq!(waits(1, 16.0, true), 9000);
+        assert_eq!(waits(1, 16.0, false), 9100);
+        assert_eq!(waits(200, 6.0, false), 0);
     }
 
     #[test]
