@@ -1,0 +1,25 @@
+<!doctype html>
+<!-- check.html?PAGE: opens the page in a small window, which gets larger once
+     the program is over, and has a copy of its output. Chrome looks at a page
+     that is loaded, and `server.py` holds `wait` until this one asks for
+     `over`. -->
+<title>check</title>
+<iframe width="300" height="200" style="position: fixed; inset: 0; border: 0"></iframe>
+<script>
+  const page = location.search.slice(1);
+  const held = new Image();
+  held.src = `wait?${page}`;
+  const frame = document.querySelector("iframe");
+  frame.src = `${page}/?slice=0`;
+  const next = () => new Promise(requestAnimationFrame);
+  const over = () => frame.contentDocument.querySelector("#output[data-exit]");
+  (async () => {
+    while (!over()) await next();
+    document.body.append(over().cloneNode(true));
+    frame.width = 400;
+    frame.height = 300;
+    await next();
+    await next();
+    fetch(`over?${page}`);
+  })();
+</script>

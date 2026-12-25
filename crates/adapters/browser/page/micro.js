@@ -77,21 +77,28 @@ function measure() {
   return [view.width / density, view.height / density, density];
 }
 
-// New sides leave the canvas black, so it is painted at once. The program goes
-// on at the next refresh: what it prints may change the sides again, which is
-// an error in here.
+// Gives the first sides, to start with, and tells the program each change after
+// them. New sides leave the canvas black, so it is painted at once. The program
+// goes on at the next refresh: what it prints may change the sides again, which
+// is an error in here.
 function watch() {
-  const observer = new ResizeObserver(([entry]) => {
-    exact = entry.devicePixelContentBoxSize?.[0];
-    micro.resize(...measure());
-    if (gpu) micro.paint();
-    ask();
+  return new Promise((first) => {
+    const changed = ([entry]) => {
+      exact = entry.devicePixelContentBoxSize?.[0];
+      const sides = measure();
+      first(sides);
+      micro.resize(...sides);
+      if (gpu) micro.paint();
+      ask();
+    };
+    // A zoom changes the one, and another screen may change only the other.
+    new ResizeObserver(changed).observe(view);
+    try {
+      new ResizeObserver(changed).observe(view, { box: "device-pixel-content-box" });
+    } catch {
+      // This browser has no such box.
+    }
   });
-  try {
-    observer.observe(view, { box: "device-pixel-content-box" });
-  } catch {
-    observer.observe(view);
-  }
 }
 
 async function get(name) {
@@ -106,8 +113,7 @@ async function load() {
   const program = new Uint8Array(await (await get("program.agcb")).arrayBuffer());
   const room = micro.room(program.length);
   new Uint8Array(micro.memory.buffer, room, program.length).set(program);
-  micro.start(...measure());
-  watch();
+  micro.start(...(await watch()));
 }
 
 // Timers in a row wait 4 ms or more, and messages do not.
