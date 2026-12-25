@@ -1601,7 +1601,10 @@ mod renderer {
         before: Flight,
         pace: Pace,
         submitted: Instant,
-        /// What the frame took before `draw`.
+        /// What the frame took to decode. With the recording and the time of
+        /// the GPU it is the work that `Pace` sees: not the textures, the
+        /// submit and the present, so where a refresh is short a program at the
+        /// limit may stay at one frame.
         decoded: Duration,
         /// The milliseconds of the GPU for a frame, as last read: 0 with no clock.
         gpu: f32,
@@ -3420,9 +3423,10 @@ mod renderer {
                 if vkBeginCommandBuffer(self.now.commands, &begin) != OK {
                     return Fallback;
                 }
-                // To read the clock takes some of the time that it saves.
+                // To read the clock takes some of the time that it saves. An odd
+                // number, as two kinds of frame may take turns.
                 self.frames = self.frames.wrapping_add(1);
-                let timed = self.frames.is_multiple_of(4) && !self.now.clock.is_null();
+                let timed = self.frames.is_multiple_of(5) && !self.now.clock.is_null();
                 if timed {
                     self.start_clock();
                 }
@@ -4238,13 +4242,13 @@ mod tests {
         assert!(!says(200, 13.5, 16.7));
         assert!(!says(1, 100.0, 100.0), "one long frame");
         assert!(!says(200, 13.5, 16.7));
-        // The time of the GPU is read one frame in four: a long one counts for
-        // four frames.
-        assert!(!says(4, 60.0, 16.7));
+        // The time of the GPU is read one frame in five: a long one counts for
+        // five frames.
+        assert!(!says(5, 60.0, 16.7));
         assert!(!says(200, 13.5, 16.7), "one long frame of the GPU");
         assert!(!says(200, 14.0, 16.7));
         assert!(!says(1, 100.0, 100.0));
-        assert!(!says(3, 100.0, 16.7));
+        assert!(!says(4, 100.0, 16.7));
         assert!(!says(200, 14.0, 16.7), "one frame of 100 ms");
         assert!(says(60, 16.0, 17.7));
         assert!(says(500, 16.0, 16.7));
