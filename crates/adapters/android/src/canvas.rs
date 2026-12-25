@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
 pub use micro_canvas::frame::{CIRCLE, MAX_WORDS, SPRITE, clear, text};
-use micro_canvas::frame::{CLEAR, LINE, POLYGON, RECT, number, string};
+use micro_canvas::frame::{CLEAR, LINE, POLYGON, RECT, TREE, number, string};
 use micro_hosted::heap;
 use micro_ports::{
     HostCall, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType, HostValue,
@@ -22,8 +22,6 @@ use crate::layer::{Layer, MAX_LAYER_WORDS, Place};
 use crate::scene::Drawn;
 use crate::surface::{Event, Frame, Surface, Wish};
 use crate::tree::Tree;
-
-const TREE: u32 = 8;
 
 const ARGUMENTS: &str = "unexpected arguments";
 const TOO_BIG: &str = "the frame has too many shapes";

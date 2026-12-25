@@ -89,8 +89,9 @@ bounds there.
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
 `fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
-its output is in `adb logcat -s agentica`. `cargo test -p micro-android` tests
-all but the Java and JNI sides.
+its output is in `adb logcat -s agentica`. The tests of
+`cargo test -p micro-android -p micro-canvas` cover all but the Java and JNI
+sides.
 
 Where an app spends its work: `just profile-android PROGRAM.agcb` builds it
 with the feature `profile`, opens it and prints what each VM did in 10 seconds.
@@ -168,8 +169,9 @@ a swapchain the Rust render thread owns. Hand FFI to the NDK
 approval and size for one swapchain); `unsafe` is allowed there and
 in `jni.rs` only. `gpu.rs` of `crates/adapters/canvas/` is the pure
 half: it decodes the frame's words into one batch of quads, the
-instances of one buffer: a shape, a sprite (atlas source rect, rotation about the destination
-centre, tint) or a triangle of a polygon (by ear-clipping) each. A
+instances of one buffer: a shape, a sprite (atlas source rect, rotation
+about the destination centre, tint) or a triangle of a polygon (by
+ear-clipping) each. A
 circle, a line and a rounded rect are the same box with round corners:
 `canvas.frag` works out how much of a pixel it covers, so their edges
 are smooth, as those of the Java painter. Those of a plain rect and of
@@ -290,7 +292,8 @@ The texts are quads too, in the order of the calls. `Letters.java` writes each
 new one, white, with the same `Paint` settings as the Java painter, and
 `letters.rs`, beside `gpu.rs`, keeps it by its bytes and size in one image of
 2048 by 1024, which the quads sample with the color as the tint. One with an
-emoji, which has colors of its own, is written again for each color. Each digit is apart, so a
+emoji, which has colors of its own, is written again for each color. Each digit
+is apart, so a
 counter needs nothing new; a text with letters past U+02FF is one part, as they
 may join or go from right to left. A frame copies only its new texts, in its own
 commands. When there is no room the image starts again with the texts of that

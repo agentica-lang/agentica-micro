@@ -61,10 +61,11 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
 - Pure core: `crates/core/` has no `std`, `unsafe`, clock, files, stdio, threads
   or sleeps (`#![no_std]`, `#![forbid(unsafe_code)]`). The machine comes in
   through `micro-ports` traits. The core never waits: it returns a status.
-- Dependencies point inward: adapters use `vm` and `ports` (`qemu` and `hosted` also
-  `micro-board`); `vm` the other core crates; `diag` and
-  `ports` nothing; dev: `micro-testkit` only. The architecture test enforces
-  it; a new crate or edge changes it and the design.
+- Dependencies point inward: adapters use `vm` and `ports` (`qemu` and `hosted`
+  also `micro-board`, `android` also `micro-canvas`, which uses nothing); `vm`
+  the other core crates; `diag` and `ports` nothing; dev: `micro-testkit` only.
+  The architecture test enforces it; a new crate or edge changes it and the
+  design.
 - The loader trusts bytecode from the pinned compiler: a malformed or hostile
   `.agcb` is the problem of whoever made it. It checks only what keeps the VM
   from panicking or misbehaving, and returns a `LOAD-` error for it; any

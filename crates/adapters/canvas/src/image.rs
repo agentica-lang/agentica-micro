@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// The most bytes of all the images of a run: the biggest one is 16 MiB and
 /// its fixed part.
-pub const MAX_BYTES: usize = 17 * 1024 * 1024;
+const MAX_BYTES: usize = 17 * 1024 * 1024;
 
 /// What a small image takes besides its pixels, so a million of them are
 /// refused too.
-pub const FIXED: usize = 256;
+const FIXED: usize = 256;
 
 /// Any phone draws an image of this many pixels a side.
 pub const MAX_SIDE: usize = 2048;

@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::frame::{CIRCLE, CLEAR, Frame, LINE, POLYGON, RECT, SPRITE, TEXT};
+use crate::frame::{CIRCLE, CLEAR, Frame, LINE, POLYGON, RECT, SPRITE, TEXT, TREE};
 use crate::image::Image;
 use crate::letters::{self, Measure, Unwritten, Written};
 
@@ -28,7 +28,7 @@ use crate::letters::{self, Measure, Unwritten, Written};
 /// of a render thread kept busy triangulating. The clip also
 /// carries a work budget (see `triangulate`), so no legal-sized
 /// polygon can wedge it either.
-pub const MAX_POLYGON_POINTS: usize = 2048;
+const MAX_POLYGON_POINTS: usize = 2048;
 
 /// Polygons up to this many points also get an O(n²)
 /// segment-crossing check before the clip. Past it the check is
@@ -39,7 +39,7 @@ const CROSS_CHECK_MAX: usize = 512;
 /// How many textures the GPU cache holds at most, and their bytes: more
 /// than all the images of a program may take (`image.rs`).
 pub const MAX_TEXTURES: usize = 1024;
-pub const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
+const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
 
 /// From how many pixels on the plain part of a shape is drawn apart, if as many
 /// may be on the screen. Fewer save less than the change of pipeline costs.
@@ -970,7 +970,7 @@ pub fn decode<S>(
                 );
                 at += 14;
             }
-            8 => {
+            TREE => {
                 batch.unsupported = Some(Unsupported::Tree);
                 break 'words;
             }
@@ -1020,7 +1020,7 @@ impl TextureCache {
         }
     }
 
-    pub fn contains(&self, key: TextureKey) -> bool {
+    fn contains(&self, key: TextureKey) -> bool {
         self.entries.contains_key(&key)
     }
 

@@ -18,7 +18,7 @@ final class Native {
 
     private static final long STACK = 8 << 20;
 
-    /** As MAX_WORDS in src/canvas.rs. */
+    /** As MAX_WORDS in frame.rs of micro-canvas. */
     static final int FRAME_BYTES = (1 << 18) * 4;
 
     static {

@@ -16,6 +16,8 @@ pub const LINE: u32 = 4;
 pub const POLYGON: u32 = 5;
 pub const TEXT: u32 = 6;
 pub const SPRITE: u32 = 7;
+/// Widgets in place of shapes. Only Android writes it.
+pub const TREE: u32 = 8;
 
 /// The words, the images they name, and what a screen draws under the shapes
 /// (`S`), if it has such a thing.
