@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use crate::gpu::TextureKey;
+
 /// The most bytes of all the images of a run: the biggest one is 16 MiB and
 /// its fixed part.
 const MAX_BYTES: usize = 17 * 1024 * 1024;
@@ -19,11 +21,11 @@ pub const SIZE: &str = "an image needs whole rows, of 1 to 2048 pixels a side";
 const NO_COLOR: &str = "a pixel is past the end of the palette";
 pub const TOO_MANY: &str = "the images take more than 17 MiB";
 
-/// The next image token. Starts at 1 (0 is the GPU white
-/// texture's key) and only ever climbs, so a token is never
+/// The next image token. Starts past those of the textures that are
+/// no image of a program (`TextureKey`) and only ever climbs, so a token is never
 /// reused by a later image — unlike a pointer, which a freed
 /// image's successor can reuse at the same address.
-static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(TextureKey::LETTERS.token + 1);
 
 fn next_token() -> u64 {
     NEXT_TOKEN.fetch_add(1, Ordering::Relaxed)

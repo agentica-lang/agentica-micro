@@ -1,18 +1,18 @@
-//! The pure half of the Vulkan Canvas backend: a frame's words
-//! (`frame.rs`, read as `Frame.java` reads them) become one batch of
-//! quads, grouped into runs by the texture they sample. There is
-//! no Vulkan and no `unsafe` here, so every shape — and the texture
-//! cache's bookkeeping — is tested on the host. `vulkan.rs` uploads
-//! and draws what this builds, and anything this refuses
-//! (`Batch::unsupported`) is left for the Java painter untouched.
+//! The pure half of the painters with a GPU, Vulkan on Android and WebGL2 in
+//! the browser: a frame's words (`frame.rs`, read as `Frame.java` reads
+//! them) become one batch of quads, grouped into runs by the texture they
+//! sample. There is no call of a GPU and no `unsafe` here, so every shape —
+//! and the texture cache's bookkeeping — is tested on the host. On Android a
+//! frame with anything this refuses (`Batch::unsupported`) is left for the
+//! Java painter untouched; a page has no other painter (`Refused`).
 //!
 //! A circle, a line and a rounded rect are the same box with round
 //! corners, whose edge `canvas.frag` works out for each pixel. A shape
 //! samples no texture, so it stays in the run of the sprites around it. That
 //! work for each pixel is too much for one that takes much of the screen: what
 //! such a shape covers whole is a `Part` drawn apart, by `plain.frag`.
-//! Index arithmetic here assumes a 64-bit `usize`: the justfile builds
-//! arm64 and x86_64 only.
+//! The words are those that `canvas.rs` wrote, `MAX_WORDS` at most, so index
+//! arithmetic on their counts holds with a `usize` of 32 bits too.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -24,8 +24,8 @@ use crate::letters::{self, Measure, Unwritten, Written};
 /// The most points one polygon may take to the ear clip. The clip
 /// scans the remaining points for every candidate ear, so its
 /// work grows with the cube of the point count: past this bound
-/// the frame is the Java painter's, whole and at once, instead
-/// of a render thread kept busy triangulating. The clip also
+/// the polygon is refused at once, instead of a thread kept busy
+/// triangulating. The clip also
 /// carries a work budget (see `triangulate`), so no legal-sized
 /// polygon can wedge it either.
 const MAX_POLYGON_POINTS: usize = 2048;
@@ -189,8 +189,8 @@ impl TextureKey {
     }
 }
 
-/// What made a frame not this backend's to draw. The renderer
-/// leaves that one frame to the Java painter; it never takes it.
+/// What a GPU does not draw. The renderer of Android leaves that one
+/// frame to the Java painter; a page leaves the shape out (`Refused`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Unsupported {
     /// A widget tree word.
@@ -260,10 +260,35 @@ pub struct Batch {
     pub clear: [f32; 4],
     pub quads: Vec<Quad>,
     pub runs: Vec<DrawRun>,
+    /// What ended the frame before its last word.
     pub unsupported: Option<Unsupported>,
+    /// Each kind of what `Refused::IsLeftOut` left out.
+    pub left_out: Vec<Unsupported>,
+}
+
+/// What `decode` does with a polygon or a text that it cannot draw, and with a
+/// translucent clear. A tree, an image that is not there, and words that end
+/// too soon or that nobody knows end the frame in both cases.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Refused {
+    /// The frame ends there: another painter draws all of it.
+    EndsFrame,
+    /// Only that shape is left out, as there is no other painter, and the
+    /// clear is drawn over what the frame has.
+    IsLeftOut,
 }
 
 impl Batch {
+    /// Notes the refusal, and says whether the frame goes on.
+    fn refuse(&mut self, why: Unsupported, refused: Refused) -> bool {
+        match refused {
+            Refused::EndsFrame => self.unsupported = Some(why),
+            Refused::IsLeftOut if self.left_out.contains(&why) => {}
+            Refused::IsLeftOut => self.left_out.push(why),
+        }
+        refused == Refused::IsLeftOut
+    }
+
     /// The images the runs sample. Stops as soon as the count passes
     /// `MAX_TEXTURES`: the caller refuses such a frame before evicting
     /// anything, so counting further would only lengthen what it then throws
@@ -741,6 +766,7 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
 pub fn decode<S>(
     frame: &Frame<S>,
     screen: Area,
+    refused: Refused,
     mut write: impl FnMut(&str, f32, u32) -> Result<Written, Unwritten>,
 ) -> Batch {
     let dp = screen.dp;
@@ -766,11 +792,15 @@ pub fn decode<S>(
                     break 'words;
                 };
                 if c >> 24 != 0xFF {
-                    batch.unsupported = Some(Unsupported::TranslucentClear);
-                    break 'words;
+                    if refused == Refused::EndsFrame {
+                        batch.unsupported = Some(Unsupported::TranslucentClear);
+                        break 'words;
+                    }
+                    rect(&mut out, [0.0, 0.0, dp[0], dp[1]], 0.0, channels(c));
+                } else {
+                    batch.clear = color(c);
+                    out.restart();
                 }
-                batch.clear = color(c);
-                out.restart();
                 at += 2;
             }
             RECT => {
@@ -839,8 +869,11 @@ pub fn decode<S>(
                     break 'words;
                 };
                 if count / 2 > MAX_POLYGON_POINTS {
-                    batch.unsupported = Some(Unsupported::Polygon);
-                    break 'words;
+                    if !batch.refuse(Unsupported::Polygon, refused) {
+                        break 'words;
+                    }
+                    at += 3 + count;
+                    continue 'words;
                 }
                 let points: Vec<[f32; 2]> = raw
                     .as_chunks::<2>()
@@ -859,8 +892,9 @@ pub fn decode<S>(
                         }
                     }
                     None => {
-                        batch.unsupported = Some(Unsupported::Polygon);
-                        break 'words;
+                        if !batch.refuse(Unsupported::Polygon, refused) {
+                            break 'words;
+                        }
                     }
                 }
                 at += 3 + count;
@@ -896,19 +930,21 @@ pub fn decode<S>(
                     let whole = String::from_utf8_lossy(&bytes);
                     let size = size * screen.density;
                     written.clear();
-                    for part in parts(&whole) {
-                        match write(part, size, c) {
-                            Ok(part) => written.push(part),
-                            Err(why) => {
-                                batch.unsupported = Some(match why {
-                                    Unwritten::Full => Unsupported::Texts,
-                                    Unwritten::Never => Unsupported::Text,
-                                });
-                                break 'words;
-                            }
+                    let missing = parts(&whole).find_map(|part| {
+                        let part = write(part, size, c);
+                        part.map(|part| written.push(part)).err()
+                    });
+                    let why = match missing {
+                        None => {
+                            text(&mut out, [x, y, anchor], &written, c);
+                            None
                         }
+                        Some(Unwritten::Full) => Some(Unsupported::Texts),
+                        Some(Unwritten::Never) => Some(Unsupported::Text),
+                    };
+                    if why.is_some_and(|why| !batch.refuse(why, refused)) {
+                        break 'words;
                     }
-                    text(&mut out, [x, y, anchor], &written, c);
                 }
                 at = end;
             }
@@ -1121,7 +1157,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Area, Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, Part, Quad, TextureCache,
+        Area, Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, Part, Quad, Refused, TextureCache,
         TextureKey, Turn, Unsupported, triangulate,
     };
     use crate::frame::{Frame, MAX_WORDS, text};
@@ -1140,7 +1176,9 @@ mod tests {
     }
 
     fn decode(frame: &Frame, screen: Area) -> Batch {
-        super::decode(frame, screen, |_, _, _| Err(Unwritten::Full))
+        super::decode(frame, screen, Refused::EndsFrame, |_, _, _| {
+            Err(Unwritten::Full)
+        })
     }
 
     fn frame(words: Vec<u32>) -> Frame {
@@ -1534,6 +1572,28 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_shape_may_be_left_out_alone() {
+        let ring = convex_points(5);
+        let star: Vec<[f32; 2]> = [0, 2, 4, 1, 3].map(|i| ring[i]).to_vec();
+        let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
+        words.extend(polygon_words(&star));
+        words.extend(polygon_words(&star));
+        words.extend([1, 0x80FF_0000]);
+        crate::frame::text(&mut words, [0.0, 9.0, 9.0, 0.0], 0, "x");
+        words.extend(rect_words(10.0, 10.0, 20.0, 20.0, 0.0));
+        let batch = super::decode(&frame(words), SCREEN, Refused::IsLeftOut, |_, _, _| {
+            Err(Unwritten::Never)
+        });
+        assert_eq!(batch.unsupported, None);
+        assert_eq!(batch.left_out, [Unsupported::Polygon, Unsupported::Text]);
+        // The clear covers the first rect, over the black of the start.
+        let colors: Vec<_> = batch.quads.iter().map(|quad| quad.color[3]).collect();
+        assert_eq!(colors, [0xFF, 0x80, 0xFF]);
+        assert_eq!(batch.quads[1].corners[0], [-1.0, -1.0]);
+        assert_eq!(batch.clear, [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
     fn any_translucent_clear_is_javas_an_opaque_one_anywhere_is_not() {
         // After shapes, and opening the frame alike: Java blends
         // a translucent clear over what is on the screen (the
@@ -1664,7 +1724,7 @@ mod tests {
         // Each one starts where the last one ends, at the nearest pixel.
         let mut words = Vec::new();
         text(&mut words, [50.0, 50.0, 8.0, 1.0], RED, "105");
-        let batch = super::decode(&frame(words), SCREEN, |_, _, _| {
+        let batch = super::decode(&frame(words), SCREEN, Refused::EndsFrame, |_, _, _| {
             Ok(Written {
                 at: [0, 0],
                 measure: Measure {
@@ -1705,10 +1765,15 @@ mod tests {
         let mut words = rect_words(0.0, 0.0, 10.0, 10.0, 0.0);
         words.extend(text(50.1, 50.0, 0.5, 0x80FF_0000));
         words.extend(rect_words(0.0, 0.0, 10.0, 10.0, 0.0));
-        let batch = super::decode(&frame(words), SCREEN, |text, size, _| {
-            assert_eq!((text, size), ("hi", 16.0));
-            Ok(written)
-        });
+        let batch = super::decode(
+            &frame(words),
+            SCREEN,
+            Refused::EndsFrame,
+            |text, size, _| {
+                assert_eq!((text, size), ("hi", 16.0));
+                Ok(written)
+            },
+        );
         assert_eq!(runs(&batch), vec![(0, 3, Some(TextureKey::LETTERS))]);
         assert!(batch.texture_keys().is_empty());
         let quad = batch.quads[1];
@@ -1723,12 +1788,19 @@ mod tests {
             colored: true,
             ..written
         };
-        let batch = super::decode(&frame(words.clone()), SCREEN, |_, _, _| Ok(colored));
+        let batch = super::decode(
+            &frame(words.clone()),
+            SCREEN,
+            Refused::EndsFrame,
+            |_, _, _| Ok(colored),
+        );
         assert_eq!(batch.quads[0].color, [0xFF, 0xFF, 0xFF, 0x80]);
         let batch = decode(&frame(words), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::Texts));
         let words = text(50.0, 50.0, 0.0, 0x80FF_0000);
-        let batch = super::decode(&frame(words), SCREEN, |_, _, _| Err(Unwritten::Never));
+        let batch = super::decode(&frame(words), SCREEN, Refused::EndsFrame, |_, _, _| {
+            Err(Unwritten::Never)
+        });
         assert_eq!(batch.unsupported, Some(Unsupported::Text));
     }
 

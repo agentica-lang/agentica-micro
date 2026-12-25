@@ -306,7 +306,9 @@ mod renderer {
         ACTIVE, Batch, DrawOutcome, Pace, Quad, SESSION, WANTED, classify_acquire,
         classify_present, ticks,
     };
-    use crate::gpu::{Area, MAX_TEXTURES, Part, TextureCache, TextureKey, Turn, Unsupported};
+    use crate::gpu::{
+        Area, MAX_TEXTURES, Part, Refused, TextureCache, TextureKey, Turn, Unsupported,
+    };
     use crate::image::Image;
     use crate::letters::{Letters, Unwritten};
     use crate::scene::Drawn;
@@ -4074,7 +4076,7 @@ mod renderer {
                     turn,
                 };
                 let decode = |letters: &mut Letters| {
-                    crate::gpu::decode(&frame, screen, |text, size, color| {
+                    crate::gpu::decode(&frame, screen, Refused::EndsFrame, |text, size, color| {
                         let pen = pen.as_ref().ok_or(Unwritten::Never)?;
                         letters.write(pen, text, size, color)
                     })
