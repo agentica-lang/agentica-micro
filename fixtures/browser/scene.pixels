@@ -1,0 +1,19 @@
+12 12 ff0000 the rect
+30 30 ff8080 the clear circle on it
+62 12 203040 past the round corner
+80 30 00ff00 the box with round corners
+130 30 0000ff the line
+180 20 ff8000 the polygon
+162 45 203040 past its side
+220 20 203040 the clear part of the sprite
+240 20 e0c040 its other pixels
+220 40 4080c0
+240 40 c05050
+280 30 70c020 the cell with its tint
+30 80 00ffff the layer
+70 80 ff00ff
+5 115 101820 the large rect
+22 122 101820 past the corner of the large box
+150 121 ffffff its rim
+150 150 ffffff its middle
+350 20 203040 what the window has now and had not at the end of the program

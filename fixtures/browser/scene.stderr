@@ -1,0 +1,5 @@
+scene.agc:34:10 error[RUNTIME-DIVISION-BY-ZERO]
+division by zero
+
+34 |   puts(1 / (COLORS.length() - 4))
+   |          ^

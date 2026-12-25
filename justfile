@@ -117,34 +117,44 @@ _browser-page PROGRAM:
     cp target/wasm32-unknown-unknown/release/micro_browser.wasm target/browser/micro.wasm
     cp "$program" target/browser/program.agcb
 
-# What the page shows in Chrome or Chromium (CHROME names another one): a program
-# to its end with its exit code, and a page with no program. A slice of 0 goes
-# back to the page after each turn.
-browser-check: (_browser-page justfile_directory() + "/fixtures/browser/ticks.agcb")
+# What the page shows in Chrome or Chromium (CHROME names another one): a page
+# with no program, a program to its end with its exit code, and one that draws and
+# fails. A slice of 0 goes back to the page after each turn.
+browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.agcb")
     #!/usr/bin/env bash
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
-    mkdir target/browser/none
-    cp target/browser/{index.html,micro.js,micro.wasm} target/browser/none/
-    coproc server { exec python3 -u -m http.server -b 127.0.0.1 -d target/browser 0 2>/dev/null; }
+    for page in none ticks scene; do
+        mkdir target/browser/$page
+        cp target/browser/{index.html,*.js,micro.wasm} target/browser/$page/
+    done
+    cp fixtures/browser/ticks.agcb target/browser/ticks/program.agcb
+    cp fixtures/browser/scene.agcb target/browser/scene/program.agcb
+    cp fixtures/browser/check.html target/browser/
+    coproc server { exec python3 -I fixtures/browser/server.py target/browser; }
     work=$(mktemp -d)
     trap 'kill "$server_PID" || true; rm -rf "$work" || true' EXIT
-    read -r line <&"${server[0]}"
-    [[ $line =~ port\ ([0-9]+) ]]
-    page=http://127.0.0.1:${BASH_REMATCH[1]}
-    # shows NAME PATH EXIT: the output in the page is that of stdin.
-    shows() {
-        { printf '<pre id="output" data-exit="%s">' "$3"; cat; echo '</pre>'; } > "$work/$1.want"
-        timeout 120 "$chrome" --headless=new --no-sandbox --user-data-dir="$work/$1" \
-            --virtual-time-budget=10000 --dump-dom "$page/$2?slice=0" \
-            2>"$work/$1.log" > "$work/$1.html" || { cat "$work/$1.log" >&2; return 1; }
-        sed -n '/<pre id="output"/,/^<\/pre>/{s/.*<pre /<pre /;p}' "$work/$1.html" | diff "$work/$1.want" -
+    read -r port <&"${server[0]}"
+    # opens PAGE FLAG: what Chrome says of the page, with a GPU of software.
+    opens() {
+        timeout 60 "$chrome" --headless=new --no-sandbox --user-data-dir="$work/$1" \
+            --password-store=basic --use-angle=swiftshader --enable-unsafe-swiftshader \
+            "$2" "http://127.0.0.1:$port/check.html?$1" 2>"$work/$1.log" || { cat "$work/$1.log" >&2; return 1; }
     }
-    shows none none/ failed <<< "Error: program.agcb: 404 File not found" &
-    none=$!
-    shows ticks "" 3 < fixtures/browser/ticks.stdout
-    wait "$none"
+    # shows PAGE EXIT FILE: the output in the page is that of the file.
+    shows() {
+        { printf '<pre id="output" data-exit="%s">' "$2"; cat "$3"; echo '</pre>'; } > "$work/$1.want"
+        opens "$1" --dump-dom > "$work/$1.html"
+        sed -n '/<pre id="output"/,/^<\/pre>/{s/.*<pre /<pre /;s/<\/pre>.*/<\/pre>/;p}' "$work/$1.html" | diff "$work/$1.want" -
+    }
+    echo "Error: program.agcb: 404 File not found" > "$work/none.txt"
+    shows none failed "$work/none.txt"
+    shows ticks 3 fixtures/browser/ticks.stdout
+    shows scene 1 fixtures/browser/scene.stderr
+    # The last frame stays once the program has failed and the window is larger.
+    opens scene --screenshot="$work/scene.png"
+    python3 -I fixtures/browser/pixels.py "$work/scene.png" fixtures/browser/scene.pixels
 
 # Reruns the Python peers and fails if a grid they write changes. Not part of
 # verify: it needs python3, which the Rust steps do not.
