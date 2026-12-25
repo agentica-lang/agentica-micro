@@ -63,12 +63,35 @@ const page = {
   },
 };
 
-// Its sides in the pixels of CSS, and how many of the screen are in one.
+// The canvas has the pixels that the screen has for it: `exact`, where the
+// browser tells them. An emulated screen tells those of the real one.
+let exact;
+
 function measure() {
-  const [width, height, density] = [view.clientWidth, view.clientHeight, devicePixelRatio];
-  view.width = Math.round(width * density);
-  view.height = Math.round(height * density);
-  return [width, height, density];
+  const density = devicePixelRatio;
+  const box = view.getBoundingClientRect();
+  const pixels = (told, side) =>
+    Math.abs(told - side * density) < 1 ? told : Math.round(side * density);
+  view.width = pixels(exact?.inlineSize, box.width);
+  view.height = pixels(exact?.blockSize, box.height);
+  return [view.width / density, view.height / density, density];
+}
+
+// New sides leave the canvas black, so it is painted at once. The program goes
+// on at the next refresh: what it prints may change the sides again, which is
+// an error in here.
+function watch() {
+  const observer = new ResizeObserver(([entry]) => {
+    exact = entry.devicePixelContentBoxSize?.[0];
+    micro.resize(...measure());
+    if (gpu) micro.paint();
+    ask();
+  });
+  try {
+    observer.observe(view, { box: "device-pixel-content-box" });
+  } catch {
+    observer.observe(view);
+  }
 }
 
 async function get(name) {
@@ -84,11 +107,7 @@ async function load() {
   const room = micro.room(program.length);
   new Uint8Array(micro.memory.buffer, room, program.length).set(program);
   micro.start(...measure());
-  // New sides leave the canvas black: it is painted before it is seen.
-  new ResizeObserver(() => {
-    micro.resize(...measure());
-    refresh();
-  }).observe(view);
+  watch();
 }
 
 // Timers in a row wait 4 ms or more, and messages do not.
@@ -101,12 +120,16 @@ let posted = false;
 let timer;
 let refreshing;
 
+function ask() {
+  refreshing ??= requestAnimationFrame(refresh);
+}
+
 function step() {
   if ("exit" in output.dataset) return;
   clearTimeout(timer);
   const wait = micro.turn(SLICE_MS);
   show();
-  if (micro.frame_waits()) refreshing ??= requestAnimationFrame(refresh);
+  if (micro.frame_waits()) ask();
   if (wait < 0) {
     output.dataset.exit = micro.exit_code();
   } else if (wait === 0) {
@@ -120,7 +143,6 @@ function step() {
 // The frame that is painted lets the program go on. It is painted again when
 // nothing is new, also once the program is over.
 function refresh() {
-  cancelAnimationFrame(refreshing);
   refreshing = undefined;
   if (!gpu && micro.frame_waits()) {
     gpu = webgl(view);

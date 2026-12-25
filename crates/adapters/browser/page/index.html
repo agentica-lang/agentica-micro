@@ -6,8 +6,8 @@
 <style>
   :root { color-scheme: light dark }
   pre { white-space: pre-wrap; overflow-wrap: anywhere }
-  /* It has its sides before the first frame. */
-  #view { position: fixed; inset: 0; width: 100%; height: 100%; visibility: hidden }
+  /* It has its sides before the first frame, also under a scrollbar. */
+  #view { position: fixed; inset: 0; width: 100vw; height: 100%; visibility: hidden }
   .drawn { overflow: hidden }
   .drawn #view { visibility: visible }
   .drawn #cut { display: none }
