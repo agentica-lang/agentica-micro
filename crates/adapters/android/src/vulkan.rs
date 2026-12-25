@@ -104,19 +104,14 @@ pub(crate) struct Pace {
     two: bool,
     /// How many of the last frames in a row spoke for the other way.
     against: u32,
-    /// The mean time that a frame takes here and in the GPU, and from one frame
-    /// to the next, in milliseconds.
-    work: f32,
-    step: f32,
-    /// How long the next frame waits to be taken, in microseconds: made too
-    /// early, it only gets old in the queue.
-    pause: u64,
+    /// The mean of what share of the time from one frame to the next is work,
+    /// here and in the GPU.
+    share: f32,
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Pace {
-    /// The share of a step that is work: over it a second frame helps, and
-    /// under the other one is enough.
+    /// Over this share a second frame helps, and under the other one is enough.
     const FULL: f32 = 0.88;
     const LIGHT: f32 = 0.8;
 
@@ -124,38 +119,37 @@ impl Pace {
         Self {
             two: false,
             against: 0,
-            work: 0.0,
-            step: 100.0,
-            pause: 0,
+            share: 0.0,
         }
     }
 
-    pub(crate) const fn pause(&self) -> std::time::Duration {
-        std::time::Duration::from_micros(self.pause)
-    }
-
-    /// Says it for the frame just presented. `idle`: the GPU had already ended
-    /// the one before.
-    pub(crate) fn second(&mut self, work: f32, step: f32, idle: bool) -> bool {
-        self.work += (work.min(100.0) - self.work) / 16.0;
-        self.step += (step.min(100.0) - self.step) / 16.0;
+    /// Says it for the frame just presented, of so much work and so long after
+    /// the one before, in milliseconds.
+    pub(crate) fn second(&mut self, work: f32, step: f32) -> bool {
+        // At most the whole step, or one long frame would stand for many.
+        self.share += ((work / step.max(0.1)).min(1.0) - self.share) / 16.0;
         let (against, enough) = if self.two {
-            (self.work < self.step * Self::LIGHT, 60)
+            (self.share < Self::LIGHT, 60)
         } else {
-            (self.work > self.step * Self::FULL, 8)
+            (self.share > Self::FULL, 8)
         };
         self.against = if against { self.against + 1 } else { 0 };
         if self.against == enough {
             self.two = !self.two;
             self.against = 0;
         }
-        self.pause = match (self.two, idle) {
-            (false, _) => 0,
-            (true, true) => self.pause.saturating_sub(1000),
-            (true, false) => (self.pause + 100).min(10_000),
-        };
         self.two
     }
+}
+
+/// The steps of a clock of so many bits between two times. `None` when the
+/// second one is not after the first.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn ticks([from, to]: [u64; 2], bits: u32) -> Option<u64> {
+    let unused = 64 - bits.clamp(1, 64);
+    let ticks = (to.wrapping_sub(from) << unused) >> unused;
+    // The clock goes around in minutes at least, so half of that is no frame.
+    (ticks < 1 << (63 - unused)).then_some(ticks)
 }
 
 /// How one draw ended, classified where the result is read so the
@@ -309,7 +303,8 @@ mod renderer {
     mod scene;
 
     use super::{
-        ACTIVE, Batch, DrawOutcome, Pace, Quad, SESSION, WANTED, classify_acquire, classify_present,
+        ACTIVE, Batch, DrawOutcome, Pace, Quad, SESSION, WANTED, classify_acquire,
+        classify_present, ticks,
     };
     use crate::gpu::{MAX_TEXTURES, Part, Screen, TextureCache, TextureKey, Turn, Unsupported};
     use crate::image::Image;
@@ -1298,7 +1293,6 @@ mod renderer {
             wait_all: u32,
             timeout: u64,
         ) -> Result;
-        fn vkGetFenceStatus(device: Handle, fence: Handle) -> Result;
         fn vkResetFences(device: Handle, count: u32, fences: *const Handle) -> Result;
         fn vkCreateImage(
             device: Handle,
@@ -2806,7 +2800,7 @@ mod renderer {
         }
 
         // SAFETY: same contract. Evicts one cached texture: the
-        // device idles first (the frame before it was fenced, and
+        // device idles first (a frame in flight may sample it, and
         // the frame naming it has not been recorded), then its
         // handles die and the pure cache forgets it.
         unsafe fn destroy_texture(&mut self, key: TextureKey) {
@@ -3544,8 +3538,7 @@ mod renderer {
                 // replaces it on the screen.
                 let step = std::mem::replace(&mut self.submitted, Instant::now()).elapsed();
                 let work = (self.decoded + recorded).as_secs_f32() * 1e3 + self.gpu;
-                let idle = self.pace.two && self.is_idle();
-                let second = self.pace.second(work, step.as_secs_f32() * 1e3, idle) && may_overlap;
+                let second = self.pace.second(work, step.as_secs_f32() * 1e3) && may_overlap;
                 std::mem::swap(&mut self.now, &mut self.before);
                 if !second && !self.settle_both() {
                     return Fallback;
@@ -4094,8 +4087,6 @@ mod renderer {
                     continue 'outer;
                 }
                 renderer.decoded = began.elapsed();
-                // Longer than `settle` would, or that is one more sleep.
-                std::thread::sleep(renderer.pace.pause());
                 // SAFETY: the render thread owns the handles.
                 if !unsafe { renderer.settle() } {
                     fallback(surface, renderer, "a frame does not end");
@@ -4142,7 +4133,7 @@ mod renderer {
                 if surface.take_matching(&frame).is_none() {
                     continue 'outer;
                 }
-                let steady = surface.is_vulkan_in_front();
+                let steady = surface.only_vulkan();
                 // SAFETY: the render thread drew the last frame, and
                 // `settle` guards the reuse.
                 let outcome = unsafe { renderer.draw(&batch, frame.scene.as_ref(), steady) };
@@ -4214,7 +4205,7 @@ mod renderer {
 mod tests {
     use super::{
         DrawOutcome, Pace, active, classify_acquire, classify_present, current_session, reset,
-        set_enabled,
+        set_enabled, ticks,
     };
 
     #[test]
@@ -4240,13 +4231,21 @@ mod tests {
         let mut pace = Pace::new();
         // After so many frames, of so much work and so far apart.
         let mut says = |frames: u32, work: f32, step: f32| {
-            (0..frames).fold(false, |_, _| pace.second(work, step, false))
+            (0..frames).fold(false, |_, _| pace.second(work, step))
         };
         assert!(!says(200, 6.0, 16.7), "light");
         assert!(!says(200, 5.0, 60.0), "late for another reason");
         assert!(!says(200, 13.5, 16.7));
         assert!(!says(1, 100.0, 100.0), "one long frame");
         assert!(!says(200, 13.5, 16.7));
+        // The time of the GPU is read one frame in four: a long one counts for
+        // four frames.
+        assert!(!says(4, 60.0, 16.7));
+        assert!(!says(200, 13.5, 16.7), "one long frame of the GPU");
+        assert!(!says(200, 14.0, 16.7));
+        assert!(!says(1, 100.0, 100.0));
+        assert!(!says(3, 100.0, 16.7));
+        assert!(!says(200, 14.0, 16.7), "one frame of 100 ms");
         assert!(says(60, 16.0, 17.7));
         assert!(says(500, 16.0, 16.7));
         assert!(says(500, 13.5, 16.7), "between the two limits");
@@ -4257,17 +4256,10 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_waits_only_as_long_as_the_gpu_is_busy() {
-        let mut pace = Pace::new();
-        let mut waits = |frames: u32, work: f32, idle: bool| {
-            (0..frames).for_each(|_| _ = pace.second(work, 16.7, idle));
-            pace.pause().as_micros()
-        };
-        assert_eq!(waits(200, 6.0, false), 0);
-        assert_eq!(waits(200, 16.0, false), 10_000);
-        assert_eq!(waits(1, 16.0, true), 9000);
-        assert_eq!(waits(1, 16.0, false), 9100);
-        assert_eq!(waits(200, 6.0, false), 0);
+    fn the_clock_of_the_gpu_goes_around() {
+        assert_eq!(ticks([(1 << 36) - 2, 3], 36), Some(5));
+        assert_eq!(ticks([u64::MAX - 1, 3], 64), Some(5));
+        assert_eq!(ticks([9, 7], 36), None, "out of order");
     }
 
     #[test]

@@ -9,14 +9,13 @@
 use super::scene::HostBuffer;
 use super::{
     CommandBufferAllocateInfo, FenceCreateInfo, Handle, NULL, OK, QueryPoolCreateInfo, Renderer,
-    SemaphoreCreateInfo, WAIT_NS, vkAllocateCommandBuffers, vkCmdResetQueryPool,
+    SemaphoreCreateInfo, WAIT_NS, ticks, vkAllocateCommandBuffers, vkCmdResetQueryPool,
     vkCmdWriteTimestamp, vkCreateFence, vkCreateQueryPool, vkCreateSemaphore, vkDestroyFence,
-    vkDestroyQueryPool, vkDestroySemaphore, vkGetFenceStatus, vkGetQueryPoolResults,
-    vkWaitForFences,
+    vkDestroyQueryPool, vkDestroySemaphore, vkGetQueryPoolResults, vkWaitForFences,
 };
 
 // `VkPipelineStageFlagBits` and `VkQueryResultFlagBits`.
-const TOP: u32 = 0x1;
+const COLOR_OUTPUT: u32 = 0x400;
 const BOTTOM: u32 = 0x2000;
 const BITS_64: u32 = 0x1;
 
@@ -124,21 +123,22 @@ impl Renderer {
     // SAFETY: as `make_commands`.
     pub(super) unsafe fn settle(&self) -> bool {
         // SAFETY: as this function.
-        unsafe { self.ended(&self.now) }
+        unsafe { self.ended(&[self.now.done]) }
     }
 
     /// As `settle`, for both frames.
     // SAFETY: as `make_commands`.
     pub(super) unsafe fn settle_both(&self) -> bool {
         // SAFETY: as this function.
-        unsafe { self.ended(&self.now) && self.ended(&self.before) }
+        unsafe { self.ended(&[self.now.done, self.before.done]) }
     }
 
     // SAFETY: as `make_commands`.
-    unsafe fn ended(&self, flight: &Flight) -> bool {
-        // SAFETY: as this function.
-        !flight.done.is_null()
-            && unsafe { vkWaitForFences(self.device, 1, &flight.done, 1, WAIT_NS) } == OK
+    unsafe fn ended(&self, frames: &[Handle]) -> bool {
+        let count = frames.len() as u32;
+        // SAFETY: as this function; `frames` has so many.
+        frames.iter().all(|done| !done.is_null())
+            && unsafe { vkWaitForFences(self.device, count, frames.as_ptr(), 1, WAIT_NS) } == OK
     }
 
     // SAFETY: as `make_commands`; `now` has a clock and records, outside
@@ -148,7 +148,9 @@ impl Renderer {
         // SAFETY: as this function.
         unsafe {
             vkCmdResetQueryPool(commands, clock, 0, 2);
-            vkCmdWriteTimestamp(commands, TOP, clock, 0);
+            // The submit waits at this stage for the screen, and so does the
+            // clock: that wait is no work.
+            vkCmdWriteTimestamp(commands, COLOR_OUTPUT, clock, 0);
         }
     }
 
@@ -180,16 +182,8 @@ impl Renderer {
                 BITS_64,
             )
         };
-        let unused = 64 - self.clock_bits.clamp(1, 64);
-        let ticks = (at[1].wrapping_sub(at[0]) << unused) >> unused;
-        (read == OK).then_some(ticks as f32 * self.tick)
-    }
-
-    /// Whether the GPU has already ended the frame before.
-    // SAFETY: as `make_commands`.
-    pub(super) unsafe fn is_idle(&self) -> bool {
-        // SAFETY: as this function.
-        unsafe { vkGetFenceStatus(self.device, self.before.done) == OK }
+        let ticks = ticks(at, self.clock_bits).filter(|_| read == OK)?;
+        Some(ticks as f32 * self.tick)
     }
 }
 

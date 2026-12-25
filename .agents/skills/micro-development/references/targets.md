@@ -192,7 +192,11 @@ the GPU ends the last. It is not for all, as a light frame would then show 13
 ms later, and the choice has to last: made for each frame, the program goes in
 steps of 3 and 31 ms at a steady 60 frames a second, which no count of frames
 shows. To see it, give each present an id with `VK_GOOGLE_display_timing`, and
-compare the times of the program with those of the screen.
+compare the times of the program with those of the screen. The rule takes its
+time from the clock of the GPU, and is proved on an Adreno 508 at 60 Hz only.
+A program that asks for `Canvas.present_waits(true)` also gets the second
+frame, and with it a touch some 25 ms later.
+
 `AndroidCanvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
@@ -219,9 +223,10 @@ metrics of the window (`MainActivity.told`) say that the frame is on the screen,
 or for a second, and one look more. The view clears once there is a new frame
 under it, and the next one waits until that was seen. To check it, film
 `fixtures/android/refused.agcb` with `screenrecord`: each frame has its
-number in bars. On the Moto G6 Plus the film has no black, and one or two of the
-1,000 frames are lost, and none shows after a later one, also when Java takes
-several refreshes to paint it. `registerFrameCommitCallback` is too early for
+number in bars. On the Moto G6 Plus the film has no black, and none shows after a
+later one, also when Java takes several refreshes to paint it. One of the 1,000
+frames is not in the film, and four with a build that always has two frames in
+flight. `registerFrameCommitCallback` is too early for
 that: it comes before the GPU ends, and so do the metrics before Android 12.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
