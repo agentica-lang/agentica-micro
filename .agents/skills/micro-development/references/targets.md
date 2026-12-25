@@ -171,8 +171,11 @@ have `large.vert`: with its lines in `canvas.vert` a frame of small shapes lost
 4 %. A change of pipeline costs 30 to 50 us of the GPU, as each tile
 repeats it, so smaller parts lose. That GPU lowers its clock when a frame
 leaves it time: compare the times of `vkCmdWriteTimestamp` only between
-frames that fill it. To check the edges, `fixtures/android/edges.agcb`
-shows one still frame by each painter in turn. For the cost, `crowd.agcb`
+frames that fill it. It takes some 40 ms to make a pipeline, and each new
+swapchain, as after a turn, makes them all: a `VkPipelineCache` of the
+device, in memory, leaves that to the first one. To check the edges,
+`fixtures/android/edges.agcb` shows one still frame by each painter in turn.
+For the cost, `crowd.agcb`
 logs a line for a normal frame, for that one behind a menu and behind a card
 of buttons, and for a heavy frame, with each painter. A resize recreates the
 swapchain at the pixel size; the program still sees dp. On a turned screen

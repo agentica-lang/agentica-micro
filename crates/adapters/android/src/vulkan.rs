@@ -681,6 +681,15 @@ mod renderer {
     }
 
     #[repr(C)]
+    struct PipelineCacheCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        initial_data_size: usize,
+        initial_data: *const c_void,
+    }
+
+    #[repr(C)]
     struct BufferCreateInfo {
         s_type: i32,
         next: *const c_void,
@@ -1061,6 +1070,13 @@ mod renderer {
             layout: *mut Handle,
         ) -> Result;
         fn vkDestroyPipelineLayout(device: Handle, layout: Handle, alloc: *const c_void);
+        fn vkCreatePipelineCache(
+            device: Handle,
+            info: *const PipelineCacheCreateInfo,
+            alloc: *const c_void,
+            cache: *mut Handle,
+        ) -> Result;
+        fn vkDestroyPipelineCache(device: Handle, cache: Handle, alloc: *const c_void);
         fn vkCreateGraphicsPipelines(
             device: Handle,
             cache: Handle,
@@ -1455,6 +1471,9 @@ mod renderer {
         physical: Handle,
         family: u32,
         queue: Handle,
+        /// Null when the device gave none. Each swapchain makes its pipelines
+        /// again, and with it only the first one waits for the compiler.
+        pipelines: Handle,
         extensions: Extensions,
         window: Option<NativeWindow>,
         extent: Extent2d,
@@ -1663,12 +1682,25 @@ mod renderer {
                         return None;
                     }
                 };
+                let cache_info = PipelineCacheCreateInfo {
+                    s_type: 17,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    initial_data_size: 0,
+                    initial_data: std::ptr::null(),
+                };
+                let mut pipelines: Handle = NULL;
+                let none = std::ptr::null();
+                if vkCreatePipelineCache(device, &cache_info, none, &mut pipelines) != OK {
+                    pipelines = NULL;
+                }
                 Some(Self {
                     instance: NULL,
                     device,
                     physical,
                     family,
                     queue,
+                    pipelines,
                     extensions,
                     window: None,
                     extent: Extent2d {
@@ -2397,7 +2429,7 @@ mod renderer {
                 let mut pipeline: Handle = NULL;
                 let created = vkCreateGraphicsPipelines(
                     self.device,
-                    NULL,
+                    self.pipelines,
                     1,
                     &info,
                     std::ptr::null(),
@@ -3489,6 +3521,9 @@ mod renderer {
                     self.commands = NULL;
                 }
                 if !self.device.is_null() {
+                    // A null one, too.
+                    vkDestroyPipelineCache(self.device, self.pipelines, std::ptr::null());
+                    self.pipelines = NULL;
                     vkDestroyDevice(self.device, std::ptr::null());
                     self.device = NULL;
                 }
