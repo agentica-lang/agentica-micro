@@ -1,5 +1,32 @@
-scene.agc:37:10 error[RUNTIME-DIVISION-BY-ZERO]
+scene.agc:44:10 error[RUNTIME-HOST] in a task
+there is no bundled asset under that name
+
+44 |     drop(Canvas.load("pictures/#{name}.png"))
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at scene.agc:44:10
+    task spawned at scene.agc:43:13
+no name: error("task crashed: RUNTIME-HOST at scene.agc:44:10: there is no bundled asset under that name", kind: "task.crashed")
+scene.agc:44:10 error[RUNTIME-HOST] in a task
+that asset is not a PNG picture
+
+44 |     drop(Canvas.load("pictures/#{name}.png"))
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at scene.agc:44:10
+    task spawned at scene.agc:43:13
+no picture: error("task crashed: RUNTIME-HOST at scene.agc:44:10: that asset is not a PNG picture", kind: "task.crashed")
+scene.agc:44:10 error[RUNTIME-HOST] in a task
+an image needs whole rows, of 1 to 2048 pixels a side
+
+44 |     drop(Canvas.load("pictures/#{name}.png"))
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at scene.agc:44:10
+    task spawned at scene.agc:43:13
+too large: error("task crashed: RUNTIME-HOST at scene.agc:44:10: an image needs whole rows, of 1 to 2048 pixels a side", kind: "task.crashed")
+scene.agc:38:10 error[RUNTIME-DIVISION-BY-ZERO]
 division by zero
 
-37 |   puts(1 / (COLORS.length() - 4))
+38 |   puts(1 / (COLORS.length() - 4))
    |          ^

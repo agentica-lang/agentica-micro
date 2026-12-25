@@ -57,8 +57,9 @@ frame is there. When the browser takes the GPU away and gives another one, the
 images go there again. Input is not there yet.
 
 A 2D canvas writes each new text (`page/texts.js`) for the image of
-`letters.rs`, so one larger than that image is left out: 2,048 by 1,024 pixels
-of the screen.
+`letters.rs`, 2,048 by 1,024 pixels of the screen. One that is larger is left
+out, and so are those of a frame that have no room there together, with a warning
+in the console.
 `Canvas.load` cannot wait for the network, so its call is parked until
 `page/pictures.js` has the picture, from `assets/` beside the page.
 

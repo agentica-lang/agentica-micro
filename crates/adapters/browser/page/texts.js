@@ -2,12 +2,14 @@
 // `src/painter.rs` keeps of them.
 import { toWords } from "./pictures.js";
 
-const pen = new OffscreenCanvas(2048, 256).getContext("2d", { willReadFrequently: true });
+// Made for the first text: a program that only prints needs none.
+let pen;
 let last;
 
 // The left, the top, the width and the height of the pixels of a text around
 // its start on the baseline, and how far it goes.
 export function measureText(text, size, color) {
+  pen ??= new OffscreenCanvas(2048, 256).getContext("2d", { willReadFrequently: true });
   const font = `${size}px sans-serif`;
   pen.font = font;
   const box = pen.measureText(text);

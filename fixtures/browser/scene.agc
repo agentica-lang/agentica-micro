@@ -13,6 +13,7 @@ def main() -> Void
   Canvas.circle(30.0, 10.0, 8.0, 0xFFFF00FF)
   layer = Canvas.keep()
   picture = Canvas.load("pictures/four squares.png")
+  ["no name", "no picture", "too large"].each(&refused)
   Canvas.clear(0xFF000000)
   Canvas.present()
   Canvas.clear(0xFF203040)
@@ -35,4 +36,17 @@ def main() -> Void
   Canvas.present()
   Canvas.wait(20)
   puts(1 / (COLORS.length() - 4))
+end
+
+# In a task, as the refusal ends it.
+def refused(name: String) -> Void
+  loading = Task.spawn do
+    drop(Canvas.load("pictures/#{name}.png"))
+    ok(0)
+  end
+
+  puts("#{name}: #{Task.await(loading)}")
+end
+
+def drop(_: Canvas.Image) -> Void
 end

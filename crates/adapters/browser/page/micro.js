@@ -69,6 +69,7 @@ const page = {
   },
   text_pixels: (out, count) => textPixels(bytes(out, 4 * count)),
   picture_ready: (at, length) => album.ready(text(at, length)),
+  picture_forget: (at, length) => album.forget(text(at, length)),
   picture_bounds: (at, length) => album.bounds(text(at, length)),
   picture_pixels: (at, length, out, count) =>
     album.pixels(text(at, length), bytes(out, 4 * count)),

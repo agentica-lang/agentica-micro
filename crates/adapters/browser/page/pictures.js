@@ -39,28 +39,27 @@ export function pictures(came) {
 
   function ready(name) {
     if (!known.has(name)) {
-      known.set(name, undefined);
+      const asked = {};
+      known.set(name, asked);
       get(name)
         .catch(() => ({ bounds: FAILED }))
         .then((picture) => {
-          known.set(name, picture);
+          Object.assign(asked, picture);
           came();
         });
     }
-    return known.get(name) !== undefined;
-  }
-
-  function bounds(name) {
-    const { bounds } = known.get(name);
-    if (bounds < 0) known.delete(name);
-    return bounds;
+    return "bounds" in known.get(name);
   }
 
   function pixels(name, out) {
     toWords(known.get(name).pixels, out);
-    known.delete(name);
     return out.length / 4;
   }
 
-  return { ready, bounds, pixels };
+  return {
+    ready,
+    bounds: (name) => known.get(name).bounds,
+    pixels,
+    forget: (name) => known.delete(name),
+  };
 }

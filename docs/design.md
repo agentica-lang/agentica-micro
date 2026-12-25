@@ -479,12 +479,13 @@ The browser cannot block. So its adapter runs turns for 8 ms at most and gives
 control back to the page, which goes on with a message to itself, with
 `setTimeout` when the program waits, after it painted a frame, or when a picture
 came. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
-it fails the test after too many waits. In a test, a program that sleeps for an hour runs in
-microseconds, because `wait_for` moves the clock. Waiting for nothing (no
-deadline and no input) gives `Err(Stuck)`. The VM rounds `Clock::now_ns` down to
-milliseconds for sleep and wait deadlines. On Linux a deferred channel wait of
-at least 1000 ms starts at the coarse sample plus two ticks and 2 ms when
-available. WASI and QEMU use exact time. It returns deadlines in nanoseconds.
+it fails the test after too many waits. In a test, a program that sleeps for an
+hour runs in microseconds, because `wait_for` moves the clock. Waiting for
+nothing (no deadline and no input) gives `Err(Stuck)`. The VM rounds
+`Clock::now_ns` down to milliseconds for sleep and wait deadlines. On Linux a
+deferred channel wait of at least 1000 ms starts at the coarse sample plus two
+ticks and 2 ms when available. WASI and QEMU use exact time. It returns
+deadlines in nanoseconds.
 Equal deadlines fire in insertion order. The scheduler checks timers after a
 turn and when it runs out of ready tasks. A channel timeout starts at the end of
 the next turn, at the next channel wait, or when the scheduler goes idle.

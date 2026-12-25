@@ -109,7 +109,8 @@ export function webgl(view) {
       gl.attachShader(made, shader);
     }
     gl.linkProgram(made);
-    if (!gl.getProgramParameter(made, gl.LINK_STATUS)) {
+    // With the GPU lost again nothing links: the page gets one more, and calls.
+    if (!gl.getProgramParameter(made, gl.LINK_STATUS) && !gl.isContextLost()) {
       const logs = gl.getAttachedShaders(made).map((shader) => gl.getShaderInfoLog(shader));
       throw new Error(`WebGL2: ${gl.getProgramInfoLog(made)} ${logs.join(" ")}`);
     }

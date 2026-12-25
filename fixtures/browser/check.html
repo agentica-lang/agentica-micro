@@ -24,11 +24,18 @@
       const view = frame.contentDocument.querySelector("canvas");
       const gpu = view.getContext("webgl2").getExtension("WEBGL_lose_context");
       const has = (event) => new Promise((go) => view.addEventListener(event, go));
+      // It loses the next one too, before the page makes its programs.
+      const again = { capture: true, once: true };
+      frame.contentWindow.addEventListener("webglcontextrestored", () => gpu.loseContext(), again);
       gpu.loseContext();
-      await has("webglcontextlost");
-      await next();
-      gpu.restoreContext();
+      for (const _ of [1, 2]) {
+        await has("webglcontextlost");
+        await next();
+        gpu.restoreContext();
+      }
       await has("webglcontextrestored");
+      // An error of the page is no picture.
+      if (over().dataset.exit === "failed") frame.remove();
     }
     fetch(`over${location.search}`);
   })();

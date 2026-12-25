@@ -1,6 +1,7 @@
-//! The texts that Vulkan draws. Java writes each new one once, white, in a
-//! place of one image (`Letters.java`), and a frame draws those places as it
-//! does sprites, with the color of the text as the tint. One with an emoji is
+//! The texts that a GPU draws. A `Pen`, `Letters.java` on Android and
+//! `page/texts.js` in the browser, writes each new one once, white, in a place
+//! of one image, and a frame draws those places as it does sprites, with the
+//! color of the text as the tint. One with an emoji is
 //! written once more for each color. When the image is full it starts again
 //! with the texts of the frame.
 

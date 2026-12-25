@@ -47,8 +47,9 @@ unsafe extern "C" {
     fn measure_text(text: *const u8, length: usize, size: f32, color: u32, sides: *mut i32) -> f32;
     /// The pixels of the one measured last, as `0xAARRGGBB`.
     fn text_pixels(out: *mut u32, count: usize);
-    /// The three calls of `Pictures`.
+    /// The calls of `Pictures`.
     fn picture_ready(name: *const u8, length: usize) -> bool;
+    fn picture_forget(name: *const u8, length: usize);
     fn picture_bounds(name: *const u8, length: usize) -> i32;
     fn picture_pixels(name: *const u8, length: usize, out: *mut u32, count: usize) -> i32;
 }
@@ -90,6 +91,11 @@ impl Pictures for Assets {
     fn ready(&self, name: &str) -> bool {
         // SAFETY: the page only reads the name, before it returns.
         unsafe { picture_ready(name.as_ptr(), name.len()) }
+    }
+
+    fn forget(&self, name: &str) {
+        // SAFETY: as in `ready`.
+        unsafe { picture_forget(name.as_ptr(), name.len()) }
     }
 
     fn bounds(&self, name: &str) -> i32 {
