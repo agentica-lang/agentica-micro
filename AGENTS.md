@@ -9,7 +9,8 @@ Architecture: `docs/design.md`.
 ```text
 crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  hosted (shared std), board and link (no_std host modules and
-                  the loop that serves them), plus one crate per target under
+                  the loop that serves them), canvas (frames, images, what
+                  a GPU draws), plus one crate per target under
                   its name; list targets with `ls crates/adapters/`
 canvas/, canvas-android/
                   packages: the host modules `Canvas` (any screen) and

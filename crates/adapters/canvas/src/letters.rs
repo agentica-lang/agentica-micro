@@ -7,12 +7,12 @@
 use std::collections::HashMap;
 
 /// The sides of the image.
-pub(crate) const COLUMNS: usize = 2048;
-pub(crate) const ROWS: usize = 1024;
+pub const COLUMNS: usize = 2048;
+pub const ROWS: usize = 1024;
 
 /// The pixels of a text around its start on the baseline, and how far it goes.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(crate) struct Measure {
+pub struct Measure {
     pub left: i32,
     pub top: i32,
     pub width: usize,
@@ -22,7 +22,7 @@ pub(crate) struct Measure {
 
 /// Why a text is not in the image.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Unwritten {
+pub enum Unwritten {
     /// It may have room once the image starts again.
     Full,
     /// It is larger than the image, or the pen cannot write it.
@@ -30,7 +30,7 @@ pub(crate) enum Unwritten {
 }
 
 /// Who writes a text of a size in pixels and an opaque color.
-pub(crate) trait Pen {
+pub trait Pen {
     fn measure(&self, text: &str, size: f32, color: u32) -> Option<Measure>;
 
     /// The one measured last, as `0xAARRGGBB` in rows of its width.
@@ -39,7 +39,7 @@ pub(crate) trait Pen {
 
 /// A text in the image.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Written {
+pub struct Written {
     pub at: [usize; 2],
     pub measure: Measure,
     /// It has its colors, so the tint has only the alpha.
@@ -47,8 +47,7 @@ pub(crate) struct Written {
 }
 
 /// A place whose pixels, from `offset` on, are not in the image yet.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) struct Fresh {
+pub struct Fresh {
     pub at: [usize; 2],
     pub size: [usize; 2],
     pub offset: usize,
@@ -64,7 +63,7 @@ struct Shelf {
 }
 
 #[derive(Default)]
-pub(crate) struct Letters {
+pub struct Letters {
     shelves: Vec<Shelf>,
     /// By the bits of the size and the color, and then by the text.
     written: HashMap<[u32; 2], HashMap<String, Written>>,
@@ -73,7 +72,6 @@ pub(crate) struct Letters {
     pub pixels: Vec<u32>,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Letters {
     pub fn write(
         &mut self,

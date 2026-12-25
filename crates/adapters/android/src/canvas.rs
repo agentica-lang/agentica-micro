@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
+pub use micro_canvas::frame::{CIRCLE, MAX_WORDS, SPRITE, clear, text};
+use micro_canvas::frame::{CLEAR, LINE, POLYGON, RECT, number, string};
 use micro_hosted::heap;
 use micro_ports::{
     HostCall, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType, HostValue,
@@ -21,16 +23,6 @@ use crate::scene::Drawn;
 use crate::surface::{Event, Frame, Surface, Wish};
 use crate::tree::Tree;
 
-/// The most words a frame may take; `Native.java` has the same limit.
-pub const MAX_WORDS: usize = 1 << 18;
-
-const CLEAR: u32 = 1;
-pub const RECT: u32 = 2;
-pub const CIRCLE: u32 = 3;
-pub const LINE: u32 = 4;
-pub const POLYGON: u32 = 5;
-pub const TEXT: u32 = 6;
-pub const SPRITE: u32 = 7;
 const TREE: u32 = 8;
 
 const ARGUMENTS: &str = "unexpected arguments";
@@ -173,10 +165,6 @@ impl Sheet {
     }
 }
 
-fn number(x: f64) -> u32 {
-    (x as f32).to_bits()
-}
-
 /// Floats and colors as words: every shape but the polygon and the text.
 fn words(args: &[HostValue]) -> Result<Vec<u32>, &'static str> {
     args.iter()
@@ -186,27 +174,6 @@ fn words(args: &[HostValue]) -> Result<Vec<u32>, &'static str> {
             _ => Err(ARGUMENTS),
         })
         .collect()
-}
-
-pub fn text(out: &mut Vec<u32>, place: [f64; 4], color: u32, text: &str) {
-    out.push(TEXT);
-    out.extend(place.map(number));
-    out.push(color);
-    string(out, text);
-}
-
-fn string(out: &mut Vec<u32>, text: &str) {
-    out.push(text.len() as u32);
-    out.extend(text.as_bytes().chunks(4).map(|chunk| {
-        let mut word = [0; 4];
-        word[..chunk.len()].copy_from_slice(chunk);
-        u32::from_le_bytes(word)
-    }));
-}
-
-pub fn clear(out: &mut Vec<u32>, color: u32) {
-    out.clear();
-    out.extend([CLEAR, color]);
 }
 
 impl State {

@@ -1,5 +1,5 @@
 //! The pure half of the Vulkan Canvas backend: a frame's words
-//! (`canvas.rs`, read as `Frame.java` reads them) become one batch of
+//! (`frame.rs`, read as `Frame.java` reads them) become one batch of
 //! quads, grouped into runs by the texture they sample. There is
 //! no Vulkan and no `unsafe` here, so every shape — and the texture
 //! cache's bookkeeping — is tested on the host. `vulkan.rs` uploads
@@ -17,9 +17,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use crate::frame::{CIRCLE, CLEAR, Frame, LINE, POLYGON, RECT, SPRITE, TEXT};
 use crate::image::Image;
 use crate::letters::{self, Measure, Unwritten, Written};
-use crate::surface::Frame;
 
 /// The most points one polygon may take to the ear clip. The clip
 /// scans the remaining points for every candidate ear, so its
@@ -28,8 +28,7 @@ use crate::surface::Frame;
 /// of a render thread kept busy triangulating. The clip also
 /// carries a work budget (see `triangulate`), so no legal-sized
 /// polygon can wedge it either.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const MAX_POLYGON_POINTS: usize = 2048;
+pub const MAX_POLYGON_POINTS: usize = 2048;
 
 /// Polygons up to this many points also get an O(n²)
 /// segment-crossing check before the clip. Past it the check is
@@ -39,40 +38,28 @@ const CROSS_CHECK_MAX: usize = 512;
 
 /// How many textures the GPU cache holds at most, and their bytes: more
 /// than all the images of a program may take (`image.rs`).
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const MAX_TEXTURES: usize = 1024;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
+pub const MAX_TEXTURES: usize = 1024;
+pub const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
 
 /// From how many pixels on the plain part of a shape is drawn apart, if as many
 /// may be on the screen. Fewer save less than the change of pipeline costs.
 const LARGE: f32 = 40_000.0;
 
-const CLEAR: u32 = 1;
-const RECT: u32 = 2;
-const CIRCLE: u32 = 3;
-const LINE: u32 = 4;
-const POLYGON: u32 = 5;
-const TEXT: u32 = 6;
-const SPRITE: u32 = 7;
-
 /// How far the screen is turned from the panel. A swapchain made for a
 /// turn holds images with the sides of the panel, drawn turned: Android
 /// shows them as they are, and stretches one of any other size.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) enum Turn {
+pub enum Turn {
     None,
     Quarter,
     Half,
     ThreeQuarters,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Turn {
     /// Reads a `VkSurfaceTransformFlagBitsKHR`. The mirrored ones, not
     /// expected from a phone, are not supported: their frames look wrong.
-    pub(crate) fn of(transform: u32) -> Self {
+    pub fn of(transform: u32) -> Self {
         match transform {
             0x2 => Self::Quarter,
             0x4 => Self::Half,
@@ -82,7 +69,7 @@ impl Turn {
     }
 
     /// The sides of the image that holds a window of these sides.
-    pub(crate) fn image(self, [width, height]: [u32; 2]) -> [u32; 2] {
+    pub fn image(self, [width, height]: [u32; 2]) -> [u32; 2] {
         match self {
             Self::None | Self::Half => [width, height],
             Self::Quarter | Self::ThreeQuarters => [height, width],
@@ -90,7 +77,7 @@ impl Turn {
     }
 
     /// Where a clip position of the window falls in that image.
-    pub(crate) fn place(self, [x, y]: [f32; 2]) -> [f32; 2] {
+    pub fn place(self, [x, y]: [f32; 2]) -> [f32; 2] {
         match self {
             Self::None => [x, y],
             Self::Quarter => [-y, x],
@@ -103,7 +90,6 @@ impl Turn {
 /// One quad, as `canvas.vert` reads it.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct Quad {
     /// Clip positions, clockwise from the top left one. A triangle has
     /// its last point twice.
@@ -116,9 +102,8 @@ pub struct Quad {
     pub color: [u8; 4],
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Quad {
-    pub(crate) const SIZE: usize = std::mem::size_of::<Self>();
+    pub const SIZE: usize = std::mem::size_of::<Self>();
     /// Fills all of its corners.
     const FLAT: [f32; 4] = [0.0, 0.0, 0.0, -1.0];
 }
@@ -131,8 +116,7 @@ const _: () = {
 
 /// Where a frame is drawn.
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) struct Screen {
+pub struct Screen {
     /// The sides that the program sees.
     pub dp: [f32; 2],
     /// Pixels in a dp.
@@ -140,7 +124,6 @@ pub(crate) struct Screen {
     pub turn: Turn,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Screen {
     fn clip(&self, [x, y]: [f32; 2]) -> [f32; 2] {
         self.turn
@@ -166,7 +149,6 @@ impl Screen {
 /// texture), and the image's sides. The renderer's cache is
 /// keyed by this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct TextureKey {
     pub id: u32,
     pub token: u64,
@@ -174,7 +156,6 @@ pub struct TextureKey {
     pub rows: u32,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl TextureKey {
     fn of(id: u32, image: &Image) -> Self {
         Self {
@@ -186,7 +167,7 @@ impl TextureKey {
     }
 
     /// The cache key of the 1x1 white texture, bound for a run with no sprite.
-    pub(crate) const WHITE: Self = Self {
+    pub const WHITE: Self = Self {
         id: u32::MAX,
         token: 0,
         columns: 1,
@@ -194,7 +175,7 @@ impl TextureKey {
     };
 
     /// The key of the image with the texts, which is not in the cache.
-    pub(crate) const LETTERS: Self = Self {
+    pub const LETTERS: Self = Self {
         id: u32::MAX,
         token: 1,
         columns: letters::COLUMNS as u32,
@@ -211,7 +192,6 @@ impl TextureKey {
 /// What made a frame not this backend's to draw. The renderer
 /// leaves that one frame to the Java painter; it never takes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub enum Unsupported {
     /// A widget tree word.
     Tree,
@@ -238,7 +218,6 @@ pub enum Unsupported {
 
 /// What a run draws of its quads.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub enum Part {
     Whole,
     /// All of a large quad that has one color.
@@ -249,11 +228,10 @@ pub enum Part {
     Rim,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Part {
     /// The first vertex and how many, of `canvas.vert` for `Whole` and of
     /// `large.vert` for the others.
-    pub(crate) fn vertices(self) -> (u32, u32) {
+    pub fn vertices(self) -> (u32, u32) {
         match self {
             Self::Whole | Self::Plain => (0, 6),
             Self::Middle => (6, 6),
@@ -262,14 +240,13 @@ impl Part {
     }
 
     /// Whether `plain.frag` draws it, which reads no texture.
-    pub(crate) fn plain(self) -> bool {
+    pub fn plain(self) -> bool {
         matches!(self, Self::Plain | Self::Middle)
     }
 }
 
 /// A run of quads whose sprites sample one texture (`None`: it has none).
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct DrawRun {
     pub first: u32,
     pub count: u32,
@@ -279,7 +256,6 @@ pub struct DrawRun {
 
 /// What one frame decodes to, in dp mapped to clip space.
 #[derive(Debug, Default, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct Batch {
     pub clear: [f32; 4],
     pub quads: Vec<Quad>,
@@ -287,13 +263,12 @@ pub struct Batch {
     pub unsupported: Option<Unsupported>,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Batch {
     /// The images the runs sample. Stops as soon as the count passes
     /// `MAX_TEXTURES`: the caller refuses such a frame before evicting
     /// anything, so counting further would only lengthen what it then throws
     /// away.
-    pub(crate) fn texture_keys(&self) -> BTreeSet<TextureKey> {
+    pub fn texture_keys(&self) -> BTreeSet<TextureKey> {
         let mut keys = BTreeSet::new();
         for run in &self.runs {
             if let Some(key) = run.texture
@@ -308,24 +283,20 @@ impl Batch {
     }
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn color(word: u32) -> [f32; 4] {
     let channel = |shift: u32| ((word >> shift) & 0xff) as f32 / 255.0;
     [channel(16), channel(8), channel(0), channel(24)]
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn channels(word: u32) -> [u8; 4] {
     let [alpha, red, green, blue] = word.to_be_bytes();
     [red, green, blue, alpha]
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn number(word: u32) -> f32 {
     f32::from_bits(word)
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn finite(values: &[f32]) -> bool {
     values.iter().all(|value| value.is_finite())
 }
@@ -494,7 +465,6 @@ fn line(out: &mut Builder, [x1, y1, x2, y2]: [f32; 4], width: f32, color: [u8; 4
 /// Whether the source rect lies in a `columns` by `rows` image.
 /// The sums are not made, so a rect whose origin plus size would
 /// overflow is refused, not wrapped (as `Painter.inside`).
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn inside(src: [i32; 4], columns: i32, rows: i32) -> bool {
     let [x, y, w, h] = src;
     x >= 0
@@ -636,7 +606,6 @@ fn crossed(points: &[[f32; 2]]) -> bool {
 /// point tested against a candidate ear, on top of the point
 /// cap, so no legal-sized polygon keeps the render thread busy:
 /// past the budget this answers `None` and the frame is Java's.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
     if points_in.len() > MAX_POLYGON_POINTS {
         return None;
@@ -769,9 +738,8 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
 /// a dead size, a non-finite coordinate — skip their shape only,
 /// as the Java painter draws nothing for them either. `write` gives the place
 /// of a text of a size in pixels and a color.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) fn decode(
-    frame: &Frame,
+pub fn decode<S>(
+    frame: &Frame<S>,
     screen: Screen,
     mut write: impl FnMut(&str, f32, u32) -> Result<Written, Unwritten>,
 ) -> Batch {
@@ -1025,7 +993,6 @@ pub(crate) fn decode(
 /// A frame in flight may still sample what is named here, so the
 /// caller waits for the device before it destroys it; it also protects
 /// every key the frame about to be drawn samples.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct TextureCache {
     entries: BTreeMap<TextureKey, CacheEntry>,
     /// Of all the entries.
@@ -1033,22 +1000,19 @@ pub struct TextureCache {
     clock: u64,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 struct CacheEntry {
     bytes: usize,
     last: u64,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Default for TextureCache {
     fn default() -> Self {
         Self::new()
     }
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl TextureCache {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             entries: BTreeMap::new(),
             bytes: 0,
@@ -1056,12 +1020,12 @@ impl TextureCache {
         }
     }
 
-    pub(crate) fn contains(&self, key: TextureKey) -> bool {
+    pub fn contains(&self, key: TextureKey) -> bool {
         self.entries.contains_key(&key)
     }
 
     /// Marks `key` as just used. `false` when it is not held.
-    pub(crate) fn touch(&mut self, key: TextureKey) -> bool {
+    pub fn touch(&mut self, key: TextureKey) -> bool {
         self.clock += 1;
         match self.entries.get_mut(&key) {
             Some(entry) => {
@@ -1077,7 +1041,7 @@ impl TextureCache {
     /// names), or `None` when the texture alone is past the caps
     /// or everything held must stay. Plans nothing: the caller
     /// evicts, uploads, then calls `insert`.
-    pub(crate) fn plan_insert(
+    pub fn plan_insert(
         &self,
         key: TextureKey,
         bytes: usize,
@@ -1116,7 +1080,7 @@ impl TextureCache {
         None
     }
 
-    pub(crate) fn insert(&mut self, key: TextureKey, bytes: usize) {
+    pub fn insert(&mut self, key: TextureKey, bytes: usize) {
         self.clock += 1;
         let last = self.clock;
         self.remove(key);
@@ -1124,28 +1088,28 @@ impl TextureCache {
         self.bytes += bytes;
     }
 
-    pub(crate) fn remove(&mut self, key: TextureKey) -> bool {
+    pub fn remove(&mut self, key: TextureKey) -> bool {
         let removed = self.entries.remove(&key);
         self.bytes -= removed.as_ref().map_or(0, |entry| entry.bytes);
         removed.is_some()
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         *self = Self::new();
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn len(&self) -> usize {
+    #[cfg(test)]
+    fn len(&self) -> usize {
         self.entries.len()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn total_bytes(&self) -> usize {
+    #[cfg(test)]
+    fn total_bytes(&self) -> usize {
         self.bytes
     }
 
     /// The bytes an image of a key costs on the GPU.
-    pub(crate) fn key_bytes(key: TextureKey) -> usize {
+    pub fn key_bytes(key: TextureKey) -> usize {
         key.bytes()
     }
 }
@@ -1160,9 +1124,9 @@ mod tests {
         Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, Part, Quad, Screen, TextureCache,
         TextureKey, Turn, Unsupported, triangulate,
     };
+    use crate::frame::{Frame, MAX_WORDS, text};
     use crate::image::Image;
     use crate::letters::{Measure, Unwritten, Written};
-    use crate::surface::Frame;
 
     const SCREEN: Screen = Screen {
         dp: [100.0, 100.0],
@@ -1699,7 +1663,7 @@ mod tests {
         }
         // Each one starts where the last one ends, at the nearest pixel.
         let mut words = Vec::new();
-        crate::canvas::text(&mut words, [50.0, 50.0, 8.0, 1.0], RED, "105");
+        text(&mut words, [50.0, 50.0, 8.0, 1.0], RED, "105");
         let batch = super::decode(&frame(words), SCREEN, |_, _, _| {
             Ok(Written {
                 at: [0, 0],
@@ -1724,7 +1688,7 @@ mod tests {
     fn a_text_is_drawn_in_its_turn_from_a_whole_pixel() {
         let text = |x, y, anchor, color| {
             let mut words = Vec::new();
-            crate::canvas::text(&mut words, [x, y, 8.0, anchor], color, "hi");
+            text(&mut words, [x, y, 8.0, anchor], color, "hi");
             words
         };
         let written = Written {
@@ -1915,7 +1879,7 @@ mod tests {
     #[test]
     fn a_frame_of_all_its_words_is_drawn() {
         let mut words = Vec::new();
-        while words.len() + 5 <= crate::canvas::MAX_WORDS {
+        while words.len() + 5 <= MAX_WORDS {
             words.extend([3, word(50.0), word(50.0), word(25.0), RED]);
         }
         let batch = decode(&frame(words), SCREEN);

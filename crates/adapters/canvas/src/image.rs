@@ -6,18 +6,18 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// The most bytes of all the images of a run: the biggest one is 16 MiB and
 /// its fixed part.
-pub(crate) const MAX_BYTES: usize = 17 * 1024 * 1024;
+pub const MAX_BYTES: usize = 17 * 1024 * 1024;
 
 /// What a small image takes besides its pixels, so a million of them are
 /// refused too.
-pub(crate) const FIXED: usize = 256;
+pub const FIXED: usize = 256;
 
 /// Any phone draws an image of this many pixels a side.
-pub(crate) const MAX_SIDE: usize = 2048;
+pub const MAX_SIDE: usize = 2048;
 
-pub(crate) const SIZE: &str = "an image needs whole rows, of 1 to 2048 pixels a side";
+pub const SIZE: &str = "an image needs whole rows, of 1 to 2048 pixels a side";
 const NO_COLOR: &str = "a pixel is past the end of the palette";
-pub(crate) const TOO_MANY: &str = "the images take more than 17 MiB";
+pub const TOO_MANY: &str = "the images take more than 17 MiB";
 
 /// The next image token. Starts at 1 (0 is the GPU white
 /// texture's key) and only ever climbs, so a token is never

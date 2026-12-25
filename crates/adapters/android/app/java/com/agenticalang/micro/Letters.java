@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Writes the texts that Vulkan draws, with the letters of {@link Painter}, for
- * {@code src/letters.rs}. Only its render thread calls this.
+ * {@code letters.rs} of micro-canvas. Only its render thread calls this.
  */
 final class Letters {
     private final Paint paint =
