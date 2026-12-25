@@ -2,6 +2,7 @@
 # Canvas over them. A touch on the left half sends Vulkan away: `available`
 # says so, and the program goes on with Canvas alone. Back leaves.
 import {Canvas, Event} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 import {Scene} from "../../boards/android/scene"
 import Shapes from "shapes"
 
@@ -35,7 +36,7 @@ def run(meshes: Meshes) -> Void
     event = Canvas.event()
     case event
       Event.Back -> return
-      Event.Down(_, x, _) if x < Canvas.width() / 2.0 -> Canvas.vulkan(false)
+      Event.Down(_, x, _) if x < Canvas.width() / 2.0 -> Android.vulkan(false)
       _ -> nil
     end
     has = Scene.available()

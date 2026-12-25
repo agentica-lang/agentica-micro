@@ -1,4 +1,5 @@
 import {Canvas, Event} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 
 # One line of text: a tap opens the keyboard, enter prints the line and
 # closes it, back leaves.
@@ -26,7 +27,7 @@ def main() -> Void
       Event.Up(_, x, _) ->
         if x >= 0.0
           open = true
-          Canvas.keyboard(true)
+          Android.keyboard(true)
         end
       Event.Text(more) ->
         if text.length + more.length <= MAX_LENGTH
@@ -36,7 +37,7 @@ def main() -> Void
       Event.Enter ->
         puts(text)
         open = false
-        Canvas.keyboard(false)
+        Android.keyboard(false)
       Event.Back -> return
       Event.Idle -> draw(text, open)
       _ -> next

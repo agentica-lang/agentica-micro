@@ -1165,7 +1165,7 @@ pub mod tests {
                 (220.0 + pitch * row as f32 + (pitch - 12.0) / 2.0) * (height / 854.0).min(1.0)
             };
             // The Vulkan row shows the Canvas balls title here: the host
-            // has no Vulkan, so Canvas.vulkan answers false and the case
+            // has no Vulkan, so AndroidCanvas.vulkan answers false and the case
             // is the fallback demo (on a phone it presents on Vulkan).
             for (row, title) in [
                 "3D cube",

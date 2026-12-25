@@ -20,6 +20,15 @@
   from `elm-loop`. agentica-tui is no longer needed: run `agentica install`
   again.
   `boards/android/ui.agc` gives the same names, and no program changes.
+- **Breaking:** The five functions of `Canvas` that only Android has are now of
+  `AndroidCanvas`, with the same arguments: `Canvas.vulkan`, `keyboard`, `tree`,
+  `same_tree` and `widget` are `AndroidCanvas.vulkan` and so on. Import it with
+  `import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"`, write
+  `Android.vulkan(true)`, and compile again, also a program that only uses the
+  UI kit.
+- `Canvas` and `Event` are the package `canvas`, in this repository, and
+  `AndroidCanvas` the package `canvas-android`. `boards/android/canvas.agc`
+  still gives `Canvas` and `Event`.
 
 ### Fixed
 

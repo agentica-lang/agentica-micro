@@ -25,6 +25,20 @@ commit = "13f26a12062a9d1f89a9caabcd89658d702a3818"
 hash = "sha256:cdf73eca23bfd77dc8c0acda1d00d63c32f3da2d6c85a00ff1554ad8ae45993b"
 
 [[package]]
+name = "canvas"
+git = "https://github.com/agentica-lang/agentica-micro"
+subdir = "canvas"
+tag = "canvas-0.1.0"
+workspace = true
+
+[[package]]
+name = "canvas-android"
+git = "https://github.com/agentica-lang/agentica-micro"
+subdir = "canvas-android"
+tag = "canvas-android-0.1.0"
+workspace = true
+
+[[package]]
 name = "collision-2d"
 git = "https://github.com/agentica-lang/packages"
 subdir = "collision-2d"

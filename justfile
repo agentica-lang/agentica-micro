@@ -248,7 +248,7 @@ android-check: _agentica-pin
     #!/usr/bin/env bash
     set -euo pipefail
     {{agentica}} install
-    for file in boards/android/*.agc fixtures/android/*.agc; do
+    for file in canvas*/src/*.agc boards/android/*.agc fixtures/android/*.agc; do
         {{agentica}} check "$file"
     done
 
