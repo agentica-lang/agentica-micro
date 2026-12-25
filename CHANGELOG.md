@@ -2,13 +2,21 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
 ### Added
 
-- `just browser PROGRAM.agcb` serves a page that runs a program in the browser
-  and shows what it prints. Tasks, channels and timers work; there is no stdin
-  or network yet. `Canvas` draws there with WebGL2 and hears touches, the
-  mouse and a keyboard, with Escape as `Event.Back`; the keyboard of a phone
-  does not open yet. `Canvas.load` reads the folder `assets` beside the program.
+- Programs run in the browser, also those that draw with `Canvas`.
+  `just browser PROGRAM.agcb` serves a page with the program. The page shows what
+  it prints and draws, and the last frame stays when it ends or fails. Tasks,
+  channels and timers work; there is no stdin and no network.
+- `Canvas` draws there with WebGL2: shapes, images, sheets, layers and texts.
+  What it cannot draw is left out, with a warning in the console. `Canvas.load`
+  reads the folder `assets` beside the program.
+- `Canvas` hears touches, a pen, the mouse and a keyboard there, with Escape as
+  `Event.Back`. A program that draws stands still while its page is hidden, as
+  an app on Android. The keyboard of a phone does not open yet, and the accent of
+  a dead key is lost ([#237]).
 
 ## [0.6.2] - 2026-12-25
 
@@ -434,7 +442,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.6.2...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.7.0...HEAD
+[0.7.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.6.2...0.7.0
 [0.6.2]:
   https://github.com/agentica-lang/agentica-micro/compare/0.6.1...0.6.2
 [0.6.1]:
@@ -458,3 +468,4 @@
 [0.1.1]:
   https://github.com/agentica-lang/agentica-micro/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/agentica-lang/agentica-micro/releases/tag/0.1.0
+[#237]: https://github.com/agentica-lang/agentica-micro/issues/237
