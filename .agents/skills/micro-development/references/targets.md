@@ -200,6 +200,24 @@ another shape in each corner, both landscape sides and upside down: a
 symmetric one hides a turn. The log has the size and the turn of the images,
 and `dumpsys SurfaceFlinger` says `DEVICE` for the surface when the GPU does
 not compose it.
+
+A program whose frames take almost a refresh gets a second frame in flight
+(`Pace` in `src/vulkan.rs`, `renderer/flight.rs`): the next one is made while
+the GPU ends the last. It is not for all, as a light frame would then show 13
+ms later, and the choice has to last: made for each frame, the program goes in
+steps of 3 and 31 ms at a steady 60 frames a second, which no count of frames
+shows. To see it, give each present an id with `VK_GOOGLE_display_timing`, and
+compare the times of the program with those of the screen. The rule takes its
+time from the clock of the GPU, and is proved on an Adreno 508 at 60 Hz only.
+It comes over 0.88 of a refresh of work and goes under 0.80, so a program
+between them, of some 13.4 to 14.7 ms at 60 Hz, keeps the second frame once it
+has it. On another GPU, look for a change back and forth: with two frames the
+clock starts after the color output of the frame before. At 90 or 120 Hz a
+program at the limit may stay at one frame, as the work leaves out the
+textures, the submit and the present. A program that asks for
+`Canvas.present_waits(true)` also gets the second frame, and with it a touch
+some 25 ms later.
+
 `AndroidCanvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
@@ -226,9 +244,10 @@ metrics of the window (`MainActivity.told`) say that the frame is on the screen,
 or for a second, and one look more. The view clears once there is a new frame
 under it, and the next one waits until that was seen. To check it, film
 `fixtures/android/refused.agcb` with `screenrecord`: each frame has its
-number in bars. On the Moto G6 Plus the film has no black, and one or two of the
-1,000 frames are lost, and none shows after a later one, also when Java takes
-several refreshes to paint it. `registerFrameCommitCallback` is too early for
+number in bars. On the Moto G6 Plus the film has no black, and none shows after a
+later one, also when Java takes several refreshes to paint it. Of the last
+800 frames, one is not in the film, and four with a build that always has two in
+flight. `registerFrameCommitCallback` is too early for
 that: it comes before the GPU ends, and so do the metrics before Android 12.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format

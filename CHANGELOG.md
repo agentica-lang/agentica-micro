@@ -8,6 +8,16 @@
   and shows what it prints. Tasks, channels and timers work; there is no
   `Canvas`, stdin or network yet.
 
+## [0.6.2] - 2026-12-25
+
+### Changed
+
+- With `AndroidCanvas.vulkan`, a frame that takes almost a refresh, or a bit
+  more, no longer leaves the GPU idle until the next one is made. Such programs
+  went at 39 to 51 frames a second on the phone tested and now go at 60, and a
+  touch then shows some 25 ms later in them. A light program keeps one frame at
+  a time, and its touches as they were.
+
 ## [0.6.1] - 2026-12-25
 
 ### Fixed
@@ -422,7 +432,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.6.1...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.6.2...HEAD
+[0.6.2]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.6.1...0.6.2
 [0.6.1]:
   https://github.com/agentica-lang/agentica-micro/compare/0.6.0...0.6.1
 [0.6.0]:

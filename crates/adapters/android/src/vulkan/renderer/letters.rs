@@ -14,7 +14,6 @@ use crate::letters::{COLUMNS, Letters, ROWS};
 pub(super) struct Texts {
     pub(super) letters: Letters,
     image: Option<TextureEntry>,
-    staging: Option<HostBuffer>,
 }
 
 impl Texts {
@@ -25,8 +24,8 @@ impl Texts {
 
 impl Renderer {
     /// Makes what the new texts need, before the frame is taken.
-    // SAFETY: called on the render thread, which owns every handle, with no
-    // frame in flight.
+    // SAFETY: called on the render thread, which owns every handle, after
+    // `settle`.
     pub(super) unsafe fn prepare_texts(&mut self) -> std::result::Result<(), Trouble> {
         const TRANSFER_SOURCE: u32 = 0x1;
         // They may be of an earlier frame, which was refused.
@@ -41,10 +40,10 @@ impl Renderer {
             let pixels = &self.texts.letters.pixels;
             if !pixels.is_empty() {
                 let bytes = size_of_val(pixels.as_slice());
-                let old = self.texts.staging.take();
-                self.texts.staging = self.grown(old, bytes, TRANSFER_SOURCE);
+                let old = self.now.texts.take();
+                self.now.texts = self.grown(old, bytes, TRANSFER_SOURCE);
                 let failed = Trouble::Device("no buffer for the texts");
-                let staging = self.texts.staging.as_ref().ok_or(failed)?;
+                let staging = self.now.texts.as_ref().ok_or(failed)?;
                 let from = self.texts.letters.pixels.as_ptr();
                 std::ptr::copy_nonoverlapping(from.cast::<u8>(), staging.mapped, bytes);
             }
@@ -58,7 +57,7 @@ impl Renderer {
     pub(super) unsafe fn record_texts(&self, commands: Handle) -> bool {
         const WRITTEN: (u32, i32, u32) = (0x1000, 7, 0x1000);
         const SAMPLED: (u32, i32, u32) = (0x20, 5, 0x80);
-        let (Some(image), Some(staging)) = (&self.texts.image, &self.texts.staging) else {
+        let (Some(image), Some(staging)) = (&self.texts.image, &self.now.texts) else {
             return false;
         };
         let fresh = &self.texts.letters.fresh;
@@ -139,8 +138,8 @@ impl Renderer {
             if let Some(image) = &texts.image {
                 self.destroy_entry_handles(image);
             }
-            if let Some(staging) = &texts.staging {
-                self.destroy_host_buffer(staging);
+            for staging in [self.now.texts.take(), self.before.texts.take()] {
+                staging.inspect(|staging| self.destroy_host_buffer(staging));
             }
         }
     }

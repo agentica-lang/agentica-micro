@@ -1022,10 +1022,9 @@ pub(crate) fn decode(
 /// what they cost, and which must go before a new one fits. The
 /// handles live in `vulkan.rs`, which destroys what this names and
 /// inserts only after an upload succeeded, so the two never drift.
-/// Eviction runs before a frame is recorded and after the fence of
-/// the frame before it was waited, so no texture a frame in flight
-/// samples is ever named here; the caller also protects every key
-/// the frame about to be drawn samples.
+/// A frame in flight may still sample what is named here, so the
+/// caller waits for the device before it destroys it; it also protects
+/// every key the frame about to be drawn samples.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct TextureCache {
     entries: BTreeMap<TextureKey, CacheEntry>,
