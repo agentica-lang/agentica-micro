@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 
+use crate::fingers::{Fingers, Touch};
 use micro_canvas::canvas::Screen;
 use micro_canvas::event::{Event, Events};
 use micro_canvas::frame::Frame;
@@ -15,6 +16,7 @@ struct State {
     next: Option<Frame>,
     last: Option<Frame>,
     events: Events,
+    fingers: Fingers,
 }
 
 impl Window {
@@ -26,6 +28,7 @@ impl Window {
             next: None,
             last: None,
             events: Events::new(),
+            fingers: Fingers::default(),
         }))
     }
 
@@ -36,6 +39,29 @@ impl Window {
         }
         state.area.dp = dp;
         state.area.density = density;
+    }
+
+    /// Whether the program hears of it.
+    pub fn touch(&self, touch: Touch, pointer: i32, x: f32, y: f32) -> bool {
+        let state = &mut *self.0.borrow_mut();
+        let told = state.fingers.told(touch, pointer, x, y);
+        told.is_some_and(|event| state.events.push(event))
+    }
+
+    /// Ends every finger still down, as when Android hides an app.
+    pub fn hide(&self) {
+        let state = &mut *self.0.borrow_mut();
+        for event in state.fingers.taken() {
+            state.events.push(event);
+        }
+    }
+
+    pub fn push(&self, event: Event) {
+        self.0.borrow_mut().events.push(event);
+    }
+
+    pub fn push_text(&self, text: &str) {
+        self.0.borrow_mut().events.push_text(text);
     }
 
     /// Whether `show` has a new frame.

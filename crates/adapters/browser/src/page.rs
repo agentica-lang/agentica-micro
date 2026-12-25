@@ -6,12 +6,14 @@ use std::cell::{Cell, RefCell};
 use std::num::NonZeroUsize;
 
 use micro_canvas::canvas::{Canvas, Pictures};
+use micro_canvas::event::Event;
 use micro_canvas::gpu::Quad;
 use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::heap::{self, RunLimit};
 use micro_ports::{Clock, Console, HostRegistry, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
 
+use crate::fingers::Touch;
 use crate::painter::{Gpu, Painter, Run};
 use crate::turns::{self, Next};
 use crate::window::Window;
@@ -192,7 +194,7 @@ thread_local! {
     static CODE: Cell<i32> = const { Cell::new(0) };
 }
 
-/// Where the page puts the `length` bytes of the program.
+/// Where the page puts the `length` bytes of the program, and later of a text.
 #[unsafe(no_mangle)]
 extern "C" fn room(length: usize) -> *mut u8 {
     BYTES.with_borrow_mut(|bytes| {
@@ -254,6 +256,40 @@ extern "C" fn exit_code() -> i32 {
 extern "C" fn resize(width: f32, height: f32, density: f32) {
     if let Some(window) = WINDOW.get() {
         window.resize([width, height], density);
+    }
+}
+
+/// A pointer of the browser, in the pixels of CSS. Whether the program hears of
+/// it.
+#[unsafe(no_mangle)]
+extern "C" fn touch(kind: usize, pointer: i32, x: f32, y: f32) -> bool {
+    const KINDS: [Touch; 4] = [Touch::Down, Touch::Move, Touch::Up, Touch::Taken];
+    let touch = |window: &Window| window.touch(KINDS[kind], pointer, x, y);
+    heap::host_io(|| WINDOW.get().is_some_and(touch))
+}
+
+/// The page is not seen any more.
+#[unsafe(no_mangle)]
+extern "C" fn hide() {
+    if let Some(window) = WINDOW.get() {
+        heap::host_io(|| window.hide());
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn key(kind: usize) {
+    const KINDS: [Event; 3] = [Event::Back, Event::Backspace(1), Event::Enter];
+    if let Some(window) = WINDOW.get() {
+        heap::host_io(|| window.push(KINDS[kind].clone()));
+    }
+}
+
+/// What was typed or pasted is in `room`.
+#[unsafe(no_mangle)]
+extern "C" fn typed() {
+    let text = BYTES.take();
+    if let Some(window) = WINDOW.get() {
+        heap::host_io(|| window.push_text(&String::from_utf8_lossy(&text)));
     }
 }
 

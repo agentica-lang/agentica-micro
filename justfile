@@ -126,23 +126,26 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
-    for page in none ticks scene; do
+    for page in none ticks scene input; do
         mkdir target/browser/$page
         cp target/browser/{index.html,*.js,micro.wasm} target/browser/$page/
     done
     cp fixtures/browser/ticks.agcb target/browser/ticks/program.agcb
     cp fixtures/browser/scene.agcb target/browser/scene/program.agcb
+    cp fixtures/browser/input.agcb target/browser/input/program.agcb
     cp -R target/browser/assets target/browser/scene/
     cp fixtures/browser/check.html target/browser/
     coproc server { exec python3 -I fixtures/browser/server.py target/browser; }
     work=$(mktemp -d)
     trap 'kill "$server_PID" || true; rm -rf "$work" || true' EXIT
     read -r port <&"${server[0]}"
-    # opens PAGE[&lost] FLAG: what Chrome says of the page, with a GPU of software.
+    # With a GPU of software.
+    chrome=(timeout 60 "$chrome" --headless=new --no-sandbox --password-store=basic
+        --use-angle=swiftshader --enable-unsafe-swiftshader)
+    # opens PAGE[&lost] FLAG: what Chrome says of the page.
     opens() {
-        timeout 60 "$chrome" --headless=new --no-sandbox --user-data-dir="$work/$1" \
-            --password-store=basic --use-angle=swiftshader --enable-unsafe-swiftshader \
-            "$2" "http://127.0.0.1:$port/check.html?$1" 2>"$work/$1.log" || { cat "$work/$1.log" >&2; return 1; }
+        "${chrome[@]}" --user-data-dir="$work/$1" "$2" "http://127.0.0.1:$port/check.html?$1" \
+            2>"$work/$1.log" || { cat "$work/$1.log" >&2; return 1; }
     }
     # shows PAGE EXIT FILE: the output in the page is that of the file.
     shows() {
@@ -160,6 +163,9 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
         opens "$page" --screenshot="$work/$page.png"
         python3 -I fixtures/browser/pixels.py "$work/$page.png" fixtures/browser/scene.pixels
     done
+    python3 -I fixtures/browser/input.py "http://127.0.0.1:$port/input/" \
+        "${chrome[@]}" --user-data-dir="$work/input" 2>"$work/input.log" \
+        || { cat "$work/input.log" >&2; exit 1; }
 
 # Reruns the Python peers and fails if a grid they write changes. Not part of
 # verify: it needs python3, which the Rust steps do not.

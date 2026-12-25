@@ -54,7 +54,14 @@ when the program ends or fails, and is painted again when the window has other
 sides, as the browser then clears it. There is no other painter, so a shape that
 cannot be drawn is left out with a warning in the console, and the rest of the
 frame is there. When the browser takes the GPU away and gives another one, the
-images go there again. Input is not there yet.
+images go there again.
+
+`page/input.js` gives the touches and the keys to the queue that Android uses.
+`fingers.rs` numbers the pointers, and the mouse is one while its first button
+is down. Escape is `Event.Back`. The button Back of the browser leaves the page,
+the wheel and a mouse with no button down tell nothing, and the keyboard of a
+phone does not open. A program that draws stands still while its page is not
+seen, and the fingers that were down end first.
 
 A 2D canvas writes each new text (`page/texts.js`) for the image of
 `letters.rs`, 2,048 by 1,024 pixels of the screen. One that is larger is left
@@ -65,7 +72,9 @@ in the console.
 
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
 and `just browser-check` compares what the page shows in a headless Chrome: the
-output, and pixels of `fixtures/browser/scene.agc`. `fixtures/browser/bench.agcb`
+output, pixels of `fixtures/browser/scene.agc`, and what
+`fixtures/browser/input.agc` hears when `input.py` touches and types through the
+DevTools protocol. `fixtures/browser/bench.agcb`
 shows the frames a second of more and more shapes. The output is in the page,
 over the lower part of the picture if there is one, its last 1 MiB, and the exit
 code in `data-exit` of `#output`, or `failed` when the page or the module

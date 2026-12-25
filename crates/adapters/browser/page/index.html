@@ -8,13 +8,18 @@
   pre { white-space: pre-wrap; overflow-wrap: anywhere }
   /* It has its sides before the first frame, also under a scrollbar. */
   #view { position: fixed; inset: 0; width: 100vw; height: 100%; visibility: hidden }
-  .drawn { overflow: hidden }
-  .drawn #view { visibility: visible }
+  .drawn { overflow: hidden; overscroll-behavior: none }
+  .drawn #view {
+    visibility: visible; touch-action: none;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
   .drawn #cut { display: none }
   .drawn #output {
     position: fixed; inset: auto 0 0; margin: 0; max-height: 40%; overflow: auto;
     color: white; background: #000a;
   }
+  /* The touches are for the program while it runs. */
+  .drawn #output:not([data-exit]) { pointer-events: none }
 </style>
 <canvas id="view"></canvas>
 <p id="cut" hidden>The start of the output is not kept.</p>

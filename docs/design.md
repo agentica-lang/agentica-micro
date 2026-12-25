@@ -66,7 +66,7 @@ them.
 | `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
 | `micro-android` (`adapters/android`) | The host module `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, which is the `Screen` of `Canvas`, and the run loop that completes the parked calls. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). `Scene` puts its meshes in the same frame, and only Vulkan draws them (`boards/android/scene.agc`). Java keeps the bitmap of an image while a frame shows it. | canvas, hosted, link, vm, ports |
 | `micro-canvas` (`adapters/canvas`) | The host module `Canvas` (`canvas.rs`) over a trait, `Screen`: its size, a place for one frame, and the events. The time comes from the `Clock` that an adapter gives. A parked `Canvas.present` is over when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event (`event.rs`). A frame is the words of its shapes (`frame.rs`), or what an adapter makes in place of them. An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. `gpu.rs` makes of a frame the quads that a GPU draws, with its texts in one image (`letters.rs`). | hosted, ports |
-| `micro-browser` (`adapters/browser`) | The VM as a module that a page loads: `turns` runs a program for a slice of time and says when to go on, and `page/micro.js`, written by hand, makes the calls. `window.rs` is the `Screen` of `Canvas`, `painter.rs` gives the page the quads and the images of a frame, and `page/webgl.js` draws them with WebGL2. The page writes the texts and gets the pictures of `Canvas.load`, whose call is parked meanwhile. No crate or tool ties Rust to JavaScript. | canvas, hosted, vm, ports |
+| `micro-browser` (`adapters/browser`) | The VM as a module that a page loads: `turns` runs a program for a slice of time and says when to go on, and `page/micro.js`, written by hand, makes the calls. `page/input.js` hears the touches and the keys, and `fingers.rs` numbers them. `window.rs` is the `Screen` of `Canvas`, `painter.rs` gives the page the quads and the images of a frame, and `page/webgl.js` draws them with WebGL2. The page writes the texts and gets the pictures of `Canvas.load`, whose call is parked meanwhile. No crate or tool ties Rust to JavaScript. | canvas, hosted, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -1041,8 +1041,8 @@ than from this page. The conventions a listing cannot show:
   `widgets.frame` + `.tree`, `values.frame` + `.tree` (words in, Java reading
   out) and `storybook.agc`, one page per widget, played to its end by a test.
 - `fixtures/browser/` has the programs that run in a real page, with what the
-  page shows (`.stdout`, `.stderr`, and `.pixels` for a picture), and `bench`,
-  which shows its own numbers.
+  page shows (`.stdout`, `.stderr`, and `.pixels` for a picture), `input`, with
+  its touches and keys in `input.py`, and `bench`, which shows its own numbers.
 - `fixtures/profile/` is what the test of the profile runs; `counts.folded` is
   what the pinned C VM writes.
 - `fixtures/bench/` holds the benchmark programs: short, each with one kind of
