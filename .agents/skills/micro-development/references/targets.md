@@ -57,10 +57,10 @@ frame is there. When the browser takes the GPU away and gives another one, the
 images go there again.
 
 `page/input.js` gives the touches and the keys to the queue that Android uses.
-`fingers.rs` numbers the pointers: a touch, a pen while it touches, and the mouse
-while its first button is down. Escape is `Event.Back`. A program that draws
-stands still while its page is not seen, and the fingers that were down end
-first. Not heard: what comes before the first frame, the other buttons of a
+`fingers.rs` numbers the pointers: a touch, a pen while it touches, and the
+mouse while its first button is down. Escape is `Event.Back`. A program that
+draws stands still while its page is not seen, and the fingers that were down
+end first. Not heard: what comes before the first frame, the other buttons of a
 mouse (Android tells them as a finger), the wheel, a mouse with no button down,
 and the accent of a dead key, whose letter comes plain. The button Back of the
 browser leaves the page, and the keyboard of a phone does not open.
