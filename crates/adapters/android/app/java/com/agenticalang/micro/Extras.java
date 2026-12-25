@@ -63,7 +63,7 @@ final class Extras implements SensorEventListener {
         return sensors;
     }
 
-    /** Kinds of {@code Native.sensor}, as in {@code src/surface.rs}. */
+    /** Kinds of {@code Native.sensor}, as in {@code event.rs} of micro-canvas. */
     private static final int ACCELEROMETER = 0;
     private static final int GYROSCOPE = 1;
 

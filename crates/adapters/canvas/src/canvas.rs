@@ -779,7 +779,8 @@ impl Calls<'_> {
         table(self.functions.each_ref().map(|call| &**call))
     }
 
-    /// The hook for the `functions`.
+    /// The hook for the `functions`: an adapter that makes its own registry
+    /// attaches it, or a cancelled call stays parked.
     pub fn cancel(&self) -> &dyn Fn(HostCancel) {
         &*self.cancel
     }
@@ -1453,5 +1454,23 @@ mod tests {
         let (ticket, taken_back) = (idle, false);
         assert_eq!(canvas.over(), Some(Over::Idle { ticket, taken_back }));
         assert_eq!((canvas.wish(), canvas.over()), (None, None));
+
+        let third = call("Canvas.present", vec![]);
+        assert_eq!(canvas.over(), Some(Over::Done(third)));
+        let HostCall::Pending(ticket) = canvas.when_idle().unwrap() else {
+            panic!("it did not park");
+        };
+        canvas.take_back();
+        assert_eq!(canvas.wish(), wish(true, Some(0)));
+        let taken_back = true;
+        assert_eq!(canvas.over(), Some(Over::Idle { ticket, taken_back }));
+        assert!(!glass.frame_taken());
+
+        glass.event.set(false);
+        let ticket = call("Canvas.wait", vec![HostValue::Int(20)]);
+        let outcome = None;
+        calls.cancel()(HostCancel { ticket, outcome });
+        assert_eq!(canvas.wish(), None);
+        call("Canvas.wait", vec![HostValue::Int(20)]);
     }
 }
