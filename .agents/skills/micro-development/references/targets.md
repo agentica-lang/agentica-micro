@@ -64,7 +64,8 @@ list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
 on the screen. `Canvas.cell` writes the words of `sprite_atlas`, so the painters
-know nothing of sheets.
+know nothing of sheets, nor of layers: `src/layer.rs` copies the words of one
+into the frame. A new shape needs its length, its place and its bounds there.
 `unsafe` is allowed in `src/jni.rs` and, for the Vulkan backend,
 `src/vulkan.rs` and `src/vulkan/` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on

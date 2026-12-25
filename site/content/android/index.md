@@ -458,6 +458,18 @@ with many square cells, such as the steps of a walk or the tiles of a map:
 the point (0.5 for its middle). A cell then costs the program less than
 `sprite_atlas`, which matters with hundreds of them.
 
+What stays the same from one frame to the next, such as a map, needs no call for
+each part. Record it once, and draw it moved and scaled:
+
+```agentica
+Canvas.record()
+draw_map()
+map = Canvas.keep()
+
+# In each frame:
+Canvas.layer(map, -camera_x, -camera_y, 1.0)
+```
+
 ### Pixel art
 
 `Canvas.image(columns, pixels, palette)` makes an image from `Bytes`, in rows

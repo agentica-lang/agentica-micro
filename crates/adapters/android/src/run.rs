@@ -385,6 +385,9 @@ fn run_first(
                         if release.name == canvas::SHEET_RESOURCE {
                             canvas.release_sheet(release.id);
                         }
+                        if release.name == canvas::LAYER_RESOURCE {
+                            canvas.release_layer(release.id);
+                        }
                         if release.name == scene::MESH_RESOURCE {
                             scene.release(release.id);
                         }
@@ -874,6 +877,39 @@ pub mod tests {
         let failure = result.unwrap_err();
         assert!(failure.contains("RUNTIME-HOST"), "{failure}");
         assert!(failure.contains("up to 1024 sheets"), "{failure}");
+    }
+
+    /// A layer gives the words of the same shapes drawn directly, moved and
+    /// scaled, also from inside another one; the numbers of the fixture are
+    /// exact in both ways. What a layer does not take ends its recording and
+    /// leaves the frame as it was.
+    #[test]
+    fn a_layer_is_its_drawings_moved_and_scaled() {
+        let bytes = include_bytes!("../../../../fixtures/android/layers.agcb");
+        let (result, mut frames, log) = play(bytes, &[]);
+        assert_eq!(frames.len(), 8, "{log:?}");
+        // The numbers of the images, a new one for each direct picture.
+        for frame in &mut frames[..6] {
+            for at in [9, 23] {
+                assert_eq!(frame[at], canvas::SPRITE);
+                frame[at + 1] = 0;
+            }
+        }
+        for direct in [0, 2, 4] {
+            assert_eq!(frames[direct], frames[direct + 1], "{direct}");
+        }
+        assert_eq!(frames[6].len(), 2);
+        let nine = 9.0_f32.to_bits();
+        let circle = [1, 0xFF20_3040, canvas::CIRCLE, nine, nine, nine, 9];
+        assert_eq!(frames[7], circle);
+        let errors = log.iter().filter(|line| line.starts_with("error("));
+        let refused = errors.filter(|line| line.contains("RUNTIME-HOST"));
+        assert_eq!(refused.count(), 5);
+        assert!(log.contains(&"dropped".to_string()));
+        assert_eq!(log.last().map(String::as_str), Some("held 5"));
+        let failure = result.unwrap_err();
+        assert!(failure.contains("RUNTIME-HOST"), "{failure}");
+        assert!(failure.contains("more than 1 MiB"), "{failure}");
     }
 
     #[test]

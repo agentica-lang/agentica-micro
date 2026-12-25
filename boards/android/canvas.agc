@@ -54,6 +54,7 @@ end
 host module Canvas
   resource Image
   resource Sheet
+  resource Layer
 
 
   def width() -> Float
@@ -147,6 +148,25 @@ host module Canvas
   # place, a scale of zero, a number that is not finite, or a place that is off
   # the screen, so there is no need to look before.
   def cell(sheet: Sheet, index: Int, x: Float, y: Float, scale: Float, turn: Float, tint: Int) -> Void
+
+  # From `record` to `keep`, what the program draws goes to a layer and not to
+  # the frame: to record a map or a still picture once, and draw it in each
+  # frame with one call. A layer takes all the 2D drawings, also those off the
+  # screen and other layers, which are copied into it. It holds its images.
+  #
+  # RUNTIME-HOST for a `keep` with no `record`, or when all the layers take more
+  # than 1 MiB: 256 bytes for each, 56 for a sprite or a cell, and 20 to 28 for
+  # a circle, a line or a rectangle. Also for a `clear`, a `tree`, a `present`,
+  # a `Scene.draw` or another `record` before the `keep`: the layer is then
+  # lost, and the frame goes on as it was before `record`.
+  def record() -> Void
+  def keep() -> Layer
+
+  # Draws the layer: a point `px, py` of it goes to `x + px * scale,
+  # y + py * scale`, and its sizes are times `scale` too. What is off the screen
+  # is left out, each drawing by itself. Nothing is drawn with a scale that is
+  # not above zero or a number that is not finite.
+  def layer(layer: Layer, x: Float, y: Float, scale: Float) -> Void
 
   # Starts a frame that is a tree of Android's own widgets in place of
   # shapes, and gives its version. `heard` is the number of the last value

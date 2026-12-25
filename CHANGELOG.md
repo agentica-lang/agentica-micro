@@ -18,6 +18,9 @@
   `Canvas.cell(sheet, index, x, y, scale, turn, tint)` draw a cell of an image
   by its number. The picture is that of `Canvas.sprite_atlas`, with less work
   for the program.
+- Android `Canvas.record()` and `Canvas.keep()` record 2D drawings as a layer,
+  and `Canvas.layer(layer, x, y, scale)` draws it, moved and scaled, with one
+  call. What is off the screen is left out, so it suits a map.
 
 ### Changed
 

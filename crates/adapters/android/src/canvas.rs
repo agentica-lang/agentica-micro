@@ -15,6 +15,7 @@ use micro_ports::{
 };
 
 use crate::image::{Image, SIZE, TOO_MANY};
+use crate::layer::{Layer, MAX_LAYER_WORDS, Place};
 use crate::scene::Drawn;
 use crate::surface::{Event, Frame, Surface, Wish};
 use crate::tree::Tree;
@@ -23,12 +24,12 @@ use crate::tree::Tree;
 pub const MAX_WORDS: usize = 1 << 18;
 
 const CLEAR: u32 = 1;
-const RECT: u32 = 2;
-const CIRCLE: u32 = 3;
-const LINE: u32 = 4;
-const POLYGON: u32 = 5;
-const TEXT: u32 = 6;
-const SPRITE: u32 = 7;
+pub const RECT: u32 = 2;
+pub const CIRCLE: u32 = 3;
+pub const LINE: u32 = 4;
+pub const POLYGON: u32 = 5;
+pub const TEXT: u32 = 6;
+pub const SPRITE: u32 = 7;
 const TREE: u32 = 8;
 
 const ARGUMENTS: &str = "unexpected arguments";
@@ -52,6 +53,10 @@ const SHEET: &str = "a sheet needs whole cells that are in the image, with an in
      under half of one, and a size above zero";
 const TOO_MANY_SHEETS: &str = "a program holds up to 1024 sheets at a time";
 const MAX_SHEETS: usize = 1024;
+
+const RECORDING: &str = "a layer takes 2D drawings only: call `keep` first";
+const NOT_RECORDING: &str = "there is no layer to keep: call `record` first";
+const TOO_MANY_LAYERS: &str = "the layers take more than 1 MiB";
 
 const NO_PICTURES: &str = "the app has no pictures to load";
 const NOT_PNG: &str = "that asset is not a PNG picture";
@@ -113,6 +118,10 @@ struct State {
     next_image: u32,
     sheets: BTreeMap<u32, Sheet>,
     next_sheet: u32,
+    layers: BTreeMap<u32, Layer>,
+    next_layer: u32,
+    /// The frame, while `frame` is a layer that the program records.
+    under: Option<Frame>,
     image_bytes: Arc<AtomicUsize>,
     /// The frame is a tree in place of shapes.
     tree: Option<Tree>,
@@ -143,7 +152,7 @@ struct Sheet {
 impl Sheet {
     /// The left, the top, the width and the height of a cell, as `sprite_atlas`
     /// takes them: `None` where nothing of it would show.
-    fn place(&self, [x, y, scale, turn]: [f64; 4], screen: (f32, f32)) -> Option<[f64; 4]> {
+    fn place(&self, [x, y, scale, turn]: [f64; 4], screen: Option<(f32, f32)>) -> Option<[f64; 4]> {
         let size = self.size * scale.abs();
         // What the inset leaves out is not drawn, so the rest keeps its size.
         let edge = size * f64::from(self.inset) / f64::from(self.cell);
@@ -156,12 +165,10 @@ impl Sheet {
         // However it turns, it goes less than a side from its middle.
         let near =
             |start: f64, end: f32| start + side * 1.5 > 0.0 && start - side / 2.0 < end.into();
-        (near(left, screen.0) && near(top, screen.1)).then_some([
-            left,
-            top,
-            side.copysign(scale),
-            side,
-        ])
+        let shows = |(width, height)| near(left, width) && near(top, height);
+        screen
+            .is_none_or(shows)
+            .then_some([left, top, side.copysign(scale), side])
     }
 }
 
@@ -415,6 +422,69 @@ impl State {
         Ok(HostCall::Done(HostValue::Resource(id.into())))
     }
 
+    fn record(&mut self) -> Call {
+        self.not_recording()?;
+        self.reserve(0)?;
+        self.under = Some(std::mem::take(&mut self.frame));
+        Ok(HostCall::Done(HostValue::Void))
+    }
+
+    /// Refuses what no layer takes. It ends the recording too: the task that
+    /// began it may be gone, and nothing else would.
+    fn not_recording(&mut self) -> Result<(), &'static str> {
+        match self.under.take() {
+            Some(frame) => {
+                self.frame = frame;
+                Err(RECORDING)
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn keep(&mut self) -> Call {
+        let under = self.under.take().ok_or(NOT_RECORDING)?;
+        let layer = Layer::new(std::mem::replace(&mut self.frame, under));
+        let words: usize = self.layers.values().map(Layer::words).sum();
+        if words + layer.words() > MAX_LAYER_WORDS {
+            return Err(TOO_MANY_LAYERS);
+        }
+        let id = self.next_layer;
+        self.next_layer = id.wrapping_add(1);
+        self.layers.insert(id, layer);
+        Ok(HostCall::Done(HostValue::Resource(id.into())))
+    }
+
+    fn layer(&mut self, args: &[HostValue], screen: (f32, f32)) -> Call {
+        let [
+            HostValue::Resource(id),
+            HostValue::Float(x),
+            HostValue::Float(y),
+            HostValue::Float(scale),
+        ] = *args
+        else {
+            return Err(ARGUMENTS);
+        };
+        self.reserve(0)?;
+        let screen = self.on_screen(screen);
+        let layer = self.layers.get(&(id as u32)).ok_or(ARGUMENTS)?;
+        let place = Place {
+            x,
+            y,
+            scale,
+            screen,
+        };
+        let finite = [x, y, scale].iter().all(|number| number.is_finite());
+        if finite && scale > 0.0 && !layer.draw(&mut self.frame, place) {
+            return Err(TOO_BIG);
+        }
+        Ok(HostCall::Done(HostValue::Void))
+    }
+
+    /// A layer has all its drawings: it may move to the screen later.
+    fn on_screen(&self, screen: (f32, f32)) -> Option<(f32, f32)> {
+        self.under.is_none().then_some(screen)
+    }
+
     /// The words of a `sprite_atlas`, so the painters know nothing of sheets.
     fn cell(&mut self, args: &[HostValue], screen: (f32, f32)) -> Call {
         let [
@@ -434,7 +504,7 @@ impl State {
         let sheet = self.sheets.get(&(*id as u32)).ok_or(ARGUMENTS)?;
         let cells = sheet.columns * sheet.rows;
         let index = u32::try_from(*index).ok().filter(|index| *index < cells);
-        let place = sheet.place([*x, *y, *scale, *turn], screen);
+        let place = sheet.place([*x, *y, *scale, *turn], self.on_screen(screen));
         let (Some(index), Some(place)) = (index, place) else {
             return Ok(HostCall::Done(HostValue::Void));
         };
@@ -501,6 +571,7 @@ impl State {
         let [HostValue::Int(heard)] = args else {
             return Err(ARGUMENTS);
         };
+        self.not_recording()?;
         self.heard = self.heard.max(*heard as i32);
         self.version = self.version.wrapping_add(1);
         self.frame.clear();
@@ -593,6 +664,7 @@ fn event_value(event: Option<Event>) -> Call {
 
 pub const IMAGE_RESOURCE: &str = "Image";
 pub const SHEET_RESOURCE: &str = "Sheet";
+pub const LAYER_RESOURCE: &str = "Layer";
 
 const TOUCH: &[HostType] = &[HostType::Int, HostType::Float, HostType::Float];
 const EVENT: HostType = HostType::Enum(
@@ -642,13 +714,14 @@ const NO_SCREEN: &str = "only the first VM has the screen";
 type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
 
 fn with_registry<R>(
-    calls: [Handler<'_>; 23],
+    calls: [Handler<'_>; 26],
     cancel: Option<&dyn Fn(micro_ports::HostCancel)>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
     use HostType::{Bool, Bytes, Float, Int, String, Void};
     const IMAGE: HostType = HostType::Resource(IMAGE_RESOURCE);
     const SHEET: HostType = HostType::Resource(SHEET_RESOURCE);
+    const LAYER: HostType = HostType::Resource(LAYER_RESOURCE);
     let function = |key, params, returns, call| HostFunction {
         key,
         params,
@@ -731,6 +804,14 @@ fn with_registry<R>(
             Void,
             calls[22],
         ),
+        function("Canvas.record", &[], Void, calls[23]),
+        function("Canvas.keep", &[], LAYER, calls[24]),
+        function(
+            "Canvas.layer",
+            &[LAYER, Float, Float, Float],
+            Void,
+            calls[25],
+        ),
     ];
     let registry = HostRegistry::new(&functions);
     body(match cancel {
@@ -742,7 +823,7 @@ fn with_registry<R>(
 /// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
 pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     let no_screen = |_: Vec<HostValue>| Err(NO_SCREEN);
-    with_registry([&no_screen; 23], None, body)
+    with_registry([&no_screen; 26], None, body)
 }
 
 impl<'a> Canvas<'a> {
@@ -761,7 +842,9 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn can_draw(&self) -> Result<(), &'static str> {
-        self.state.borrow_mut().reserve(0)
+        let mut state = self.state.borrow_mut();
+        state.not_recording()?;
+        state.reserve(0)
     }
 
     fn load(&self, args: &[HostValue]) -> Call {
@@ -770,6 +853,7 @@ impl<'a> Canvas<'a> {
 
     fn present(&self) -> Call {
         let mut state = self.state.borrow_mut();
+        state.not_recording()?;
         let presents = |(_, asked): &(_, Asked)| matches!(asked, Asked::Present { .. });
         if state.asked.iter().any(presents) {
             return Err(PRESENTING);
@@ -880,14 +964,18 @@ impl<'a> Canvas<'a> {
         over.map(|wait| (wait.ticket, HostValue::Void))
     }
 
-    /// Forgets an image that the program has dropped; a frame that shows it
-    /// and a sheet of it keep it.
+    /// Forgets an image that the program has dropped; a frame that shows it,
+    /// a sheet of it and a layer with it keep it.
     pub fn release(&self, id: u64) {
         self.state.borrow_mut().images.remove(&(id as u32));
     }
 
     pub fn release_sheet(&self, id: u64) {
         self.state.borrow_mut().sheets.remove(&(id as u32));
+    }
+
+    pub fn release_layer(&self, id: u64) {
+        self.state.borrow_mut().layers.remove(&(id as u32));
     }
 
     /// Runs `body` with the registry of the module; the VM that uses it
@@ -900,6 +988,7 @@ impl<'a> Canvas<'a> {
         let height = |_: Vec<HostValue>| float(self.surface.size().1);
         let clear = |args: Vec<HostValue>| {
             draw(&|state| {
+                state.not_recording()?;
                 state.frame.clear();
                 state.tree = None;
                 state.shape(CLEAR, &args)
@@ -949,6 +1038,12 @@ impl<'a> Canvas<'a> {
             let screen = self.surface.full_size();
             draw(&|state| state.cell(&args, screen))
         };
+        let record = |_: Vec<HostValue>| draw(&|state| state.record());
+        let keep = |_: Vec<HostValue>| draw(&|state| state.keep());
+        let layer = |args: Vec<HostValue>| {
+            let screen = self.surface.full_size();
+            draw(&|state| state.layer(&args, screen))
+        };
         let cancel = |cancel: micro_ports::HostCancel| {
             let mut state = self.state.borrow_mut();
             state.asked.retain(|(ticket, _)| *ticket != cancel.ticket);
@@ -979,6 +1074,9 @@ impl<'a> Canvas<'a> {
                 &present_waits,
                 &sheet,
                 &cell,
+                &record,
+                &keep,
+                &layer,
             ],
             Some(&cancel),
             body,
@@ -1310,6 +1408,99 @@ mod tests {
         let said: Vec<_> = said.iter().collect();
         assert_eq!((result, said.len()), (Ok(()), 41));
         assert!(said[..2].contains(&"other".to_string()), "{said:?}");
+    }
+
+    #[test]
+    fn a_layer_holds_its_images_and_takes_no_scene() {
+        let fake = Fake::new((2048 << 12) | 2048);
+        let surface = Surface::new();
+        surface.resize(400.0, 800.0, 800.0);
+        let canvas = Canvas::new(&surface, Some(&fake as &dyn Pictures));
+        canvas.with_functions(|registry| {
+            let call = |key: &str, args: Vec<HostValue>| {
+                let functions = registry.functions();
+                let function = functions.iter().find(|function| function.key == key);
+                (function.unwrap().call)(args)
+            };
+            let load = || call("Canvas.load", vec![HostValue::String("tiles.png".into())]);
+            let place = |numbers: &[f64]| {
+                let numbers = numbers.iter().map(|number| HostValue::Float(*number));
+                [HostValue::Resource(0)]
+                    .into_iter()
+                    .chain(numbers)
+                    .collect()
+            };
+            assert!(load().is_ok());
+            assert!(call("Canvas.record", vec![]).is_ok());
+            assert_eq!(canvas.can_draw(), Err(RECORDING));
+            assert_eq!(canvas.can_draw(), Ok(()));
+            assert!(call("Canvas.record", vec![]).is_ok());
+            assert!(call("Canvas.sprite", place(&[0.0, 0.0, 9.0, 9.0])).is_ok());
+            assert!(call("Canvas.keep", vec![]).is_ok());
+            canvas.release(0);
+            assert_eq!(load(), Err(TOO_MANY));
+            assert!(call("Canvas.layer", place(&[5.0, 5.0, 1.0])).is_ok());
+            assert!(canvas.state.borrow().frame.images.contains_key(&0));
+            assert!(call("Canvas.clear", vec![HostValue::Int(0)]).is_ok());
+            canvas.release_layer(0);
+            assert!(load().is_ok());
+        });
+    }
+
+    /// Each kind of shape goes on while a part of it is on the screen.
+    #[test]
+    fn a_layer_leaves_out_what_is_off_the_screen() {
+        let numbers = |list: &[f32]| list.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let box_of = |op, rest: &[u32]| {
+            let mut words = vec![op];
+            words.extend(numbers(&[0.0, 0.0, 10.0, 10.0]));
+            words.extend(rest);
+            words
+        };
+        let mut sprite = vec![SPRITE, 0, 8, 8, 0, 0, 8, 8];
+        sprite.extend(&box_of(0, &[0, 0])[1..]);
+        let mut polygon = vec![POLYGON, 0, 6];
+        polygon.extend(numbers(&[0.0, 0.0, 10.0, 0.0, 0.0, 10.0]));
+        let mut circle = vec![CIRCLE];
+        circle.extend(numbers(&[5.0, 5.0, 5.0]));
+        circle.push(0);
+        let mut letters = Vec::new();
+        text(&mut letters, [0.0, 10.0, 10.0, 0.0], 0, "x");
+        let shapes = [
+            box_of(RECT, &[0, 0]),
+            box_of(LINE, &numbers(&[1.0, 0.0])),
+            sprite,
+            polygon,
+            circle,
+            letters,
+        ];
+        for shape in shapes {
+            let layer = Layer::new(Frame::from(shape.clone()));
+            for (x, y, shows) in [
+                (0.0, 0.0, true),
+                (-9.0, 0.0, true),
+                (99.0, 199.0, true),
+                (-60.0, 0.0, false),
+                (150.0, 0.0, false),
+                (0.0, -60.0, false),
+                (0.0, 250.0, false),
+            ] {
+                let mut out = Frame::default();
+                let screen = Some((100.0, 200.0));
+                let scale = 1.0;
+                assert!(layer.draw(
+                    &mut out,
+                    Place {
+                        x,
+                        y,
+                        scale,
+                        screen
+                    }
+                ));
+                let want = if shows { shape.len() } else { 0 };
+                assert_eq!(out.words.len(), want, "{} at {x}, {y}", shape[0]);
+            }
+        }
     }
 
     #[test]
