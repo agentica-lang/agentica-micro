@@ -14,6 +14,7 @@ lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo clippy --locked -p micro-native --features profile --test profile -- -D warnings
     cargo clippy --locked -p micro-android --features profile --all-targets -- -D warnings
+    cargo clippy --locked -p micro-browser --target wasm32-unknown-unknown -- -D warnings
 
 # The architecture test reads the excluded crates offline: fetch their sources.
 test:
@@ -27,6 +28,7 @@ test:
 # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves the core is no_std + alloc.
 targets:
     cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value -p micro-wasi
+    cargo build --locked --target wasm32-unknown-unknown -p micro-browser
     cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board -p micro-link
     cargo check --locked --target thumbv6m-none-eabi -p micro-vm --features profile
 
@@ -97,6 +99,39 @@ wasi-size:
     for _ in $(seq 200); do "$wasmtime" run --dir=. -- "$wasm" run -- fixtures/conformance/system-exit-zero.agcb >/dev/null; done
     end=$(date +%s%N)
     echo "wasi start and run: $(( (end - start) / 200000 )) us per run"
+
+# Serves a page that runs PROGRAM (.agcb), to this machine and to the others of
+# the local network. It needs python3.
+browser PROGRAM PORT="8080": (_browser-page PROGRAM)
+    @echo "on this network: http://$(hostname -I | cut -d ' ' -f 1):{{PORT}}/"
+    python3 -m http.server -d target/browser {{PORT}}
+
+_browser-page PROGRAM:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --locked --release --target wasm32-unknown-unknown -p micro-browser
+    rm -rf target/browser
+    mkdir -p target/browser
+    cp crates/adapters/browser/page/* target/browser/
+    cp target/wasm32-unknown-unknown/release/micro_browser.wasm target/browser/micro.wasm
+    cp {{quote(PROGRAM)}} target/browser/program.agcb
+
+# Runs a program in the page with Chrome or Chromium (CHROME names another one)
+# and compares what the page shows, and its exit code.
+browser-check: (_browser-page "fixtures/browser/ticks.agcb")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1)}
+    coproc server { exec python3 -u -m http.server -b 127.0.0.1 -d target/browser 0 2>/dev/null; }
+    profile=$(mktemp -d)
+    trap 'kill "$server_PID"; rm -rf "$profile"' EXIT
+    read -r line <&"${server[0]}"
+    [[ $line =~ port\ ([0-9]+) ]]
+    timeout 120 "$chrome" --headless=new --no-sandbox --user-data-dir="$profile" \
+        --virtual-time-budget=10000 --dump-dom "http://127.0.0.1:${BASH_REMATCH[1]}/" \
+        2>"$profile/log" > target/browser/shown.html || { cat "$profile/log" >&2; exit 1; }
+    sed -n '/<pre id="output"/,/^<\/pre>/{s/.*<pre /<pre /;p}' target/browser/shown.html |
+        diff <(printf '<pre id="output" data-exit="3">'; cat fixtures/browser/ticks.stdout; echo '</pre>') -
 
 # Reruns the Python peers and fails if a grid they write changes. Not part of
 # verify: it needs python3, which the Rust steps do not.

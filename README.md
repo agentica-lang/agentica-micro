@@ -71,21 +71,26 @@ writes through semihosting, reads EOF on stdin and sets QEMU's exit status.
 `just qemu-check` checks output, exit status and the heap limit; CI runs it
 too. It needs the pinned Agentica release as `agentica` (or in `AGENTICA`).
 
+`just browser prog.agcb` serves a page that runs the program, to this machine
+and to the local network: what it prints is in the page. It has no `Canvas` yet
+([#226]).
+
 The roadmap is [#1]. The plan and the owner's decisions are in [#6].
 
 ## Build and check
 
 Install Rust with rustup. `rust-toolchain.toml` pins the Rust version and the
-two targets that the build needs (`wasm32-wasip1` and `thumbv6m-none-eabi`),
-so rustup installs them for you. Install [just](https://just.systems) too.
+targets that the build needs (`wasm32-wasip1`, `wasm32-unknown-unknown` and
+`thumbv6m-none-eabi`), so rustup installs them for you. Install
+[just](https://just.systems) too.
 
 ```sh
 just verify
 ```
 
-`just verify` runs the format check, clippy, the tests, the builds for
-`wasm32-wasip1` and `thumbv6m-none-eabi` (the second has no std, so it proves
-the core is `no_std`), and the docs. Clippy and the docs treat warnings as
+`just verify` runs the format check, clippy, the tests, the builds for those
+targets (`thumbv6m-none-eabi` has no std, so it proves the core is `no_std`),
+and the docs. Clippy and the docs treat warnings as
 errors. `just fmt` formats the code.
 
 The pre-commit hook runs `just verify`. Enable it once per clone:
@@ -152,3 +157,4 @@ Apache License 2.0. See [LICENSE](LICENSE).
 [releases]: https://github.com/agentica-lang/agentica-micro/releases
 [#1]: https://github.com/agentica-lang/agentica-micro/issues/1
 [#6]: https://github.com/agentica-lang/agentica-micro/issues/6
+[#226]: https://github.com/agentica-lang/agentica-micro/issues/226

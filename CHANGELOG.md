@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- `just browser PROGRAM.agcb` serves a page that runs a program in the browser
+  and shows what it prints. Tasks, channels and timers work; there is no
+  `Canvas`, stdin or network yet.
+
 ## [0.6.1] - 2026-12-25
 
 ### Fixed
