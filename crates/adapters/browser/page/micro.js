@@ -1,19 +1,30 @@
 // Loads `program.agcb` and runs it in slices, so the page stays alive.
 // `src/page.rs` has the other side of these calls.
 
-const SLICE_MS = 8;
+// `?slice=0` gives control back to the page after each turn.
+const SLICE_MS = Number(new URLSearchParams(location.search).get("slice") ?? 8);
 // A longer timer goes off at once.
 const LONGEST_MS = 2 ** 31 - 1;
+// The most characters that stay in the page, give or take one slice.
+const KEPT = 2 ** 20;
 
 const output = document.getElementById("output");
 // One for each stream, as a character may come in two writes.
 const readers = { 1: new TextDecoder(), 2: new TextDecoder() };
 let written = "";
+let kept = 0;
 let micro;
 
 function show() {
-  if (written) output.append(written);
+  if (!written) return;
+  output.append(written);
+  kept += written.length;
   written = "";
+  while (kept - output.firstChild.length >= KEPT) {
+    kept -= output.firstChild.length;
+    output.firstChild.remove();
+    document.getElementById("cut").hidden = false;
+  }
 }
 
 const page = {
@@ -26,7 +37,7 @@ const page = {
 };
 
 async function get(name) {
-  const answer = await fetch(name);
+  const answer = await fetch(name, { cache: "no-cache" });
   if (!answer.ok) throw new Error(`${name}: ${answer.status} ${answer.statusText}`);
   return answer;
 }
@@ -59,9 +70,10 @@ function step() {
 
 // What the module wrote last says why it stopped.
 function fail(error) {
+  written += `${error}\n`;
   show();
-  output.append(`${error}\n`);
+  output.dataset.exit = "failed";
 }
 
 addEventListener("error", (event) => fail(event.message));
-load().then(step, fail);
+load().then(step).catch(fail);

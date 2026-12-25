@@ -109,26 +109,29 @@ browser PROGRAM PORT="8080": (_browser-page PROGRAM)
 _browser-page PROGRAM:
     #!/usr/bin/env bash
     set -euo pipefail
+    program=$(cd {{quote(invocation_directory())}} && realpath -e -- {{quote(PROGRAM)}})
     cargo build --locked --release --target wasm32-unknown-unknown -p micro-browser
     rm -rf target/browser
     mkdir -p target/browser
     cp crates/adapters/browser/page/* target/browser/
     cp target/wasm32-unknown-unknown/release/micro_browser.wasm target/browser/micro.wasm
-    cp {{quote(PROGRAM)}} target/browser/program.agcb
+    cp "$program" target/browser/program.agcb
 
 # Runs a program in the page with Chrome or Chromium (CHROME names another one)
-# and compares what the page shows, and its exit code.
-browser-check: (_browser-page "fixtures/browser/ticks.agcb")
+# and compares what the page shows, and its exit code. A slice of 0 goes back to
+# the page after each turn.
+browser-check: (_browser-page justfile_directory() + "/fixtures/browser/ticks.agcb")
     #!/usr/bin/env bash
     set -euo pipefail
-    chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1)}
+    chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
+    [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
     coproc server { exec python3 -u -m http.server -b 127.0.0.1 -d target/browser 0 2>/dev/null; }
     profile=$(mktemp -d)
-    trap 'kill "$server_PID"; rm -rf "$profile"' EXIT
+    trap 'kill "$server_PID" || true; rm -rf "$profile" || true' EXIT
     read -r line <&"${server[0]}"
     [[ $line =~ port\ ([0-9]+) ]]
     timeout 120 "$chrome" --headless=new --no-sandbox --user-data-dir="$profile" \
-        --virtual-time-budget=10000 --dump-dom "http://127.0.0.1:${BASH_REMATCH[1]}/" \
+        --virtual-time-budget=10000 --dump-dom "http://127.0.0.1:${BASH_REMATCH[1]}/?slice=0" \
         2>"$profile/log" > target/browser/shown.html || { cat "$profile/log" >&2; exit 1; }
     sed -n '/<pre id="output"/,/^<\/pre>/{s/.*<pre /<pre /;p}' target/browser/shown.html |
         diff <(printf '<pre id="output" data-exit="3">'; cat fixtures/browser/ticks.stdout; echo '</pre>') -

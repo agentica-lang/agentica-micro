@@ -49,8 +49,9 @@ memory moves when it grows, so JavaScript makes its views again after each call.
 
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
 and `just browser-check` compares what the page shows in a headless Chrome. The
-output is in the page, and the exit code in `data-exit` of `#output`. The
-program has 256 MiB, no stdin and no network.
+output is in the page, its last 1 MiB, and the exit code in `data-exit` of
+`#output`, or `failed` when the page or the module stopped. The program has 256
+MiB, no stdin and no network.
 
 ## ESP32-S3
 
