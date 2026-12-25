@@ -132,7 +132,7 @@ host module Canvas
   # A frame with the last tree again, under a new version that it gives.
   def same_tree(heard: Int) -> Int
 
-  # The next widget of the tree, each one before its children; `ui/wire.agc`
+  # The next widget of the tree, each one before its children; `pkg/ui/wire`
   # has the numbers. RUNTIME-HOST for one that does not fit where it is, or
   # past 2,000 widgets, 256 KiB of text or 14 levels.
   def widget(kind: Int, flags: Int, value: Int, children: Int, texts: List[String]) -> Void

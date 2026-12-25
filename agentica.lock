@@ -33,6 +33,14 @@ commit = "13f26a12062a9d1f89a9caabcd89658d702a3818"
 hash = "sha256:f1fea348207750e475ab259e8a083370e3f40c287be34fbc91852ae4809341c4"
 
 [[package]]
+name = "elm-loop"
+git = "https://github.com/agentica-lang/packages"
+subdir = "elm-loop"
+tag = "elm-loop-0.1.0"
+commit = "259fda47df9f05632168ed8229a07c5252947258"
+hash = "sha256:beb9705c5190a8d7317d24d72f403cbd431fb8d981a24da79e9bd64e591c3b59"
+
+[[package]]
 name = "game-loop"
 git = "https://github.com/agentica-lang/packages"
 subdir = "game-loop"
@@ -65,11 +73,12 @@ commit = "13f26a12062a9d1f89a9caabcd89658d702a3818"
 hash = "sha256:17539bf97bee94dd163bffc30d2620b3472485337f20b7490b28812071aaccb1"
 
 [[package]]
-name = "tui"
-git = "https://github.com/agentica-lang/agentica-tui"
-tag = "0.3.0"
-commit = "389bdecc6c97c26992ec1ca79876f9a45d7fa42f"
-hash = "sha256:29d229d6db6b7ef06a4a9daadb00a51710baadbb85ad3d440e0b204f21557808"
+name = "ui"
+git = "https://github.com/agentica-lang/packages"
+subdir = "ui"
+tag = "ui-0.1.0"
+commit = "975307a9d6a578b360478b91f1e41b5ecdcde71f"
+hash = "sha256:9b6bd6647abdce7a9e105d368c965cea3aa3a5be0c6dffce79d0cf52b736a21a"
 
 [[package]]
 name = "websocket-client-micro"

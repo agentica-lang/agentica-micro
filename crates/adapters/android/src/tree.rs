@@ -10,7 +10,7 @@ const MAX_TEXT: usize = 256 * 1024;
 const MAX_LEVELS: usize = 14;
 
 /// How many children and texts a widget has, by its kind: the numbers of
-/// `boards/android/ui/wire.agc` and `Tree.java`. An option is a view too.
+/// `pkg/ui/wire` (the package `ui`) and `Tree.java`. An option is a view too.
 const KINDS: [(Children, usize); 14] = [
     (Children::Any, 0),        // row
     (Children::Any, 0),        // column

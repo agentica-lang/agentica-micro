@@ -99,8 +99,8 @@ sleep 1; adb pull $folder profile  # vm-1.txt is the app, the others are of Link
   it was not written. The rows are in files because the log cuts long lines.
 
 A frame is shapes or a tree of Android's own widgets, for the UI kit
-(`boards/android/ui.agc`; its loop is `pkg/tui/loop`, so `agentica install`
-comes before `agentica compile`). `ui/wire.agc` gives each part a line,
+(`boards/android/ui.agc`, over the package `ui`, so `agentica install`
+comes before `agentica compile`). `pkg/ui/wire` gives each part a line,
 `src/tree.rs` checks the tree and its limits, `Tree.java` reads it and
 `Widgets.java` makes and updates the views, by their place in the tree. A press
 comes back with the version of the tree that the finger came down on
@@ -113,7 +113,8 @@ letter. Each value that a widget sends has a number, and a tree has the last one
 the program answered: a widget takes the value of the tree only when all of its
 own are answered and no finger is on it (`Echo.java`).
 
-A new kind of widget changes `ui/wire.agc`, `src/tree.rs`, `Tree.java` and
+A new kind of widget is first a release of the package `ui` (`src/wire.agc`),
+which numbers it, then changes `src/tree.rs`, `Tree.java` and
 `Widgets.java`, and gets a part in `fixtures/android/widgets.agc` or
 `values.agc` (those with a value) and a page in `storybook.agc`. The first tree of each is its `.frame`
 (checked by `cargo test`) and its `.tree` (the same words read by `TreeCheck`,

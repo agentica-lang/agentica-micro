@@ -14,6 +14,12 @@
   be on one phone, each with its own `Store`.
 - `MICRO_APP_RES` gives that app a `res` folder of its own, with its icon.
 
+### Changed
+
+- The widgets and the loop of the Android UI kit come from the package `ui`,
+  and agentica-tui is no longer needed: run `agentica install` again.
+  `boards/android/ui.agc` gives the same names, and no program changes.
+
 ### Fixed
 
 - Three values that Android `Canvas.vulkan` gave to Vulkan were wrong by its
