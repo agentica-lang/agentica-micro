@@ -1,11 +1,15 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_macros)]
 #![allow(clippy::unwrap_used, clippy::panic)]
 //! `Builtin::call_in_place` is the same call as `call_metered`: the value and
-//! the units are equal, and where it gives nothing the arguments stay.
+//! the units are equal, and where it gives nothing, a full heap included, the
+//! arguments stay.
 
 use micro_builtins::{Env, Outcome, Stdin, link};
-use micro_testkit::FakeHost;
+use micro_testkit::{Counting, FakeHost};
 use micro_value::{List, Map, TextCursor, Value};
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
 
 fn list(items: &[i64]) -> Value {
     let items = List::try_build(items.len(), items.iter().map(|n| Value::int(*n)));
@@ -78,5 +82,31 @@ fn the_short_way_gives_what_the_long_way_gives() {
         assert_eq!(debug(&window[..1]), debug(&[value]), "{key}");
         assert_eq!(debug(&window[1..]), debug(&args[1..]), "{key}");
         assert_eq!((spent, metered), (Some(*units), *units), "{key}");
+    }
+}
+
+/// Every room that is too small, up to the first that is enough.
+#[test]
+fn a_full_heap_gives_nothing_and_keeps_the_arguments() {
+    let long = Value::try_string(&"k".repeat(640)).unwrap();
+    let rows = [
+        ("List.append", vec![list(&[1; 40]), Value::int(3)]),
+        ("Map.put", vec![map(&Value::int(1)), long, Value::int(0)]),
+    ];
+    for (key, mut window) in rows {
+        let entry = link(key, u32::try_from(window.len()).unwrap()).unwrap();
+        let given = debug(&window);
+        let mut room = 0;
+        loop {
+            let before = Counting::live();
+            let spent = Counting::with_limit(room, || entry.call_in_place(&mut window));
+            if spent.is_some() {
+                break;
+            }
+            assert_eq!(Counting::live(), before, "{key} with {room} bytes");
+            assert_eq!(debug(&window), given, "{key} with {room} bytes");
+            room += 8;
+        }
+        assert!(room > 0, "{key} asked for no memory");
     }
 }

@@ -23,6 +23,12 @@
 
 ### Changed
 
+- Programs run faster, with the same steps and results. On an Android phone of
+  2018 the benchmark programs take 24 to 74 % less time than with 0.5.0: 62 %
+  less for one that draws with many small functions, 61 % less for calls, 44 %
+  less for lists and 26 % less for strings.
+- The `clones` and `drops` of `just profile` are lower: the numbers, Bools and
+  nils that a function leaves in its registers when it ends do not count.
 - The widgets of the Android UI kit come from the package `ui`, and its loop
   from `elm-loop`. agentica-tui is no longer needed: run `agentica install`
   again.

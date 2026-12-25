@@ -207,6 +207,8 @@ fn a_turn_ends_at_a_step_when_its_budget_is_spent() {
 fn a_program_stops_at_the_same_points_and_gives_the_same_result() {
     let app: &[u8] = include_bytes!("../../../../fixtures/bench/app.agcb");
     let world: &[u8] = include_bytes!("../../../../fixtures/bench/world.agcb");
+    let app = (app, "app 20: 6213 15\n");
+    let world = (world, "world 20: 73 7990 69\n");
     let rows = [
         (app, 1, (19294, 59352)),
         (app, 7, (6430, 59352)),
@@ -215,7 +217,7 @@ fn a_program_stops_at_the_same_points_and_gives_the_same_result() {
         (world, 7, (20959, 238140)),
         (world, TURN_STEPS, (121, 238140)),
     ];
-    for (bytes, budget, expected) in rows {
+    for ((bytes, stdout), budget, expected) in rows {
         let mut vm = Vm::load(bytes).unwrap();
         let mut host = FakeHost::new();
         let mut turns = 1;
@@ -227,8 +229,7 @@ fn a_program_stops_at_the_same_points_and_gives_the_same_result() {
         };
         assert_eq!(end, Status::Finished(Exit::Code(0)));
         assert_eq!((turns, vm.steps()), expected, "{budget}");
-        let stdout = String::from_utf8_lossy(host.stdout());
-        assert!(["app 20: 6213 15\n", "world 20: 73 7990 69\n"].contains(&&*stdout));
+        assert_eq!(String::from_utf8_lossy(host.stdout()), stdout, "{budget}");
     }
 }
 

@@ -22,7 +22,7 @@ def handed(number: Int) -> Bool
 end
 
 # main has 3 registers: the pin in R2 of grab, and of handed when it makes
-# its tail call, sits just under the floor.
+# its tail call, is the last that the caller and the callee share.
 def main() -> Void
   puts(1 + 2)
   puts(grab(0))

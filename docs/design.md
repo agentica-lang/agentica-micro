@@ -386,9 +386,10 @@ retries the call.
 
 ### Numbers and strings
 
-`Float.floor`, `ceil`, `round` and `Math.sqrt` work directly on the bit pattern
-of the number, and their results are exact. `Math.exp`, `log`, `log10`, `sin`
-and `cos` use `libm`. For a finite result, the last bit can differ from the C
+`Float.floor`, `ceil` and `round` work directly on the bit pattern of the
+number, and their results are exact. `Math.sqrt`, `exp`, `log`, `log10`, `sin`
+and `cos` use `libm`. Its `sqrt` is correctly rounded, so it is equal to that of
+the C VM. For a finite result of the others, the last bit can differ from the C
 VM's system math library. A negative argument to a logarithm fails at the
 argument's span. For a logarithm, either signed zero gives negative infinity. An
 `exp` overflow gives positive infinity.
@@ -565,9 +566,10 @@ The rows `total`, `fn`, `file`, `builtin`, `op` and `pair` have the names and
 the meaning of the C VM's (`docs/vm/08-loader-and-cli.md` §9). The steps and
 calls of each function, the opcodes and their pairs are equal. The differences:
 
-- `clones` and `drops` are only here: the values cloned and let go, numbers and
-  the nil of an empty register too. VMs that run at once in one process share
-  this count.
+- `clones` and `drops` are only here: the values cloned and let go, numbers
+  too. The numbers, Bools and nils that a frame leaves in its registers when it
+  ends are not let go, so they do not count. VMs that run at once in one process
+  share this count.
 - A builtin that waits runs again when it wakes. It counts once here, and once
   for each run in the C VM. So does its `call-builtin`. One that never wakes has
   time and no call.
