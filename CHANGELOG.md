@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Added
 
 - Android `Scene` (`boards/android/scene.agc`): simple 3D with Vulkan. A
@@ -53,10 +55,10 @@
 
 ### Fixed
 
-- Three values that Android `Canvas.vulkan` gave to Vulkan were wrong by its
+- Three values that `AndroidCanvas.vulkan` gave to Vulkan were wrong by its
   specification: the kind of the view of a screen image, the stage that waits
   for an uploaded image, and what happens to a stencil that is not there.
-- With Android `Canvas.vulkan`, the last frame is drawn again after the app
+- With `AndroidCanvas.vulkan`, the last frame is drawn again after the app
   comes back or its size changes, and when Vulkan did not show it. A program
   that draws only when something happens had an empty screen.
 - An Android program that goes on in a new activity, such as after a change of
@@ -402,7 +404,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.5.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.6.0...HEAD
+[0.6.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.5.0...0.6.0
 [0.5.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.4.0...0.5.0
 [0.4.0]:

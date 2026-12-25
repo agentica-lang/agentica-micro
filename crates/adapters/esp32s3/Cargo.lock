@@ -998,7 +998,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "micro-board"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "micro-ports",
  "micro-vm",
@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "micro-builtins"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "libm",
  "micro-diag",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "micro-diag"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "micro-esp32s3"
@@ -1037,29 +1037,29 @@ dependencies = [
 
 [[package]]
 name = "micro-format"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "micro-diag",
 ]
 
 [[package]]
 name = "micro-ports"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "micro-testkit"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "micro-ports",
 ]
 
 [[package]]
 name = "micro-value"
-version = "0.5.0"
+version = "0.6.0"
 
 [[package]]
 name = "micro-vm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "micro-builtins",
  "micro-diag",
