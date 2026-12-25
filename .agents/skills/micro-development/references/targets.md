@@ -47,10 +47,21 @@ call each other with numbers and places in the memory of the module, in
 memory moves when it grows, so JavaScript makes its views again after each call.
 `Instant` and `SystemTime` panic on this target: the time comes from the page.
 
+`Canvas` draws with WebGL2 (`page/webgl.js`), with the quads that Vulkan has and
+its shaders written again: change both. At each refresh of the screen the page
+paints the frame that waits and lets the program go on. The last frame stays
+when the program ends or fails, and is painted again when the window has other
+sides, as the browser then clears it. There is no other painter, so a shape that
+cannot be drawn is left out with a warning in the console, and the rest of the
+frame is there. Texts, `Canvas.load` and input are not there yet.
+
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
-and `just browser-check` compares what the page shows in a headless Chrome. The
-output is in the page, its last 1 MiB, and the exit code in `data-exit` of
-`#output`, or `failed` when the page or the module stopped. The program has 256
+and `just browser-check` compares what the page shows in a headless Chrome: the
+output, and pixels of `fixtures/browser/scene.agc`. `fixtures/browser/bench.agcb`
+shows the frames a second of more and more shapes. The output is in the page,
+over the lower part of the picture if there is one, its last 1 MiB, and the exit
+code in `data-exit` of `#output`, or `failed` when the page or the module
+stopped. The program has 256
 MiB, no stdin and no network.
 
 ## ESP32-S3
