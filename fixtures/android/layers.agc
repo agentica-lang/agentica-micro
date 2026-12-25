@@ -1,6 +1,7 @@
 # The same picture drawn directly and with a layer, at two sizes, and what the
 # calls refuse. The shapes are of each kind, over one another.
 import {Canvas} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 
 COLORS = [0x00000000, 0xFFE0C040, 0xFF4080C0, 0xFFC05050]
 
@@ -98,7 +99,7 @@ def misuse() -> Void
     -> { Canvas.record() },
     -> { Canvas.clear(1) },
     -> { Canvas.present() },
-    -> { drop_number(Canvas.tree(0)) },
+    -> { drop_number(Android.tree(0)) },
   ]
     refused(
       -> {

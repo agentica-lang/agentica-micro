@@ -3,6 +3,7 @@
 # bars, white for a 1, so a film of the screen shows if one is lost, or black.
 # First 20 frames a second, then as many as the screen takes.
 import {Canvas} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 import Shapes from "shapes"
 
 def main() -> Void
@@ -22,7 +23,7 @@ def main() -> Void
       Canvas.wait(50)
     end
   end
-  puts("Vulkan #{Canvas.vulkan(true)}")
+  puts("Vulkan #{Android.vulkan(true)}")
 end
 
 def draw(n: Int) -> Void

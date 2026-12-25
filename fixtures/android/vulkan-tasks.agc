@@ -1,4 +1,5 @@
 import {Canvas} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 
 # Says each event, so the test knows when the program has done all it can.
 def answer() -> Void
@@ -9,7 +10,7 @@ def answer() -> Void
 end
 
 def ask() -> Void
-  puts("vulkan #{Canvas.vulkan(true)}")
+  puts("vulkan #{Android.vulkan(true)}")
 end
 
 def main() -> Void
@@ -17,7 +18,7 @@ def main() -> Void
   Canvas.present()
   _ = Task.spawn(&ask)
   Task.sleep(0)
-  Canvas.vulkan(false)
+  Android.vulkan(false)
   Task.sleep(0)
   _ = Task.spawn(&ask)
   for frame in 2..50

@@ -1,4 +1,5 @@
-//! The `Canvas` host module (`boards/android/canvas.agc`). Drawing writes
+//! The host modules `Canvas` (`canvas/src/canvas.agc`) and `AndroidCanvas`
+//! (`canvas-android/src/canvas.agc`). Drawing writes
 //! words into a list; `present` hands the list to the surface, and parks the
 //! task to the next turn, or until the UI thread has taken the one before.
 //! `wait` parks until there is an event.
@@ -777,10 +778,10 @@ fn with_registry<R>(
             Void,
             calls[10],
         ),
-        function("Canvas.tree", &[Int], Int, calls[11]),
-        function("Canvas.same_tree", &[Int], Int, calls[12]),
+        function("AndroidCanvas.tree", &[Int], Int, calls[11]),
+        function("AndroidCanvas.same_tree", &[Int], Int, calls[12]),
         function(
-            "Canvas.widget",
+            "AndroidCanvas.widget",
             &[Int, Int, Int, Int, HostType::List(&String)],
             Void,
             calls[13],
@@ -788,9 +789,9 @@ fn with_registry<R>(
         function("Canvas.present", &[], Void, calls[14]),
         function("Canvas.wait", &[Int], Void, calls[15]),
         function("Canvas.event", &[], EVENT, calls[16]),
-        function("Canvas.keyboard", &[Bool], Void, calls[17]),
+        function("AndroidCanvas.keyboard", &[Bool], Void, calls[17]),
         function("Canvas.load", &[String], IMAGE, calls[18]),
-        function("Canvas.vulkan", &[Bool], Bool, calls[19]),
+        function("AndroidCanvas.vulkan", &[Bool], Bool, calls[19]),
         function("Canvas.present_waits", &[Bool], Void, calls[20]),
         function(
             "Canvas.sheet",

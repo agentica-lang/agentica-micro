@@ -509,6 +509,46 @@ mod tests {
         })
     }
 
+    #[test]
+    fn the_last_sensors_subscription_is_the_one_used() {
+        use crate::surface::{Event, Surface};
+        use std::sync::{Arc, Mutex};
+
+        let program = include_bytes!("../../../../fixtures/android/sensors.agcb");
+        let fake = Fake::new(None);
+        let surface = Arc::new(Surface::new());
+        assert!(surface.begin(0));
+        surface.resize(400.0, 800.0, 800.0);
+        surface.push(Event::Sensor(1, 1.0, 2.0, 3.0));
+        surface.push(Event::Back);
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let lines = Arc::clone(&log);
+        let run_surface = Arc::clone(&surface);
+        let phone = &fake;
+        let result = std::thread::scope(|scope| {
+            let running = scope.spawn(move || {
+                crate::run::run(
+                    program,
+                    run_surface,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(phone),
+                    Arc::new(move |line| lines.lock().unwrap().push(line.to_string())),
+                )
+            });
+            while !running.is_finished() {
+                let _ = surface.take();
+                std::thread::yield_now();
+            }
+            running.join().unwrap()
+        });
+        assert_eq!(result, Ok(()));
+        let said: Vec<String> = log.lock().unwrap().clone();
+        assert_eq!(said, ["Msg.Last(Reading.Gyro(1.0, 2.0, 3.0))"]);
+    }
+
     /// The fixture screen over the bridge: a sensor reading reaches the
     /// tree, Paste reads the fake clipboard through the command, and
     /// toggling the subscription off stops the readings.

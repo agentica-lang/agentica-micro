@@ -63,7 +63,7 @@ them.
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
 | `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
-| `micro-android` (`adapters/android`) | The `Canvas` host module, the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes a frame (one waits at most; the contract is on `present` in `boards/android/canvas.agc`), and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). `Scene` puts its meshes in the same frame, and only Vulkan draws them (`boards/android/scene.agc`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. | hosted, link, vm, ports |
+| `micro-android` (`adapters/android`) | The host modules `Canvas` and `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). `Scene` puts its meshes in the same frame, and only Vulkan draws them (`boards/android/scene.agc`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. | hosted, link, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -1014,6 +1014,12 @@ Crates live under `crates/core/` (`micro-<name>`), `crates/adapters/<target>/`,
 than from this page. The conventions a listing cannot show:
 
 - `boards/<board>/*.agc` are the host module declarations programs import.
+- `canvas/` and `canvas-android/` are packages, as a UI kit for another
+  platform takes them too: `Canvas` is what any screen has, `AndroidCanvas`
+  what only Android has. The root manifest is their workspace, so a program
+  here reads them from their folder. Outside, `micro` brings the ones of the
+  tags in that manifest: a change of one is a new tag there.
+  `boards/android/canvas.agc` re-exports both.
 - The GameKit libraries (game-loop, camera-2d, collision-2d, animation,
   particles-2d, tilemap) are external packages of agentica-lang/packages,
   pinned by tag in the root `agentica.toml`; `pathfinding-2d` is published

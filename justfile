@@ -242,13 +242,13 @@ android_build_tools := "35.0.0"
 android_platform := "android-35"
 android_ndk := "27.2.12479018"
 
-# Type-checks the modules and programs of the Android app. Installs the package
-# of agentica.toml that the UI kit uses. CI runs it.
+# Type-checks the modules and programs of the Android app. Installs the packages
+# of agentica.toml, as the UI kit uses `ui` and `elm-loop`. CI runs it.
 android-check: _agentica-pin
     #!/usr/bin/env bash
     set -euo pipefail
     {{agentica}} install
-    for file in boards/android/*.agc fixtures/android/*.agc; do
+    for file in canvas*/src/*.agc boards/android/*.agc fixtures/android/*.agc; do
         {{agentica}} check "$file"
     done
 

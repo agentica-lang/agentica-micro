@@ -24,7 +24,10 @@ with a hyphen makes a GitHub pre-release.
    `## [X.Y.Z] - YYYY-MM-DD` with the PR date. Leave an empty
    `## [Unreleased]` above it. Link Unreleased to `compare/X.Y.Z...HEAD`
    and the version to `compare/PREVIOUS...X.Y.Z`. Check the install examples.
-3. Run `just verify`. Wait for review and green CI.
+3. For each member of `[workspace]` in the root `agentica.toml`, the tag that
+   its dependency names must exist, and `git diff TAG -- FOLDER` be empty. If
+   not, the owner makes a new tag first, and the manifest names it.
+4. Run `just verify`. Wait for review and green CI.
 
 ## Dry run
 

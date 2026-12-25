@@ -13,7 +13,6 @@
   `android-run` and `profile-android` another id and name, so two programs can
   be on one phone, each with its own `Store`.
 - `MICRO_APP_RES` gives that app a `res` folder of its own, with its icon.
-
 - Android `Canvas.sheet(image, columns, cell, inset, size, foot)` and
   `Canvas.cell(sheet, index, x, y, scale, turn, tint)` draw a cell of an image
   by its number. The picture is that of `Canvas.sprite_atlas`, with less work
@@ -24,7 +23,24 @@
 
 ### Changed
 
-- With Android `Canvas.vulkan`, texts are drawn in the order of the calls and
+- The widgets of the Android UI kit come from the package `ui`, and its loop
+  from `elm-loop`. agentica-tui is no longer needed: run `agentica install`
+  again.
+  `boards/android/ui.agc` gives the same names, and no program changes.
+- **Breaking:** The five functions of `Canvas` that only Android has are now of
+  `AndroidCanvas`, with the same arguments: `Canvas.vulkan`, `keyboard`, `tree`,
+  `same_tree` and `widget` are `AndroidCanvas.vulkan` and so on. Write
+  `Android.vulkan(true)` with
+  `import {AndroidCanvas as Android} from "boards/android/canvas"`, by the path
+  that you use for `Canvas` (`pkg/micro/boards/android/canvas` in a project
+  that takes `micro`), or from `pkg/canvas-android/canvas` in one that has that
+  package in its manifest. Compile again, also a program that only uses the UI
+  kit.
+- `Canvas` and `Event` are the package `canvas`, in this repository, and
+  `AndroidCanvas` the package `canvas-android`. `boards/android/canvas.agc`
+  gives all three, and needs both packages: a copy of it, or an import of it by
+  path from outside the checkout, needs them in the manifest there.
+- With `AndroidCanvas.vulkan`, texts are drawn in the order of the calls and
   no longer over all the shapes, and there is no limit of 64 in a frame. A
   frame that Vulkan cannot draw goes to the Java painter alone, and Vulkan
   draws the next one.
@@ -40,7 +56,7 @@
 - An Android program that goes on in a new activity, such as after a change of
   the font size, keeps Vulkan. The old activity, which may end later, no longer
   takes the window of the new one away.
-- With Android `Canvas.vulkan`, a frame that goes to the Java painter and takes
+- With `AndroidCanvas.vulkan`, a frame that goes to the Java painter and takes
   it long no longer shows after the next one of Vulkan, which now waits for it,
   a second at most. Before Android 12 that is so only for the time of the CPU.
 

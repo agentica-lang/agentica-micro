@@ -7,7 +7,7 @@
 # meshes, then the shapes and texts of `Canvas`, then `Canvas.present()`. The
 # camera and the light stay from one frame to the next, and those of a frame
 # are the last ones set before its `present`, also for what was drawn before.
-# With no `clear` the sky is black. A frame of `Canvas.tree` takes no mesh.
+# With no `clear` the sky is black. A frame of `AndroidCanvas.tree` takes no mesh.
 #
 # Colors are 0xAARRGGBB with an alpha of 0xFF: a mesh is solid. Another alpha
 # is RUNTIME-HOST, as it may get a meaning later.
@@ -19,10 +19,10 @@
 host module Scene
   resource Mesh
 
-  # Whether a frame shows meshes. It is `true` from a `Canvas.vulkan(true)`
-  # that answers `true` until Vulkan goes away: with `Canvas.vulkan(false)`, or
+  # Whether a frame shows meshes. It is `true` from an `AndroidCanvas.vulkan(true)`
+  # that answers `true` until Vulkan goes away: with `AndroidCanvas.vulkan(false)`, or
   # by itself when the device fails. A frame that Vulkan leaves to the Java
-  # painter (see `Canvas.vulkan`) shows no meshes. It costs little: a program
+  # painter (see `AndroidCanvas.vulkan`) shows no meshes. It costs little: a program
   # with something else to show asks at each frame. A run may start before its
   # window is there, so ask Vulkan again for some frames.
   #

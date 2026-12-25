@@ -59,7 +59,8 @@ runs on its own thread; `src/surface.rs` is what it shares with the UI thread.
 `surface.rs` has an event or the time is up. It gives no event, so a cancel
 loses none. A new size is an event too (`Resize`), kept until the program reads
 it: one that comes between a read of the size and the wait is not missed.
-The `Canvas` host module (`boards/android/canvas.agc`) writes each frame as a
+The host modules `Canvas` and `AndroidCanvas` (the packages `canvas/` and
+`canvas-android/` of this repository) write each frame as a
 list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
@@ -101,8 +102,8 @@ sleep 1; adb pull $folder profile  # vm-1.txt is the app, the others are of Link
   it was not written. The rows are in files because the log cuts long lines.
 
 A frame is shapes or a tree of Android's own widgets, for the UI kit
-(`boards/android/ui.agc`; its loop is `pkg/tui/loop`, so `agentica install`
-comes before `agentica compile`). `ui/wire.agc` gives each part a line,
+(`boards/android/ui.agc`, over the package `ui`, so `agentica install`
+comes before `agentica compile`). `pkg/ui/wire` gives each part a line,
 `src/tree.rs` checks the tree and its limits, `Tree.java` reads it and
 `Widgets.java` makes and updates the views, by their place in the tree. A press
 comes back with the version of the tree that the finger came down on
@@ -115,7 +116,8 @@ letter. Each value that a widget sends has a number, and a tree has the last one
 the program answered: a widget takes the value of the tree only when all of its
 own are answered and no finger is on it (`Echo.java`).
 
-A new kind of widget changes `ui/wire.agc`, `src/tree.rs`, `Tree.java` and
+A new kind of widget is first a release of the package `ui` (`src/wire.agc`),
+which numbers it, then changes `src/tree.rs`, `Tree.java` and
 `Widgets.java`, and gets a part in `fixtures/android/widgets.agc` or
 `values.agc` (those with a value) and a page in `storybook.agc`. The first tree of each is its `.frame`
 (checked by `cargo test`) and its `.tree` (the same words read by `TreeCheck`,
@@ -170,7 +172,7 @@ To check it, use a scene with another shape in each corner, both
 landscape sides and upside down: a symmetric one hides a turn. The log
 has the size and the turn of the images, and `dumpsys SurfaceFlinger`
 says `DEVICE` for the surface when the GPU does not compose it.
-`Canvas.vulkan(true)` answers true only once that renderer is
+`AndroidCanvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
 an image the frame does not hold, one sampling more textures than
@@ -214,7 +216,7 @@ buffer, sorted by mesh, so each mesh is one draw whatever its parts. A mesh is
 uploaded at the first frame that shows it, and freed at a frame after the
 program and the frames have dropped it, or when Vulkan fails. One that the
 program keeps stays while it draws in 2D, as it may show it again; so does the
-depth buffer, until the swapchain goes. `Canvas.vulkan(false)` frees all the meshes.
+depth buffer, until the swapchain goes. `AndroidCanvas.vulkan(false)` frees all the meshes.
 
 `Scene.available` is true also while a hidden app has no window. Back from
 there, Java takes the frames until the renderer has its window, so the program
@@ -248,8 +250,8 @@ so one that moves slowly goes a pixel at a time. The view of Java over the
 surface draws nothing meanwhile: on the Moto G6 Plus one text that changed there
 in each frame cost 4 ms of `RenderThread` and 1.6 of the UI thread.
 
-With no Vulkan (or the intent extra off) `Canvas.vulkan(true)` answers false and
-the next case is the untouched Canvas demo. Two known limits: an acquire timeout
+With no Vulkan (or the intent extra off) `AndroidCanvas.vulkan(true)` answers
+false and the next case is the untouched Canvas demo. Two known limits: an acquire timeout
 drops that frame silently (the program has already presented), and after a
 relaunch the backend needs the fresh `Gpu` surface of the new activity — until
 it arrives, the Canvas demo is what runs. The shapes program below is the
@@ -310,7 +312,7 @@ coordinator's final pass on the Moto, over this whole list in one
 integrated build, is still pending; do not read the paper check
 above as that pass.
 
-`Canvas.keyboard` is a request that the UI thread picks up once a frame. A
+`AndroidCanvas.keyboard` is a request that the UI thread picks up once a frame. A
 keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that
 text and turns each edit into Backspaces and new Text; `Keyboard.java` connects
 it to Android. `just android` runs `TypedCheck` over it: a new kind of edit gets

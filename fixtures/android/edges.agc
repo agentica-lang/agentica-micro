@@ -5,12 +5,13 @@
 # (`adb logcat -s agentica`) says which. A capture of each is the same picture,
 # but for the start of a text, which Vulkan moves to a whole pixel.
 import {Canvas} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 import Shapes from "shapes"
 
 def main() -> Void
   sprite = Canvas.image(2, Bytes.from_list([0, 1, 1, 0]).unwrap!, [0xFFF0F0F0, 0xFF3060C0])
   for _ in 1..2
-    Canvas.vulkan(false)
+    Android.vulkan(false)
     show("Java", sprite)
     if Shapes.vulkan()
       show("Vulkan", sprite)

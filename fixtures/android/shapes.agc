@@ -1,5 +1,6 @@
 # Meshes for the `Scene` fixtures, in the format of `Scene.mesh`.
 import {Canvas} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 
 struct Point
   x: Float
@@ -11,7 +12,7 @@ end
 # the answer only once some frames went by.
 def vulkan() -> Bool
   for _ in 1..60
-    return true if Canvas.vulkan(true)
+    return true if Android.vulkan(true)
     Canvas.clear(0xFF000000)
     Canvas.present()
   end

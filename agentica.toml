@@ -1,7 +1,16 @@
 name = "micro"
 
+# The packages of this repository: the root reads them from their folder, and
+# who takes them, or `micro`, by git gets the ones of these tags.
+[workspace]
+repository = "https://github.com/agentica-lang/agentica-micro"
+members = ["canvas", "canvas-android"]
+
 [dependencies]
-tui = { git = "https://github.com/agentica-lang/agentica-tui", tag = "0.3.0" }
+canvas = { git = "https://github.com/agentica-lang/agentica-micro", tag = "canvas-0.2.0", subdir = "canvas" }
+canvas-android = { git = "https://github.com/agentica-lang/agentica-micro", tag = "canvas-android-0.1.1", subdir = "canvas-android" }
+elm-loop = { git = "https://github.com/agentica-lang/packages", tag = "elm-loop-0.1.0", subdir = "elm-loop" }
+ui = { git = "https://github.com/agentica-lang/packages", tag = "ui-0.1.0", subdir = "ui" }
 animation = { git = "https://github.com/agentica-lang/packages", tag = "animation-0.1.0", subdir = "animation" }
 camera-2d = { git = "https://github.com/agentica-lang/packages", tag = "camera-2d-0.1.0", subdir = "camera-2d" }
 collision-2d = { git = "https://github.com/agentica-lang/packages", tag = "collision-2d-0.1.0", subdir = "collision-2d" }

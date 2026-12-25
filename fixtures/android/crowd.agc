@@ -4,6 +4,7 @@
 # program worked on a frame, the longest time from one frame to the next, and
 # the frames a second.
 import {Canvas} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 import Shapes from "shapes"
 
 NORMAL = Crowd(name: "normal", sprites: 60, circles: 60, lines: 40, texts: 10)
@@ -23,7 +24,7 @@ def main() -> Void
     if Shapes.vulkan()
       measure("Vulkan", crowd, images)
     end
-    Canvas.vulkan(false)
+    Android.vulkan(false)
     measure("Java", crowd, images)
   end
 

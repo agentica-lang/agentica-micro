@@ -1,5 +1,5 @@
 //! Vulkan Canvas backend: the program's `Canvas` words on a
-//! `SurfaceView`, behind the `Canvas.vulkan(true)` opt-in.
+//! `SurfaceView`, behind the `AndroidCanvas.vulkan(true)` opt-in.
 //!
 //! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`,
 //! no new dependency (`ash` was rejected for one swapchain).
@@ -37,7 +37,7 @@ pub(crate) use crate::gpu::{Batch, Quad};
 /// frames, even if a command of theirs is still queued or timed out.
 static SESSION: AtomicU64 = AtomicU64::new(0);
 
-/// Every `Canvas.vulkan` call takes the next token. A timed-out or
+/// Every `AndroidCanvas.vulkan` call takes the next token. A timed-out or
 /// superseded `true` request carries a stale token and must never
 /// activate later: the renderer checks the token before answering and
 /// again after preparing, and the caller bumps it (and queues an off)
@@ -142,7 +142,7 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// and also while a hidden app has no window.
 static WANTED: AtomicBool = AtomicBool::new(false);
 
-/// Turns the GPU path on or off at the program's request (`Canvas.vulkan`).
+/// Turns the GPU path on or off at the program's request (`AndroidCanvas.vulkan`).
 /// `true` is answered only once a renderer runs and its probe passed; a
 /// failure later is silent and the Java painter resumes by itself. This
 /// never spawns the renderer: the window that arrives from JNI does
