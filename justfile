@@ -117,24 +117,34 @@ _browser-page PROGRAM:
     cp target/wasm32-unknown-unknown/release/micro_browser.wasm target/browser/micro.wasm
     cp "$program" target/browser/program.agcb
 
-# Runs a program in the page with Chrome or Chromium (CHROME names another one)
-# and compares what the page shows, and its exit code. A slice of 0 goes back to
-# the page after each turn.
+# What the page shows in Chrome or Chromium (CHROME names another one): a program
+# to its end with its exit code, and a page with no program. A slice of 0 goes
+# back to the page after each turn.
 browser-check: (_browser-page justfile_directory() + "/fixtures/browser/ticks.agcb")
     #!/usr/bin/env bash
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
+    mkdir target/browser/none
+    cp target/browser/{index.html,micro.js,micro.wasm} target/browser/none/
     coproc server { exec python3 -u -m http.server -b 127.0.0.1 -d target/browser 0 2>/dev/null; }
-    profile=$(mktemp -d)
-    trap 'kill "$server_PID" || true; rm -rf "$profile" || true' EXIT
+    work=$(mktemp -d)
+    trap 'kill "$server_PID" || true; rm -rf "$work" || true' EXIT
     read -r line <&"${server[0]}"
     [[ $line =~ port\ ([0-9]+) ]]
-    timeout 120 "$chrome" --headless=new --no-sandbox --user-data-dir="$profile" \
-        --virtual-time-budget=10000 --dump-dom "http://127.0.0.1:${BASH_REMATCH[1]}/?slice=0" \
-        2>"$profile/log" > target/browser/shown.html || { cat "$profile/log" >&2; exit 1; }
-    sed -n '/<pre id="output"/,/^<\/pre>/{s/.*<pre /<pre /;p}' target/browser/shown.html |
-        diff <(printf '<pre id="output" data-exit="3">'; cat fixtures/browser/ticks.stdout; echo '</pre>') -
+    page=http://127.0.0.1:${BASH_REMATCH[1]}
+    # shows NAME PATH EXIT: the output in the page is that of stdin.
+    shows() {
+        { printf '<pre id="output" data-exit="%s">' "$3"; cat; echo '</pre>'; } > "$work/$1.want"
+        timeout 120 "$chrome" --headless=new --no-sandbox --user-data-dir="$work/$1" \
+            --virtual-time-budget=10000 --dump-dom "$page/$2?slice=0" \
+            2>"$work/$1.log" > "$work/$1.html" || { cat "$work/$1.log" >&2; return 1; }
+        sed -n '/<pre id="output"/,/^<\/pre>/{s/.*<pre /<pre /;p}' "$work/$1.html" | diff "$work/$1.want" -
+    }
+    shows none none/ failed <<< "Error: program.agcb: 404 File not found" &
+    none=$!
+    shows ticks "" 3 < fixtures/browser/ticks.stdout
+    wait "$none"
 
 # Reruns the Python peers and fails if a grid they write changes. Not part of
 # verify: it needs python3, which the Rust steps do not.
