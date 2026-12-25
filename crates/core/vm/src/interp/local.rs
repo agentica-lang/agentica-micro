@@ -114,6 +114,12 @@ fn put_copy(
     Ok(())
 }
 
+#[inline(always)]
+fn field(value: &Value, at: u16) -> Result<&Value, Fault> {
+    let (_, fields) = value.as_struct().ok_or(WRONG_TAG)?;
+    fields.get(usize::from(at)).ok_or(WRONG_TAG)
+}
+
 #[cold]
 fn outside(note: &mut Option<super::Note>, index: i64, len: usize) -> Fault {
     let mut message = String::new();
@@ -190,9 +196,22 @@ impl Vm<'_> {
                     };
                 }
                 Op::Field => {
+                    let chain = |pc: usize| {
+                        let next = code.get(pc).map(Instr::read)?;
+                        ((next.op, next.a, next.b) == (Op::Field, i.a, i.a)).then_some(next.c)
+                    };
                     put_copy(registers, i.a, |registers| {
-                        let (_, fields) = get(registers, i.b)?.as_struct().ok_or(WRONG_TAG)?;
-                        fields.get(usize::from(i.c)).ok_or(WRONG_TAG)
+                        let mut value = field(get(registers, i.b)?, i.c)?;
+                        // `a.b.c` is `field d,a,b; field d,d,c`: with `d`
+                        // written again at once, `c` is read in place, with
+                        // no copy of `b`.
+                        if value.as_struct().is_some() && !one {
+                            while let Some(c) = chain(pc) {
+                                pc = pc.saturating_add(1);
+                                value = field(value, c)?;
+                            }
+                        }
+                        Ok(value)
                     })?;
                 }
                 Op::Payload => {

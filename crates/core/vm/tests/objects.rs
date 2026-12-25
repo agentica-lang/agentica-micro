@@ -98,6 +98,53 @@ fn values_print_and_give_their_fields_and_payloads() {
     }
 }
 
+/// R5 is `One(a: Point(x: 1, y: 2))` and R7 `One(a: R5)`: a chain of fields
+/// into one register, and two fields in a row that are no chain.
+#[test]
+fn a_chain_of_fields_reads_the_last_and_keeps_what_is_not_its_own() {
+    let build = [
+        op(STRUCT, 1, 3, 0),
+        op(MOVE, 5, 1, 0),
+        op(STRUCT, 5, 5, 2),
+        op(STRUCT, 7, 5, 2),
+    ];
+    let rows: [(&[[u16; 4]], &str); 9] = [
+        (&[op(FIELD, 1, 5, 0), op(FIELD, 1, 1, 1)], "ok 2 steps=1"),
+        (
+            &[op(FIELD, 1, 7, 0), op(FIELD, 1, 1, 0), op(FIELD, 1, 1, 1)],
+            "ok 2 steps=1",
+        ),
+        (
+            &[op(FIELD, 1, 7, 0), op(FIELD, 1, 1, 0)],
+            "ok Point(x: 1, y: 2) steps=1",
+        ),
+        // `x = a.b; y = x.c`, and `x` is read later.
+        (
+            &[op(FIELD, 8, 5, 0), op(FIELD, 1, 8, 1), op(MOVE, 1, 8, 0)],
+            "ok Point(x: 1, y: 2) steps=1",
+        ),
+        // The second reads another register than the one just written.
+        (
+            &[op(FIELD, 1, 7, 0), op(FIELD, 1, 5, 0)],
+            "ok Point(x: 1, y: 2) steps=1",
+        ),
+        // A step between the two is charged.
+        (
+            &[op(FIELD, 1, 5, 0), op(STEP, 2, 0, 0), op(FIELD, 1, 1, 1)],
+            "ok 2 steps=3",
+        ),
+        (&[op(FIELD, 1, 7, 0), op(FIELD, 1, 1, 1)], TAG),
+        (
+            &[op(FIELD, 1, 5, 0), op(FIELD, 1, 1, 1), op(FIELD, 1, 1, 0)],
+            TAG,
+        ),
+        (&[op(FIELD, 1, 5, 1), op(FIELD, 1, 1, 0)], TAG),
+    ];
+    for (code, want) in rows {
+        assert_eq!(answer(&[&build, code].concat()), want, "{code:?}");
+    }
+}
+
 #[test]
 fn an_update_changes_the_named_fields_of_a_copy() {
     let code = [
