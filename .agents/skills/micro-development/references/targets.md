@@ -159,19 +159,32 @@ are smooth, as those of the Java painter. Those of a plain rect and of
 a polygon are hard, so two that touch show no seam. The quads are
 grouped into runs by texture, with the texture cache's bookkeeping
 (bounded: 1,024 textures, 24 MiB, least-recently-used eviction that
-never names a texture the frame being drawn samples). One pipeline serves
-all; a shape samples nothing, so only a sprite of another image cuts a
-run, and one with no sprite binds a 1x1 white texture. To check the
-edges, `fixtures/android/edges.agcb` shows one still frame by each
-painter in turn. For the cost, `crowd.agcb` logs a line for a normal
-and for a heavy frame with each painter. A resize recreates the swapchain at the pixel
-size; the program still sees dp. On a turned screen the images keep
-the sides of the panel and the vertices are drawn turned
-(`Turn` in `src/gpu.rs`), so Android has nothing to turn or stretch.
-To check it, use a scene with another shape in each corner, both
-landscape sides and upside down: a symmetric one hides a turn. The log
-has the size and the turn of the images, and `dumpsys SurfaceFlinger`
-says `DEVICE` for the surface when the GPU does not compose it.
+never names a texture the frame being drawn samples). A shape samples
+nothing, so only a sprite of another image cuts a run, and one with no
+sprite binds a 1x1 white texture. One pipeline serves all but the large
+shapes: on the Adreno 508 a pixel of `canvas.frag` costs 2.5 times one of
+a color alone, also where a shape covers it whole, and a branch in the
+shader does not change that. So a plain rect or the middle of a box, from
+40,000 pixels of the screen on, is a run of its own (`Part` in
+`src/gpu.rs`) with `plain.frag`, and the rim of that box another one. Both
+have `large.vert`: with its lines in `canvas.vert` a frame of small shapes lost
+4 %. A change of pipeline costs 30 to 50 us of the GPU, as each tile
+repeats it, so smaller parts lose. That GPU lowers its clock when a frame
+leaves it time: compare the times of `vkCmdWriteTimestamp` only between
+frames that fill it. It takes some 40 ms to make a pipeline, and each new
+swapchain, as after a turn, makes them all: a `VkPipelineCache` of the device,
+in memory, leaves that to the first of each kind, and serves those of a
+`Scene` too. To check the edges, `fixtures/android/edges.agcb` shows one still
+frame by each painter in turn. For the cost, `crowd.agcb` logs a line for a
+normal frame, for that one behind a menu and behind a card of buttons, and for
+a heavy frame, with each painter. A resize recreates the swapchain at the
+pixel size; the program still sees dp. On a turned screen the images keep the
+sides of the panel and the vertices are drawn turned (`Turn` in `src/gpu.rs`),
+so Android has nothing to turn or stretch. To check it, use a scene with
+another shape in each corner, both landscape sides and upside down: a
+symmetric one hides a turn. The log has the size and the turn of the images,
+and `dumpsys SurfaceFlinger` says `DEVICE` for the surface when the GPU does
+not compose it.
 `AndroidCanvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming

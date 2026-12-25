@@ -245,7 +245,7 @@ mod renderer {
     use super::{
         ACTIVE, Batch, DrawOutcome, Quad, SESSION, WANTED, classify_acquire, classify_present,
     };
-    use crate::gpu::{MAX_TEXTURES, Screen, TextureCache, TextureKey, Turn, Unsupported};
+    use crate::gpu::{MAX_TEXTURES, Part, Screen, TextureCache, TextureKey, Turn, Unsupported};
     use crate::image::Image;
     use crate::letters::{Letters, Unwritten};
     use crate::scene::Drawn;
@@ -681,6 +681,15 @@ mod renderer {
     }
 
     #[repr(C)]
+    struct PipelineCacheCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        initial_data_size: usize,
+        initial_data: *const c_void,
+    }
+
+    #[repr(C)]
     struct BufferCreateInfo {
         s_type: i32,
         next: *const c_void,
@@ -1061,6 +1070,13 @@ mod renderer {
             layout: *mut Handle,
         ) -> Result;
         fn vkDestroyPipelineLayout(device: Handle, layout: Handle, alloc: *const c_void);
+        fn vkCreatePipelineCache(
+            device: Handle,
+            info: *const PipelineCacheCreateInfo,
+            alloc: *const c_void,
+            cache: *mut Handle,
+        ) -> Result;
+        fn vkDestroyPipelineCache(device: Handle, cache: Handle, alloc: *const c_void);
         fn vkCreateGraphicsPipelines(
             device: Handle,
             cache: Handle,
@@ -1387,11 +1403,34 @@ mod renderer {
         /// One present semaphore per image, with the swapchain.
         rendered: Vec<Handle>,
         render_pass: Handle,
-        pipeline: Handle,
-        layout: Handle,
+        canvas: CanvasPipelines,
         format: i32,
         /// What draws meshes into these images, from the first frame with one.
         scene: Option<scene::Target>,
+    }
+
+    /// Each pipeline with its layout.
+    #[derive(Clone, Copy)]
+    struct CanvasPipelines {
+        /// For `Part::Whole`.
+        whole: (Handle, Handle),
+        /// For `Part::Plain` and `Part::Middle`.
+        plain: (Handle, Handle),
+        rim: (Handle, Handle),
+    }
+
+    impl CanvasPipelines {
+        fn of(&self, part: Part) -> (Handle, Handle) {
+            match part {
+                Part::Whole => self.whole,
+                Part::Plain | Part::Middle => self.plain,
+                Part::Rim => self.rim,
+            }
+        }
+
+        fn all(&self) -> [(Handle, Handle); 3] {
+            [self.whole, self.plain, self.rim]
+        }
     }
 
     /// What a pipeline has of its own; the rest is the same for all.
@@ -1432,6 +1471,10 @@ mod renderer {
         physical: Handle,
         family: u32,
         queue: Handle,
+        /// Null when the device gave none. Each swapchain makes its pipelines
+        /// again, and with it only the first of each kind waits for the
+        /// compiler.
+        pipelines: Handle,
         extensions: Extensions,
         window: Option<NativeWindow>,
         extent: Extent2d,
@@ -1640,12 +1683,25 @@ mod renderer {
                         return None;
                     }
                 };
+                let cache_info = PipelineCacheCreateInfo {
+                    s_type: 17,
+                    next: std::ptr::null(),
+                    flags: 0,
+                    initial_data_size: 0,
+                    initial_data: std::ptr::null(),
+                };
+                let mut pipelines: Handle = NULL;
+                let none = std::ptr::null();
+                if vkCreatePipelineCache(device, &cache_info, none, &mut pipelines) != OK {
+                    pipelines = NULL;
+                }
                 Some(Self {
                     instance: NULL,
                     device,
                     physical,
                     family,
                     queue,
+                    pipelines,
                     extensions,
                     window: None,
                     extent: Extent2d {
@@ -2020,7 +2076,7 @@ mod renderer {
                     }
                     slot.1 = framebuffer;
                 }
-                let Some((pipeline, layout)) = self.make_canvas_pipeline(render_pass, None) else {
+                let Some(canvas) = self.make_canvas_pipelines(render_pass, None) else {
                     let mut made: Vec<Handle> = views
                         .iter()
                         .map(|slot| slot.1)
@@ -2051,8 +2107,7 @@ mod renderer {
                         for done in rendered.drain(..) {
                             vkDestroySemaphore(self.device, done, std::ptr::null());
                         }
-                        vkDestroyPipeline(self.device, pipeline, std::ptr::null());
-                        vkDestroyPipelineLayout(self.device, layout, std::ptr::null());
+                        self.destroy_pipelines(&canvas.all());
                         let mut made: Vec<Handle> = views
                             .iter()
                             .map(|slot| slot.1)
@@ -2081,8 +2136,7 @@ mod renderer {
                     views,
                     rendered,
                     render_pass,
-                    pipeline,
-                    layout,
+                    canvas,
                     format,
                     scene: None,
                 }));
@@ -2090,16 +2144,18 @@ mod renderer {
             }
         }
 
-        /// The pipeline of the shapes and sprites, with `depth` for the pass
+        /// The pipelines of the shapes and sprites, with `depth` for the pass
         /// that has a depth buffer.
         // SAFETY: same contract as `make_swapchain`.
-        unsafe fn make_canvas_pipeline(
+        unsafe fn make_canvas_pipelines(
             &self,
             render_pass: Handle,
             depth: Option<&scene::DepthState>,
-        ) -> Option<(Handle, Handle)> {
+        ) -> Option<CanvasPipelines> {
             const VERTEX: Spv<3052> = Spv(*include_bytes!("../shaders/canvas_vert.spv"));
+            const LARGE: Spv<4252> = Spv(*include_bytes!("../shaders/large_vert.spv"));
             const FRAGMENT: Spv<2504> = Spv(*include_bytes!("../shaders/canvas_frag.spv"));
+            const PLAIN: Spv<444> = Spv(*include_bytes!("../shaders/plain_frag.spv"));
             if self.desc_layout.is_null() {
                 return None;
             }
@@ -2109,28 +2165,59 @@ mod renderer {
                 format,
                 offset,
             };
-            let spec = PipelineSpec {
-                name: "canvas",
-                vertex: &VERTEX.0,
-                fragment: &FRAGMENT.0,
-                bindings: &[VertexBinding {
-                    binding: 0,
-                    stride: Quad::SIZE as u32,
-                    input_rate: 1,
-                }],
-                attributes: &[
-                    attribute(0, FLOATS_4, 0),
-                    attribute(1, FLOATS_4, 16),
-                    attribute(2, FLOATS_4, 32),
-                    attribute(3, BYTES_4, 48),
-                ],
+            let bindings = [VertexBinding {
+                binding: 0,
+                stride: Quad::SIZE as u32,
+                input_rate: 1,
+            }];
+            let attributes = [
+                attribute(0, FLOATS_4, 0),
+                attribute(1, FLOATS_4, 16),
+                attribute(2, FLOATS_4, 32),
+                attribute(3, BYTES_4, 48),
+            ];
+            let sets = [self.desc_layout];
+            let spec = |name, vertex, fragment| PipelineSpec {
+                name,
+                vertex,
+                fragment,
+                bindings: &bindings,
+                attributes: &attributes,
                 cull_mode: 0,
                 depth,
-                sets: &[self.desc_layout],
+                sets: &sets,
                 push_constant_bytes: 0,
             };
-            // SAFETY: as this function.
-            unsafe { self.make_pipeline(render_pass, &spec) }
+            let shaders: [(_, &[u8], &[u8]); 3] = [
+                ("canvas", &VERTEX.0, &FRAGMENT.0),
+                ("plain", &LARGE.0, &PLAIN.0),
+                ("rim", &LARGE.0, &FRAGMENT.0),
+            ];
+            let mut made = Vec::new();
+            for (name, vertex, fragment) in shaders {
+                // SAFETY: as this function.
+                match unsafe { self.make_pipeline(render_pass, &spec(name, vertex, fragment)) } {
+                    Some(pipeline) => made.push(pipeline),
+                    None => {
+                        // SAFETY: as this function; nothing uses them yet.
+                        unsafe { self.destroy_pipelines(&made) };
+                        return None;
+                    }
+                }
+            }
+            let [whole, plain, rim] = made.try_into().ok()?;
+            Some(CanvasPipelines { whole, plain, rim })
+        }
+
+        // SAFETY: same contract as `make_swapchain`, with no frame in flight.
+        unsafe fn destroy_pipelines(&self, pipelines: &[(Handle, Handle)]) {
+            for (pipeline, layout) in pipelines {
+                // SAFETY: as this function.
+                unsafe {
+                    vkDestroyPipeline(self.device, *pipeline, std::ptr::null());
+                    vkDestroyPipelineLayout(self.device, *layout, std::ptr::null());
+                }
+            }
         }
 
         // SAFETY: same contract as `make_swapchain`.
@@ -2343,7 +2430,7 @@ mod renderer {
                 let mut pipeline: Handle = NULL;
                 let created = vkCreateGraphicsPipelines(
                     self.device,
-                    NULL,
+                    self.pipelines,
                     1,
                     &info,
                     std::ptr::null(),
@@ -3269,14 +3356,16 @@ mod renderer {
                     return Fallback;
                 }
                 let copied = self.record_texts(self.commands);
-                let (render_pass, framebuffer, pipeline, layout) = match target {
+                let (render_pass, framebuffer, canvas) = match target {
                     None => (
                         swapchain.render_pass,
                         swapchain.views[image as usize].1,
-                        swapchain.pipeline,
-                        swapchain.layout,
+                        swapchain.canvas,
                     ),
-                    Some((_, target)) => target.pass(image as usize),
+                    Some((_, target)) => match target.pass(image as usize) {
+                        Some(pass) => pass,
+                        None => return Fallback,
+                    },
                 };
                 let clears = [ClearValue { color: batch.clear }, scene::CLEAR_DEPTH];
                 let begin_pass = RenderPassBeginInfo {
@@ -3307,21 +3396,23 @@ mod renderer {
                 if let Some((scene, target)) = target {
                     self.draw_scene(scene, target, swapchain);
                 }
-                vkCmdBindPipeline(self.commands, 0, pipeline);
                 let offset = 0u64;
                 vkCmdBindVertexBuffers(self.commands, 0, 1, &quads.handle, &offset);
-                for (run, set) in batch.runs.iter().zip(run_sets.iter()) {
-                    vkCmdBindDescriptorSets(
-                        self.commands,
-                        0,
-                        layout,
-                        0,
-                        1,
-                        set,
-                        0,
-                        std::ptr::null(),
-                    );
-                    vkCmdDraw(self.commands, 6, run.count, 0, run.first);
+                // A change of either has its cost in each tile of the GPU.
+                let (mut pipeline, mut set) = (NULL, NULL);
+                for (run, own) in batch.runs.iter().zip(run_sets.iter()) {
+                    let (wanted, layout) = canvas.of(run.part);
+                    if pipeline != wanted {
+                        pipeline = wanted;
+                        vkCmdBindPipeline(self.commands, 0, pipeline);
+                    }
+                    if !run.part.plain() && set != *own {
+                        set = *own;
+                        let none = std::ptr::null();
+                        vkCmdBindDescriptorSets(self.commands, 0, layout, 0, 1, &set, 0, none);
+                    }
+                    let (first, vertices) = run.part.vertices();
+                    vkCmdDraw(self.commands, vertices, run.count, first, run.first);
                 }
                 vkCmdEndRenderPass(self.commands);
                 if vkEndCommandBuffer(self.commands) != OK {
@@ -3395,8 +3486,7 @@ mod renderer {
                         vkDestroyFramebuffer(self.device, *framebuffer, std::ptr::null());
                         vkDestroyImageView(self.device, *view, std::ptr::null());
                     }
-                    vkDestroyPipeline(self.device, swapchain.pipeline, std::ptr::null());
-                    vkDestroyPipelineLayout(self.device, swapchain.layout, std::ptr::null());
+                    self.destroy_pipelines(&swapchain.canvas.all());
                     vkDestroyRenderPass(self.device, swapchain.render_pass, std::ptr::null());
                     (self.extensions.destroy_swapchain)(
                         self.device,
@@ -3432,6 +3522,9 @@ mod renderer {
                     self.commands = NULL;
                 }
                 if !self.device.is_null() {
+                    // A null one, too.
+                    vkDestroyPipelineCache(self.device, self.pipelines, std::ptr::null());
+                    self.pipelines = NULL;
                     vkDestroyDevice(self.device, std::ptr::null());
                     self.device = NULL;
                 }
@@ -4057,6 +4150,8 @@ mod tests {
         for bytes in [
             include_bytes!("../shaders/canvas_vert.spv") as &[u8],
             include_bytes!("../shaders/canvas_frag.spv"),
+            include_bytes!("../shaders/plain_frag.spv"),
+            include_bytes!("../shaders/large_vert.spv"),
             include_bytes!("../shaders/scene_vert.spv"),
             include_bytes!("../shaders/scene_frag.spv"),
         ] {

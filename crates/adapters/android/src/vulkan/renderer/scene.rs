@@ -10,16 +10,15 @@ use std::ffi::c_void;
 use std::sync::{Arc, Weak};
 
 use super::{
-    AttachmentDescription, AttachmentReference, BYTES_4, BufferCreateInfo, ClearValue, Extent3d,
-    FLOATS_4, FormatProperties, FramebufferCreateInfo, Handle, ImageCreateInfo,
-    ImageViewCreateInfo, MemoryAllocateInfo, MemoryRequirements, NULL, OK, PipelineSpec,
-    RenderPassCreateInfo, Renderer, STAGE_VERTEX, Spv, SubpassDependency, SubpassDescription,
-    Swapchain, VertexAttribute, VertexBinding, vkAllocateMemory, vkBindBufferMemory,
-    vkBindImageMemory, vkCmdBindPipeline, vkCmdBindVertexBuffers, vkCreateBuffer,
-    vkCreateFramebuffer, vkCreateImage, vkCreateImageView, vkCreateRenderPass, vkDestroyBuffer,
-    vkDestroyFramebuffer, vkDestroyImage, vkDestroyImageView, vkDestroyPipeline,
-    vkDestroyPipelineLayout, vkDestroyRenderPass, vkDeviceWaitIdle, vkFreeMemory,
-    vkGetBufferMemoryRequirements, vkGetImageMemoryRequirements,
+    AttachmentDescription, AttachmentReference, BYTES_4, BufferCreateInfo, CanvasPipelines,
+    ClearValue, Extent3d, FLOATS_4, FormatProperties, FramebufferCreateInfo, Handle,
+    ImageCreateInfo, ImageViewCreateInfo, MemoryAllocateInfo, MemoryRequirements, NULL, OK,
+    PipelineSpec, RenderPassCreateInfo, Renderer, STAGE_VERTEX, Spv, SubpassDependency,
+    SubpassDescription, Swapchain, VertexAttribute, VertexBinding, vkAllocateMemory,
+    vkBindBufferMemory, vkBindImageMemory, vkCmdBindPipeline, vkCmdBindVertexBuffers,
+    vkCreateBuffer, vkCreateFramebuffer, vkCreateImage, vkCreateImageView, vkCreateRenderPass,
+    vkDestroyBuffer, vkDestroyFramebuffer, vkDestroyImage, vkDestroyImageView, vkDestroyRenderPass,
+    vkDeviceWaitIdle, vkFreeMemory, vkGetBufferMemoryRequirements, vkGetImageMemoryRequirements,
     vkGetPhysicalDeviceFormatProperties, vkMapMemory,
 };
 use crate::mesh::{self, Mesh};
@@ -115,15 +114,14 @@ pub(super) struct Target {
     framebuffers: Vec<Handle>,
     /// The pipelines, each with its layout.
     meshes: (Handle, Handle),
-    canvas: (Handle, Handle),
+    canvas: Option<CanvasPipelines>,
 }
 
 impl Target {
-    /// The pass, the framebuffer of an image, and the pipeline of the shapes
-    /// with its layout.
-    pub(super) fn pass(&self, image: usize) -> (Handle, Handle, Handle, Handle) {
+    /// The pass, the framebuffer of an image, and the pipelines of the shapes.
+    pub(super) fn pass(&self, image: usize) -> Option<(Handle, Handle, CanvasPipelines)> {
         let framebuffer = self.framebuffers[image];
-        (self.pass, framebuffer, self.canvas.0, self.canvas.1)
+        Some((self.pass, framebuffer, self.canvas?))
     }
 }
 
@@ -318,7 +316,7 @@ impl Renderer {
             pass: NULL,
             framebuffers: Vec::new(),
             meshes: (NULL, NULL),
-            canvas: (NULL, NULL),
+            canvas: None,
         };
         // SAFETY: as this function; `target` has what a failed step left.
         unsafe {
@@ -417,7 +415,7 @@ impl Renderer {
             }
             target.meshes = self.make_mesh_pipeline(target.pass)?;
             let no_depth = DepthState::new(false);
-            target.canvas = self.make_canvas_pipeline(target.pass, Some(&no_depth))?;
+            target.canvas = Some(self.make_canvas_pipelines(target.pass, Some(&no_depth))?);
         }
         Some(())
     }
@@ -540,9 +538,9 @@ impl Renderer {
         let device = self.device;
         // SAFETY: a null handle, of what was not made, is ignored.
         unsafe {
-            for (pipeline, layout) in [target.meshes, target.canvas] {
-                vkDestroyPipeline(device, pipeline, std::ptr::null());
-                vkDestroyPipelineLayout(device, layout, std::ptr::null());
+            self.destroy_pipelines(&[target.meshes]);
+            if let Some(canvas) = target.canvas {
+                self.destroy_pipelines(&canvas.all());
             }
             for framebuffer in &target.framebuffers {
                 vkDestroyFramebuffer(device, *framebuffer, std::ptr::null());
