@@ -49,7 +49,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         widgets = new Widgets(this);
         FrameLayout both = new FrameLayout(this);
         // The GPU SurfaceView goes first, under screen and widgets.
-        // Skipping the extra hands over no window, so Canvas.vulkan keeps
+        // Skipping the extra hands over no window, so AndroidCanvas.vulkan keeps
         // answering false: the forced-failure path of the QA notes.
         boolean vulkan = getIntent() == null || getIntent().getBooleanExtra("vulkan", true);
         if (vulkan) {

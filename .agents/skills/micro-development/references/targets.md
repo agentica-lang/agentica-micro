@@ -59,7 +59,8 @@ runs on its own thread; `src/surface.rs` is what it shares with the UI thread.
 `surface.rs` has an event or the time is up. It gives no event, so a cancel
 loses none. A new size is an event too (`Resize`), kept until the program reads
 it: one that comes between a read of the size and the wait is not missed.
-The `Canvas` host module (`boards/android/canvas.agc`) writes each frame as a
+The host modules `Canvas` and `AndroidCanvas` (the packages `canvas/` and
+`canvas-android/` of this repository) write each frame as a
 list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
@@ -164,7 +165,7 @@ To check it, use a scene with another shape in each corner, both
 landscape sides and upside down: a symmetric one hides a turn. The log
 has the size and the turn of the images, and `dumpsys SurfaceFlinger`
 says `DEVICE` for the surface when the GPU does not compose it.
-`Canvas.vulkan(true)` answers true only once that renderer is
+`AndroidCanvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
 an image the frame does not hold, one past the 65,536-vertex
@@ -194,7 +195,7 @@ buffer, sorted by mesh, so each mesh is one draw whatever its parts. A mesh is
 uploaded at the first frame that shows it, and freed at a frame after the
 program and the frames have dropped it, or when Vulkan fails. One that the
 program keeps stays while it draws in 2D, as it may show it again; so does the
-depth buffer, until the swapchain goes. `Canvas.vulkan(false)` frees all the meshes.
+depth buffer, until the swapchain goes. `AndroidCanvas.vulkan(false)` frees all the meshes.
 
 `Scene.available` is true also while a hidden app has no window. Back from
 there, Java takes the frames until the renderer has its window, so the program
@@ -227,7 +228,7 @@ whole instead of dropping texts, and the log gives the reason of
 each fallback. Leaving
 the case, a fallback, a pause or a new run clears it, so none
 outlasts its frame. With no Vulkan (or the intent extra off)
-`Canvas.vulkan(true)` answers false and the next case is the
+`AndroidCanvas.vulkan(true)` answers false and the next case is the
 untouched Canvas demo. Two known limits: an acquire timeout drops
 that frame silently (the program has already presented), and after
 a relaunch the backend needs the fresh `Gpu` surface of the new
@@ -290,7 +291,7 @@ coordinator's final pass on the Moto, over this whole list in one
 integrated build, is still pending; do not read the paper check
 above as that pass.
 
-`Canvas.keyboard` is a request that the UI thread picks up once a frame. A
+`AndroidCanvas.keyboard` is a request that the UI thread picks up once a frame. A
 keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that
 text and turns each edit into Backspaces and new Text; `Keyboard.java` connects
 it to Android. `just android` runs `TypedCheck` over it: a new kind of edit gets

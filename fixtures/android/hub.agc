@@ -1,4 +1,5 @@
 import {Canvas, Event} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 import Storybook from "storybook"
 import Cores from "link"
 
@@ -458,7 +459,7 @@ end
 # highlight) as balls_demo, presented by Vulkan when it answers true.
 # When it does not, the Canvas demo above is the fallback, unchanged.
 def balls_vulkan_demo() -> Void
-  return balls_demo() if not Canvas.vulkan(true)
+  return balls_demo() if not Android.vulkan(true)
   balls_run(true)
 end
 
@@ -469,7 +470,7 @@ def balls_run(gpu: Bool) -> Void
     event = Canvas.event()
     if leaves?(event)
       if gpu
-        Canvas.vulkan(false)
+        Android.vulkan(false)
       end
       return
     end

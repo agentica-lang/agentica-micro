@@ -593,7 +593,7 @@ mod tests {
     fn a_tree_takes_no_mesh() {
         offered(&|| true, &|| true, |_, _, call| {
             let mesh = mesh(call);
-            call("Canvas.tree", vec![Int(0)]).unwrap();
+            call("AndroidCanvas.tree", vec![Int(0)]).unwrap();
             assert!(call("Scene.draw", at(mesh, 0.0, 0.0, 1.0)).is_err());
         });
     }

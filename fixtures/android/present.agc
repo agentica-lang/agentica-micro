@@ -1,4 +1,5 @@
 import {Canvas} from "../../boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 
 def show(frame: Int) -> Void
   Canvas.clear(frame)
@@ -25,7 +26,7 @@ def main() -> Void
   Canvas.present_waits(false)
   show(4)
   puts("four")
-  puts("vulkan #{Canvas.vulkan(true)}")
+  puts("vulkan #{Android.vulkan(true)}")
   for frame in 5..500
     show(frame)
   end

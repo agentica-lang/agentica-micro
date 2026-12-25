@@ -36,6 +36,7 @@
 
 import {Canvas, Event} from "canvas"
 import {Phone} from "phone"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 import Loop from "pkg/elm-loop/loop"
 import Tree from "pkg/ui/node"
 import Kit from "pkg/ui/ui"
@@ -187,14 +188,14 @@ end
 # may say something else.
 def draw(lines: List[Wire.Line], same: Bool, heard: Int) -> Result[Int]
   if same
-    version = Canvas.same_tree(heard)
+    version = Android.same_tree(heard)
     Canvas.present()
     return ok(version)
   end
 
-  version = Canvas.tree(heard)
+  version = Android.tree(heard)
   for line in lines
-    Canvas.widget(line.kind, Wire.flags(line), line.value, line.children, line.texts)
+    Android.widget(line.kind, Wire.flags(line), line.value, line.children, line.texts)
   end
 
   Canvas.present()

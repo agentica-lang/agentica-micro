@@ -547,7 +547,7 @@ end
 
 ### The keyboard
 
-`Canvas.keyboard(true)` shows the phone's keyboard, and `false` hides it.
+`AndroidCanvas.keyboard(true)` shows the phone's keyboard, and `false` hides it.
 What the user types comes as events: `Text` is put at the cursor, and
 `Backspace` removes the character before it. While the keyboard is open,
 `Canvas.height()` ends above it. A tap opens the keyboard here, and `Enter`
@@ -555,6 +555,7 @@ prints the line to the log:
 
 ```agentica
 import {Canvas, Event} from "boards/android/canvas"
+import {AndroidCanvas as Android} from "pkg/canvas-android/canvas"
 
 BACKGROUND = 0xFF0E0E14
 WHITE = 0xFFFFFFFF
@@ -573,7 +574,7 @@ def main() -> Void
     case Canvas.event()
       Event.Up(_, x, _) ->
         if x >= 0.0
-          Canvas.keyboard(true)
+          Android.keyboard(true)
         end
       Event.Text(more) ->
         text = "#{text}#{more}"
@@ -583,7 +584,7 @@ def main() -> Void
         draw(text)
       Event.Enter ->
         puts(text)
-        Canvas.keyboard(false)
+        Android.keyboard(false)
       Event.Back -> return
       _ -> next
     end
@@ -595,8 +596,10 @@ end
 the program above skips it with `x >= 0.0`.
 
 A keyboard cannot move the cursor or select: its arrows and its swipe over the
-space bar do nothing. The calls are described in
-[`boards/android/canvas.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/canvas.agc),
+space bar do nothing. The calls of any screen are described in
+[`canvas/src/canvas.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/canvas/src/canvas.agc),
+those of Android alone in
+[`canvas-android/src/canvas.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/canvas-android/src/canvas.agc),
 and a longer typing program is
 [`fixtures/android/typing.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/typing.agc).
 
@@ -621,7 +624,7 @@ live in the packages, not in this repo: import
 `pkg/tilemap/tilemap` for the grid and atlas helpers.
 
 Drawing a Canvas frame on the GPU is a choice the program makes at
-run time, not a build choice. `Canvas.vulkan(true)` asks for the
+run time, not a build choice. `AndroidCanvas.vulkan(true)` asks for the
 Vulkan backend and answers whether this device can present the
 frame's shapes and sprites that way. Clears, rects, circles, lines,
 polygons and sprites draw there; text does not, and goes to a small

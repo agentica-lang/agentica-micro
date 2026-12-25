@@ -1,5 +1,5 @@
 //! Vulkan Canvas backend: the program's `Canvas` words on a
-//! `SurfaceView`, behind the `Canvas.vulkan(true)` opt-in.
+//! `SurfaceView`, behind the `AndroidCanvas.vulkan(true)` opt-in.
 //!
 //! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`,
 //! no new dependency (`ash` was rejected for one swapchain).
@@ -41,7 +41,7 @@ pub(crate) use crate::gpu::{Batch, HUD_BYTES, HudText, Vertex};
 /// frames, even if a command of theirs is still queued or timed out.
 static SESSION: AtomicU64 = AtomicU64::new(0);
 
-/// Every `Canvas.vulkan` call takes the next token. A timed-out or
+/// Every `AndroidCanvas.vulkan` call takes the next token. A timed-out or
 /// superseded `true` request carries a stale token and must never
 /// activate later: the renderer checks the token before answering and
 /// again after preparing, and the caller bumps it (and queues an off)
@@ -153,7 +153,7 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 /// the header's panel and chevron are shapes in the frame itself
 /// now, drawn by Vulkan geometry like everything else.
 /// Set only on a presented outcome; cleared on fallback, on
-/// `Canvas.vulkan(false)`, on a new run, and when the render
+/// `AndroidCanvas.vulkan(false)`, on a new run, and when the render
 /// thread ends, so no stale HUD survives leaving the case.
 /// The run number travels with it: `reset` bumps it under this
 /// lock, and a render thread that drew across the reset finds
@@ -209,7 +209,7 @@ pub(crate) fn hud() -> String {
     }
 }
 
-/// Turns the GPU path on or off at the program's request (`Canvas.vulkan`).
+/// Turns the GPU path on or off at the program's request (`AndroidCanvas.vulkan`).
 /// `true` is answered only once a renderer runs and its probe passed; a
 /// failure later is silent and the Java painter resumes by itself. This
 /// never spawns the renderer: the window that arrives from JNI does

@@ -72,7 +72,7 @@ final class Native {
     // The Vulkan renderer (src/vulkan.rs, batching in src/gpu.rs). gpuGone blocks until the renderer
     // destroyed its swapchain. The intent extra "vulkan" (default true) is
     // read by MainActivity: with it false, no surface is ever handed over
-    // and Canvas.vulkan keeps answering false (the forced-failure QA path).
+    // and AndroidCanvas.vulkan keeps answering false (the forced-failure QA path).
     static native void gpuSurface(Surface surface, int width, int height);
 
     static native void gpuSize(int width, int height);
