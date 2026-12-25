@@ -1,5 +1,6 @@
 // Loads `program.agcb` and runs it in slices, so the page stays alive.
 // `src/page.rs` has the other side of these calls.
+import { listen } from "./input.js";
 import { measureText, textPixels } from "./texts.js";
 import { pictures } from "./pictures.js";
 import { webgl } from "./webgl.js";
@@ -119,12 +120,15 @@ async function get(name) {
   return answer;
 }
 
+function put(what) {
+  const room = micro.room(what.length);
+  bytes(room, what.length).set(what);
+}
+
 async function load() {
   const module = await WebAssembly.instantiateStreaming(get("micro.wasm"), { page });
   micro = module.instance.exports;
-  const program = new Uint8Array(await (await get("program.agcb")).arrayBuffer());
-  const room = micro.room(program.length);
-  new Uint8Array(micro.memory.buffer, room, program.length).set(program);
+  put(new Uint8Array(await (await get("program.agcb")).arrayBuffer()));
   // The refresh that `watch` asks for takes the first step.
   micro.start(...(await watch()));
 }
@@ -149,8 +153,11 @@ function ask() {
   refreshing ??= requestAnimationFrame(refresh);
 }
 
+const over = () => "exit" in output.dataset;
+
+// A program that draws stands still while its page is not seen, as on Android.
 function step() {
-  if ("exit" in output.dataset) return;
+  if (over() || (gpu && document.hidden)) return;
   clearTimeout(timer);
   const wait = micro.turn(SLICE_MS);
   show();
@@ -171,6 +178,7 @@ function refresh() {
   if (!gpu && micro.frame_waits()) {
     gpu = webgl(view);
     document.body.classList.add("drawn");
+    listen(view, micro, put, goOn, over);
   }
   micro.paint();
   step();
@@ -182,6 +190,12 @@ view.addEventListener("webglcontextrestored", () => {
   gpu = webgl(view);
   micro.start_again();
   micro.paint();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!gpu) return;
+  if (document.hidden) micro.hide();
+  else goOn();
 });
 
 // What the module wrote last says why it stopped.
