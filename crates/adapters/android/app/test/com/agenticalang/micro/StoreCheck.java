@@ -1,6 +1,7 @@
 package com.agenticalang.micro;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -16,7 +17,7 @@ import java.util.TreeSet;
  * of "name" as 67108864 and refuse every call.
  */
 final class StoreCheck {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         check("name and value", encoded("name", "Ada"), "name", "Ada");
         check("empty value", encoded("name", ""), "name", "");
         check("a path", encoded("sub/notes.txt", "hi"), "sub/notes.txt", "hi");
@@ -35,7 +36,12 @@ final class StoreCheck {
             }
         }
 
-        writes();
+        File dir = Files.createTempDirectory("store-check").toFile();
+        try {
+            writes(dir);
+        } finally {
+            delete(dir);
+        }
 
         refuse("nothing", ByteBuffer.allocate(0));
         refuse("no length", ByteBuffer.wrap(new byte[] {4, 0}));
@@ -82,9 +88,8 @@ final class StoreCheck {
      * A file the program names {@code .store-tmp} survives a later
      * write, and no temporary is left behind in the directory.
      */
-    private static void writes() {
+    private static void writes(File dir) {
         try {
-            File dir = Files.createTempDirectory("store-check").toFile();
             File kept = new File(dir, ".store-tmp");
             File other = new File(dir, "other.txt");
             File nested = new File(dir, "sub/inner.txt");
@@ -121,8 +126,20 @@ final class StoreCheck {
             if (new File(dir, "sub/.store-9.tmp").exists()) {
                 throw new AssertionError("nested orphan");
             }
-        } catch (java.io.IOException failure) {
+        } catch (IOException failure) {
             throw new AssertionError("write", failure);
+        }
+    }
+
+    private static void delete(File file) {
+        File[] inside = file.listFiles();
+        if (inside != null) {
+            for (File one : inside) {
+                delete(one);
+            }
+        }
+        if (!file.delete()) {
+            throw new AssertionError("still there " + file);
         }
     }
 
