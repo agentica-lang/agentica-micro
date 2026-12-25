@@ -3,8 +3,8 @@
 //! makes it all, so a program with none has no depth buffer.
 //!
 //! The parts of a frame are the instances of one buffer, so all the parts
-//! with one mesh are one draw. The renderer has one frame in flight, whose
-//! fence it waits for, so one depth image and one buffer are enough.
+//! with one mesh are one draw. Two frames may be in flight, each with its
+//! buffer; one depth image is enough, as the pass waits for the one before.
 
 use std::ffi::c_void;
 use std::sync::{Arc, Weak};
@@ -143,7 +143,6 @@ struct Uploaded {
 /// What stays from one swapchain to the next.
 #[derive(Default)]
 pub(super) struct Buffers {
-    instances: Option<HostBuffer>,
     meshes: Vec<Uploaded>,
 }
 
@@ -155,8 +154,8 @@ fn color(word: u32) -> [f32; 4] {
 impl Renderer {
     /// Makes what `scene` needs before its frame is taken. An error leaves
     /// nothing half made.
-    // SAFETY: called on the render thread, which owns every handle, with no
-    // frame in flight.
+    // SAFETY: called on the render thread, which owns every handle, after
+    // `settle`.
     pub(super) unsafe fn prepare_scene(
         &mut self,
         scene: &Drawn,
@@ -173,10 +172,10 @@ impl Renderer {
                     swapchain.scene = Some(target);
                 }
             }
-            if self.scene.instances.is_none() {
+            if self.now.instances.is_none() {
                 let size = MAX_PARTS * size_of::<Instance>();
                 let made = self.make_host_buffer(size, super::super::USAGE_VERTEX_BUFFER);
-                self.scene.instances = Some(made.ok_or("no buffer for the meshes")?);
+                self.now.instances = Some(made.ok_or("no buffer for the meshes")?);
             }
             for mesh in scene.meshes.values() {
                 let there = |made: &Uploaded| made.token == mesh.token();
@@ -299,9 +298,10 @@ impl Renderer {
 
     // SAFETY: as `prepare_scene`, once the device is idle.
     pub(super) unsafe fn drop_scene_buffers(&mut self) {
-        let Buffers { instances, meshes } = std::mem::take(&mut self.scene);
+        let Buffers { meshes } = std::mem::take(&mut self.scene);
         let meshes = meshes.into_iter().map(|made| made.buffer);
-        for buffer in instances.into_iter().chain(meshes) {
+        let instances = [self.now.instances.take(), self.before.instances.take()];
+        for buffer in instances.into_iter().flatten().chain(meshes) {
             // SAFETY: as this function.
             unsafe { self.destroy_host_buffer(&buffer) };
         }
@@ -553,11 +553,11 @@ impl Renderer {
     }
 
     /// Records the meshes of a frame that `prepare_scene` was for.
-    // SAFETY: inside the pass of `target`, with the viewport set and no frame
-    // in flight.
+    // SAFETY: inside the pass of `target`, with the viewport set, after
+    // `settle`.
     pub(super) unsafe fn draw_scene(&self, scene: &Drawn, target: &Target, swapchain: &Swapchain) {
         const INDEX_16: i32 = 0;
-        let Some(instances) = &self.scene.instances else {
+        let Some(instances) = &self.now.instances else {
             return;
         };
         let (parts, runs) = scene.runs();
@@ -576,9 +576,9 @@ impl Renderer {
             let room = instances.mapped.cast::<Instance>();
             std::ptr::copy_nonoverlapping(parts.as_ptr(), room, parts.len());
             let (pipeline, layout) = target.meshes;
-            vkCmdBindPipeline(self.commands, 0, pipeline);
+            vkCmdBindPipeline(self.now.commands, 0, pipeline);
             vkCmdPushConstants(
-                self.commands,
+                self.now.commands,
                 layout,
                 STAGE_VERTEX as u32,
                 0,
@@ -594,11 +594,11 @@ impl Renderer {
                     continue;
                 };
                 let buffers = [made.buffer.handle, instances.handle];
-                vkCmdBindVertexBuffers(self.commands, 0, 2, buffers.as_ptr(), [0, 0].as_ptr());
+                vkCmdBindVertexBuffers(self.now.commands, 0, 2, buffers.as_ptr(), [0, 0].as_ptr());
                 let start = mesh.index_start() as u64;
-                vkCmdBindIndexBuffer(self.commands, made.buffer.handle, start, INDEX_16);
+                vkCmdBindIndexBuffer(self.now.commands, made.buffer.handle, start, INDEX_16);
                 let indexes = mesh.indexes() as u32;
-                vkCmdDrawIndexed(self.commands, indexes, run.count, 0, 0, run.first);
+                vkCmdDrawIndexed(self.now.commands, indexes, run.count, 0, 0, run.first);
             }
         }
     }
