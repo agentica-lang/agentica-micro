@@ -1,66 +1,17 @@
 //! What the VM thread and the UI thread share: frames one way, input the
 //! other.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use micro_canvas::canvas::{Screen, Wish};
+use micro_canvas::event::Events;
+pub use micro_canvas::event::{Event, Widget};
 use micro_hosted::threads::Wake;
 
 use crate::image::Image;
 use crate::scene::Drawn;
-
-/// Input the program has not read. Past this the oldest move is dropped, or
-/// the oldest touch or back. Typed input goes last, the newest first, so
-/// what stays is what was typed up to there.
-const MAX_EVENTS: usize = 256;
-
-/// The most bytes of one text event: a longer text is several events.
-pub const MAX_TEXT: usize = 4096;
-
-/// The most bytes taken from one text, such as a paste.
-pub const MAX_PASTE: usize = 64 * 1024;
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event {
-    /// The `Int` is the pointer id Android gives the finger; every
-    /// finger down comes, from its `Down` to its `Up`. A touch taken
-    /// away ends every finger still down with `Up(id, -1.0, -1.0)`.
-    Down(i32, f32, f32),
-    Move(i32, f32, f32),
-    Up(i32, f32, f32),
-    Back,
-    Text(String),
-    /// So many presses in a row; the program reads them one by one.
-    Backspace(u32),
-    Enter,
-    /// The size is another one. Kept apart from the queue, so it is never
-    /// dropped and comes once however often the size changed.
-    Resize,
-    Widget(Widget),
-    /// A sensor reading: the kind is 0 for the accelerometer and 1 for
-    /// the gyroscope, then the three axes as the phone gives them. Only
-    /// the newest reading of each kind is kept (see `queue`).
-    Sensor(i32, f32, f32, f32),
-}
-
-/// The use of a widget: the version of its tree, its number there, the
-/// number of the value it sends (0 for a press), the value, and the text of
-/// a field.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Widget {
-    pub tree: i32,
-    pub number: i32,
-    pub serial: i32,
-    pub value: i32,
-    pub text: String,
-}
-
-impl Event {
-    fn is_typed(&self) -> bool {
-        matches!(self, Self::Text(_) | Self::Backspace(_) | Self::Enter)
-    }
-}
 
 /// The words `canvas` writes and `Frame.java` reads, and the images they
 /// name. Only Vulkan draws the scene, under the shapes.
@@ -72,15 +23,6 @@ pub enum Taken {
     Nothing,
     /// The program is over: the activity closes.
     Ended,
-}
-
-/// What ends a wait of the VM thread.
-#[derive(Clone, Copy)]
-pub struct Wish {
-    /// No frame waits to be taken.
-    pub frame: bool,
-    /// There is an event to read, or it is this late.
-    pub event: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -127,9 +69,7 @@ struct State {
     full: f32,
     /// The run had a size.
     sized: bool,
-    /// The program has not heard of the size.
-    resized: bool,
-    events: VecDeque<Event>,
+    events: Events,
     /// Presented and not taken yet.
     next: Option<Arc<Frame>>,
     /// Vulkan left `next` to Java, which takes it after so many looks.
@@ -149,56 +89,9 @@ struct State {
 }
 
 impl State {
-    fn has_event(&self) -> bool {
-        self.resized || !self.events.is_empty()
-    }
-
     fn ask_keyboard(&mut self, open: bool) {
         self.keyboard = open;
         self.keyboard_asked = true;
-    }
-
-    /// `false` when it was the typed input that did not fit.
-    fn queue(&mut self, event: Event) -> bool {
-        // A sensor reading replaces the last unread one of its kind: at
-        // the rate they come, only the newest one is worth reading, and
-        // the queue stays short however long the program does not read.
-        if let Event::Sensor(kind, ..) = &event {
-            let kind = *kind;
-            self.events.retain(|queued| match queued {
-                Event::Sensor(other, ..) => *other != kind,
-                _ => true,
-            });
-        }
-        match (self.events.back_mut(), &event) {
-            (Some(Event::Text(last)), Event::Text(more)) if last.len() + more.len() <= MAX_TEXT => {
-                last.push_str(more);
-                return true;
-            }
-            (Some(Event::Backspace(last)), Event::Backspace(more)) => {
-                *last = last.saturating_add(*more);
-                return true;
-            }
-            // Only the last value of a widget counts.
-            (Some(Event::Widget(last)), Event::Widget(more))
-                if last.serial > 0
-                    && more.serial > 0
-                    && (last.tree, last.number) == (more.tree, more.number) =>
-            {
-                last.clone_from(more);
-                return true;
-            }
-            _ => self.events.push_back(event),
-        }
-        if self.events.len() <= MAX_EVENTS {
-            return true;
-        }
-        let find = |drops: fn(&Event) -> bool| self.events.iter().position(drops);
-        let oldest = find(|event| matches!(event, Event::Move(..)))
-            .or(find(|event| matches!(event, Event::Sensor(..))))
-            .or(find(|event| !event.is_typed()));
-        self.events.remove(oldest.unwrap_or(MAX_EVENTS));
-        oldest.is_some()
     }
 
     fn show(&mut self, frame: Frame) {
@@ -235,6 +128,34 @@ impl State {
     }
 }
 
+impl Screen for Surface {
+    type Scene = Drawn;
+
+    fn size(&self) -> (f32, f32) {
+        self.size()
+    }
+
+    fn full_size(&self) -> (f32, f32) {
+        self.full_size()
+    }
+
+    fn present(&self, frame: Frame) -> Option<Frame> {
+        self.present(frame)
+    }
+
+    fn frame_taken(&self) -> bool {
+        self.frame_taken()
+    }
+
+    fn has_event(&self) -> bool {
+        self.has_event()
+    }
+
+    fn pop(&self) -> Option<Event> {
+        self.pop()
+    }
+}
+
 impl Default for Surface {
     fn default() -> Self {
         Self::new()
@@ -248,8 +169,7 @@ impl Surface {
                 size: (0.0, 0.0),
                 full: 0.0,
                 sized: false,
-                resized: false,
-                events: VecDeque::new(),
+                events: Events::new(),
                 next: None,
                 refused: None,
                 last: None,
@@ -283,7 +203,6 @@ impl Surface {
         state.size = (0.0, 0.0);
         state.full = 0.0;
         state.sized = false;
-        state.resized = false;
         state.events.clear();
         state.next = None;
         state.last = None;
@@ -328,7 +247,9 @@ impl Surface {
     pub fn resize(&self, width: f32, height: f32, full: f32) {
         let mut state = self.lock();
         // A run starts once there is a size, so the first one is no news.
-        state.resized |= state.sized && state.size != (width, height);
+        if state.sized && state.size != (width, height) {
+            state.events.resize();
+        }
         state.sized |= width > 0.0;
         state.size = (width, height);
         state.full = full;
@@ -351,7 +272,7 @@ impl Surface {
         if state.phase == Phase::Failed && event == Event::Back {
             state.phase = Phase::Ended;
         }
-        state.queue(event);
+        state.events.push(event);
         drop(state);
         self.changed.notify_all();
     }
@@ -367,27 +288,16 @@ impl Surface {
         if state.phase != Phase::Running || state.paused {
             return;
         }
-        state.queue(Event::Sensor(kind, x, y, z));
+        state.events.push(Event::Sensor(kind, x, y, z));
         drop(state);
         self.changed.notify_all();
     }
 
-    /// Queues what was typed or pasted; a line break and any other control
-    /// character is a space. `false` when its end did not fit.
+    /// See `Events::push_text`.
     pub fn push_text(&self, text: &str) -> bool {
-        let clean = |c: char| if c.is_control() { ' ' } else { c };
-        let taken = text.floor_char_boundary(MAX_PASTE);
-        let mut rest = &text[..taken];
         let mut state = self.lock();
         self.changed.notify_all();
-        while !rest.is_empty() {
-            let (part, after) = rest.split_at(rest.floor_char_boundary(MAX_TEXT));
-            if !state.queue(Event::Text(part.chars().map(clean).collect())) {
-                return false;
-            }
-            rest = after;
-        }
-        taken == text.len()
+        state.events.push_text(text)
     }
 
     /// Shows or hides the phone's keyboard.
@@ -402,15 +312,7 @@ impl Surface {
     }
 
     pub fn pop(&self) -> Option<Event> {
-        let mut state = self.lock();
-        if std::mem::take(&mut state.resized) {
-            return Some(Event::Resize);
-        }
-        if let Some(Event::Backspace(count @ 2..)) = state.events.front_mut() {
-            *count -= 1;
-            return Some(Event::Backspace(1));
-        }
-        state.events.pop_front()
+        self.lock().events.pop()
     }
 
     pub fn pause(&self, paused: bool) {
@@ -419,9 +321,7 @@ impl Surface {
         // A paused app must not meet the readings queued before it was
         // paused when it resumes: they are stale by then.
         if paused {
-            state
-                .events
-                .retain(|event| !matches!(event, Event::Sensor(..)));
+            state.events.drop_sensors();
         }
         drop(state);
         self.changed.notify_all();
@@ -589,7 +489,7 @@ impl Surface {
             if state.phase == Phase::Failed && event == Event::Back {
                 state.phase = Phase::Ended;
             }
-            state.queue(event);
+            state.events.push(event);
         }
         state.refused = None;
         // Java draws the last one again when there are no words.
@@ -688,7 +588,7 @@ impl Surface {
     }
 
     pub fn has_event(&self) -> bool {
-        self.lock().has_event()
+        !self.lock().events.is_empty()
     }
 
     /// Blocks until `limit` is up or the wish comes true.
@@ -704,12 +604,11 @@ impl Surface {
             let taken = wish.is_some_and(|wish| wish.frame) && state.next.is_none();
             let has_link = link.is_some_and(Wake::has_news);
             !taken
-                && !(event.is_some() && state.has_event()
+                && !(event.is_some() && !state.events.is_empty()
                     || net && !state.news.is_empty()
                     || has_link)
         };
-        let due = event.map(|until| until.saturating_duration_since(Instant::now()));
-        match limit.into_iter().chain(due).min() {
+        match limit.into_iter().chain(event).min() {
             Some(limit) => drop(self.changed.wait_timeout_while(self.lock(), limit, waiting)),
             None => drop(self.changed.wait_while(self.lock(), waiting)),
         }
@@ -723,46 +622,6 @@ impl Surface {
 mod tests {
     use super::*;
 
-    /// A sensor reading replaces the last unread one of its kind, and
-    /// leaves the other kind and everything else where it was.
-    #[test]
-    fn a_sensor_reading_replaces_the_last_unread_one_of_its_kind() {
-        let mut state = State {
-            size: (0.0, 0.0),
-            full: 0.0,
-            sized: false,
-            resized: false,
-            events: VecDeque::new(),
-            next: None,
-            refused: None,
-            last: None,
-            shown: None,
-            front: Front::Java(0),
-            paused: false,
-            phase: Phase::Running,
-            session: 0,
-            news: BTreeSet::new(),
-            keyboard: false,
-            keyboard_asked: false,
-        };
-        for event in [
-            Event::Sensor(0, 1.0, 0.0, 0.0),
-            Event::Text("x".into()),
-            Event::Sensor(1, 2.0, 0.0, 0.0),
-            Event::Sensor(0, 3.0, 0.0, 0.0),
-        ] {
-            assert!(state.queue(event));
-        }
-        assert_eq!(
-            state.events.iter().collect::<Vec<_>>(),
-            [
-                &Event::Text("x".into()),
-                &Event::Sensor(1, 2.0, 0.0, 0.0),
-                &Event::Sensor(0, 3.0, 0.0, 0.0),
-            ]
-        );
-    }
-
     /// Pausing drops the queued readings and takes no new ones; resuming
     /// takes them again, with nothing stale in between.
     #[test]
@@ -773,16 +632,10 @@ mod tests {
         surface.pause(true);
         surface.push_sensor(0, 9.0, 9.0, 9.0);
         surface.pause(false);
-        {
-            let state = surface.lock();
-            assert!(state.events.is_empty(), "{:?}", state.events);
-        }
+        assert_eq!(surface.pop(), None);
         surface.push_sensor(1, 4.0, 5.0, 6.0);
-        let state = surface.lock();
-        assert_eq!(
-            state.events.iter().collect::<Vec<_>>(),
-            [&Event::Sensor(1, 4.0, 5.0, 6.0)]
-        );
+        assert_eq!(surface.pop(), Some(Event::Sensor(1, 4.0, 5.0, 6.0)));
+        assert_eq!(surface.pop(), None);
     }
 
     /// A kind that is neither the accelerometer nor the gyroscope never
@@ -965,6 +818,6 @@ mod tests {
         assert!(surface.lock().events.is_empty());
         surface.push_sensor(0, 1.0, 2.0, 3.0);
         surface.push_sensor(1, 4.0, 5.0, 6.0);
-        assert_eq!(surface.lock().events.len(), 2);
+        assert_eq!(std::iter::from_fn(|| surface.pop()).count(), 2);
     }
 }

@@ -12,7 +12,7 @@ import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 
 /**
- * Loads a bundled PNG for {@code Canvas.load} ({@code src/canvas.rs}).
+ * Loads a bundled PNG for {@code Canvas.load} ({@code canvas.rs} of micro-canvas).
  * The size is read from the PNG header and refused past the caps
  * before anything is decoded; only then does {@link BitmapFactory}
  * decode the picture, in {@code ARGB_8888} and unscaled. The pixels

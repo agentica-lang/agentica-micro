@@ -52,6 +52,10 @@ dependencies = [
 [[package]]
 name = "micro-canvas"
 version = "0.6.2"
+dependencies = [
+ "micro-hosted",
+ "micro-ports",
+]
 
 [[package]]
 name = "micro-diag"

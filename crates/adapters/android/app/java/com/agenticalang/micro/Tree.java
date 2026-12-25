@@ -3,7 +3,7 @@ package com.agenticalang.micro;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
-/** A tree of widgets, from the words that src/canvas.rs writes. src/tree.rs has checked it. */
+/** A tree of widgets, from the words that src/android_canvas.rs writes. src/tree.rs has checked it. */
 final class Tree {
     // As in src/wire.agc of the package ui.
     static final int ROW = 0;

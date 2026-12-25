@@ -19,8 +19,10 @@ use micro_ports::{
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
-use crate::canvas::{self, Canvas, Pictures as PicturesOps};
+use crate::android_canvas::{self, AndroidCanvas};
+use crate::canvas::{self, Pictures as PicturesOps};
 use crate::extras::{Ops as PhoneOps, Phone};
+use crate::frame;
 #[cfg(feature = "profile")]
 use crate::profile::{self, Profiler};
 use crate::scene::{self, Scene};
@@ -174,7 +176,7 @@ pub fn run(
 
 /// One registry out of two, with both cancel hooks (the first hears its
 /// tickets as abandoned with no outcome, as in `with_combined_registry`).
-fn with_merged<R>(
+pub(crate) fn with_merged<R>(
     first: HostRegistry<'_>,
     second: HostRegistry<'_>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
@@ -203,7 +205,9 @@ fn with_merged<R>(
 
 /// The registry of a VM with no screen.
 fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-    canvas::without_screen(|canvas| scene::without_scene(|scene| with_merged(canvas, scene, body)))
+    android_canvas::without_screen(|canvas| {
+        scene::without_scene(|scene| with_merged(canvas, scene, body))
+    })
 }
 
 fn with_combined_registry<R>(
@@ -356,12 +360,13 @@ fn run_first(
     phone: Option<&dyn PhoneOps>,
 ) -> Result<(), String> {
     let surface = &*program.surface;
-    let canvas = Canvas::new(surface, pictures);
-    let had_vulkan = || canvas.had_vulkan();
-    let scene = Scene::new(&canvas, &crate::vulkan::wanted, &had_vulkan);
+    let clock = StdClock::new();
+    let screen = AndroidCanvas::new(surface, &clock, pictures);
+    let had_vulkan = || screen.had_vulkan();
+    let scene = Scene::new(&screen.canvas, &crate::vulkan::wanted, &had_vulkan);
     let sound = sound.map(Sound::new);
     let phone = phone.map(Phone::new);
-    let result = canvas.with_functions(|canvas_registry| {
+    let result = screen.with_functions(|canvas_registry| {
         let run_with: &dyn for<'r> Fn(HostRegistry<'r>) -> Result<(), String> = &|first_registry| {
             with_combined_registry(links, first_registry, |registry| {
                 run_vm(
@@ -371,7 +376,7 @@ fn run_first(
                     registry,
                     |vm, host| {
                         surface.wait_visible();
-                        while let Some((ticket, value)) = heap::host_io(|| canvas.over()) {
+                        while let Some((ticket, value)) = heap::host_io(|| screen.over()) {
                             if let Err(d) = vm.complete_host(ticket, Ok(value)) {
                                 return Status::Finished(Exit::Failed(d));
                             }
@@ -379,15 +384,7 @@ fn run_first(
                         vm.run(host, TURN_STEPS)
                     },
                     |release| {
-                        if release.name == canvas::IMAGE_RESOURCE {
-                            canvas.release(release.id);
-                        }
-                        if release.name == canvas::SHEET_RESOURCE {
-                            canvas.release_sheet(release.id);
-                        }
-                        if release.name == canvas::LAYER_RESOURCE {
-                            canvas.release_layer(release.id);
-                        }
+                        screen.canvas.release(release.name, release.id);
                         if release.name == scene::MESH_RESOURCE {
                             scene.release(release.id);
                         }
@@ -405,7 +402,7 @@ fn run_first(
                         if wait.until_ns.is_some_and(|due| now >= due) {
                             return;
                         }
-                        let wish = canvas.wish();
+                        let wish = screen.canvas.wish();
                         let limit = wait
                             .until_ns
                             .map(|due| Duration::from_nanos(due.saturating_sub(now)));
@@ -548,10 +545,10 @@ pub fn failure_frame(message: &str, (width, height): (f32, f32)) -> Vec<u32> {
     let columns = ((f64::from(width) - 32.0) / (SIZE * 0.55)).clamp(20.0, 400.0) as usize;
     let rows = ((height - TOP) / ROW - 1.0).clamp(0.0, 100.0) as usize;
     let mut words = Vec::new();
-    canvas::clear(&mut words, 0xff1a_0c0c);
+    frame::clear(&mut words, 0xff1a_0c0c);
     let mut y = TOP;
     let mut put = |color, line: &str| {
-        canvas::text(&mut words, [16.0, y, SIZE, 0.0], color, line);
+        frame::text(&mut words, [16.0, y, SIZE, 0.0], color, line);
         y = (y + ROW).min(height - SIZE / 2.0);
     };
     put(0xffff_6b6b, "The program failed");
@@ -573,7 +570,8 @@ pub mod tests {
     use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
     use super::*;
-    use crate::surface::{Event, Frame, MAX_PASTE, MAX_TEXT, Taken};
+    use crate::surface::{Event, Frame, Taken};
+    use micro_canvas::event::{MAX_PASTE, MAX_TEXT};
 
     const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
 
@@ -718,7 +716,8 @@ pub mod tests {
     #[test]
     fn variant_arity_tells_the_old_event_from_the_new() {
         let surface = Surface::new();
-        let canvas = Canvas::new(&surface, None);
+        let clock = StdClock::new();
+        let canvas = AndroidCanvas::new(&surface, &clock, None);
         let arity = |bytes: &[u8], owner: &str, variants: usize, tag: &str| {
             canvas.with_functions(|registry| {
                 let vm = Vm::load_with_registry(bytes, registry).expect("load");
@@ -808,7 +807,7 @@ pub mod tests {
             log.iter().any(|line| line.contains("RUNTIME-HOST")),
             "{log:?}"
         );
-        let lines = canvas::MAX_WORDS / 7;
+        let lines = frame::MAX_WORDS / 7;
         assert_eq!(frames[0].len(), lines * 7);
     }
 
@@ -823,7 +822,7 @@ pub mod tests {
             log.iter().any(|line| line.contains("RUNTIME-HOST")),
             "{log:?}"
         );
-        assert_eq!(frames[0].len(), canvas::MAX_WORDS);
+        assert_eq!(frames[0].len(), frame::MAX_WORDS);
     }
 
     /// With nothing spent first, 8 words are left over and a sprite
@@ -837,7 +836,7 @@ pub mod tests {
             log.iter().any(|line| line.contains("RUNTIME-HOST")),
             "{log:?}"
         );
-        assert_eq!(frames[0].len(), canvas::MAX_WORDS - 8);
+        assert_eq!(frames[0].len(), frame::MAX_WORDS - 8);
     }
 
     /// A source rect component past the `i32` range (4294967297, which
@@ -891,7 +890,7 @@ pub mod tests {
         // The numbers of the images, a new one for each direct picture.
         for frame in &mut frames[..6] {
             for at in [9, 23] {
-                assert_eq!(frame[at], canvas::SPRITE);
+                assert_eq!(frame[at], frame::SPRITE);
                 frame[at + 1] = 0;
             }
         }
@@ -900,7 +899,7 @@ pub mod tests {
         }
         assert_eq!(frames[6].len(), 2);
         let nine = 9.0_f32.to_bits();
-        let circle = [1, 0xFF20_3040, canvas::CIRCLE, nine, nine, nine, 9];
+        let circle = [1, 0xFF20_3040, frame::CIRCLE, nine, nine, nine, 9];
         assert_eq!(frames[7], circle);
         let errors = log.iter().filter(|line| line.starts_with("error("));
         let refused = errors.filter(|line| line.contains("RUNTIME-HOST"));
@@ -1085,7 +1084,7 @@ pub mod tests {
                 Taken::Frame(frame) => {
                     let has = |text: &str| {
                         let mut words = Vec::new();
-                        canvas::text(&mut words, [0.0; 4], 0, text);
+                        frame::text(&mut words, [0.0; 4], 0, text);
                         let words = &words[7..];
                         frame.words.windows(words.len()).any(|at| at == words)
                     };
@@ -1342,7 +1341,7 @@ pub mod tests {
         for size in [(0.0, 0.0), (400.0, 800.0), (320.0, 50.0), (9e9, 9e9)] {
             for message in ["", &lines, &line] {
                 let frame = failure_frame(message, size);
-                assert!(frame.len() <= canvas::MAX_WORDS, "{size:?}");
+                assert!(frame.len() <= frame::MAX_WORDS, "{size:?}");
                 // The last text is 7 words and the 16 bytes of its line.
                 let last = &frame[frame.len() - 11..];
                 assert_eq!(last[6], 16);
