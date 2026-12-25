@@ -1,11 +1,12 @@
-//! What the page draws of a frame, and which images it keeps for it.
+//! What the page draws of a frame, and which images it keeps for it: those of
+//! the program, and one with the texts (`letters.rs` of micro-canvas).
 
 use micro_canvas::frame::Frame;
 use micro_canvas::gpu::{
-    Area, Batch, DrawRun, MAX_TEXTURES, Part, Quad, Refused, TextureCache, TextureKey, decode,
+    Area, Batch, DrawRun, MAX_TEXTURES, Part, Quad, Refused, TextureCache, TextureKey, Unsupported,
+    decode,
 };
-use micro_canvas::image::Image;
-use micro_canvas::letters::Unwritten;
+use micro_canvas::letters::{Letters, Pen};
 
 /// The quads from `first` on, drawn in one call.
 #[repr(C)]
@@ -23,10 +24,12 @@ pub struct Run {
 
 const _: () = assert!(size_of::<Run>() == 24);
 
-/// The GPU as the page gives it.
-pub trait Gpu {
-    /// Keeps an image, of red, green, blue and alpha.
-    fn keep(&mut self, texture: u32, sides: [u32; 2], pixels: &[[u8; 4]]);
+/// The GPU as the page gives it, with the pen that writes its texts.
+pub trait Gpu: Pen {
+    /// Makes room for an image, which is clear.
+    fn keep(&mut self, texture: u32, sides: [u32; 2]);
+    /// Puts pixels of red, green, blue and alpha in a part of it.
+    fn copy(&mut self, texture: u32, at: [u32; 2], sides: [u32; 2], pixels: &[[u8; 4]]);
     fn drop(&mut self, texture: u32);
     fn draw(&mut self, clear: [f32; 4], quads: &[Quad], runs: &[Run]);
     /// Says that a frame has something which is not drawn.
@@ -36,6 +39,8 @@ pub trait Gpu {
 #[derive(Default)]
 pub struct Painter {
     cache: TextureCache,
+    letters: Letters,
+    has_letters: bool,
     said: Vec<String>,
 }
 
@@ -43,9 +48,10 @@ fn number(key: TextureKey) -> u32 {
     key.token as u32
 }
 
-fn bytes(image: &Image) -> Vec<[u8; 4]> {
+/// Of pixels in `0xAARRGGBB`.
+fn bytes(pixels: &[u32]) -> Vec<[u8; 4]> {
     let swap = |[blue, green, red, alpha]: [u8; 4]| [red, green, blue, alpha];
-    let pixels = image.pixels.iter();
+    let pixels = pixels.iter();
     pixels.map(|pixel| swap(pixel.to_le_bytes())).collect()
 }
 
@@ -65,21 +71,56 @@ fn run(run: &DrawRun) -> Run {
     }
 }
 
+fn decode_with(letters: &mut Letters, pen: &impl Pen, frame: &Frame, area: Area) -> Batch {
+    decode(frame, area, Refused::IsLeftOut, |text, size, color| {
+        letters.write(pen, text, size, color)
+    })
+}
+
 impl Painter {
     pub fn paint(&mut self, gpu: &mut impl Gpu, frame: &Frame, area: Area) {
-        let batch = decode(frame, area, Refused::IsLeftOut, |_, _, _| {
-            Err(Unwritten::Never)
-        });
+        let mut batch = decode_with(&mut self.letters, gpu, frame, area);
+        if batch.left_out.contains(&Unsupported::Texts) {
+            // The image is full: with the texts of this frame alone.
+            self.letters.clear();
+            batch = decode_with(&mut self.letters, gpu, frame, area);
+        }
         for why in batch.unsupported.iter().chain(&batch.left_out) {
             self.warn(gpu, format!("not drawn: {why:?}"));
         }
         self.keep_images(gpu, frame, &batch);
-        let shown = batch
-            .runs
-            .iter()
-            .filter(|run| run.texture.is_none_or(|key| self.cache.touch(key)));
+        self.keep_letters(gpu);
+        let shown = batch.runs.iter().filter(|run| {
+            let kept = |key| key == TextureKey::LETTERS || self.cache.touch(key);
+            run.texture.is_none_or(kept)
+        });
         let runs: Vec<Run> = shown.map(run).collect();
         gpu.draw(batch.clear, &batch.quads, &runs);
+    }
+
+    /// The page has a new GPU, with no image yet.
+    pub fn start_again(&mut self) {
+        self.cache.clear();
+        self.letters.clear();
+        self.has_letters = false;
+    }
+
+    fn keep_letters(&mut self, gpu: &mut impl Gpu) {
+        const LETTERS: TextureKey = TextureKey::LETTERS;
+        if self.letters.fresh.is_empty() {
+            return;
+        }
+        if !self.has_letters {
+            gpu.keep(number(LETTERS), [LETTERS.columns, LETTERS.rows]);
+            self.has_letters = true;
+        }
+        for fresh in &self.letters.fresh {
+            let count = fresh.size[0] * fresh.size[1];
+            let pixels = bytes(&self.letters.pixels[fresh.offset..][..count]);
+            let [at, size] = [fresh.at, fresh.size].map(|pair| pair.map(|side| side as u32));
+            gpu.copy(number(LETTERS), at, size, &pixels);
+        }
+        self.letters.submitted(true);
     }
 
     /// Once for each thing, and not in each frame.
@@ -111,11 +152,10 @@ impl Painter {
                 self.cache.remove(key);
                 gpu.drop(number(key));
             }
-            gpu.keep(
-                number(*key),
-                [key.columns, key.rows],
-                &bytes(&frame.images[&key.id]),
-            );
+            let sides = [key.columns, key.rows];
+            gpu.keep(number(*key), sides);
+            let pixels = bytes(&frame.images[&key.id].pixels);
+            gpu.copy(number(*key), [0, 0], sides, &pixels);
             self.cache.insert(*key, cost);
         }
     }
@@ -128,20 +168,43 @@ mod tests {
 
     use micro_canvas::frame::{self, POLYGON, RECT, SPRITE};
     use micro_canvas::gpu::Turn;
+    use micro_canvas::image::Image;
+    use micro_canvas::letters::Measure;
 
     use super::*;
 
     #[derive(Default)]
     struct Fake {
-        kept: Vec<(u32, [u32; 2], Vec<[u8; 4]>)>,
+        kept: Vec<u32>,
+        copied: Vec<(u32, [u32; 2], [u8; 4])>,
         dropped: Vec<u32>,
         runs: Vec<Run>,
         said: Vec<String>,
     }
 
+    /// Writes each letter as a white box, 400 wide.
+    impl Pen for Fake {
+        fn measure(&self, text: &str, size: f32, _: u32) -> Option<Measure> {
+            Some(Measure {
+                width: text.len() * 400,
+                height: size as usize,
+                ..Measure::default()
+            })
+        }
+
+        fn pixels(&self, out: &mut [u32]) -> bool {
+            out.fill(0x80FF_FFFF);
+            true
+        }
+    }
+
     impl Gpu for Fake {
-        fn keep(&mut self, texture: u32, sides: [u32; 2], pixels: &[[u8; 4]]) {
-            self.kept.push((texture, sides, pixels.to_vec()));
+        fn keep(&mut self, texture: u32, _: [u32; 2]) {
+            self.kept.push(texture);
+        }
+
+        fn copy(&mut self, texture: u32, _: [u32; 2], sides: [u32; 2], pixels: &[[u8; 4]]) {
+            self.copied.push((texture, sides, pixels[0]));
         }
 
         fn drop(&mut self, texture: u32) {
@@ -189,7 +252,7 @@ mod tests {
         painter.paint(&mut gpu, &small, AREA);
         painter.paint(&mut gpu, &small, AREA);
         let first = gpu.runs[0].texture;
-        assert_eq!(gpu.kept, [(first, [1, 1], vec![[0x40, 0x20, 0x10, 0x80]])]);
+        assert_eq!(gpu.copied, [(first, [1, 1], [0x40, 0x20, 0x10, 0x80])]);
         // Each takes 16 of the 24 MiB, and goes away with its frame.
         for _ in 0..2 {
             painter.paint(&mut gpu, &sprites(&[image(2048, 0)]), AREA);
@@ -207,12 +270,38 @@ mod tests {
     }
 
     #[test]
+    fn a_text_is_copied_once_until_the_image_is_full_or_the_gpu_is_new() {
+        let (mut gpu, mut painter) = (Fake::default(), Painter::default());
+        let text = |size: f64, text: &str| {
+            let mut words = Vec::new();
+            frame::text(&mut words, [0.0, 9.0, size, 0.0], u32::MAX, text);
+            Frame::from(words)
+        };
+        for _ in 0..2 {
+            painter.paint(&mut gpu, &text(9.0, "ab"), AREA);
+            assert_eq!((gpu.runs.len(), gpu.runs[0].texture), (1, 1));
+        }
+        assert_eq!(gpu.kept, [1]);
+        assert_eq!(gpu.copied, [(1, [800, 9], [0xFF, 0xFF, 0xFF, 0x80])]);
+        // No room beside it, so the image starts again with this one.
+        painter.paint(&mut gpu, &text(1015.0, "cd"), AREA);
+        assert_eq!(
+            (gpu.kept.len(), gpu.copied.len(), gpu.runs.len()),
+            (1, 2, 1)
+        );
+        painter.start_again();
+        painter.paint(&mut gpu, &text(9.0, "ab"), AREA);
+        assert_eq!((&gpu.kept[..], gpu.copied.len()), (&[1, 1][..], 3));
+        assert_eq!(gpu.said, Vec::<String>::new());
+    }
+
+    #[test]
     fn a_shape_that_is_not_drawn_is_said_once_and_leaves_the_others() {
         let (mut gpu, mut painter) = (Fake::default(), Painter::default());
         let numbers = |list: &[f32]| list.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         let mut words = vec![POLYGON, 0, 8];
         words.extend(numbers(&[0.0, 0.0, 9.0, 9.0, 9.0, 0.0, 0.0, 9.0]));
-        frame::text(&mut words, [0.0, 9.0, 9.0, 0.0], 0, "x");
+        frame::text(&mut words, [0.0, 9.0, 9.0, 0.0], 0, "too long");
         words.push(RECT);
         words.extend(numbers(&[0.0, 0.0, 9.0, 9.0, 0.0]));
         words.push(u32::MAX);

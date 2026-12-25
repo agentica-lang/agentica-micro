@@ -116,6 +116,7 @@ _browser-page PROGRAM:
     cp crates/adapters/browser/page/* target/browser/
     cp target/wasm32-unknown-unknown/release/micro_browser.wasm target/browser/micro.wasm
     cp "$program" target/browser/program.agcb
+    if [ -d "$(dirname "$program")/assets" ]; then cp -R "$(dirname "$program")/assets" target/browser/; fi
 
 # What the page shows in Chrome or Chromium (CHROME names another one): a page
 # with no program, a program to its end with its exit code, and one that draws and
@@ -131,12 +132,13 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     done
     cp fixtures/browser/ticks.agcb target/browser/ticks/program.agcb
     cp fixtures/browser/scene.agcb target/browser/scene/program.agcb
+    cp -R target/browser/assets target/browser/scene/
     cp fixtures/browser/check.html target/browser/
     coproc server { exec python3 -I fixtures/browser/server.py target/browser; }
     work=$(mktemp -d)
     trap 'kill "$server_PID" || true; rm -rf "$work" || true' EXIT
     read -r port <&"${server[0]}"
-    # opens PAGE FLAG: what Chrome says of the page, with a GPU of software.
+    # opens PAGE[&lost] FLAG: what Chrome says of the page, with a GPU of software.
     opens() {
         timeout 60 "$chrome" --headless=new --no-sandbox --user-data-dir="$work/$1" \
             --password-store=basic --use-angle=swiftshader --enable-unsafe-swiftshader \
@@ -152,9 +154,12 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     shows none failed "$work/none.txt"
     shows ticks 3 fixtures/browser/ticks.stdout
     shows scene 1 fixtures/browser/scene.stderr
-    # The last frame stays once the program has failed and the window is larger.
-    opens scene --screenshot="$work/scene.png"
-    python3 -I fixtures/browser/pixels.py "$work/scene.png" fixtures/browser/scene.pixels
+    # The last frame stays once the program has failed and the window is larger,
+    # and also when the page gets another GPU.
+    for page in scene 'scene&lost'; do
+        opens "$page" --screenshot="$work/$page.png"
+        python3 -I fixtures/browser/pixels.py "$work/$page.png" fixtures/browser/scene.pixels
+    done
 
 # Reruns the Python peers and fails if a grid they write changes. Not part of
 # verify: it needs python3, which the Rust steps do not.

@@ -6,8 +6,9 @@
 
 - `just browser PROGRAM.agcb` serves a page that runs a program in the browser
   and shows what it prints. Tasks, channels and timers work; there is no stdin
-  or network yet. `Canvas` draws there with WebGL2: shapes, images, sheets and
-  layers, but no texts, `Canvas.load` or input yet.
+  or network yet. `Canvas` draws there with WebGL2, all but its input: there
+  are no touches and no keys yet. `Canvas.load` reads the folder `assets` beside
+  the program.
 
 ## [0.6.2] - 2026-12-25
 

@@ -66,7 +66,7 @@ them.
 | `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
 | `micro-android` (`adapters/android`) | The host module `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, which is the `Screen` of `Canvas`, and the run loop that completes the parked calls. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). `Scene` puts its meshes in the same frame, and only Vulkan draws them (`boards/android/scene.agc`). Java keeps the bitmap of an image while a frame shows it. | canvas, hosted, link, vm, ports |
 | `micro-canvas` (`adapters/canvas`) | The host module `Canvas` (`canvas.rs`) over a trait, `Screen`: its size, a place for one frame, and the events. The time comes from the `Clock` that an adapter gives. A parked `Canvas.present` is over when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event (`event.rs`). A frame is the words of its shapes (`frame.rs`), or what an adapter makes in place of them. An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. `gpu.rs` makes of a frame the quads that a GPU draws, with its texts in one image (`letters.rs`). | hosted, ports |
-| `micro-browser` (`adapters/browser`) | The VM as a module that a page loads: `turns` runs a program for a slice of time and says when to go on, and `page/micro.js`, written by hand, makes the calls. `window.rs` is the `Screen` of `Canvas`, `painter.rs` gives the page the quads and the images of a frame, and `page/webgl.js` draws them with WebGL2. No crate or tool ties Rust to JavaScript. | canvas, hosted, vm, ports |
+| `micro-browser` (`adapters/browser`) | The VM as a module that a page loads: `turns` runs a program for a slice of time and says when to go on, and `page/micro.js`, written by hand, makes the calls. `window.rs` is the `Screen` of `Canvas`, `painter.rs` gives the page the quads and the images of a frame, and `page/webgl.js` draws them with WebGL2. The page writes the texts and gets the pictures of `Canvas.load`, whose call is parked meanwhile. No crate or tool ties Rust to JavaScript. | canvas, hosted, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -477,9 +477,9 @@ the one place that waits. It uses `poll_oneoff` on WASI (a call that waits for
 an event or a time), a light sleep on a board, and `thread::sleep` on a desktop.
 The browser cannot block. So its adapter runs turns for 8 ms at most and gives
 control back to the page, which goes on with a message to itself, with
-`setTimeout` when the program waits, or after it painted a frame. A test's
-`wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and it fails the
-test after too many waits. In a test, a program that sleeps for an hour runs in
+`setTimeout` when the program waits, after it painted a frame, or when a picture
+came. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
+it fails the test after too many waits. In a test, a program that sleeps for an hour runs in
 microseconds, because `wait_for` moves the clock. Waiting for nothing (no
 deadline and no input) gives `Err(Stuck)`. The VM rounds `Clock::now_ns` down to
 milliseconds for sleep and wait deadlines. On Linux a deferred channel wait of
