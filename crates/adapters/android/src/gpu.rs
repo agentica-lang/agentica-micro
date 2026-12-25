@@ -44,8 +44,8 @@ pub(crate) const MAX_TEXTURES: usize = 1024;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
 
-/// From how many pixels on the plain part of a shape is drawn apart. A smaller
-/// one saves less than the change of pipeline costs.
+/// From how many pixels on the plain part of a shape is drawn apart, if as many
+/// may be on the screen. Fewer save less than the change of pipeline costs.
 const LARGE: f32 = 40_000.0;
 
 const CLEAR: u32 = 1;
@@ -145,6 +145,17 @@ impl Screen {
     fn clip(&self, [x, y]: [f32; 2]) -> [f32; 2] {
         self.turn
             .place([2.0 * x / self.dp[0] - 1.0, 2.0 * y / self.dp[1] - 1.0])
+    }
+
+    /// How many pixels of the screen the bounds of these clip positions have.
+    fn pixels(&self, corners: [[f32; 2]; 4]) -> f32 {
+        let side = |axis: usize| {
+            let on_screen = corners.map(|corner| corner[axis].clamp(-1.0, 1.0));
+            on_screen.iter().copied().fold(-1.0, f32::max)
+                - on_screen.iter().copied().fold(1.0, f32::min)
+        };
+        let [across, down] = self.dp.map(|side| side * self.density / 2.0);
+        side(0) * side(1) * across * down
     }
 }
 
@@ -375,8 +386,11 @@ impl Builder {
     /// The corners are in dp. A shape so large that its numbers overflow is
     /// not drawn.
     fn quad(&mut self, corners: [[f32; 2]; 4], detail: [f32; 4], color: [u8; 4]) {
-        let parts = self.parts(corners, detail);
+        let mut parts = self.parts(corners, detail);
         let corners = corners.map(|corner| self.screen.clip(corner));
+        if !parts.is_empty() && self.screen.pixels(corners) < LARGE {
+            parts = &[];
+        }
         if finite(corners.as_flattened()) && finite(&detail) {
             if !parts.is_empty() {
                 self.close();
@@ -1380,8 +1394,14 @@ mod tests {
             (rect_words(0.0, 0.0, 110.0, 100.0, 20.0), vec![]),
             (large(0.0), vec![Part::Plain]),
             (large(10.0), split.clone()),
-            (vec![3, word(200.0), word(200.0), word(100.0), RED], split),
+            (
+                vec![3, word(200.0), word(200.0), word(100.0), RED],
+                split.clone(),
+            ),
             (triangle, vec![Part::Plain]),
+            (rect_words(500.0, 0.0, 120.0, 100.0, 10.0), vec![]),
+            (rect_words(-100.0, 0.0, 120.0, 100.0, 0.0), vec![]),
+            (rect_words(-100.0, 0.0, 320.0, 100.0, 10.0), split.clone()),
         ];
         for (shape, parts) in rows {
             let words = [small.clone(), shape, small.clone()].concat();
@@ -1400,6 +1420,34 @@ mod tests {
             }
             assert_eq!(runs, want);
         }
+    }
+
+    #[test]
+    fn a_large_shape_leaves_the_sprites_around_it_their_image() {
+        let screen = Screen {
+            dp: [500.0, 500.0],
+            ..SCREEN
+        };
+        let image = image(4, &[0xFFFF_FFFF; 8]);
+        let place = [10.0, 10.0, 20.0, 20.0];
+        let sprite = sprite_words(7, 4, 2, [0, 0, 4, 2], place, 0.0, RED);
+        let large = rect_words(0.0, 0.0, 120.0, 100.0, 10.0);
+        let words = [sprite.clone(), large, sprite].concat();
+        let own = Some(TextureKey::of(7, &image));
+        let run = |first, texture, part| DrawRun {
+            first,
+            count: 1,
+            texture,
+            part,
+        };
+        let batch = decode(&frame_with(words, &[(7, image)]), screen);
+        let want = [
+            run(0, own, Part::Whole),
+            run(1, None, Part::Middle),
+            run(1, None, Part::Rim),
+            run(2, own, Part::Whole),
+        ];
+        assert_eq!(batch.runs, want);
     }
 
     #[test]
