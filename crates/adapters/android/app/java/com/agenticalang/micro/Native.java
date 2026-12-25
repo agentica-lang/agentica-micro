@@ -18,7 +18,7 @@ final class Native {
 
     private static final long STACK = 8 << 20;
 
-    /** As MAX_WORDS in src/canvas.rs. */
+    /** As MAX_WORDS in frame.rs of micro-canvas. */
     static final int FRAME_BYTES = (1 << 18) * 4;
 
     static {
@@ -66,7 +66,8 @@ final class Native {
 
     static native void pause(boolean paused);
 
-    // The Vulkan renderer (src/vulkan.rs, batching in src/gpu.rs). gpuGone blocks until the renderer
+    // The Vulkan renderer (src/vulkan.rs, batching in gpu.rs of
+    // micro-canvas). gpuGone blocks until the renderer
     // destroyed its swapchain. The intent extra "vulkan" (default true) is
     // read by MainActivity: with it false, no surface is ever handed over
     // and AndroidCanvas.vulkan keeps answering false (the forced-failure QA path).

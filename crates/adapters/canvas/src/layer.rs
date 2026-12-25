@@ -5,9 +5,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::canvas::{CIRCLE, LINE, MAX_WORDS, POLYGON, RECT, SPRITE, TEXT};
+use crate::frame::{CIRCLE, Frame, LINE, MAX_WORDS, POLYGON, RECT, SPRITE, TEXT};
 use crate::image::Image;
-use crate::surface::Frame;
 
 /// The most words of all the layers of a run.
 pub const MAX_LAYER_WORDS: usize = 1 << 18;
@@ -22,7 +21,7 @@ pub struct Layer {
 
 impl Layer {
     /// `drawn` has shapes only.
-    pub fn new(mut drawn: Frame) -> Self {
+    pub fn new<S>(mut drawn: Frame<S>) -> Self {
         drawn.words.shrink_to_fit();
         Self {
             words: drawn.words,
@@ -36,7 +35,7 @@ impl Layer {
 
     /// Adds the shapes that show on a screen of this size, or all with `None`.
     /// `false`, and nothing added, when they do not fit in the frame.
-    pub fn draw(&self, out: &mut Frame, place: Place) -> bool {
+    pub fn draw<S>(&self, out: &mut Frame<S>, place: Place) -> bool {
         let start = out.words.len();
         let mut rest = self.words.as_slice();
         while !rest.is_empty() {

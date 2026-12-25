@@ -17,7 +17,7 @@ import java.util.Arrays;
  */
 final class PicturesCheck {
     public static void main(String[] args) {
-        // The cap of src/image.rs, pinned so a drift on either side is a
+        // The cap of image.rs of micro-canvas, pinned so a drift on either side is a
         // failed check, not a silent change.
         if (Pictures.MAX_SIDE != 2048) {
             throw new AssertionError("cap");

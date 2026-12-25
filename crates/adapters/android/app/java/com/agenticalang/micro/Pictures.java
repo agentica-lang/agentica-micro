@@ -28,7 +28,7 @@ import java.nio.IntBuffer;
  * -4 a side past {@link #MAX_SIDE}.
  */
 final class Pictures {
-    /** As MAX_SIDE in src/image.rs. */
+    /** As MAX_SIDE in image.rs of micro-canvas. */
     static final int MAX_SIDE = 2048;
 
     static final int NOT_THERE = -1;

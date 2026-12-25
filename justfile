@@ -14,7 +14,7 @@ lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo clippy --locked -p micro-native --features profile --test profile -- -D warnings
     cargo clippy --locked -p micro-android --features profile --all-targets -- -D warnings
-    cargo clippy --locked -p micro-browser --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy --locked -p micro-browser -p micro-canvas --target wasm32-unknown-unknown -- -D warnings
 
 # The architecture test reads the excluded crates offline: fetch their sources.
 test:
@@ -28,7 +28,7 @@ test:
 # wasm32-wasip1 has std; thumbv6m-none-eabi has none, so it proves the core is no_std + alloc.
 targets:
     cargo build --locked --target wasm32-wasip1 -p micro-vm -p micro-value -p micro-wasi
-    cargo build --locked --target wasm32-unknown-unknown -p micro-browser
+    cargo build --locked --target wasm32-unknown-unknown -p micro-browser -p micro-canvas
     cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board -p micro-link
     cargo check --locked --target thumbv6m-none-eabi -p micro-vm --features profile
 

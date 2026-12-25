@@ -1,7 +1,7 @@
 //! What the VM thread and the UI thread share: frames one way, input the
 //! other.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -64,29 +64,7 @@ impl Event {
 
 /// The words `canvas` writes and `Frame.java` reads, and the images they
 /// name. Only Vulkan draws the scene, under the shapes.
-#[derive(Debug, Default, PartialEq)]
-pub struct Frame {
-    pub words: Vec<u32>,
-    pub images: BTreeMap<u32, Arc<Image>>,
-    pub scene: Option<Drawn>,
-}
-
-impl Frame {
-    pub fn clear(&mut self) {
-        self.words.clear();
-        self.images.clear();
-        self.scene = None;
-    }
-}
-
-impl From<Vec<u32>> for Frame {
-    fn from(words: Vec<u32>) -> Self {
-        Self {
-            words,
-            ..Self::default()
-        }
-    }
-}
+pub type Frame = micro_canvas::frame::Frame<Drawn>;
 
 #[derive(Debug, PartialEq)]
 pub enum Taken {

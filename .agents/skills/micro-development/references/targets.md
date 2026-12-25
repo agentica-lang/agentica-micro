@@ -75,20 +75,23 @@ runs on its own thread; `src/surface.rs` is what it shares with the UI thread.
 loses none. A new size is an event too (`Resize`), kept until the program reads
 it: one that comes between a read of the size and the wait is not missed.
 The host modules `Canvas` and `AndroidCanvas` (the packages `canvas/` and
-`canvas-android/` of this repository) write each frame as a
-list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
+`canvas-android/` of this repository) write each frame as a list of words
+(`src/canvas.rs`, and `frame.rs` of `crates/adapters/canvas/`) that `Frame.java`
+draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
 on the screen. `Canvas.cell` writes the words of `sprite_atlas`, so the painters
-know nothing of sheets, nor of layers: `src/layer.rs` copies the words of one
-into the frame. A new shape needs its length, its place and its bounds there.
+know nothing of sheets, nor of layers: `layer.rs`, beside `frame.rs`, copies the
+words of one into the frame. A new shape needs its length, its place and its
+bounds there.
 `unsafe` is allowed in `src/jni.rs` and, for the Vulkan backend,
 `src/vulkan.rs` and `src/vulkan/` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
 `fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
-its output is in `adb logcat -s agentica`. `cargo test -p micro-android` tests
-all but the Java and JNI sides.
+its output is in `adb logcat -s agentica`. The tests of
+`cargo test -p micro-android -p micro-canvas` cover all but the Java and JNI
+sides.
 
 Where an app spends its work: `just profile-android PROGRAM.agcb` builds it
 with the feature `profile`, opens it and prints what each VM did in 10 seconds.
@@ -164,10 +167,11 @@ presents `Canvas` frames from a SurfaceView under the screen, over
 a swapchain the Rust render thread owns. Hand FFI to the NDK
 `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
 approval and size for one swapchain); `unsafe` is allowed there and
-in `jni.rs` only. `src/gpu.rs` is the pure half: it decodes the
-frame's words into one batch of quads, the instances of one buffer: a
-shape, a sprite (atlas source rect, rotation about the destination
-centre, tint) or a triangle of a polygon (by ear-clipping) each. A
+in `jni.rs` only. `gpu.rs` of `crates/adapters/canvas/` is the pure
+half: it decodes the frame's words into one batch of quads, the
+instances of one buffer: a shape, a sprite (atlas source rect, rotation
+about the destination centre, tint) or a triangle of a polygon (by
+ear-clipping) each. A
 circle, a line and a rounded rect are the same box with round corners:
 `canvas.frag` works out how much of a pixel it covers, so their edges
 are smooth, as those of the Java painter. Those of a plain rect and of
@@ -181,7 +185,7 @@ shapes: on the Adreno 508 a pixel of `canvas.frag` costs 2.5 times one of
 a color alone, also where a shape covers it whole, and a branch in the
 shader does not change that. So a plain rect or the middle of a box, from
 40,000 pixels of the screen on, is a run of its own (`Part` in
-`src/gpu.rs`) with `plain.frag`, and the rim of that box another one. Both
+`gpu.rs`) with `plain.frag`, and the rim of that box another one. Both
 have `large.vert`: with its lines in `canvas.vert` a frame of small shapes lost
 4 %. A change of pipeline costs 30 to 50 us of the GPU, as each tile
 repeats it, so smaller parts lose. That GPU lowers its clock when a frame
@@ -194,7 +198,7 @@ frame by each painter in turn. For the cost, `crowd.agcb` logs a line for a
 normal frame, for that one behind a menu and behind a card of buttons, and for
 a heavy frame, with each painter. A resize recreates the swapchain at the
 pixel size; the program still sees dp. On a turned screen the images keep the
-sides of the panel and the vertices are drawn turned (`Turn` in `src/gpu.rs`),
+sides of the panel and the vertices are drawn turned (`Turn` in `gpu.rs`),
 so Android has nothing to turn or stretch. To check it, use a scene with
 another shape in each corner, both landscape sides and upside down: a
 symmetric one hides a turn. The log has the size and the turn of the images,
@@ -286,9 +290,10 @@ and set `debug.vulkan.layers` to `VK_LAYER_KHRONOS_validation`.
 
 The texts are quads too, in the order of the calls. `Letters.java` writes each
 new one, white, with the same `Paint` settings as the Java painter, and
-`src/letters.rs` keeps it by its bytes and size in one image of 2048 by 1024,
-which the quads sample with the color as the tint. One with an emoji, which has
-colors of its own, is written again for each color. Each digit is apart, so a
+`letters.rs`, beside `gpu.rs`, keeps it by its bytes and size in one image of
+2048 by 1024, which the quads sample with the color as the tint. One with an
+emoji, which has colors of its own, is written again for each color. Each digit
+is apart, so a
 counter needs nothing new; a text with letters past U+02FF is one part, as they
 may join or go from right to left. A frame copies only its new texts, in its own
 commands. When there is no room the image starts again with the texts of that

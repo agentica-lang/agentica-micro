@@ -10,6 +10,7 @@ members = [
     "crates/adapters/android",
     "crates/adapters/board",
     "crates/adapters/browser",
+    "crates/adapters/canvas",
     "crates/adapters/hosted",
     "crates/adapters/link",
     "crates/adapters/native",
@@ -61,6 +62,7 @@ codegen-units = 1
 libm = { version = "=0.2.16", default-features = false }
 micro-board = { path = "crates/adapters/board" }
 micro-builtins = { path = "crates/core/builtins" }
+micro-canvas = { path = "crates/adapters/canvas" }
 micro-diag = { path = "crates/core/diag" }
 micro-format = { path = "crates/core/format" }
 micro-hosted = { path = "crates/adapters/hosted" }
