@@ -242,6 +242,15 @@ impl State {
         self.front == Front::Painting && !self.paused
     }
 
+    /// The frame before the next one of Vulkan is not on the screen yet.
+    fn unseen(&self) -> bool {
+        match self.front {
+            Front::Painting | Front::Vulkan => false,
+            Front::Java(looks) => looks < LOOKS,
+            Front::Leaving(_) => true,
+        }
+    }
+
     fn vulkan_in_front(&mut self) {
         self.front = Front::Vulkan;
         self.shown = None;
@@ -536,14 +545,18 @@ impl Surface {
             .changed
             .wait_timeout_while(self.lock(), PAINTING, |state| state.waits_for_java());
         let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
-        let unseen = |state: &mut State| match state.front {
-            Front::Painting => false,
-            Front::Java(looks) => looks < LOOKS,
-            Front::Leaving(_) => true,
-            Front::Vulkan => false,
-        };
-        let waited = self.changed.wait_timeout_while(state, limit, unseen);
+        let waited = self
+            .changed
+            .wait_timeout_while(state, limit, |state| state.unseen());
         drop(waited);
+    }
+
+    /// The surface of Vulkan goes away: ends the waits for the view of Java, as
+    /// the thread that paints it then waits for Vulkan.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn vulkan_leaves(&self) {
+        self.lock().front = Front::Java(LOOKS);
+        self.changed.notify_all();
     }
 
     /// The surface of Vulkan went away.
@@ -910,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pause_ends_the_wait_for_the_view_of_java() {
+    fn a_pause_or_no_surface_ends_the_wait_for_the_view_of_java() {
         let surface = Surface::new();
         assert!(surface.begin(0));
         surface.present(Frame::from(vec![1, 2]));
@@ -922,6 +935,10 @@ mod tests {
         assert!(surface.lock().waits_for_java());
         surface.pause(true);
         assert!(!surface.lock().waits_for_java());
+        surface.pause(false);
+        assert!(surface.lock().waits_for_java());
+        surface.vulkan_leaves();
+        assert!(!surface.lock().waits_for_java() && !surface.lock().unseen());
     }
 
     #[test]

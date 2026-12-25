@@ -247,7 +247,7 @@ mod renderer {
     };
     use crate::gpu::{MAX_TEXTURES, Screen, TextureCache, TextureKey, Turn, Unsupported};
     use crate::image::Image;
-    use crate::letters::Letters;
+    use crate::letters::{Letters, Unwritten};
     use crate::scene::Drawn;
     use crate::surface::{Frame, Surface};
     use std::collections::BTreeMap;
@@ -1420,7 +1420,6 @@ mod renderer {
     /// descriptor set that samples it. Lives in the cache until
     /// `gpu::TextureCache` names it for eviction.
     struct TextureEntry {
-        key: TextureKey,
         image: Handle,
         memory: Handle,
         view: Handle,
@@ -1451,7 +1450,7 @@ mod renderer {
         desc_layout: Handle,
         desc_pool: Handle,
         sampler: Handle,
-        textures: Vec<TextureEntry>,
+        textures: BTreeMap<TextureKey, TextureEntry>,
         cache: TextureCache,
         white: Option<Box<TextureEntry>>,
         scene: scene::Buffers,
@@ -1666,7 +1665,7 @@ mod renderer {
                     desc_layout: NULL,
                     desc_pool: NULL,
                     sampler: NULL,
-                    textures: Vec::new(),
+                    textures: BTreeMap::new(),
                     cache: TextureCache::new(),
                     white: None,
                     scene: scene::Buffers::default(),
@@ -2615,7 +2614,7 @@ mod renderer {
                     return;
                 }
                 vkDeviceWaitIdle(self.device);
-                for entry in std::mem::take(&mut self.textures) {
+                for entry in std::mem::take(&mut self.textures).into_values() {
                     self.destroy_entry_handles(&entry);
                 }
                 if let Some(white) = self.white.take() {
@@ -2666,8 +2665,7 @@ mod renderer {
             // in the drop paths: eviction proceeds either way.
             unsafe {
                 vkDeviceWaitIdle(self.device);
-                if let Some(at) = self.textures.iter().position(|entry| entry.key == key) {
-                    let entry = self.textures.remove(at);
+                if let Some(entry) = self.textures.remove(&key) {
                     self.destroy_entry_handles(&entry);
                 }
                 self.cache.remove(key);
@@ -3097,7 +3095,6 @@ mod renderer {
                 vkDestroyBuffer(device, staging, std::ptr::null());
                 vkFreeMemory(device, staging_memory, std::ptr::null());
                 Some(TextureEntry {
-                    key,
                     image,
                     memory,
                     view,
@@ -3133,7 +3130,7 @@ mod renderer {
                     // Defensive dedupe: a resident entry is used
                     // as it stands, never uploaded a second time
                     // beside (and orphaning) the first.
-                    if self.textures.iter().any(|entry| entry.key == *key) {
+                    if self.textures.contains_key(key) {
                         self.cache.touch(*key);
                         continue;
                     }
@@ -3159,7 +3156,7 @@ mod renderer {
                     }
                     match self.make_texture_entry(*key, &image.pixels) {
                         Some(entry) => {
-                            self.textures.push(entry);
+                            self.textures.insert(*key, entry);
                             self.cache.insert(*key, bytes);
                         }
                         None => return Err(Trouble::Device("an image did not upload")),
@@ -3228,7 +3225,7 @@ mod renderer {
                             Some(set) => set,
                             None => return Fallback,
                         },
-                        Some(key) => match self.textures.iter().find(|e| e.key == key) {
+                        Some(key) => match self.textures.get(&key) {
                             Some(entry) => entry.set,
                             None => return Fallback,
                         },
@@ -3271,7 +3268,7 @@ mod renderer {
                 if vkBeginCommandBuffer(self.commands, &begin) != OK {
                     return Fallback;
                 }
-                self.record_texts(self.commands);
+                let copied = self.record_texts(self.commands);
                 let (render_pass, framebuffer, pipeline, layout) = match target {
                     None => (
                         swapchain.render_pass,
@@ -3349,7 +3346,7 @@ mod renderer {
                 if vkQueueSubmit(self.queue, 1, &submit, self.fence) != OK {
                     return Fallback;
                 }
-                self.texts.letters.uploaded();
+                self.texts.letters.submitted(copied);
                 let present = PresentInfo {
                     s_type: 1000001001,
                     next: std::ptr::null(),
@@ -3897,7 +3894,8 @@ mod renderer {
                 };
                 let decode = |letters: &mut Letters| {
                     crate::gpu::decode(&frame, screen, |text, size, color| {
-                        letters.write(pen.as_ref()?, text, size, color)
+                        let pen = pen.as_ref().ok_or(Unwritten::Never)?;
+                        letters.write(pen, text, size, color)
                     })
                 };
                 let mut batch = decode(&mut renderer.texts.letters);
@@ -3915,7 +3913,7 @@ mod renderer {
                 let textures = unsafe {
                     renderer
                         .ensure_textures(&batch, &frame.images)
-                        .and_then(|()| renderer.prepare_texts(&batch))
+                        .and_then(|()| renderer.prepare_texts())
                 };
                 match textures {
                     Ok(()) => {}

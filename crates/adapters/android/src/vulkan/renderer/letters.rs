@@ -6,7 +6,7 @@ use super::{
     SubresourceRange, TextureEntry, Trouble, vkCmdCopyBufferToImage, vkCmdPipelineBarrier,
     vkDeviceWaitIdle,
 };
-use crate::gpu::{Batch, TextureKey};
+use crate::gpu::TextureKey;
 use crate::letters::{COLUMNS, Letters, ROWS};
 
 /// What stays from one frame to the next.
@@ -24,18 +24,16 @@ impl Texts {
 }
 
 impl Renderer {
-    /// Makes what the texts of `batch` need, before its frame is taken.
+    /// Makes what the new texts need, before the frame is taken.
     // SAFETY: called on the render thread, which owns every handle, with no
     // frame in flight.
-    pub(super) unsafe fn prepare_texts(
-        &mut self,
-        batch: &Batch,
-    ) -> std::result::Result<(), Trouble> {
+    pub(super) unsafe fn prepare_texts(&mut self) -> std::result::Result<(), Trouble> {
         const TRANSFER_SOURCE: u32 = 0x1;
-        let has_texts = |run: &crate::gpu::DrawRun| run.texture == Some(TextureKey::LETTERS);
+        // They may be of an earlier frame, which was refused.
+        let new = !self.texts.letters.fresh.is_empty();
         // SAFETY: as this function.
         unsafe {
-            if self.texts.image.is_none() && batch.runs.iter().any(has_texts) {
+            if self.texts.image.is_none() && new {
                 let made = self.make_texture_entry(TextureKey::LETTERS, &vec![0; COLUMNS * ROWS]);
                 let failed = Trouble::Device("no image for the texts");
                 self.texts.image = Some(made.ok_or(failed)?);
@@ -55,16 +53,17 @@ impl Renderer {
     }
 
     /// Copies the new texts into the image, before the pass that draws them.
+    /// `false` when it copied nothing.
     // SAFETY: as `prepare_texts`, with `commands` open and out of a pass.
-    pub(super) unsafe fn record_texts(&self, commands: Handle) {
+    pub(super) unsafe fn record_texts(&self, commands: Handle) -> bool {
         const WRITTEN: (u32, i32, u32) = (0x1000, 7, 0x1000);
         const SAMPLED: (u32, i32, u32) = (0x20, 5, 0x80);
         let (Some(image), Some(staging)) = (&self.texts.image, &self.texts.staging) else {
-            return;
+            return false;
         };
         let fresh = &self.texts.letters.fresh;
         if fresh.is_empty() {
-            return;
+            return false;
         }
         let copies: Vec<_> = fresh
             .iter()
@@ -129,6 +128,7 @@ impl Renderer {
             );
         }
         turn(WRITTEN, SAMPLED);
+        true
     }
 
     // SAFETY: as `prepare_texts`, once the device is idle.

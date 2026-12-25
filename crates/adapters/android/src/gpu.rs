@@ -12,10 +12,11 @@
 //! Index arithmetic here assumes a 64-bit `usize`: the justfile builds
 //! arm64 and x86_64 only.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::image::Image;
-use crate::letters::{self, Measure, Written};
+use crate::letters::{self, Measure, Unwritten, Written};
 use crate::surface::Frame;
 
 /// The most points one polygon may take to the ear clip. The clip
@@ -212,9 +213,10 @@ pub enum Unsupported {
     /// render pass clear replaces it, so such a frame is the
     /// Java painter's whole. Opaque clears draw here.
     TranslucentClear,
-    /// The image has no room for all the texts of the frame, or Java
-    /// did not write one.
+    /// The image has no room now for all the texts of the frame.
     Texts,
+    /// A text is larger than the image, or Java did not write it.
+    Text,
 }
 
 /// A run of quads whose sprites sample one texture (`None`: it has none).
@@ -238,21 +240,19 @@ pub struct Batch {
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Batch {
-    /// The images the runs sample, each once, in first use order.
-    /// Stops as soon as the count passes `MAX_TEXTURES`: the caller
-    /// refuses such a frame before evicting anything, so counting
-    /// further would only lengthen the list it then throws away.
-    pub(crate) fn texture_keys(&self) -> Vec<TextureKey> {
-        let mut keys = Vec::new();
+    /// The images the runs sample. Stops as soon as the count passes
+    /// `MAX_TEXTURES`: the caller refuses such a frame before evicting
+    /// anything, so counting further would only lengthen what it then throws
+    /// away.
+    pub(crate) fn texture_keys(&self) -> BTreeSet<TextureKey> {
+        let mut keys = BTreeSet::new();
         for run in &self.runs {
             if let Some(key) = run.texture
                 && key != TextureKey::LETTERS
-                && !keys.contains(&key)
+                && keys.insert(key)
+                && keys.len() > MAX_TEXTURES
             {
-                keys.push(key);
-                if keys.len() > MAX_TEXTURES {
-                    break;
-                }
+                break;
             }
         }
         keys
@@ -328,13 +328,17 @@ impl Builder {
         self.start = end;
     }
 
-    /// The corners are in dp.
+    /// The corners are in dp. A shape so large that its numbers overflow is
+    /// not drawn.
     fn quad(&mut self, corners: [[f32; 2]; 4], detail: [f32; 4], color: [u8; 4]) {
-        self.quads.push(Quad {
-            corners: corners.map(|corner| self.screen.clip(corner)),
-            detail,
-            color,
-        });
+        let corners = corners.map(|corner| self.screen.clip(corner));
+        if finite(corners.as_flattened()) && finite(&detail) {
+            self.quads.push(Quad {
+                corners,
+                detail,
+                color,
+            });
+        }
     }
 
     /// The box around `centre` with half sides `half` and round corners,
@@ -434,6 +438,7 @@ fn sprite(out: &mut Builder, place: [f32; 4], uvs: [f32; 4], rotation: f32, tint
     // painter's). The corners carry their uvs with them, which
     // is what mirrors a negative width.
     let centre = [x + w.abs() / 2.0, y + h.abs() / 2.0];
+    let x = if w < 0.0 { x - w } else { x };
     let mut corners = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
     if rotation != 0.0 {
         corners = corners.map(|corner| turn(corner, centre, rotation));
@@ -680,7 +685,7 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
 pub(crate) fn decode(
     frame: &Frame,
     screen: Screen,
-    mut write: impl FnMut(&str, f32, u32) -> Option<Written>,
+    mut write: impl FnMut(&str, f32, u32) -> Result<Written, Unwritten>,
 ) -> Batch {
     let dp = screen.dp;
     let words = &frame.words;
@@ -835,10 +840,17 @@ pub(crate) fn decode(
                     let whole = String::from_utf8_lossy(&bytes);
                     let size = size * screen.density;
                     written.clear();
-                    written.extend(parts(&whole).map_while(|part| write(part, size, c)));
-                    if written.len() < parts(&whole).count() {
-                        batch.unsupported = Some(Unsupported::Texts);
-                        break 'words;
+                    for part in parts(&whole) {
+                        match write(part, size, c) {
+                            Ok(part) => written.push(part),
+                            Err(why) => {
+                                batch.unsupported = Some(match why {
+                                    Unwritten::Full => Unsupported::Texts,
+                                    Unwritten::Never => Unsupported::Text,
+                                });
+                                break 'words;
+                            }
+                        }
                     }
                     text(&mut out, [x, y, anchor], &written, c);
                 }
@@ -928,13 +940,14 @@ pub(crate) fn decode(
 /// the frame about to be drawn samples.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct TextureCache {
-    entries: Vec<CacheEntry>,
+    entries: BTreeMap<TextureKey, CacheEntry>,
+    /// Of all the entries.
+    bytes: usize,
     clock: u64,
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 struct CacheEntry {
-    key: TextureKey,
     bytes: usize,
     last: u64,
 }
@@ -950,19 +963,20 @@ impl Default for TextureCache {
 impl TextureCache {
     pub(crate) fn new() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: BTreeMap::new(),
+            bytes: 0,
             clock: 0,
         }
     }
 
     pub(crate) fn contains(&self, key: TextureKey) -> bool {
-        self.entries.iter().any(|entry| entry.key == key)
+        self.entries.contains_key(&key)
     }
 
     /// Marks `key` as just used. `false` when it is not held.
     pub(crate) fn touch(&mut self, key: TextureKey) -> bool {
         self.clock += 1;
-        match self.entries.iter_mut().find(|entry| entry.key == key) {
+        match self.entries.get_mut(&key) {
             Some(entry) => {
                 entry.last = self.clock;
                 true
@@ -980,7 +994,7 @@ impl TextureCache {
         &self,
         key: TextureKey,
         bytes: usize,
-        protected: &[TextureKey],
+        protected: &BTreeSet<TextureKey>,
     ) -> Option<Vec<TextureKey>> {
         if protected.len() > MAX_TEXTURES {
             return None;
@@ -991,50 +1005,46 @@ impl TextureCache {
         if self.contains(key) {
             return Some(Vec::new());
         }
+        let fits = |count, held| count < MAX_TEXTURES && held + bytes <= MAX_TEXTURE_BYTES;
         let mut evict = Vec::new();
-        let mut held_bytes = self.total_bytes();
+        let mut held_bytes = self.bytes;
         let mut held_count = self.entries.len();
-        let mut candidates: Vec<&CacheEntry> = self
+        if fits(held_count, held_bytes) {
+            return Some(evict);
+        }
+        let mut candidates: Vec<_> = self
             .entries
             .iter()
-            .filter(|entry| !protected.contains(&entry.key))
+            .filter(|(key, _)| !protected.contains(key))
             .collect();
-        candidates.sort_by_key(|entry| entry.last);
-        for entry in candidates {
-            if held_count < MAX_TEXTURES && held_bytes + bytes <= MAX_TEXTURE_BYTES {
-                break;
-            }
-            evict.push(entry.key);
+        candidates.sort_by_key(|(_, entry)| entry.last);
+        for (key, entry) in candidates {
+            evict.push(*key);
             held_bytes -= entry.bytes;
             held_count -= 1;
+            if fits(held_count, held_bytes) {
+                return Some(evict);
+            }
         }
-        if held_count < MAX_TEXTURES && held_bytes + bytes <= MAX_TEXTURE_BYTES {
-            Some(evict)
-        } else {
-            None
-        }
+        None
     }
 
     pub(crate) fn insert(&mut self, key: TextureKey, bytes: usize) {
         self.clock += 1;
         let last = self.clock;
-        self.entries.push(CacheEntry { key, bytes, last });
+        self.remove(key);
+        self.entries.insert(key, CacheEntry { bytes, last });
+        self.bytes += bytes;
     }
 
     pub(crate) fn remove(&mut self, key: TextureKey) -> bool {
-        let at = self.entries.iter().position(|entry| entry.key == key);
-        match at {
-            Some(at) => {
-                self.entries.remove(at);
-                true
-            }
-            None => false,
-        }
+        let removed = self.entries.remove(&key);
+        self.bytes -= removed.as_ref().map_or(0, |entry| entry.bytes);
+        removed.is_some()
     }
 
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.clock = 0;
+        *self = Self::new();
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -1042,8 +1052,9 @@ impl TextureCache {
         self.entries.len()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn total_bytes(&self) -> usize {
-        self.entries.iter().map(|entry| entry.bytes).sum()
+        self.bytes
     }
 
     /// The bytes an image of a key costs on the GPU.
@@ -1054,7 +1065,7 @@ impl TextureCache {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
     use std::sync::atomic::AtomicUsize;
 
@@ -1063,7 +1074,7 @@ mod tests {
         Turn, Unsupported, triangulate,
     };
     use crate::image::Image;
-    use crate::letters::{Measure, Written};
+    use crate::letters::{Measure, Unwritten, Written};
     use crate::surface::Frame;
 
     const SCREEN: Screen = Screen {
@@ -1078,7 +1089,7 @@ mod tests {
     }
 
     fn decode(frame: &Frame, screen: Screen) -> Batch {
-        super::decode(frame, screen, |_, _, _| None)
+        super::decode(frame, screen, |_, _, _| Err(Unwritten::Full))
     }
 
     fn frame(words: Vec<u32>) -> Frame {
@@ -1267,6 +1278,9 @@ mod tests {
             rect_words(10.0, 10.0, -5.0, 10.0, 0.0),
             rect_words(10.0, 10.0, 10.0, 0.0, 0.0),
             rect_words(f32::NAN, 10.0, 10.0, 10.0, 0.0),
+            rect_words(3e38, 10.0, 3e38, 10.0, 0.0),
+            rect_words(10.0, 10.0, 3e38, 3e38, 5.0),
+            vec![3, word(50.0), word(50.0), word(3e38), RED],
             vec![3, word(50.0), word(50.0), word(-2.0), RED],
         ] {
             let batch = decode(&frame(words), SCREEN);
@@ -1461,9 +1475,9 @@ mod tests {
     #[test]
     fn a_sprite_turned_and_mirrored_at_once() {
         let image = image(4, &[0xFFFF_FFFF; 8]);
-        // Negative width mirrors; a quarter turn then rotates the
-        // mirrored quad about its centre (40, 20): corner (30,10)
-        // lands at (50,10), carrying its uv (0,0) with it.
+        // Negative width mirrors, over x 30 to 50; a quarter turn then
+        // rotates the quad about its centre (40, 20): its corner (50, 10),
+        // with the uv (0, 0), lands at (50, 30).
         let words = sprite_words(
             7,
             4,
@@ -1476,8 +1490,8 @@ mod tests {
         let batch = decode(&frame_with(words, &[(7, image)]), SCREEN);
         assert_eq!(batch.unsupported, None);
         let quad = batch.quads[0];
-        assert!(near(at(quad.corners[0]), [50.0, 10.0]), "{quad:?}");
-        assert!(near(at(quad.corners[1]), [50.0, -10.0]), "{quad:?}");
+        assert!(near(at(quad.corners[0]), [50.0, 30.0]), "{quad:?}");
+        assert!(near(at(quad.corners[1]), [50.0, 10.0]), "{quad:?}");
         assert_eq!(quad.detail, [0.0, 0.0, 1.0, 1.0]);
     }
 
@@ -1527,7 +1541,7 @@ mod tests {
         let mut words = Vec::new();
         crate::canvas::text(&mut words, [50.0, 50.0, 8.0, 1.0], RED, "105");
         let batch = super::decode(&frame(words), SCREEN, |_, _, _| {
-            Some(Written {
+            Ok(Written {
                 at: [0, 0],
                 measure: Measure {
                     width: 8,
@@ -1569,7 +1583,7 @@ mod tests {
         words.extend(rect_words(0.0, 0.0, 10.0, 10.0, 0.0));
         let batch = super::decode(&frame(words), SCREEN, |text, size, _| {
             assert_eq!((text, size), ("hi", 16.0));
-            Some(written)
+            Ok(written)
         });
         assert_eq!(runs(&batch), vec![(0, 3, Some(TextureKey::LETTERS))]);
         assert!(batch.texture_keys().is_empty());
@@ -1585,10 +1599,13 @@ mod tests {
             colored: true,
             ..written
         };
-        let batch = super::decode(&frame(words.clone()), SCREEN, |_, _, _| Some(colored));
+        let batch = super::decode(&frame(words.clone()), SCREEN, |_, _, _| Ok(colored));
         assert_eq!(batch.quads[0].color, [0xFF, 0xFF, 0xFF, 0x80]);
         let batch = decode(&frame(words), SCREEN);
         assert_eq!(batch.unsupported, Some(Unsupported::Texts));
+        let words = text(50.0, 50.0, 0.0, 0x80FF_0000);
+        let batch = super::decode(&frame(words), SCREEN, |_, _, _| Err(Unwritten::Never));
+        assert_eq!(batch.unsupported, Some(Unsupported::Text));
     }
 
     #[test]
@@ -1635,11 +1652,11 @@ mod tests {
         assert_eq!(batch.unsupported, None);
         let want = key(7, token, 4, 2);
         assert_eq!(runs(&batch), vec![(0, 2, Some(want))]);
-        // Negative width mirrors: the first corner, with the left of the
-        // image, is the right one.
+        // Negative width mirrors, over `x` to `x - w`: the first corner, with
+        // the left of the image, is the right one.
         let quad = batch.quads[0];
-        assert!(near(at(quad.corners[0]), [30.0, 10.0]), "{quad:?}");
-        assert!(near(at(quad.corners[1]), [10.0, 10.0]), "{quad:?}");
+        assert!(near(at(quad.corners[0]), [50.0, 10.0]), "{quad:?}");
+        assert!(near(at(quad.corners[1]), [30.0, 10.0]), "{quad:?}");
         assert_eq!(quad.detail, [0.0, 0.0, 1.0, 1.0]);
     }
 
@@ -1753,14 +1770,21 @@ mod tests {
             .map(|id| key(id, id as u64, 10, 10))
             .collect();
         for (id, entry) in keys.iter().enumerate() {
-            assert!(cache.plan_insert(*entry, 400, &[]).unwrap().is_empty());
+            assert!(
+                cache
+                    .plan_insert(*entry, 400, &BTreeSet::new())
+                    .unwrap()
+                    .is_empty()
+            );
             cache.insert(*entry, 400);
             assert_eq!(cache.len(), id + 1);
         }
         // Touch the oldest: the next insert must take the new oldest.
         assert!(cache.touch(keys[0]));
         let extra = key(5099, 5099, 10, 10);
-        let evict = cache.plan_insert(extra, 400, &[keys[1]]).unwrap();
+        let evict = cache
+            .plan_insert(extra, 400, &BTreeSet::from([keys[1]]))
+            .unwrap();
         assert_eq!(evict, vec![keys[2]]);
         for evicted in &evict {
             assert!(cache.remove(*evicted));
@@ -1768,7 +1792,7 @@ mod tests {
         cache.insert(extra, 400);
         assert_eq!(cache.len(), MAX_TEXTURES);
         // Protecting everything held refuses the insert outright.
-        let held: Vec<_> = (0..MAX_TEXTURES as u32)
+        let held: BTreeSet<_> = (0..MAX_TEXTURES as u32)
             .map(|id| key(id, id as u64, 10, 10))
             .filter(|entry| cache.contains(*entry))
             .chain([extra])
@@ -1776,10 +1800,17 @@ mod tests {
         assert_eq!(cache.plan_insert(key(5100, 5100, 10, 10), 400, &held), None);
         // One texture past the byte cap is refused before it is held.
         assert_eq!(
-            cache.plan_insert(key(5101, 5101, 10, 10), super::MAX_TEXTURE_BYTES + 4, &[]),
+            cache.plan_insert(
+                key(5101, 5101, 10, 10),
+                super::MAX_TEXTURE_BYTES + 4,
+                &BTreeSet::new()
+            ),
             None
         );
-        assert_eq!(cache.plan_insert(key(5102, 5102, 10, 10), 0, &[]), None);
+        assert_eq!(
+            cache.plan_insert(key(5102, 5102, 10, 10), 0, &BTreeSet::new()),
+            None
+        );
         cache.clear();
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.total_bytes(), 0);
@@ -1789,7 +1820,7 @@ mod tests {
     fn a_protected_set_past_the_cap_refuses_any_insert() {
         let mut cache = TextureCache::new();
         cache.insert(key(0, 0, 10, 10), 400);
-        let protected: Vec<_> = (0..=MAX_TEXTURES as u32)
+        let protected: BTreeSet<_> = (0..=MAX_TEXTURES as u32)
             .map(|id| key(id, id as u64, 10, 10))
             .collect();
         assert_eq!(protected.len(), MAX_TEXTURES + 1);
@@ -1808,7 +1839,9 @@ mod tests {
         let half = super::MAX_TEXTURE_BYTES / 2;
         cache.insert(big, half);
         cache.insert(key(2, 2, 100, 100), half);
-        let evict = cache.plan_insert(key(3, 3, 100, 100), half, &[]).unwrap();
+        let evict = cache
+            .plan_insert(key(3, 3, 100, 100), half, &BTreeSet::new())
+            .unwrap();
         assert_eq!(evict, vec![big]);
         assert_eq!(TextureCache::key_bytes(key(3, 4, 5, 6)), 4 * 5 * 6);
     }

@@ -1044,6 +1044,7 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_gpuGone(_: Env, _: Obj
     {
         // The renderer owns the window and releases it after teardown,
         // even if the bounded ack wait here times out.
+        SURFACE.vulkan_leaves();
         crate::vulkan::gpu_gone();
         SURFACE.vulkan_gone();
     }

@@ -59,6 +59,9 @@
 - With `AndroidCanvas.vulkan`, a frame that goes to the Java painter and takes
   it long no longer shows after the next one of Vulkan, which now waits for it,
   a second at most. Before Android 12 that is so only for the time of the CPU.
+- With `AndroidCanvas.vulkan`, a sprite with a negative width is mirrored in its
+  place, from `x` to `x - w`, as with the Java painter. It was one width too far
+  to the left.
 
 ## [0.5.0] - 2026-12-24
 

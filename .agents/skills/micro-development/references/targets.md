@@ -251,10 +251,10 @@ surface draws nothing meanwhile: on the Moto G6 Plus one text that changed there
 in each frame cost 4 ms of `RenderThread` and 1.6 of the UI thread.
 
 With no Vulkan (or the intent extra off) `AndroidCanvas.vulkan(true)` answers
-false and the next case is the untouched Canvas demo. Two known limits: an acquire timeout
-drops that frame silently (the program has already presented), and after a
-relaunch the backend needs the fresh `Gpu` surface of the new activity — until
-it arrives, the Canvas demo is what runs. The shapes program below is the
+false and the next case is the untouched Canvas demo. After a relaunch the
+backend needs the fresh `Gpu` surface of the new activity: until it arrives, the
+Canvas demo is what runs. A frame for which the GPU gives no image in a second is
+tried again, unless a newer one waits. The shapes program below is the
 geometry-and-sprite evidence; the arcade fixture never calls `vulkan(true)`, so
 it is no evidence for this backend either way. The spike's circles QA follows.
 Recorded manual QA:

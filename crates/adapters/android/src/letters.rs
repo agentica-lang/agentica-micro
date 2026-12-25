@@ -20,6 +20,15 @@ pub(crate) struct Measure {
     pub advance: f32,
 }
 
+/// Why a text is not in the image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Unwritten {
+    /// It may have room once the image starts again.
+    Full,
+    /// It is larger than the image, or the pen cannot write it.
+    Never,
+}
+
 /// Who writes a text of a size in pixels and an opaque color.
 pub(crate) trait Pen {
     fn measure(&self, text: &str, size: f32, color: u32) -> Option<Measure>;
@@ -45,6 +54,9 @@ pub(crate) struct Fresh {
     pub offset: usize,
 }
 
+/// The most texts at a time: those with no pixels never fill the image.
+const MAX_WRITTEN: usize = 1 << 14;
+
 struct Shelf {
     top: usize,
     height: usize,
@@ -56,28 +68,43 @@ pub(crate) struct Letters {
     shelves: Vec<Shelf>,
     /// By the bits of the size and the color, and then by the text.
     written: HashMap<[u32; 2], HashMap<String, Written>>,
+    count: usize,
     pub fresh: Vec<Fresh>,
     pub pixels: Vec<u32>,
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Letters {
-    /// `None` when there is no room left, or the pen cannot.
-    pub fn write(&mut self, pen: &dyn Pen, text: &str, size: f32, color: u32) -> Option<Written> {
+    pub fn write(
+        &mut self,
+        pen: &dyn Pen,
+        text: &str,
+        size: f32,
+        color: u32,
+    ) -> Result<Written, Unwritten> {
         const WHITE: u32 = 0xFFFF_FFFF;
         let white = self.write_in(pen, text, size, WHITE)?;
         if !white.colored {
-            return Some(white);
+            return Ok(white);
         }
         self.write_in(pen, text, size, color | 0xFF00_0000)
     }
 
-    fn write_in(&mut self, pen: &dyn Pen, text: &str, size: f32, color: u32) -> Option<Written> {
-        let alike = self.written.entry([size.to_bits(), color]).or_default();
-        if let Some(written) = alike.get(text) {
-            return Some(*written);
+    fn write_in(
+        &mut self,
+        pen: &dyn Pen,
+        text: &str,
+        size: f32,
+        color: u32,
+    ) -> Result<Written, Unwritten> {
+        let look = [size.to_bits(), color];
+        if let Some(written) = self.written.get(&look).and_then(|alike| alike.get(text)) {
+            return Ok(*written);
         }
-        let measure = pen.measure(text, size, color)?;
+        let measure = pen.measure(text, size, color).ok_or(Unwritten::Never)?;
+        if self.count == MAX_WRITTEN {
+            return Err(Unwritten::Full);
+        }
         let (width, height) = (measure.width, measure.height);
         let mut written = Written {
             at: [0, 0],
@@ -85,13 +112,16 @@ impl Letters {
             colored: false,
         };
         if width > 0 && height > 0 {
-            written.at = place(&mut self.shelves, width, height)?;
+            if width >= COLUMNS || height >= ROWS {
+                return Err(Unwritten::Never);
+            }
+            written.at = place(&mut self.shelves, width, height).ok_or(Unwritten::Full)?;
             let offset = self.pixels.len();
             self.pixels.resize(offset + width * height, 0);
             let pixels = &mut self.pixels[offset..];
             if !pen.pixels(pixels) {
                 self.pixels.truncate(offset);
-                return None;
+                return Err(Unwritten::Never);
             }
             written.colored = pixels
                 .iter()
@@ -102,18 +132,22 @@ impl Letters {
                 offset,
             });
         }
+        let alike = self.written.entry(look).or_default();
         alike.insert(text.to_owned(), written);
-        Some(written)
+        self.count += 1;
+        Ok(written)
     }
 
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
-    /// The image has all the pixels.
-    pub fn uploaded(&mut self) {
-        self.fresh.clear();
-        self.pixels.clear();
+    /// The frame is on its way, with the copy of the new texts or not.
+    pub fn submitted(&mut self, copied: bool) {
+        if copied {
+            self.fresh.clear();
+            self.pixels.clear();
+        }
     }
 }
 
@@ -121,9 +155,6 @@ impl Letters {
 /// after it.
 fn place(shelves: &mut Vec<Shelf>, width: usize, height: usize) -> Option<[usize; 2]> {
     let (width, height) = (width + 1, height + 1);
-    if width > COLUMNS {
-        return None;
-    }
     let fits = |shelf: &&mut Shelf| shelf.height >= height && shelf.used + width <= COLUMNS;
     let best = shelves
         .iter_mut()
@@ -153,7 +184,7 @@ fn place(shelves: &mut Vec<Shelf>, width: usize, height: usize) -> Option<[usize
 mod tests {
     use std::cell::Cell;
 
-    use super::{COLUMNS, Letters, Measure, Pen, ROWS};
+    use super::{COLUMNS, Letters, MAX_WRITTEN, Measure, Pen, ROWS, Unwritten};
 
     const RED: u32 = 0x80FF_0000;
 
@@ -189,7 +220,7 @@ mod tests {
         let mut letters = Letters::default();
         let first = letters.write(&pen, "score", 20.0, 0).unwrap();
         assert!(!first.colored);
-        assert_eq!(letters.write(&pen, "score", 20.0, RED), Some(first));
+        assert_eq!(letters.write(&pen, "score", 20.0, RED), Ok(first));
         assert_eq!(pen.calls.get(), 1);
         assert_ne!(
             letters.write(&pen, "score", 30.0, 0).unwrap().measure,
@@ -199,11 +230,11 @@ mod tests {
             (letters.fresh.len(), letters.pixels.len()),
             (2, 1000 + 2250)
         );
-        letters.uploaded();
-        assert_eq!(letters.write(&pen, "score", 20.0, 0), Some(first));
+        letters.submitted(true);
+        assert_eq!(letters.write(&pen, "score", 20.0, 0), Ok(first));
         assert!(letters.fresh.is_empty());
         // A space has no pixels, and is no news.
-        assert!(letters.write(&pen, "", 20.0, 0).is_some());
+        assert!(letters.write(&pen, "", 20.0, 0).is_ok());
         assert!(letters.fresh.is_empty());
         // An emoji is written white, to know it, and then in each color.
         let heart = Boxes {
@@ -212,9 +243,22 @@ mod tests {
         };
         let red = letters.write(&heart, "heart", 20.0, RED).unwrap();
         assert!(red.colored);
-        assert_eq!(letters.write(&heart, "heart", 20.0, RED), Some(red));
-        assert_ne!(letters.write(&heart, "heart", 20.0, 0), Some(red));
+        assert_eq!(letters.write(&heart, "heart", 20.0, RED), Ok(red));
+        assert_ne!(letters.write(&heart, "heart", 20.0, 0), Ok(red));
         assert_eq!(heart.calls.get(), 3);
+    }
+
+    /// A refused frame has a text, and the next one, with none, copies nothing.
+    #[test]
+    fn a_text_waits_for_its_copy() {
+        let pen = Boxes::default();
+        let mut letters = Letters::default();
+        letters.write(&pen, "score", 20.0, 0).unwrap();
+        letters.submitted(false);
+        assert_eq!((letters.fresh.len(), letters.pixels.len()), (1, 1000));
+        letters.write(&pen, "score", 20.0, 0).unwrap();
+        letters.submitted(true);
+        assert_eq!((letters.fresh.len(), letters.pixels.len()), (0, 0));
     }
 
     #[test]
@@ -224,7 +268,7 @@ mod tests {
         let sizes = [16.0, 40.0, 18.0, 90.0, 25.0];
         let full = (0..100_000).find(|n| {
             let size = sizes[n % sizes.len()];
-            letters.write(&pen, &format!("text {n}"), size, 0).is_none()
+            letters.write(&pen, &format!("text {n}"), size, 0) == Err(Unwritten::Full)
         });
         assert!(full > Some(200), "{full:?}");
         let mut taken = vec![false; COLUMNS * ROWS];
@@ -237,7 +281,27 @@ mod tests {
             }
         }
         letters.clear();
-        assert!(letters.write(&pen, "text 0", 16.0, 0).is_some());
-        assert!(letters.write(&pen, &"x".repeat(300), 16.0, 0).is_none());
+        assert!(letters.write(&pen, "text 0", 16.0, 0).is_ok());
+    }
+
+    #[test]
+    fn a_text_larger_than_the_image_never_has_room() {
+        let mut letters = Letters::default();
+        for (text, size) in [("x".repeat(300), 16.0), ("x".to_owned(), 1024.0)] {
+            let written = letters.write(&Boxes::default(), &text, size, 0);
+            assert_eq!(written, Err(Unwritten::Never));
+        }
+    }
+
+    /// A blank text takes no room, and each size is another one.
+    #[test]
+    fn blank_texts_have_a_bound() {
+        let mut letters = Letters::default();
+        let mut blank = |n: usize| letters.write(&Boxes::default(), "", n as f32, 0);
+        assert!((0..MAX_WRITTEN).all(|n| blank(n).is_ok()));
+        assert_eq!(blank(MAX_WRITTEN), Err(Unwritten::Full));
+        assert!(blank(0).is_ok());
+        letters.clear();
+        assert!(letters.write(&Boxes::default(), "", 0.5, 0).is_ok());
     }
 }
