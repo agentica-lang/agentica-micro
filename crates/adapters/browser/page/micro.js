@@ -113,6 +113,7 @@ async function load() {
   const program = new Uint8Array(await (await get("program.agcb")).arrayBuffer());
   const room = micro.room(program.length);
   new Uint8Array(micro.memory.buffer, room, program.length).set(program);
+  // The refresh that `watch` asks for takes the first step.
   micro.start(...(await watch()));
 }
 
@@ -167,4 +168,4 @@ function fail(error) {
 }
 
 addEventListener("error", (event) => fail(event.message));
-load().then(step).catch(fail);
+load().catch(fail);
