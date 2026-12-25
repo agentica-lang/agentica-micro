@@ -5,12 +5,14 @@ def main() -> Void
   puts("size #{Canvas.width()} #{Canvas.height()}")
   Canvas.clear(0xFF203040)
   Canvas.present()
-  running = true
-  while running
+  backs = 0
+  while backs < 2
     Canvas.wait(60000)
     event = Canvas.event()
     puts(told(event))
-    running = event != Event.Back
+    if event == Event.Back
+      backs += 1
+    end
   end
 end
 

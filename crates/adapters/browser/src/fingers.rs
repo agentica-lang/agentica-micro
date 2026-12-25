@@ -21,16 +21,16 @@ pub enum Touch {
 pub struct Fingers(Vec<(i32, i32)>);
 
 impl Fingers {
-    /// What the program hears of it, if it does.
-    pub fn told(&mut self, touch: Touch, pointer: i32, x: f32, y: f32) -> Option<Event> {
-        let Some(at) = self.0.iter().position(|finger| finger.0 == pointer) else {
-            return (touch == Touch::Down).then(|| Event::Down(self.take(pointer), x, y));
-        };
-        match touch {
-            Touch::Down => None,
-            Touch::Move => Some(Event::Move(self.0[at].1, x, y)),
-            Touch::Up => Some(Event::Up(self.0.remove(at).1, x, y)),
-            Touch::Taken => Some(Event::Up(self.0.remove(at).1, TAKEN, TAKEN)),
+    /// What the program hears of it: nothing of a pointer that is not down. The
+    /// system that takes one finger ends all of them, as `Canvas` says.
+    pub fn told(&mut self, touch: Touch, pointer: i32, x: f32, y: f32) -> Vec<Event> {
+        let at = self.0.iter().position(|finger| finger.0 == pointer);
+        match (touch, at) {
+            (Touch::Down, None) => vec![Event::Down(self.take(pointer), x, y)],
+            (Touch::Move, Some(at)) => vec![Event::Move(self.0[at].1, x, y)],
+            (Touch::Up, Some(at)) => vec![Event::Up(self.0.remove(at).1, x, y)],
+            (Touch::Taken, Some(_)) => self.taken(),
+            _ => Vec::new(),
         }
     }
 
@@ -42,9 +42,9 @@ impl Fingers {
     }
 
     /// The system took all of them.
-    pub fn taken(&mut self) -> impl Iterator<Item = Event> {
-        let fingers = std::mem::take(&mut self.0).into_iter();
-        fingers.map(|(_, id)| Event::Up(id, TAKEN, TAKEN))
+    pub fn taken(&mut self) -> Vec<Event> {
+        let fingers = self.0.drain(..);
+        fingers.map(|(_, id)| Event::Up(id, TAKEN, TAKEN)).collect()
     }
 }
 
@@ -54,28 +54,27 @@ mod tests {
 
     #[test]
     fn a_finger_has_the_smallest_free_number_until_it_is_up() {
+        use Event::{Down, Move, Up};
         let mut fingers = Fingers::default();
-        let rows = [
-            (Touch::Move, 70, None),
-            (Touch::Down, 70, Some(Event::Down(0, 1.0, 2.0))),
-            (Touch::Down, 70, None),
-            (Touch::Down, 71, Some(Event::Down(1, 1.0, 2.0))),
-            (Touch::Up, 70, Some(Event::Up(0, 1.0, 2.0))),
-            (Touch::Move, 70, None),
-            (Touch::Move, 71, Some(Event::Move(1, 1.0, 2.0))),
-            (Touch::Down, 72, Some(Event::Down(0, 1.0, 2.0))),
-            (Touch::Taken, 71, Some(Event::Up(1, -1.0, -1.0))),
-            (Touch::Up, 72, Some(Event::Up(0, 1.0, 2.0))),
-            (Touch::Down, 73, Some(Event::Down(0, 1.0, 2.0))),
-            (Touch::Down, 74, Some(Event::Down(1, 1.0, 2.0))),
-            (Touch::Up, 73, Some(Event::Up(0, 1.0, 2.0))),
-            (Touch::Down, 75, Some(Event::Down(0, 1.0, 2.0))),
+        let rows: [(Touch, i32, &[Event]); 14] = [
+            (Touch::Move, 70, &[]),
+            (Touch::Down, 70, &[Down(0, 1.0, 2.0)]),
+            (Touch::Down, 70, &[]),
+            (Touch::Down, 71, &[Down(1, 1.0, 2.0)]),
+            (Touch::Up, 70, &[Up(0, 1.0, 2.0)]),
+            (Touch::Move, 70, &[]),
+            (Touch::Move, 71, &[Move(1, 1.0, 2.0)]),
+            (Touch::Down, 72, &[Down(0, 1.0, 2.0)]),
+            (Touch::Taken, 70, &[]),
+            // One is taken, and all of them end, in the order they came down.
+            (Touch::Taken, 72, &[Up(1, -1.0, -1.0), Up(0, -1.0, -1.0)]),
+            (Touch::Taken, 71, &[]),
+            (Touch::Up, 71, &[]),
+            (Touch::Down, 73, &[Down(0, 1.0, 2.0)]),
+            (Touch::Up, 73, &[Up(0, 1.0, 2.0)]),
         ];
         for (touch, pointer, told) in rows {
             assert_eq!(fingers.told(touch, pointer, 1.0, 2.0), told, "{pointer}");
         }
-        let all: Vec<_> = fingers.taken().collect();
-        assert_eq!(all, [1, 0].map(|id| Event::Up(id, -1.0, -1.0)));
-        assert_eq!(fingers.told(Touch::Up, 75, 1.0, 2.0), None);
     }
 }

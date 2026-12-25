@@ -197,9 +197,11 @@ thread_local! {
 /// Where the page puts the `length` bytes of the program, and later of a text.
 #[unsafe(no_mangle)]
 extern "C" fn room(length: usize) -> *mut u8 {
-    BYTES.with_borrow_mut(|bytes| {
-        *bytes = vec![0; length];
-        bytes.as_mut_ptr()
+    heap::host_io(|| {
+        BYTES.with_borrow_mut(|bytes| {
+            *bytes = vec![0; length];
+            bytes.as_mut_ptr()
+        })
     })
 }
 
@@ -287,10 +289,12 @@ extern "C" fn key(kind: usize) {
 /// What was typed or pasted is in `room`.
 #[unsafe(no_mangle)]
 extern "C" fn typed() {
-    let text = BYTES.take();
-    if let Some(window) = WINDOW.get() {
-        heap::host_io(|| window.push_text(&String::from_utf8_lossy(&text)));
-    }
+    heap::host_io(|| {
+        let text = BYTES.take();
+        if let Some(window) = WINDOW.get() {
+            window.push_text(&String::from_utf8_lossy(&text));
+        }
+    });
 }
 
 #[unsafe(no_mangle)]

@@ -45,7 +45,11 @@ impl Window {
     pub fn touch(&self, touch: Touch, pointer: i32, x: f32, y: f32) -> bool {
         let state = &mut *self.0.borrow_mut();
         let told = state.fingers.told(touch, pointer, x, y);
-        told.is_some_and(|event| state.events.push(event))
+        let heard = !told.is_empty();
+        for event in told {
+            state.events.push(event);
+        }
+        heard
     }
 
     /// Ends every finger still down, as when Android hides an app.

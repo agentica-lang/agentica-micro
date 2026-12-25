@@ -58,10 +58,12 @@ images go there again.
 
 `page/input.js` gives the touches and the keys to the queue that Android uses.
 `fingers.rs` numbers the pointers, and the mouse is one while its first button
-is down. Escape is `Event.Back`. The button Back of the browser leaves the page,
-the wheel and a mouse with no button down tell nothing, and the keyboard of a
-phone does not open. A program that draws stands still while its page is not
-seen, and the fingers that were down end first.
+is down. Escape is `Event.Back`. A program that draws stands still while its
+page is not seen, and the fingers that were down end first. Not heard: what
+comes before the first frame, the other buttons of a mouse (Android tells them
+as a finger), the wheel, a mouse with no button down, and the accent of a dead
+key, whose letter comes plain. The button Back of the browser leaves the page,
+and the keyboard of a phone does not open.
 
 A 2D canvas writes each new text (`page/texts.js`) for the image of
 `letters.rs`, 2,048 by 1,024 pixels of the screen. One that is larger is left

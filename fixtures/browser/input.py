@@ -55,8 +55,8 @@ def touch(kind: str, *points: tuple[int, int, int]) -> None:
     ask("Input.dispatchTouchEvent", session, type=f"touch{kind}", touchPoints=fingers)
 
 
-def mouse(kind: str, x: int, y: int, button: str = "left") -> None:
-    held = 0 if kind == "Released" else {"none": 0, "left": 1, "right": 2}[button]
+def mouse(kind: str, x: int, y: int, button: str = "left", held: int = 0) -> None:
+    """`held` are the buttons that are down after it: 1 the left, 2 the right."""
     ask("Input.dispatchMouseEvent", session, type=f"mouse{kind}", x=x, y=y,
         button=button, buttons=held, clickCount=1)
 
@@ -69,6 +69,15 @@ def key(name: str, text: str = "", **more: object) -> None:
 def screen(width: int, height: int, density: int) -> None:
     ask("Emulation.setDeviceMetricsOverride", session,
         width=width, height=height, deviceScaleFactor=density, mobile=True)
+
+
+def mac() -> None:
+    ask("Emulation.setUserAgentOverride", session, userAgent="check", platform="MacIntel")
+
+
+def ligature() -> None:
+    """A key that types two characters, which DevTools cannot press."""
+    js("dispatchEvent(new KeyboardEvent('keydown', { key: 'لا' })), 0")
 
 
 def js(code: str) -> object:
@@ -115,11 +124,21 @@ STEPS = [
     (lambda: touch("End"), "Up 0 150.0 250.0"),
     # A mouse is a finger while its first button is down.
     (lambda: mouse("Moved", 40, 40, "none"), ""),
-    (lambda: mouse("Pressed", 40, 40, "right"), ""),
+    (lambda: mouse("Pressed", 40, 40, "right", 2), ""),
     (lambda: mouse("Released", 40, 40, "right"), ""),
-    (lambda: mouse("Pressed", 50, 60), "Down 0 50.0 60.0"),
-    (lambda: mouse("Moved", 250, 60), "Move 0 250.0 60.0"),
+    (lambda: mouse("Pressed", 50, 60, held=1), "Down 0 50.0 60.0"),
+    (lambda: mouse("Moved", 250, 60, held=1), "Move 0 250.0 60.0"),
     (lambda: mouse("Released", 250, 60), "Up 0 250.0 60.0"),
+    # The same with the right one down, and with the right one down meanwhile.
+    (lambda: mouse("Pressed", 40, 40, "right", 2), ""),
+    (lambda: mouse("Pressed", 50, 60, held=3), "Down 0 50.0 60.0"),
+    (lambda: mouse("Moved", 250, 60, held=3), "Move 0 250.0 60.0"),
+    (lambda: mouse("Released", 250, 60, held=2), "Up 0 250.0 60.0"),
+    (lambda: mouse("Released", 250, 60, "right"), ""),
+    (lambda: mouse("Pressed", 50, 60, held=1), "Down 0 50.0 60.0"),
+    (lambda: mouse("Pressed", 50, 60, "right", 3), "Move 0 50.0 60.0"),
+    (lambda: mouse("Released", 50, 60, held=2), "Up 0 50.0 60.0"),
+    (lambda: mouse("Released", 50, 60, "right"), ""),
     # Another tab comes in front.
     (lambda: touch("Start", (9, 20, 30)), "Down 0 20.0 30.0"),
     (behind, "Up 0 -1.0 -1.0"),
@@ -127,9 +146,16 @@ STEPS = [
     (lambda: key("a", modifiers=2), ""),
     (lambda: key("Shift"), ""),
     (lambda: key("é", "é"), "Text é"),
+    (ligature, "Text لا"),
+    (lambda: key("2", modifiers=1), ""),
+    (mac, ""),
+    (lambda: key("@", "@", modifiers=1), "Text @"),
     (paste, "Text one two"),
     (lambda: key("Backspace"), "Backspace"),
     (lambda: key("Enter", "\r"), "Enter"),
+    # A key that is held is one Back.
+    (lambda: key("Escape"), "Back"),
+    (lambda: key("Escape", autoRepeat=True), ""),
     (lambda: key("Escape"), "Back"),
 ]
 
