@@ -478,7 +478,8 @@ an event or a time), a light sleep on a board, and `thread::sleep` on a desktop.
 The browser cannot block. So its adapter runs turns for 8 ms at most and gives
 control back to the page, which goes on with a message to itself, with
 `setTimeout` when the program waits, after it painted a frame, or when a picture
-came. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
+or an input came. A program that draws gets no turn while its page is hidden, and
+goes on when it is seen again. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
 it fails the test after too many waits. In a test, a program that sleeps for an
 hour runs in microseconds, because `wait_for` moves the clock. Waiting for
 nothing (no deadline and no input) gives `Err(Stuck)`. The VM rounds

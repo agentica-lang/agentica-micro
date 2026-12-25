@@ -291,8 +291,9 @@ extern "C" fn key(kind: usize) {
 extern "C" fn typed() {
     heap::host_io(|| {
         let text = BYTES.take();
-        if let Some(window) = WINDOW.get() {
-            window.push_text(&String::from_utf8_lossy(&text));
+        let push = |window: &Window| window.push_text(&String::from_utf8_lossy(&text));
+        if !WINDOW.get().is_none_or(push) {
+            WebGl.warn("the end of a long text was dropped");
         }
     });
 }

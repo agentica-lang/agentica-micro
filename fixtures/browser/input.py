@@ -55,10 +55,16 @@ def touch(kind: str, *points: tuple[int, int, int]) -> None:
     ask("Input.dispatchTouchEvent", session, type=f"touch{kind}", touchPoints=fingers)
 
 
-def mouse(kind: str, x: int, y: int, button: str = "left", held: int = 0) -> None:
+def mouse(
+    kind: str, x: int, y: int, button: str = "left", held: int = 0, **more: object
+) -> None:
     """`held` are the buttons that are down after it: 1 the left, 2 the right."""
     ask("Input.dispatchMouseEvent", session, type=f"mouse{kind}", x=x, y=y,
-        button=button, buttons=held, clickCount=1)
+        button=button, buttons=held, clickCount=1, **more)
+
+
+def pen(kind: str, x: int, button: str, held: int, force: float) -> None:
+    mouse(kind, x, 60, button, held, pointerType="pen", force=force)
 
 
 def key(name: str, text: str = "", **more: object) -> None:
@@ -75,9 +81,10 @@ def mac() -> None:
     ask("Emulation.setUserAgentOverride", session, userAgent="check", platform="MacIntel")
 
 
-def ligature() -> None:
-    """A key that types two characters, which DevTools cannot press."""
-    js("dispatchEvent(new KeyboardEvent('keydown', { key: 'لا' })), 0")
+def event(name: str) -> None:
+    """A key made in the page: for one that types two characters, and for a page
+    that is hidden, which DevTools cannot press."""
+    js(f"dispatchEvent(new KeyboardEvent('keydown', {{ key: '{name}' }})), 0")
 
 
 def js(code: str) -> object:
@@ -88,8 +95,15 @@ def js(code: str) -> object:
 
 
 def behind() -> None:
+    """The input that comes while the page is hidden waits until it is seen."""
+    shown = "document.querySelector('#output').textContent"
     ask("Target.activateTarget", targetId=tab("about:blank"))
     js("new Promise(function look(go) { document.hidden ? go() : setTimeout(look, 5, go) })")
+    before = js(shown)
+    event("b")
+    js("new Promise((go) => setTimeout(go, 100))")
+    if js(shown) != before:
+        raise SystemExit("the program went on in a hidden page")
     ask("Target.activateTarget", targetId=page)
 
 
@@ -139,14 +153,23 @@ STEPS = [
     (lambda: mouse("Pressed", 50, 60, "right", 3), "Move 0 50.0 60.0"),
     (lambda: mouse("Released", 50, 60, held=2), "Up 0 50.0 60.0"),
     (lambda: mouse("Released", 50, 60, "right"), ""),
+    # A pen is a finger while it touches, also with its button down.
+    (lambda: pen("Pressed", 50, "right", 2, 0.5), "Down 0 50.0 60.0"),
+    (lambda: pen("Moved", 80, "right", 2, 0.5), "Move 0 80.0 60.0"),
+    (lambda: pen("Released", 80, "right", 0, 0), "Up 0 80.0 60.0"),
+    (lambda: pen("Pressed", 50, "right", 2, 0), ""),
+    (lambda: pen("Moved", 80, "right", 2, 0), ""),
+    (lambda: pen("Pressed", 80, "left", 3, 0.5), "Down 0 80.0 60.0"),
+    (lambda: pen("Released", 80, "left", 2, 0), "Up 0 80.0 60.0"),
+    (lambda: pen("Released", 80, "right", 0, 0), ""),
     # Another tab comes in front.
     (lambda: touch("Start", (9, 20, 30)), "Down 0 20.0 30.0"),
-    (behind, "Up 0 -1.0 -1.0"),
+    (behind, "Up 0 -1.0 -1.0\nText b"),
     (lambda: key("a", "a"), "Text a"),
     (lambda: key("a", modifiers=2), ""),
     (lambda: key("Shift"), ""),
     (lambda: key("é", "é"), "Text é"),
-    (ligature, "Text لا"),
+    (lambda: event("لا"), "Text لا"),
     (lambda: key("2", modifiers=1), ""),
     (mac, ""),
     (lambda: key("@", "@", modifiers=1), "Text @"),

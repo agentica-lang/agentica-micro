@@ -9,7 +9,8 @@ use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
     /// Goes on after the other work of the page, in so many nanoseconds, or
-    /// when a frame was painted or a picture came.
+    /// when a frame was painted, a picture or an input came, or the page is
+    /// seen again.
     After(u64),
     /// The program ended with this exit code.
     Over(i32),

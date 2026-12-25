@@ -64,8 +64,9 @@ impl Window {
         self.0.borrow_mut().events.push(event);
     }
 
-    pub fn push_text(&self, text: &str) {
-        self.0.borrow_mut().events.push_text(text);
+    /// `false` when its end did not fit.
+    pub fn push_text(&self, text: &str) -> bool {
+        self.0.borrow_mut().events.push_text(text)
     }
 
     /// Whether `show` has a new frame.

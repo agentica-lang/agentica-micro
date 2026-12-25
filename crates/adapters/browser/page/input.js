@@ -7,8 +7,21 @@ const KEYS = ["Escape", "Backspace", "Enter"];
 // One character, as the other keys have a name: "Tab", "ArrowUp". A key of
 // another script may type two.
 const TYPES = /^.$|[^\0-\x7f]/su;
-// `Events` takes so many bytes of one text.
-const MAX_PASTE = 64 * 1024;
+// `Events` takes 64 KiB of one text, and says that it cut a longer one.
+const MAX_PASTE = 64 * 1024 + 1;
+
+// The first button of a mouse, or what touches the screen: a pen over it may
+// have its button down too.
+function touching({ pointerType, buttons, pressure }) {
+  if (pointerType === "mouse") return (buttons & 1) === 1;
+  return pointerType === "touch" || pressure > 0;
+}
+
+// Whether a move tells that `touching` may be another one, as it does while
+// another button is down.
+function changes({ pointerType, button }) {
+  return pointerType === "mouse" ? button === 0 : button !== -1;
+}
 
 // Option types characters on a Mac.
 function command(event) {
@@ -21,12 +34,11 @@ export function listen(view, micro, put, goOn, over) {
   for (const [kind, name] of TOUCHES.entries()) {
     view.addEventListener(name, (event) => {
       let touch = kind;
-      // While another button is down, the first one is told in a move.
-      if (name === "pointermove" && event.button === 0) {
-        touch = TOUCHES.indexOf(event.buttons & 1 ? "pointerdown" : "pointerup");
+      if (name === "pointermove" && changes(event)) {
+        touch = TOUCHES.indexOf(touching(event) ? "pointerdown" : "pointerup");
       }
       if (TOUCHES[touch] === "pointerdown") {
-        if (event.button !== 0) return;
+        if (!touching(event)) return;
         // Its moves and its end come here from out of the canvas too.
         view.setPointerCapture(event.pointerId);
       }
@@ -34,6 +46,8 @@ export function listen(view, micro, put, goOn, over) {
     });
   }
   view.addEventListener("contextmenu", (event) => event.preventDefault());
+  // Firefox pastes the selection with the middle button.
+  view.addEventListener("auxclick", (event) => event.preventDefault());
 
   function type(text) {
     put(new TextEncoder().encode(text.slice(0, MAX_PASTE)));

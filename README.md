@@ -75,7 +75,7 @@ too. It needs the pinned Agentica release as `agentica` (or in `AGENTICA`).
 and to the local network: what it prints and draws is in the page. The pictures
 of `Canvas.load` are in the folder `assets` beside the program. Touches, the
 mouse and a keyboard work, and Escape is `Event.Back`; the keyboard of a phone
-does not open yet ([#226]).
+does not open yet ([#237]).
 
 The roadmap is [#1]. The plan and the owner's decisions are in [#6].
 
@@ -159,4 +159,4 @@ Apache License 2.0. See [LICENSE](LICENSE).
 [releases]: https://github.com/agentica-lang/agentica-micro/releases
 [#1]: https://github.com/agentica-lang/agentica-micro/issues/1
 [#6]: https://github.com/agentica-lang/agentica-micro/issues/6
-[#226]: https://github.com/agentica-lang/agentica-micro/issues/226
+[#237]: https://github.com/agentica-lang/agentica-micro/issues/237
