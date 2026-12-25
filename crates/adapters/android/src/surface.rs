@@ -114,6 +114,30 @@ enum Phase {
     Ended,
 }
 
+/// What the user sees. The view that Java draws lies over the surface of
+/// Vulkan, and is clear while that one has the frames. It looks once a
+/// refresh (`vulkan_in_front`), and what it draws is on the screen up to two
+/// looks later: with less, a frame next to a change is never seen, or comes
+/// before the one ahead of it.
+#[derive(Clone, Copy, PartialEq)]
+enum Front {
+    /// Java took a frame that Vulkan refused, and its view does not show it
+    /// yet: a slow one takes many looks, so Java says when (`painted`).
+    Painting,
+    /// So many looks since Java took its last frame.
+    Java(u8),
+    /// Vulkan has a frame, and the view is clear from the first of so many
+    /// looks that are left.
+    Leaving(u8),
+    Vulkan,
+}
+
+const LOOKS: u8 = 2;
+
+/// The longest that Vulkan waits for Java to paint a frame. The view may never
+/// paint it, as when it is no more on the screen.
+const PAINTING: Duration = Duration::from_secs(1);
+
 pub struct Surface {
     state: Mutex<State>,
     changed: Condvar,
@@ -130,9 +154,12 @@ struct State {
     events: VecDeque<Event>,
     /// Presented and not taken yet.
     next: Option<Arc<Frame>>,
+    /// Vulkan left `next` to Java, which takes it after so many looks.
+    refused: Option<u8>,
     last: Option<Arc<Frame>>,
-    /// The one on the screen: its images are asked for when it is drawn.
+    /// The one that Java shows: its images are asked for when it is drawn.
     shown: Option<Arc<Frame>>,
+    front: Front,
     paused: bool,
     phase: Phase,
     session: u64,
@@ -200,12 +227,33 @@ impl State {
         let frame = Arc::new(frame);
         self.last = Some(Arc::clone(&frame));
         self.next = Some(frame);
+        self.refused = None;
     }
 
     fn show_again(&mut self) {
         if self.next.is_none() {
             self.next = self.last.clone();
+            self.refused = None;
         }
+    }
+
+    /// A hidden app may never paint the frame.
+    fn waits_for_java(&self) -> bool {
+        self.front == Front::Painting && !self.paused
+    }
+
+    /// The frame before the next one of Vulkan is not on the screen yet.
+    fn unseen(&self) -> bool {
+        match self.front {
+            Front::Painting | Front::Vulkan => false,
+            Front::Java(looks) => looks < LOOKS,
+            Front::Leaving(_) => true,
+        }
+    }
+
+    fn vulkan_in_front(&mut self) {
+        self.front = Front::Vulkan;
+        self.shown = None;
     }
 }
 
@@ -225,8 +273,10 @@ impl Surface {
                 resized: false,
                 events: VecDeque::new(),
                 next: None,
+                refused: None,
                 last: None,
                 shown: None,
+                front: Front::Java(0),
                 paused: false,
                 phase: Phase::Idle,
                 session: 0,
@@ -260,6 +310,7 @@ impl Surface {
         state.next = None;
         state.last = None;
         state.shown = None;
+        state.front = Front::Java(0);
         state.keyboard = false;
         state.keyboard_asked = false;
         state.phase = Phase::Running;
@@ -420,14 +471,98 @@ impl Surface {
         self.lock().last.clone()
     }
 
-    /// The frame waiting to be taken, without taking it. The
-    /// Vulkan renderer looks before it takes: a frame it cannot
-    /// draw stays here for the Java painter, whose `take_for_java`
-    /// is the only other taker and takes only while the GPU path
-    /// is off.
+    /// The frame waiting to be taken by Vulkan, without taking it. The
+    /// renderer looks before it takes: a frame it cannot draw is left to
+    /// Java (`refuse`), and then there is none here until Java has it.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     pub fn peek(&self) -> Option<Arc<Frame>> {
-        self.lock().next.clone()
+        let state = self.lock();
+        state.next.clone().filter(|_| state.refused.is_none())
+    }
+
+    /// Leaves the frame that `peek` showed to Java, this one alone.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn refuse(&self, frame: &Arc<Frame>) {
+        let mut state = self.lock();
+        let is_it = |next: &Arc<Frame>| Arc::ptr_eq(next, frame);
+        if state.next.as_ref().is_some_and(is_it) {
+            state.refused = Some((state.front == Front::Vulkan).into());
+        }
+    }
+
+    /// Vulkan has presented a frame.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn presented(&self) {
+        let mut state = self.lock();
+        if matches!(state.front, Front::Painting | Front::Java(_)) {
+            state.front = Front::Leaving(LOOKS + 1);
+        }
+    }
+
+    /// Whether Java has to say when its view shows the frame that it took.
+    pub fn painting(&self) -> bool {
+        self.lock().front == Front::Painting
+    }
+
+    /// The view of Java shows the frame from the next refresh.
+    pub fn painted(&self) {
+        let mut state = self.lock();
+        if state.front == Front::Painting {
+            state.front = Front::Java(LOOKS - 1);
+        }
+    }
+
+    /// Whether the view of Java has to be clear. It asks once a refresh.
+    pub fn vulkan_in_front(&self) -> bool {
+        let mut state = self.lock();
+        match state.front {
+            Front::Painting => false,
+            Front::Java(looks) => {
+                state.front = Front::Java(LOOKS.min(looks + 1));
+                self.changed.notify_all();
+                false
+            }
+            Front::Leaving(looks @ 2..) => {
+                state.front = Front::Leaving(looks - 1);
+                true
+            }
+            Front::Leaving(_) => {
+                state.vulkan_in_front();
+                self.changed.notify_all();
+                true
+            }
+            Front::Vulkan => true,
+        }
+    }
+
+    /// Blocks until the user saw the frame before the next one of Vulkan,
+    /// where one of the two is next to a frame of Java. A hidden app does not
+    /// look, so `limit` ends it too. A frame that Java still paints has a limit
+    /// of its own, as it would come after the one of Vulkan.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn wait_front(&self, limit: Duration) {
+        let waited = self
+            .changed
+            .wait_timeout_while(self.lock(), PAINTING, |state| state.waits_for_java());
+        let (state, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        let waited = self
+            .changed
+            .wait_timeout_while(state, limit, |state| state.unseen());
+        drop(waited);
+    }
+
+    /// The surface of Vulkan goes away: ends the waits for the view of Java, as
+    /// the thread that paints it then waits for Vulkan.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn vulkan_leaves(&self) {
+        self.lock().front = Front::Java(LOOKS);
+        self.changed.notify_all();
+    }
+
+    /// The surface of Vulkan went away.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn vulkan_gone(&self) {
+        self.lock().front = Front::Java(0);
     }
 
     /// Takes the frame `peek` showed, if it is still waiting.
@@ -442,8 +577,6 @@ impl Surface {
             return None;
         }
         let frame = state.next.take()?;
-        // Also with no words: it may have meshes, and is drawn on black.
-        state.shown = Some(Arc::clone(&frame));
         self.changed.notify_all();
         Some(frame)
     }
@@ -474,6 +607,7 @@ impl Surface {
             }
             state.queue(event);
         }
+        state.refused = None;
         // Java draws the last one again when there are no words.
         if !frame.words.is_empty() {
             state.shown = Some(Arc::clone(&frame));
@@ -482,21 +616,35 @@ impl Surface {
     }
 
     /// The next frame for Java. `vulkan` says whether the renderer is on, and
-    /// so has the frames, and whether it will be once it has a window: then a
-    /// frame with meshes, which Java does not draw, is taken and dropped, and
-    /// `show_again` brings the last one back. Both are asked under the lock, as
-    /// `show_again` comes after the renderer is on.
+    /// so has the frames that it did not refuse, and whether it will be once it
+    /// has a window: then a frame with meshes, which Java does not draw, is
+    /// taken and dropped, and `show_again` brings the last one back. Both are
+    /// asked under the lock, as `show_again` comes after the renderer is on.
     pub fn take_for_java(&self, vulkan: impl FnOnce() -> (bool, bool)) -> Taken {
         let mut state = self.lock();
         let (active, wanted) = vulkan();
         if active {
-            return Taken::Nothing;
+            match state.refused {
+                Some(0) => {}
+                Some(looks) => {
+                    state.refused = Some(looks - 1);
+                    return Taken::Nothing;
+                }
+                None => return Taken::Nothing,
+            }
         }
         let taken = Self::take_from(&mut state, &[]);
         if let Taken::Frame(frame) = &taken {
             self.changed.notify_all();
-            if wanted && frame.scene.is_some() {
+            if wanted && !active && frame.scene.is_some() {
                 return Taken::Nothing;
+            }
+            if !frame.words.is_empty() {
+                state.front = if active {
+                    Front::Painting
+                } else {
+                    Front::Java(0)
+                };
             }
         }
         taken
@@ -526,7 +674,7 @@ impl Surface {
         self.take_with(events)
     }
 
-    /// An image of the frame on the screen.
+    /// An image of the frame that Java shows.
     pub fn image(&self, id: u32) -> Option<Arc<Image>> {
         self.lock().shown.as_ref()?.images.get(&id).cloned()
     }
@@ -602,8 +750,10 @@ mod tests {
             resized: false,
             events: VecDeque::new(),
             next: None,
+            refused: None,
             last: None,
             shown: None,
+            front: Front::Java(0),
             paused: false,
             phase: Phase::Running,
             session: 0,
@@ -712,6 +862,83 @@ mod tests {
             assert_eq!(matches!(taken, Taken::Frame(_)), gets, "{row:?}");
             assert_eq!(!surface.frame_taken(), waits, "{row:?}");
         }
+    }
+
+    /// One frame that Vulkan refuses, among others, and what each side sees.
+    #[test]
+    fn a_refused_frame_goes_to_java_alone_and_each_one_is_seen() {
+        let surface = Surface::new();
+        let java = || surface.take_for_java(|| (true, true));
+        let draw = |words: &[u32]| {
+            surface.present(Frame::from(words.to_vec()));
+            let frame = surface.peek().unwrap();
+            surface.take_matching(&frame).unwrap();
+            surface.presented();
+        };
+        let only_vulkan = || {
+            let state = surface.lock();
+            state.front == Front::Vulkan && state.shown.is_none()
+        };
+        assert!(surface.begin(0));
+        // The view of Java is there until Vulkan has a frame.
+        assert!(!surface.vulkan_in_front());
+        draw(&[1, 1]);
+        assert_eq!([0; 3].map(|_| surface.vulkan_in_front()), [true; 3]);
+        assert!(only_vulkan());
+
+        surface.present(Frame::from(vec![1, 2]));
+        let refused = surface.peek().unwrap();
+        assert_eq!(java(), Taken::Nothing);
+        surface.refuse(&refused);
+        assert_eq!(surface.peek(), None);
+        assert_eq!(java(), Taken::Nothing, "the one before was not seen yet");
+        assert_eq!(java(), Taken::Frame(refused));
+        assert!(!surface.vulkan_in_front());
+        // The next one that Java takes does not wait.
+        surface.present(Frame::from(vec![1, 3]));
+        let refused = surface.peek().unwrap();
+        surface.refuse(&refused);
+        assert_eq!(java(), Taken::Frame(refused));
+        // However long the view takes, Vulkan waits for it.
+        assert_eq!([0; 9].map(|_| surface.vulkan_in_front()), [false; 9]);
+        assert!(surface.painting());
+        surface.painted();
+        assert!(!surface.painting());
+        assert!(surface.lock().front == Front::Java(LOOKS - 1));
+        assert!(!surface.vulkan_in_front());
+        assert!(surface.lock().front == Front::Java(LOOKS));
+        draw(&[1, 4]);
+        assert_eq!([0; 3].map(|_| surface.vulkan_in_front()), [true; 3]);
+        assert!(only_vulkan());
+        // What Java says late, after the wait had its limit, changes nothing.
+        surface.painted();
+        assert!(only_vulkan());
+
+        // A refusal is for the frame that it saw.
+        surface.present(Frame::from(vec![1, 5]));
+        let old = surface.peek().unwrap();
+        surface.fail(vec![1, 6]);
+        surface.refuse(&old);
+        assert_eq!(surface.peek().unwrap().words, [1, 6]);
+    }
+
+    #[test]
+    fn a_pause_or_no_surface_ends_the_wait_for_the_view_of_java() {
+        let surface = Surface::new();
+        assert!(surface.begin(0));
+        surface.present(Frame::from(vec![1, 2]));
+        surface.refuse(&surface.peek().unwrap());
+        assert!(matches!(
+            surface.take_for_java(|| (true, true)),
+            Taken::Frame(_)
+        ));
+        assert!(surface.lock().waits_for_java());
+        surface.pause(true);
+        assert!(!surface.lock().waits_for_java());
+        surface.pause(false);
+        assert!(surface.lock().waits_for_java());
+        surface.vulkan_leaves();
+        assert!(!surface.lock().waits_for_java() && !surface.lock().unseen());
     }
 
     #[test]

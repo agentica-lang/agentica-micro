@@ -29,7 +29,7 @@ end
 
 # Turns end at many points between the tail call to check and its first
 # write to R1, where hold's pin was; the pin must be free there too. The
-# list widens main so that hold's registers lie under the floor.
+# list widens main so that it shares all of hold's registers.
 def main() -> Void
   count = 0
   j = 0

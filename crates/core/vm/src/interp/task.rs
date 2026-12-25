@@ -25,7 +25,6 @@ pub(super) struct State {
     pub(super) registers: Vec<Value>,
     pub(super) frames: Vec<Frame>,
     pub(super) natives: Vec<native::Active>,
-    pub(super) span: u32,
     pub(super) spawn_span: Option<u32>,
     pub(super) stdin_seen: u64,
     pub(super) result: Option<Value>,
@@ -1027,7 +1026,7 @@ impl Vm<'_> {
                 } else {
                     None
                 };
-                let span = self.reported(self.state.span, -1);
+                let span = self.reported(self.span()?, -1);
                 let parent = mem::take(&mut self.state);
                 let result = self.enter(&function, 0, 0, arity.saturating_sub(1), arg.as_slice());
                 let mut child = mem::replace(&mut self.state, parent);

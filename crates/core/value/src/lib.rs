@@ -40,5 +40,5 @@ pub use resource::{ResourceKey, ResourceReleases};
 pub use result::write_halt_text;
 pub use task::{TaskKey, TaskRef, TaskReleases};
 pub use text::TextCursor;
-pub use value::Value;
+pub use value::{Scalar, Value};
 pub use walk::DebugError;

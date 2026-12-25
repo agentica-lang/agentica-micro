@@ -21,9 +21,10 @@ host module Scene
 
   # Whether a frame shows meshes. It is `true` from an `AndroidCanvas.vulkan(true)`
   # that answers `true` until Vulkan goes away: with `AndroidCanvas.vulkan(false)`, or
-  # by itself, such as after a frame that Vulkan refuses. It costs little: a
-  # program with something else to show asks at each frame. A run may start
-  # before its window is there, so ask Vulkan again for some frames.
+  # by itself when the device fails. A frame that Vulkan leaves to the Java
+  # painter (see `AndroidCanvas.vulkan`) shows no meshes. It costs little: a program
+  # with something else to show asks at each frame. A run may start before its
+  # window is there, so ask Vulkan again for some frames.
   #
   # When a hidden app comes back it has no window for some frames. The program
   # goes on, and of the frames with meshes from then only the last one shows.

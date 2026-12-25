@@ -7,8 +7,8 @@ repository = "https://github.com/agentica-lang/agentica-micro"
 members = ["canvas", "canvas-android"]
 
 [dependencies]
-canvas = { git = "https://github.com/agentica-lang/agentica-micro", tag = "canvas-0.1.0", subdir = "canvas" }
-canvas-android = { git = "https://github.com/agentica-lang/agentica-micro", tag = "canvas-android-0.1.0", subdir = "canvas-android" }
+canvas = { git = "https://github.com/agentica-lang/agentica-micro", tag = "canvas-0.2.0", subdir = "canvas" }
+canvas-android = { git = "https://github.com/agentica-lang/agentica-micro", tag = "canvas-android-0.1.1", subdir = "canvas-android" }
 elm-loop = { git = "https://github.com/agentica-lang/packages", tag = "elm-loop-0.1.0", subdir = "elm-loop" }
 ui = { git = "https://github.com/agentica-lang/packages", tag = "ui-0.1.0", subdir = "ui" }
 animation = { git = "https://github.com/agentica-lang/packages", tag = "animation-0.1.0", subdir = "animation" }

@@ -13,9 +13,22 @@
   `android-run` and `profile-android` another id and name, so two programs can
   be on one phone, each with its own `Store`.
 - `MICRO_APP_RES` gives that app a `res` folder of its own, with its icon.
+- Android `Canvas.sheet(image, columns, cell, inset, size, foot)` and
+  `Canvas.cell(sheet, index, x, y, scale, turn, tint)` draw a cell of an image
+  by its number. The picture is that of `Canvas.sprite_atlas`, with less work
+  for the program.
+- Android `Canvas.record()` and `Canvas.keep()` record 2D drawings as a layer,
+  and `Canvas.layer(layer, x, y, scale)` draws it, moved and scaled, with one
+  call. What is off the screen is left out, so it suits a map.
 
 ### Changed
 
+- Programs run faster, with the same steps and results. On an Android phone of
+  2018 the benchmark programs take 24 to 74 % less time than with 0.5.0: 62 %
+  less for one that draws with many small functions, 61 % less for calls, 44 %
+  less for lists and 26 % less for strings.
+- The `clones` and `drops` of `just profile` are lower: the numbers, Bools and
+  nils that a function leaves in its registers when it ends do not count.
 - The widgets of the Android UI kit come from the package `ui`, and its loop
   from `elm-loop`. agentica-tui is no longer needed: run `agentica install`
   again.
@@ -33,6 +46,10 @@
   `AndroidCanvas` the package `canvas-android`. `boards/android/canvas.agc`
   gives all three, and needs both packages: a copy of it, or an import of it by
   path from outside the checkout, needs them in the manifest there.
+- With `AndroidCanvas.vulkan`, texts are drawn in the order of the calls and
+  no longer over all the shapes, and there is no limit of 64 in a frame. A
+  frame that Vulkan cannot draw goes to the Java painter alone, and Vulkan
+  draws the next one.
 
 ### Fixed
 
@@ -45,6 +62,12 @@
 - An Android program that goes on in a new activity, such as after a change of
   the font size, keeps Vulkan. The old activity, which may end later, no longer
   takes the window of the new one away.
+- With `AndroidCanvas.vulkan`, a frame that goes to the Java painter and takes
+  it long no longer shows after the next one of Vulkan, which now waits for it,
+  a second at most. Before Android 12 that is so only for the time of the CPU.
+- With `AndroidCanvas.vulkan`, a sprite with a negative width is mirrored in its
+  place, from `x` to `x - w`, as with the Java painter. It was one width too far
+  to the left.
 
 ## [0.5.0] - 2026-12-24
 

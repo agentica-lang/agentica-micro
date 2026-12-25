@@ -54,7 +54,7 @@ def main() -> Void
   puts([Gpio.open(0).unwrap!].map(&touch))
   Task.sleep(1)
   puts(free(0))
-  # Widens main to 13 registers, so that each callee window lies under its
-  # floor; without it the tail_call clear goes untested.
+  # Widens main to 13 registers, so that each callee has only registers that
+  # it shares with its caller; without it the tail_call clear goes untested.
   puts([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].size)
 end

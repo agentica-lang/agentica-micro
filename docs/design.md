@@ -63,7 +63,7 @@ them.
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi` and `android`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
 | `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
-| `micro-android` (`adapters/android`) | The host modules `Canvas` and `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). `Scene` puts its meshes in the same frame, and only Vulkan draws them (`boards/android/scene.agc`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. | hosted, link, vm, ports |
+| `micro-android` (`adapters/android`) | The host modules `Canvas` and `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, and the run loop that completes a parked `Canvas.present` when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). `Scene` puts its meshes in the same frame, and only Vulkan draws them (`boards/android/scene.agc`). An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them, and Java keeps its bitmap while a frame shows it. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. | hosted, link, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -386,9 +386,10 @@ retries the call.
 
 ### Numbers and strings
 
-`Float.floor`, `ceil`, `round` and `Math.sqrt` work directly on the bit pattern
-of the number, and their results are exact. `Math.exp`, `log`, `log10`, `sin`
-and `cos` use `libm`. For a finite result, the last bit can differ from the C
+`Float.floor`, `ceil` and `round` work directly on the bit pattern of the
+number, and their results are exact. `Math.sqrt`, `exp`, `log`, `log10`, `sin`
+and `cos` use `libm`. Its `sqrt` is correctly rounded, so it is equal to that of
+the C VM. For a finite result of the others, the last bit can differ from the C
 VM's system math library. A negative argument to a logarithm fails at the
 argument's span. For a logarithm, either signed zero gives negative infinity. An
 `exp` overflow gives positive infinity.
@@ -512,13 +513,32 @@ Hosted adapters write this summary after flushing stdout.
 For dropped tasks, the VM keeps the count and the earliest unobserved crash
 text.
 
+### The instructions
+
+The code of a function stays as the bytes of the file, so it takes no heap. An
+instruction is one read of 8 bytes and one jump. `interp/local.rs` has the loop
+for the instructions that stay in their frame: moves, constants, steps, jumps,
+scalars and the parts of a value. It holds the code, the registers and the pc
+of the top frame, and writes the pc back when it ends. Any other instruction
+ends the loop, which starts again on the frame that is then on top. `advance`
+does a call, and a return to a frame with instructions, by itself; the rest
+runs in `exec`.
+
+The register file of a task stays at its longest. A frame that ends lets go of
+the values in its registers that hold a count, and leaves the plain ones there:
+the compiler never reads a register before it writes it.
+
+A span is read only for an error, from the pc. A write of an Int, a Float or a
+Bool over one of its kind is one store, because there is nothing to let go.
+
 ### The profile
 
 The feature `profile` of `micro-vm` (off by default, and not tied to debug or
 release) counts what a run does. Without it there is no code and no field.
-With it, the turn loop calls `before` and `count` (`interp/profile.rs`) around
-each instruction. No other place knows of it, except the clone and the drop of
-`Value`, which count themselves.
+With it, `turn` calls `before` and `count` (`interp/profile.rs`) around each
+instruction, and `local` runs one instruction at a time while a profile counts.
+No other place knows of it, except the clone and the drop of `Value`, which
+count themselves.
 
 `Vm::start_profile(clock, sample)` starts it, and `Vm::write_profile` writes
 the rows as text into any `fmt::Write`, so every adapter gives the same
@@ -546,9 +566,10 @@ The rows `total`, `fn`, `file`, `builtin`, `op` and `pair` have the names and
 the meaning of the C VM's (`docs/vm/08-loader-and-cli.md` §9). The steps and
 calls of each function, the opcodes and their pairs are equal. The differences:
 
-- `clones` and `drops` are only here: the values cloned and let go, numbers and
-  the nil of an empty register too. VMs that run at once in one process share
-  this count.
+- `clones` and `drops` are only here: the values cloned and let go, numbers
+  too. The numbers, Bools and nils that a frame leaves in its registers when it
+  ends are not let go, so they do not count. VMs that run at once in one process
+  share this count.
 - A builtin that waits runs again when it wakes. It counts once here, and once
   for each run in the C VM. So does its `call-builtin`. One that never wakes has
   time and no call.
@@ -1017,7 +1038,8 @@ than from this page. The conventions a listing cannot show:
 - `fixtures/profile/` is what the test of the profile runs; `counts.folded` is
   what the pinned C VM writes.
 - `fixtures/bench/` holds the benchmark programs: short, each with one kind of
-  work. Each argument of the program adds a round.
+  work, and `world` and `app`, which mix it as real programs do. Each argument
+  of the program adds a round.
 - `fixtures/conformance/` holds the upstream goldens: MANIFEST,
   PROFILE, SKIP and `<name>.agcb` + `.agc` + `.expected`.
 

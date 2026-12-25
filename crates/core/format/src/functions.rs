@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 
 use crate::limits::MAX_REGISTERS;
-use crate::opcode::{Instr, Op};
+use crate::opcode::{Instr, Op, Word};
 use crate::reader::Reader;
 use crate::{EntryFault, FunctionFault, IndexKind, LoadError, Table, cost};
 
@@ -17,41 +17,28 @@ pub struct Function<'a> {
     pub registers: u32,
     pub span: u32,
     pub prelude: bool,
-    pub code: &'a [u8],
-    pub instruction_spans: &'a [u8],
+    pub code: &'a [Word],
+    pub instruction_spans: &'a [[u8; 4]],
 }
 
 impl Function<'_> {
     pub fn instruction_count(&self) -> usize {
-        self.code.len() / 8
+        self.code.len()
     }
 
     /// The instruction at `pc`; `None` past the end or for an opcode that the
     /// table does not have.
+    #[inline]
     pub fn instruction(&self, pc: usize) -> Option<Instr> {
-        let word = |n: usize| {
-            let at = pc.checked_mul(8)?.checked_add(n.checked_mul(2)?)?;
-            let bytes = self.code.get(at..at.checked_add(2)?)?;
-            Some(u16::from_le_bytes([*bytes.first()?, *bytes.get(1)?]))
-        };
-        Some(Instr {
-            op: Op::from_u16(word(0)?)?,
-            a: word(1)?,
-            b: word(2)?,
-            c: word(3)?,
-        })
+        let word = self.code.get(pc)?;
+        let [o0, o1, ..] = *word;
+        Op::from_u16(u16::from_le_bytes([o0, o1]))?;
+        Some(Instr::read(word))
     }
 
     /// The span index of the instruction at `pc`.
     pub fn span_of(&self, pc: usize) -> Option<u32> {
-        let at = pc.checked_mul(4)?;
-        let bytes = self.instruction_spans.get(at..at.checked_add(4)?)?;
-        Some(u32::from_le_bytes([
-            *bytes.first()?,
-            *bytes.get(1)?,
-            *bytes.get(2)?,
-            *bytes.get(3)?,
-        ]))
+        Some(u32::from_le_bytes(*self.instruction_spans.get(pc)?))
     }
 }
 
@@ -105,9 +92,9 @@ pub(crate) fn read<'a>(
             });
         }
         r.charge(instructions.saturating_mul(cost::INSTRUCTION))?;
-        let code = r.take(instructions.saturating_mul(8))?;
+        let code = r.take(instructions.saturating_mul(8))?.as_chunks().0;
         r.charge(instructions.saturating_mul(cost::INSTRUCTION_SPAN))?;
-        let instruction_spans = r.take(instructions.saturating_mul(4))?;
+        let instruction_spans = r.take(instructions.saturating_mul(4))?.as_chunks().0;
         functions.push(Function {
             name,
             params,

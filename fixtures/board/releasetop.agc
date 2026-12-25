@@ -16,7 +16,7 @@ def top(number: Int) -> Bool
 end
 
 # top keeps a pin copy in its last register, R4, then makes a tail call;
-# the list widens main so that R4 lies under the floor.
+# the list widens main so that the caller and the callee share R4.
 def main() -> Void
   puts(top(0))
   Task.sleep(1)

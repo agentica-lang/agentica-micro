@@ -10,7 +10,7 @@ mod common;
 
 use common::*;
 use micro_testkit::FakeHost;
-use micro_vm::{Exit, MAX_FRAMES, Run, Status, Vm};
+use micro_vm::{Exit, MAX_FRAMES, Run, Status, TURN_STEPS, Vm};
 
 fn main_only(constants: &[K], registers: u32, code: Vec<[u16; 4]>) -> Vec<u8> {
     file(
@@ -198,6 +198,39 @@ fn a_turn_ends_at_a_step_when_its_budget_is_spent() {
     assert_eq!(vm.run(&mut host, 1), Status::Finished(Exit::Code(0)));
     assert_eq!(vm.run(&mut host, 1), Status::Finished(Exit::Code(0)));
     assert_eq!(vm.steps(), 2);
+}
+
+/// The programs of `fixtures/bench/` in slices of each budget: the turns, the
+/// steps and what they print. A slice of one unit ends at every point where a
+/// turn can end.
+#[test]
+fn a_program_stops_at_the_same_points_and_gives_the_same_result() {
+    let app: &[u8] = include_bytes!("../../../../fixtures/bench/app.agcb");
+    let world: &[u8] = include_bytes!("../../../../fixtures/bench/world.agcb");
+    let app = (app, "app 20: 6213 15\n");
+    let world = (world, "world 20: 73 7990 69\n");
+    let rows = [
+        (app, 1, (19294, 59352)),
+        (app, 7, (6430, 59352)),
+        (app, TURN_STEPS, (33, 59352)),
+        (world, 1, (43311, 238140)),
+        (world, 7, (20959, 238140)),
+        (world, TURN_STEPS, (121, 238140)),
+    ];
+    for ((bytes, stdout), budget, expected) in rows {
+        let mut vm = Vm::load(bytes).unwrap();
+        let mut host = FakeHost::new();
+        let mut turns = 1;
+        let end = loop {
+            match vm.run(&mut host, budget) {
+                Status::Yielded => turns += 1,
+                end => break end,
+            }
+        };
+        assert_eq!(end, Status::Finished(Exit::Code(0)));
+        assert_eq!((turns, vm.steps()), expected, "{budget}");
+        assert_eq!(String::from_utf8_lossy(host.stdout()), stdout, "{budget}");
+    }
 }
 
 #[test]

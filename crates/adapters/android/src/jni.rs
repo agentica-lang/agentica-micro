@@ -2,10 +2,12 @@
 //! buffers only.
 
 use std::ffi::{c_char, c_void};
+use std::sync::OnceLock;
 use std::{panic, ptr, slice};
 
 use crate::canvas::{MAX_WORDS, Pictures};
 use crate::extras::Ops as PhoneOps;
+use crate::letters::Measure;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
 use crate::sound::Ops as SoundOps;
@@ -250,20 +252,7 @@ impl JavaSound {
     }
 
     fn call_int(&self, method: Object, args: &[Argument], fallback: i32) -> i32 {
-        let env = self.env;
-        // SAFETY: the arguments live until the call returns, and no
-        // exception is left pending when the answer is taken.
-        unsafe {
-            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
-            type Check = unsafe extern "system" fn(Env) -> u8;
-            type Clear = unsafe extern "system" fn(Env);
-            let answer = jni!(env, 51, Call)(env, self.object, method, args.as_ptr());
-            if jni!(env, 228, Check)(env) != 0 {
-                jni!(env, 17, Clear)(env);
-                return fallback;
-            }
-            answer
-        }
+        answer_of(self.env, self.object, method, args, fallback)
     }
 
     fn call_void(&self, method: Object, args: &[Argument]) {
@@ -456,20 +445,178 @@ impl Pictures for JavaPictures {
 
 impl JavaPictures {
     fn call(&self, method: Object, args: &[Argument], fallback: i32) -> i32 {
-        let env = self.env;
-        // SAFETY: the arguments live until the call returns, and no
-        // exception is left pending when the answer is taken.
-        unsafe {
-            type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
-            type Check = unsafe extern "system" fn(Env) -> u8;
-            type Clear = unsafe extern "system" fn(Env);
-            let answer = jni!(env, 51, Call)(env, self.object, method, args.as_ptr());
-            if jni!(env, 228, Check)(env) != 0 {
-                jni!(env, 17, Clear)(env);
-                return fallback;
-            }
-            answer
+        answer_of(self.env, self.object, method, args, fallback)
+    }
+}
+
+/// What a method with an `int` answers, or `fallback` when it threw.
+fn answer_of(env: Env, object: Object, method: Object, args: &[Argument], fallback: i32) -> i32 {
+    // SAFETY: the arguments live until the call returns, and no
+    // exception is left pending when the answer is taken.
+    unsafe {
+        type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
+        type Check = unsafe extern "system" fn(Env) -> u8;
+        type Clear = unsafe extern "system" fn(Env);
+        let answer = jni!(env, 51, Call)(env, object, method, args.as_ptr());
+        if jni!(env, 228, Check)(env) != 0 {
+            jni!(env, 17, Clear)(env);
+            return fallback;
         }
+        answer
+    }
+}
+
+/// A direct buffer over `bytes`, or null (with the exception cleared)
+/// when the phone could not make one.
+fn direct(env: Env, bytes: &mut [u8]) -> Object {
+    // SAFETY: the buffer is used only during the call that follows.
+    unsafe {
+        type Direct = unsafe extern "system" fn(Env, Object, i64) -> Object;
+        type Check = unsafe extern "system" fn(Env) -> u8;
+        type Clear = unsafe extern "system" fn(Env);
+        let buffer = jni!(env, 229, Direct)(env, bytes.as_mut_ptr().cast(), bytes.len() as i64);
+        if buffer.is_null() && jni!(env, 228, Check)(env) != 0 {
+            jni!(env, 17, Clear)(env);
+        }
+        buffer
+    }
+}
+
+fn delete(env: Env, buffer: Object) {
+    // SAFETY: `buffer` is a local reference of this thread (or null).
+    unsafe {
+        type Delete = unsafe extern "system" fn(Env, Object);
+        jni!(env, 23, Delete)(env, buffer);
+    }
+}
+
+/// `Letters.java`, for the render thread, which Java did not start.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+struct JavaLetters {
+    machine: Env,
+    object: Object,
+    measure: Object,
+    pixels: Object,
+}
+
+// SAFETY: the machine is that of the process, the reference is a global one,
+// and only the render thread calls its methods.
+unsafe impl Send for JavaLetters {}
+// SAFETY: as above.
+unsafe impl Sync for JavaLetters {}
+
+static LETTERS: OnceLock<Option<JavaLetters>> = OnceLock::new();
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl JavaLetters {
+    // SAFETY: `object` is a `Letters` of the calling Java thread.
+    unsafe fn new(env: Env, object: Object) -> Option<Self> {
+        // SAFETY: as this function.
+        unsafe {
+            type GetClass = unsafe extern "system" fn(Env, Object) -> Object;
+            type GetMethod =
+                unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> Object;
+            type GetMachine = unsafe extern "system" fn(Env, *mut Env) -> i32;
+            type Global = unsafe extern "system" fn(Env, Object) -> Object;
+            let class = jni!(env, 31, GetClass)(env, object);
+            let measure = c"(Ljava/nio/ByteBuffer;FILjava/nio/ByteBuffer;)I";
+            let measure =
+                jni!(env, 33, GetMethod)(env, class, c"measure".as_ptr(), measure.as_ptr());
+            let pixels = c"(Ljava/nio/ByteBuffer;)I";
+            let pixels = jni!(env, 33, GetMethod)(env, class, c"pixels".as_ptr(), pixels.as_ptr());
+            let mut machine = ptr::null();
+            if jni!(env, 219, GetMachine)(env, &mut machine) != 0 {
+                return None;
+            }
+            Some(Self {
+                machine,
+                object: jni!(env, 21, Global)(env, object),
+                measure,
+                pixels,
+            })
+        }
+    }
+}
+
+/// `Letters.java` on this thread, which leaves Java when it drops.
+pub(crate) struct Pen {
+    env: Env,
+    java: &'static JavaLetters,
+}
+
+/// `None` when Java gave no `Letters`, or takes no other thread.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn pen() -> Option<Pen> {
+    #[repr(C)]
+    struct Thread {
+        version: i32,
+        name: *const c_char,
+        group: Object,
+    }
+    type Attach = unsafe extern "system" fn(Env, *mut Env, *const Thread) -> i32;
+    let java = LETTERS.get()?.as_ref()?;
+    // With no name, Java gives the thread one of its own.
+    let thread = Thread {
+        version: 0x0001_0006,
+        name: c"agentica-vulkan".as_ptr(),
+        group: ptr::null_mut(),
+    };
+    let mut env = ptr::null();
+    // SAFETY: the machine lives as long as the process.
+    let attached = unsafe { jni!(java.machine, 4, Attach)(java.machine, &mut env, &thread) };
+    (attached == 0).then_some(Pen { env, java })
+}
+
+impl Drop for Pen {
+    fn drop(&mut self) {
+        type Detach = unsafe extern "system" fn(Env) -> i32;
+        let machine = self.java.machine;
+        // SAFETY: `pen` attached this thread, and `env` goes with this.
+        unsafe { jni!(machine, 5, Detach)(machine) };
+    }
+}
+
+impl crate::letters::Pen for Pen {
+    fn measure(&self, text: &str, size: f32, color: u32) -> Option<Measure> {
+        let mut text = text.as_bytes().to_vec();
+        let mut out = [0; 20];
+        let from = direct(self.env, &mut text);
+        let to = direct(self.env, &mut out);
+        let mut answer = -1;
+        if !from.is_null() && !to.is_null() {
+            let args = [
+                Argument { object: from },
+                // `CallIntMethodA` takes a float as it is.
+                Argument { float: size },
+                Argument { int: color as i32 },
+                Argument { object: to },
+            ];
+            answer = answer_of(self.env, self.java.object, self.java.measure, &args, -1);
+        }
+        delete(self.env, from);
+        delete(self.env, to);
+        let word = |at: usize| i32::from_ne_bytes([out[at], out[at + 1], out[at + 2], out[at + 3]]);
+        (answer == 0).then_some(Measure {
+            left: word(0),
+            top: word(4),
+            width: usize::try_from(word(8)).ok()?,
+            height: usize::try_from(word(12)).ok()?,
+            advance: f32::from_bits(word(16) as u32),
+        })
+    }
+
+    fn pixels(&self, out: &mut [u32]) -> bool {
+        let length = size_of_val(out);
+        // SAFETY: any bytes are pixels, and `out` is not used meanwhile.
+        let bytes = unsafe { slice::from_raw_parts_mut(out.as_mut_ptr().cast::<u8>(), length) };
+        let to = direct(self.env, bytes);
+        let mut answer = -1;
+        if !to.is_null() {
+            let args = [Argument { object: to }];
+            answer = answer_of(self.env, self.java.object, self.java.pixels, &args, -1);
+        }
+        delete(self.env, to);
+        answer == 0
     }
 }
 
@@ -525,31 +672,6 @@ impl JavaExtras {
         }
     }
 
-    /// A direct buffer over `bytes`, or null (with the exception cleared)
-    /// when the phone could not make one.
-    fn direct(&self, bytes: &mut [u8]) -> Object {
-        let env = self.env;
-        // SAFETY: the buffer is used only during the call that follows.
-        unsafe {
-            type Direct = unsafe extern "system" fn(Env, Object, i64) -> Object;
-            type Check = unsafe extern "system" fn(Env) -> u8;
-            type Clear = unsafe extern "system" fn(Env);
-            let buffer = jni!(env, 229, Direct)(env, bytes.as_mut_ptr().cast(), bytes.len() as i64);
-            if buffer.is_null() && jni!(env, 228, Check)(env) != 0 {
-                jni!(env, 17, Clear)(env);
-            }
-            buffer
-        }
-    }
-
-    fn delete(&self, buffer: Object) {
-        // SAFETY: `buffer` is a local reference of this thread (or null).
-        unsafe {
-            type Delete = unsafe extern "system" fn(Env, Object);
-            jni!(self.env, 23, Delete)(self.env, buffer);
-        }
-    }
-
     fn call_void(&self, method: Object, args: &[Argument]) {
         let env = self.env;
         // SAFETY: as `JavaSound::call_void`.
@@ -566,11 +688,11 @@ impl JavaExtras {
 
     fn call_text(&self, method: Object, text: &str) {
         let mut bytes = text.as_bytes().to_vec();
-        let buffer = self.direct(&mut bytes);
+        let buffer = direct(self.env, &mut bytes);
         if !buffer.is_null() {
             self.call_void(method, &[Argument { object: buffer }]);
         }
-        self.delete(buffer);
+        delete(self.env, buffer);
     }
 }
 
@@ -588,25 +710,13 @@ impl PhoneOps for JavaExtras {
     }
 
     fn clipboard_get(&self, out: &mut [u8]) -> i32 {
-        let buffer = self.direct(out);
+        let buffer = direct(self.env, out);
         let mut answer = -1;
         if !buffer.is_null() {
-            let env = self.env;
-            // SAFETY: `out` stays alive until the call returns, and no
-            // exception is left pending when the answer is taken.
-            unsafe {
-                type Call = unsafe extern "system" fn(Env, Object, Object, *const Argument) -> i32;
-                type Check = unsafe extern "system" fn(Env) -> u8;
-                type Clear = unsafe extern "system" fn(Env);
-                let args = [Argument { object: buffer }];
-                answer = jni!(env, 51, Call)(env, self.object, self.clipboard_get, args.as_ptr());
-                if jni!(env, 228, Check)(env) != 0 {
-                    jni!(env, 17, Clear)(env);
-                    answer = -1;
-                }
-            }
+            let args = [Argument { object: buffer }];
+            answer = answer_of(self.env, self.object, self.clipboard_get, &args, -1);
         }
-        self.delete(buffer);
+        delete(self.env, buffer);
         answer
     }
 
@@ -791,10 +901,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
     _: Object,
     out: Object,
 ) -> i32 {
-    if crate::vulkan::active() {
-        if crate::vulkan::alive() {
-            return 0;
-        }
+    if crate::vulkan::active() && !crate::vulkan::alive() {
         // The render thread is gone; hand the screen back to Java.
         crate::vulkan::set_enabled(false);
     }
@@ -875,7 +982,8 @@ fn no_window() {
 }
 
 /// # Safety
-/// Called by the JVM with the SurfaceView's surface and its pixel size.
+/// Called by the JVM with the SurfaceView's surface, its pixel size and a
+/// `Letters`, of which the process keeps the first.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
     env: Env,
@@ -883,9 +991,12 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
     surface: Object,
     width: i32,
     height: i32,
+    letters: Object,
 ) {
     #[cfg(target_os = "android")]
     {
+        // SAFETY: as the function's contract says.
+        LETTERS.get_or_init(|| unsafe { JavaLetters::new(env, letters) });
         // SAFETY: `surface` is the live Surface the JVM just handed over.
         // Ownership of the window moves to the renderer, which releases
         // it after its teardown; if it is never queued, it is released
@@ -908,7 +1019,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (env, surface, width, height);
+        let _ = (env, surface, width, height, letters);
     }
 }
 
@@ -933,35 +1044,25 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_gpuGone(_: Env, _: Obj
     {
         // The renderer owns the window and releases it after teardown,
         // even if the bounded ack wait here times out.
+        SURFACE.vulkan_leaves();
         crate::vulkan::gpu_gone();
+        SURFACE.vulkan_gone();
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_agenticalang_micro_Native_gpuActive(_: Env, _: Object) -> u8 {
-    crate::vulkan::active().into()
+    SURFACE.vulkan_in_front().into()
 }
 
-/// Copies the HUD text of the last presented Vulkan frame into `out`
-/// and returns its bytes (0 when the GPU path is off: no stale HUD).
-/// `out` holds `vulkan::HUD_BYTES` bytes, the cap the text is cut to.
-///
-/// # Safety
-/// Called by the JVM; `out` is a direct buffer of that many bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuHud(
-    env: Env,
-    _: Object,
-    out: Object,
-) -> i32 {
-    let hud = crate::vulkan::hud();
-    let bytes = hud.as_bytes();
-    let n = bytes.len().min(crate::vulkan::HUD_BYTES);
-    // SAFETY: both sides hold `n` bytes, and bytes need no alignment.
-    unsafe {
-        ptr::copy_nonoverlapping(bytes.as_ptr(), address(env, out), n);
-    }
-    n as i32
+pub extern "system" fn Java_com_agenticalang_micro_Native_painting(_: Env, _: Object) -> u8 {
+    SURFACE.painting().into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_painted(_: Env, _: Object) {
+    SURFACE.painted();
 }
 
 /// `kind` is one of the constants of `Native.java`. For a touch, `pointer`
@@ -989,7 +1090,7 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
 // GPU surface lifecycle (the Vulkan renderer, `src/vulkan.rs`; `Native.java`
 // has the same signatures). A SurfaceView under the shapes screen and the
 // widgets gives its surface:
-//   gpuSurface(surface, w, h)  ANativeWindow_fromSurface; ownership
+//   gpuSurface(surface, w, h, letters)  ANativeWindow_fromSurface; ownership
 //     moves to the render thread, which releases it after teardown. On
 //     a null window the Java painter stays the fallback.
 //   gpuSize(w, h)     the SurfaceView's pixel size changed; rebuild the
@@ -997,9 +1098,10 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
 //   gpuGone()         bounded wait for the device to go idle and the
 //     swapchain to be destroyed; the renderer then releases the window
 //     itself, never this side on a timeout.
-//   gpuActive()       whether frames go to Vulkan instead of Java.
-//   gpuHud(out)       the presented frame's texts for the Java HUD
-//                     overlay over the surface (0 when off).
+//   gpuActive()       whether the user has to see the surface: a frame of
+//     Vulkan is there and no later one of Java. Asked once a refresh.
+//   painting()        whether Vulkan waits for the view to show the frame that
+//     Java just took: `painted()` says that it does.
 
 /// # Safety
 /// Called by the JVM; `text` is a direct buffer of at least `length` bytes.

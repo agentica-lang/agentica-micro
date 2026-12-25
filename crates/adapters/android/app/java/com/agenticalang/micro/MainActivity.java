@@ -4,17 +4,19 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.view.Choreographer;
+import android.view.FrameMetrics;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -26,7 +28,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 
 /** Runs assets/main.agcb and shows its frames: shapes on a screen, or a tree of widgets over it. */
 public final class MainActivity extends Activity implements Choreographer.FrameCallback {
@@ -35,10 +36,26 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
 
     private final ByteBuffer frame =
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
-    /** The texts of `gpuHud`. */
-    private final ByteBuffer hud = ByteBuffer.allocateDirect(Native.HUD_BYTES);
     private Screen screen;
     private Widgets widgets;
+
+    /** The refresh of the last frame that Vulkan waits for. */
+    private long awaited;
+
+    /** Set while the window tells of its frames. */
+    private boolean telling;
+
+    /**
+     * Called for each frame of the window once it is on the screen. Before Android 12 it comes when
+     * the GPU has the frame, so one that is slow there may still show late.
+     */
+    private final Window.OnFrameMetricsAvailableListener told =
+            (window, metrics, dropped) -> {
+                if (telling && metrics.getMetric(FrameMetrics.VSYNC_TIMESTAMP) >= awaited) {
+                    tell(false);
+                    Native.painted();
+                }
+            };
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -95,7 +112,6 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         Choreographer.getInstance().removeFrameCallback(this);
         if (screen != null) {
             screen.cancelTouches();
-            screen.setHud("");
         }
         Native.pause(true);
         Native.soundPaused(true);
@@ -164,13 +180,17 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 widgets.clear();
                 screen.invalidate();
             }
+            if (Native.painting()) {
+                awaited = time;
+                screen.invalidate();
+                tell(true);
+            }
         }
         boolean gpu = Native.gpuActive();
         screen.setGpu(gpu);
-        // The overlay shows the last presented frame's own header words
-        // (title, ball count, hub fps); off goes empty, so none outlasts
-        // leaving the Vulkan case or a fallback.
-        screen.setHud(gpu ? hudText() : "");
+        if (gpu) {
+            widgets.clear();
+        }
         int asked = Native.keyboard();
         if (asked >= 0) {
             screen.keyboard.ask(asked == 1);
@@ -183,16 +203,16 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         Choreographer.getInstance().postFrameCallback(this);
     }
 
-    /** The presented frame's HUD lines (`x y size anchor color text` each), or empty. */
-    private String hudText() {
-        hud.clear();
-        int n = Native.gpuHud(hud);
-        if (n <= 0) {
-            return "";
+    /** Listens to the frames of the window only while Vulkan waits for one, as each has a cost. */
+    private void tell(boolean on) {
+        if (telling != on) {
+            telling = on;
+            if (on) {
+                getWindow().addOnFrameMetricsAvailableListener(told, new Handler(getMainLooper()));
+            } else {
+                getWindow().removeOnFrameMetricsAvailableListener(told);
+            }
         }
-        byte[] bytes = new byte[n];
-        hud.get(bytes);
-        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     @Override
@@ -213,7 +233,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         @Override
         public void surfaceCreated(SurfaceHolder holder) {
             latest = this;
-            Native.gpuSurface(holder.getSurface(), getWidth(), getHeight());
+            Native.gpuSurface(holder.getSurface(), getWidth(), getHeight(), new Letters());
         }
 
         @Override
@@ -232,14 +252,8 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     }
 
     private final class Screen extends View {
-        /** Vulkan is presenting: this view is transparent but for the HUD. */
+        /** The user sees Vulkan: this view is clear. */
         private boolean gpu;
-
-        /** The header words of the last presented Vulkan frame; empty draws none. */
-        private String hud = "";
-
-        private final Paint hudPaint =
-                new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
 
         private final Painter painter = new Painter();
         private final float density = getResources().getDisplayMetrics().density;
@@ -343,7 +357,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             return keyboard.key(code, event) || super.onKeyDown(code, event);
         }
 
-        /** Whether Vulkan (under this view) is presenting the frames. */
+        /** Whether the user has to see Vulkan, under this view. */
         void setGpu(boolean on) {
             if (gpu != on) {
                 gpu = on;
@@ -351,54 +365,9 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             }
         }
 
-        /** The HUD lines to draw over the surface; empty clears the last ones. */
-        void setHud(String next) {
-            if (!hud.equals(next)) {
-                hud = next;
-                invalidate();
-            }
-        }
-
-        /**
-         * The captured texts over the Vulkan surface, at their places
-         * and colors, so the ball count and the hub's fps read as
-         * they do on Canvas. Only the texts: the header's panel and
-         * back chevron are shapes in the frame itself (`header()` in
-         * fixtures/android/hub.agc draws them), drawn by Vulkan
-         * geometry like everything else. The texts' x, y, size,
-         * anchor and color arrive in the hud lines from those same
-         * `header()` calls, title and "N balls  X fps" note alike.
-         */
-        private void drawHud(Canvas canvas) {
-            canvas.scale(density, density);
-            Paint paint = hudPaint;
-            paint.setStyle(Paint.Style.FILL);
-            for (String line : hud.split("\n")) {
-                String[] words = line.split(" ", 6);
-                if (words.length < 6) {
-                    continue;
-                }
-                try {
-                    float x = Float.parseFloat(words[0]);
-                    float y = Float.parseFloat(words[1]);
-                    paint.setTextSize(Float.parseFloat(words[2]));
-                    float anchor = Float.parseFloat(words[3]);
-                    paint.setColor((int) Long.parseLong(words[4]));
-                    canvas.drawText(words[5], x - paint.measureText(words[5]) * anchor, y, paint);
-                } catch (NumberFormatException bad) {
-                    // A line that does not parse draws nothing.
-                }
-            }
-        }
-
         @Override
         protected void onDraw(Canvas canvas) {
             if (gpu) {
-                // Transparent but for the HUD: the SurfaceView under this
-                // view shows through everywhere else.
-                if (!hud.isEmpty()) {
-                    drawHud(canvas);
-                }
                 return;
             }
             canvas.scale(density, density);

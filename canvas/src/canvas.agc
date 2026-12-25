@@ -64,6 +64,8 @@ end
 ## The screen: a frame is drawn, then shown by `present`.
 host module Canvas
   resource Image
+  resource Sheet
+  resource Layer
 
   def width() -> Float
 
@@ -133,6 +135,54 @@ host module Canvas
   ## image as it is. A source rect that is not inside the image (a
   ## negative origin, or past an edge) draws nothing.
   def sprite_atlas(image: Image, x: Float, y: Float, w: Float, h: Float, src_x: Int, src_y: Int, src_w: Int, src_h: Int, rotation: Float, tint: Int) -> Void
+
+  ## The cells of an image, to draw each one by its number: in rows of `columns`
+  ## from the top left one, each of `cell` by `cell` pixels. A cell is `size`
+  ## units a side at scale 1.0, and `foot` is the part of it above the point it
+  ## is drawn at: 0.5 for its middle, 1.0 for its lower edge. `inset` leaves out
+  ## so many pixels at each edge, where the next cell could show; the rest keeps
+  ## its size.
+  ##
+  ## Make it once and keep it, as an image. It holds the image, so the program
+  ## may drop that one.
+  ##
+  ## RUNTIME-HOST for a row of cells that is not in the image, a side, `columns`
+  ## or `size` that is not above zero, a negative `inset` or one that leaves
+  ## nothing, a number that is not finite, or past the limits of the platform.
+  ## On Android there may be 1,024 sheets at a time.
+  def sheet(image: Image, columns: Int, cell: Int, inset: Int, size: Float, foot: Float) -> Sheet
+
+  ## Draws the cell `index`, from 0, at the point, as `sprite_atlas` does but
+  ## with less work for the program. A negative `scale` mirrors it. `turn` is in
+  ## degrees clockwise around its middle, and `tint` as in `sprite_atlas`. It
+  ## draws nothing for an index that is not in the sheet, such as -1 for an empty
+  ## place, a scale of zero, a number that is not finite, or a place that is off
+  ## the screen, so there is no need to look before.
+  def cell(sheet: Sheet, index: Int, x: Float, y: Float, scale: Float, turn: Float, tint: Int) -> Void
+
+  ## From `record` to `keep`, what the program draws goes to a layer and not to
+  ## the frame: to record a map or a still picture once, and draw it in each
+  ## frame with one call. A layer takes all the drawings of this module, also
+  ## those off the screen and other layers, which are copied into it. It holds
+  ## its images.
+  ##
+  ## RUNTIME-HOST for a `keep` with no `record`, or past what the layers of the
+  ## platform hold. Also for a `clear`, a `present` or another `record` before
+  ## the `keep`: the layer is then lost, and the frame goes on as it was before
+  ## `record`.
+  ##
+  ## On Android a tree of widgets or a `Scene.draw` before the `keep` is refused
+  ## in the same way, and all the layers together take up to 1 MiB: 256 bytes
+  ## for each, 56 for a sprite or a cell, and 20 to 28 for a circle, a line or a
+  ## rectangle.
+  def record() -> Void
+  def keep() -> Layer
+
+  ## Draws the layer: a point `px, py` of it goes to `x + px * scale,
+  ## y + py * scale`, and its sizes are times `scale` too. What is off the screen
+  ## is left out, each drawing by itself. Nothing is drawn with a scale that is
+  ## not above zero or a number that is not finite.
+  def layer(layer: Layer, x: Float, y: Float, scale: Float) -> Void
 
   ## Hands the frame to the screen, which takes one each time it refreshes.
   ## Does not wait for it when the screen has taken the one before: the other

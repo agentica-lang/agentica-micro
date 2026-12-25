@@ -64,7 +64,9 @@ The host modules `Canvas` and `AndroidCanvas` (the packages `canvas/` and
 list of words (`src/canvas.rs`) that `Frame.java` draws: change both together.
 An image is named in the words by its number; `Images.java` asks for its colors
 (`Native.image`) the first time a frame shows it, so `surface.rs` keeps the frame
-on the screen.
+on the screen. `Canvas.cell` writes the words of `sprite_atlas`, so the painters
+know nothing of sheets, nor of layers: `src/layer.rs` copies the words of one
+into the frame. A new shape needs its length, its place and its bounds there.
 `unsafe` is allowed in `src/jni.rs` and, for the Vulkan backend,
 `src/vulkan.rs` and `src/vulkan/` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
@@ -148,16 +150,21 @@ a swapchain the Rust render thread owns. Hand FFI to the NDK
 `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
 approval and size for one swapchain); `unsafe` is allowed there and
 in `jni.rs` only. `src/gpu.rs` is the pure half: it decodes the
-frame's words into one triangle batch — clear, rects (rounded ones
-fanned about their centre), circles, lines (shaft plus round caps),
-polygons by ear-clipping, and textured sprite quads (atlas source
-rect, rotation about the destination centre, tint) — grouped into
-runs by texture, with the texture cache's bookkeeping (bounded:
-24 textures, 24 MiB, least-recently-used eviction that never names
-a texture the frame being drawn samples). One pipeline serves
-both: geometry samples a 1x1 white texture at uv (0, 0), sprites
-sample their uploaded image, and the fragment multiplies color by
-texel either way. A resize recreates the swapchain at the pixel
+frame's words into one batch of quads, the instances of one buffer: a
+shape, a sprite (atlas source rect, rotation about the destination
+centre, tint) or a triangle of a polygon (by ear-clipping) each. A
+circle, a line and a rounded rect are the same box with round corners:
+`canvas.frag` works out how much of a pixel it covers, so their edges
+are smooth, as those of the Java painter. Those of a plain rect and of
+a polygon are hard, so two that touch show no seam. The quads are
+grouped into runs by texture, with the texture cache's bookkeeping
+(bounded: 1,024 textures, 24 MiB, least-recently-used eviction that
+never names a texture the frame being drawn samples). One pipeline serves
+all; a shape samples nothing, so only a sprite of another image cuts a
+run, and one with no sprite binds a 1x1 white texture. To check the
+edges, `fixtures/android/edges.agcb` shows one still frame by each
+painter in turn. For the cost, `crowd.agcb` logs a line for a normal
+and for a heavy frame with each painter. A resize recreates the swapchain at the pixel
 size; the program still sees dp. On a turned screen the images keep
 the sides of the panel and the vertices are drawn turned
 (`Turn` in `src/gpu.rs`), so Android has nothing to turn or stretch.
@@ -168,19 +175,33 @@ says `DEVICE` for the surface when the GPU does not compose it.
 `AndroidCanvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
-an image the frame does not hold, one past the 65,536-vertex
-cap, one sampling more textures than the cache holds, or any
-clear whose alpha is not `0xFF` — is never taken from the surface:
-the mode turns off *for the session* (it is not a per-frame skip;
-later frames go to Java too, until the program asks again or a
-new run begins) and the untouched Java painter draws that very
-frame. The same happens on any runtime failure (no Vulkan, no
-usable format, a texture that will not upload), so unsupported
-devices and shapes always run. Polygon work is bounded too: past
-2,048 points a polygon is refused whole, and the segment-crossing
-check that catches crossed polygons runs only up to 512 points —
-a crossed polygon larger than that may fill differently here
-than in Java (an ear clip over a self-crossing outline).
+an image the frame does not hold, one sampling more textures than
+the cache holds, texts that do not fit in their image, or any clear whose
+alpha is not `0xFF` — is never taken from the surface: it is marked
+there (`Surface::refuse`) for the untouched Java painter, that very
+frame alone, and the renderer draws the next one. The buffer of the
+quads grows, so no number of shapes is refused. A runtime failure (no
+Vulkan, no usable format, no memory, a texture that will not upload)
+turns the mode off until the program asks again or a new run begins,
+so unsupported devices always run.
+Polygon work is bounded too: past 2,048 points a polygon is refused,
+and the segment-crossing check that catches crossed polygons runs only
+up to 512 points — a crossed polygon larger than that may fill
+differently here than in Java (an ear clip over a self-crossing
+outline).
+
+The view of Java lies over the surface of Vulkan, so a change of
+painter is a matter of when that view is clear: `Front` in
+`src/surface.rs` counts its looks, one a refresh. Java takes a refused
+frame one look after the last one of Vulkan. Vulkan then waits until the
+metrics of the window (`MainActivity.told`) say that the frame is on the screen,
+or for a second, and one look more. The view clears once there is a new frame
+under it, and the next one waits until that was seen. To check it, film
+`fixtures/android/refused.agcb` with `screenrecord`: each frame has its
+number in bars. On the Moto G6 Plus the film has no black, and one or two of the
+1,000 frames are lost, and none shows after a later one, also when Java takes
+several refreshes to paint it. `registerFrameCommitCallback` is too early for
+that: it comes before the GPU ends, and so do the metrics before Android 12.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
 of a mesh and the axes) travel in the frame beside its words, so the Java
@@ -216,26 +237,26 @@ validation layers of Khronos report nothing: push the `x86_64` library to
 `/data/local/debug/vulkan` of an emulator with `adb root` and `setenforce 0`,
 and set `debug.vulkan.layers` to `VK_LAYER_KHRONOS_validation`.
 
-There is no glyph rendering in Vulkan: a frame's texts are
-captured instead and, after a frame is successfully presented,
-the transparent screen view over the surface draws only those
-texts, at their places and colors (title, ball count, hub fps) —
-the header bar itself, panel and chevron, is frame geometry the
-backend draws; no other HUD. So the texts lie over all the shapes,
-whatever the order of the calls. A frame with more than 64 texts, or
-whose captured lines pass the 8 KiB HUD payload, is refused
-whole instead of dropping texts, and the log gives the reason of
-each fallback. Leaving
-the case, a fallback, a pause or a new run clears it, so none
-outlasts its frame. With no Vulkan (or the intent extra off)
-`AndroidCanvas.vulkan(true)` answers false and the next case is the
-untouched Canvas demo. Two known limits: an acquire timeout drops
-that frame silently (the program has already presented), and after
-a relaunch the backend needs the fresh `Gpu` surface of the new
-activity — until it arrives, the Canvas demo is what runs. The
-shapes program below is the geometry-and-sprite evidence; the
-arcade fixture never calls `vulkan(true)`, so it is no evidence
-for this backend either way. The spike's circles QA follows.
+The texts are quads too, in the order of the calls. `Letters.java` writes each
+new one, white, with the same `Paint` settings as the Java painter, and
+`src/letters.rs` keeps it by its bytes and size in one image of 2048 by 1024,
+which the quads sample with the color as the tint. One with an emoji, which has
+colors of its own, is written again for each color. Each digit is apart, so a
+counter needs nothing new; a text with letters past U+02FF is one part, as they
+may join or go from right to left. A frame copies only its new texts, in its own
+commands. When there is no room the image starts again with the texts of that
+frame, and one whose own do not fit is refused. A text starts on a whole pixel,
+so one that moves slowly goes a pixel at a time. The view of Java over the
+surface draws nothing meanwhile: on the Moto G6 Plus one text that changed there
+in each frame cost 4 ms of `RenderThread` and 1.6 of the UI thread.
+
+With no Vulkan (or the intent extra off) `AndroidCanvas.vulkan(true)` answers
+false and the next case is the untouched Canvas demo. After a relaunch the
+backend needs the fresh `Gpu` surface of the new activity: until it arrives, the
+Canvas demo is what runs. A frame for which the GPU gives no image in a second is
+tried again, unless a newer one waits. The shapes program below is the
+geometry-and-sprite evidence; the arcade fixture never calls `vulkan(true)`, so
+it is no evidence for this backend either way. The spike's circles QA follows.
 Recorded manual QA:
 
 - Moto G6 Plus (Snapdragon 660, Adreno 508, AdrenoVK, Vulkan

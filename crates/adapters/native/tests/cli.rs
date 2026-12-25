@@ -2012,13 +2012,16 @@ early_close: error(http.closed, none)
 
 /// The programs of `fixtures/bench/`, with what the pinned `agentica run`
 /// prints for one round.
-const BENCHES: [(&str, &str); 6] = [
+const BENCHES: [(&str, &str); 9] = [
+    ("app", "app 20: 6213 15\n"),
     ("calls", "calls 1: 951253032\n"),
+    ("draw", "draw 10: 951423\n"),
     ("floats", "floats 5000: 626 10402\n"),
     ("lists", "lists 1: 478748873\n"),
     ("maps", "maps 1: 507733\n"),
     ("strings", "strings 60: 2837\n"),
     ("structs", "structs 10: 99999880\n"),
+    ("world", "world 20: 73 7990 69\n"),
 ];
 
 #[test]
