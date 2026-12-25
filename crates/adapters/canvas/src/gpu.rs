@@ -1,18 +1,18 @@
-//! The pure half of the Vulkan Canvas backend: a frame's words
-//! (`frame.rs`, read as `Frame.java` reads them) become one batch of
-//! quads, grouped into runs by the texture they sample. There is
-//! no Vulkan and no `unsafe` here, so every shape — and the texture
-//! cache's bookkeeping — is tested on the host. `vulkan.rs` uploads
-//! and draws what this builds, and anything this refuses
-//! (`Batch::unsupported`) is left for the Java painter untouched.
+//! The pure half of the painters with a GPU, Vulkan on Android and WebGL2 in
+//! the browser: a frame's words (`frame.rs`, read as `Frame.java` reads
+//! them) become one batch of quads, grouped into runs by the texture they
+//! sample. There is no call of a GPU and no `unsafe` here, so every shape —
+//! and the texture cache's bookkeeping — is tested on the host. On Android a
+//! frame with anything this refuses (`Batch::unsupported`) is left for the
+//! Java painter untouched; a page has no other painter (`Refused`).
 //!
 //! A circle, a line and a rounded rect are the same box with round
 //! corners, whose edge `canvas.frag` works out for each pixel. A shape
 //! samples no texture, so it stays in the run of the sprites around it. That
 //! work for each pixel is too much for one that takes much of the screen: what
 //! such a shape covers whole is a `Part` drawn apart, by `plain.frag`.
-//! Index arithmetic here assumes a 64-bit `usize`: the justfile builds
-//! arm64 and x86_64 only.
+//! The words are those that `canvas.rs` wrote, `MAX_WORDS` at most, so index
+//! arithmetic on their counts holds with a `usize` of 32 bits too.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -24,8 +24,8 @@ use crate::letters::{self, Measure, Unwritten, Written};
 /// The most points one polygon may take to the ear clip. The clip
 /// scans the remaining points for every candidate ear, so its
 /// work grows with the cube of the point count: past this bound
-/// the frame is the Java painter's, whole and at once, instead
-/// of a render thread kept busy triangulating. The clip also
+/// the polygon is refused at once, instead of a thread kept busy
+/// triangulating. The clip also
 /// carries a work budget (see `triangulate`), so no legal-sized
 /// polygon can wedge it either.
 const MAX_POLYGON_POINTS: usize = 2048;
@@ -189,8 +189,8 @@ impl TextureKey {
     }
 }
 
-/// What made a frame not this backend's to draw. The renderer
-/// leaves that one frame to the Java painter; it never takes it.
+/// What a GPU does not draw. The renderer of Android leaves that one
+/// frame to the Java painter; a page leaves the shape out (`Refused`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Unsupported {
     /// A widget tree word.
@@ -260,22 +260,32 @@ pub struct Batch {
     pub clear: [f32; 4],
     pub quads: Vec<Quad>,
     pub runs: Vec<DrawRun>,
+    /// What ended the frame before its last word.
     pub unsupported: Option<Unsupported>,
+    /// Each kind of what `Refused::IsLeftOut` left out.
+    pub left_out: Vec<Unsupported>,
 }
 
-/// What `decode` does with a shape that it cannot draw.
+/// What `decode` does with a polygon or a text that it cannot draw, and with a
+/// translucent clear. A tree, an image that is not there, and words that end
+/// too soon or that nobody knows end the frame in both cases.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Refused {
     /// The frame ends there: another painter draws all of it.
     EndsFrame,
-    /// Only that shape is left out: there is no other painter.
+    /// Only that shape is left out, as there is no other painter, and the
+    /// clear is drawn over what the frame has.
     IsLeftOut,
 }
 
 impl Batch {
-    /// Notes the first refusal, and says whether the frame goes on.
+    /// Notes the refusal, and says whether the frame goes on.
     fn refuse(&mut self, why: Unsupported, refused: Refused) -> bool {
-        self.unsupported.get_or_insert(why);
+        match refused {
+            Refused::EndsFrame => self.unsupported = Some(why),
+            Refused::IsLeftOut if self.left_out.contains(&why) => {}
+            Refused::IsLeftOut => self.left_out.push(why),
+        }
         refused == Refused::IsLeftOut
     }
 
@@ -752,8 +762,7 @@ fn triangulate(points_in: &[[f32; 2]]) -> Option<Vec<[[f32; 2]; 3]>> {
 /// for the caller to leave untouched). Depths that draw nothing —
 /// a dead size, a non-finite coordinate — skip their shape only,
 /// as the Java painter draws nothing for them either. `write` gives the place
-/// of a text of a size in pixels and a color. Words that end too soon, or that
-/// nobody knows, end the frame whatever `refused` says.
+/// of a text of a size in pixels and a color.
 pub fn decode<S>(
     frame: &Frame<S>,
     screen: Area,
@@ -783,7 +792,8 @@ pub fn decode<S>(
                     break 'words;
                 };
                 if c >> 24 != 0xFF {
-                    if !batch.refuse(Unsupported::TranslucentClear, refused) {
+                    if refused == Refused::EndsFrame {
+                        batch.unsupported = Some(Unsupported::TranslucentClear);
                         break 'words;
                     }
                     rect(&mut out, [0.0, 0.0, dp[0], dp[1]], 0.0, channels(c));
@@ -1567,13 +1577,15 @@ mod tests {
         let star: Vec<[f32; 2]> = [0, 2, 4, 1, 3].map(|i| ring[i]).to_vec();
         let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
         words.extend(polygon_words(&star));
+        words.extend(polygon_words(&star));
         words.extend([1, 0x80FF_0000]);
         crate::frame::text(&mut words, [0.0, 9.0, 9.0, 0.0], 0, "x");
         words.extend(rect_words(10.0, 10.0, 20.0, 20.0, 0.0));
         let batch = super::decode(&frame(words), SCREEN, Refused::IsLeftOut, |_, _, _| {
             Err(Unwritten::Never)
         });
-        assert_eq!(batch.unsupported, Some(Unsupported::Polygon));
+        assert_eq!(batch.unsupported, None);
+        assert_eq!(batch.left_out, [Unsupported::Polygon, Unsupported::Text]);
         // The clear covers the first rect, over the black of the start.
         let colors: Vec<_> = batch.quads.iter().map(|quad| quad.color[3]).collect();
         assert_eq!(colors, [0xFF, 0x80, 0xFF]);

@@ -2,7 +2,7 @@
 
 use micro_canvas::frame::Frame;
 use micro_canvas::gpu::{
-    Area, Batch, DrawRun, Part, Quad, Refused, TextureCache, TextureKey, decode,
+    Area, Batch, DrawRun, MAX_TEXTURES, Part, Quad, Refused, TextureCache, TextureKey, decode,
 };
 use micro_canvas::image::Image;
 use micro_canvas::letters::Unwritten;
@@ -20,6 +20,8 @@ pub struct Run {
     pub vertex: u32,
     pub vertices: u32,
 }
+
+const _: () = assert!(size_of::<Run>() == 24);
 
 /// The GPU as the page gives it.
 pub trait Gpu {
@@ -68,7 +70,7 @@ impl Painter {
         let batch = decode(frame, area, Refused::IsLeftOut, |_, _, _| {
             Err(Unwritten::Never)
         });
-        if let Some(why) = batch.unsupported {
+        for why in batch.unsupported.iter().chain(&batch.left_out) {
             self.warn(gpu, format!("not drawn: {why:?}"));
         }
         self.keep_images(gpu, frame, &batch);
@@ -88,16 +90,21 @@ impl Painter {
         }
     }
 
-    /// One that has no room is left out, with its sprites.
+    /// Those that have no room are left out, with their sprites.
     fn keep_images(&mut self, gpu: &mut impl Gpu, frame: &Frame, batch: &Batch) {
-        let keys = batch.texture_keys();
+        const TOO_MANY: &str = "not drawn: too many images in a frame";
+        let mut keys = batch.texture_keys();
+        if keys.len() > MAX_TEXTURES {
+            keys.pop_last();
+            self.warn(gpu, TOO_MANY.into());
+        }
         for key in &keys {
             let cost = TextureCache::key_bytes(*key);
             if self.cache.touch(*key) {
                 continue;
             }
             let Some(old) = self.cache.plan_insert(*key, cost, &keys) else {
-                self.warn(gpu, "not drawn: too many images in a frame".into());
+                self.warn(gpu, TOO_MANY.into());
                 continue;
             };
             for key in old {
@@ -119,7 +126,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::AtomicUsize;
 
-    use micro_canvas::frame::{POLYGON, RECT, SPRITE};
+    use micro_canvas::frame::{self, POLYGON, RECT, SPRITE};
     use micro_canvas::gpu::Turn;
 
     use super::*;
@@ -190,6 +197,13 @@ mod tests {
         assert_eq!((gpu.kept.len(), &gpu.dropped[..1]), (3, &[first][..]));
         assert_eq!(gpu.dropped.len(), 2);
         assert_eq!(gpu.said, Vec::<String>::new());
+        let many: Vec<_> = (0..1100).map(|_| image(1, 0)).collect();
+        for _ in 0..2 {
+            painter.paint(&mut gpu, &sprites(&many), AREA);
+            assert_eq!(gpu.runs.len(), 1024);
+        }
+        assert_eq!(gpu.kept.len(), 3 + 1024);
+        assert_eq!(gpu.said, ["not drawn: too many images in a frame"]);
     }
 
     #[test]
@@ -198,13 +212,14 @@ mod tests {
         let numbers = |list: &[f32]| list.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
         let mut words = vec![POLYGON, 0, 8];
         words.extend(numbers(&[0.0, 0.0, 9.0, 9.0, 9.0, 0.0, 0.0, 9.0]));
+        frame::text(&mut words, [0.0, 9.0, 9.0, 0.0], 0, "x");
         words.push(RECT);
         words.extend(numbers(&[0.0, 0.0, 9.0, 9.0, 0.0]));
         words.push(u32::MAX);
         for _ in 0..2 {
             painter.paint(&mut gpu, &Frame::from(words.clone()), AREA);
         }
-        assert_eq!(gpu.said, ["not drawn: Polygon"]);
+        assert_eq!(gpu.said, ["not drawn: Polygon", "not drawn: Text"]);
         let (first, count) = (0, 1);
         let run = gpu.runs[0];
         assert_eq!((run.first, run.count, run.texture), (first, count, 0));
