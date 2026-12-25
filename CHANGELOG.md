@@ -16,8 +16,9 @@
 
 ### Changed
 
-- The widgets and the loop of the Android UI kit come from the package `ui`,
-  and agentica-tui is no longer needed: run `agentica install` again.
+- The widgets of the Android UI kit come from the package `ui`, and its loop
+  from `elm-loop`. agentica-tui is no longer needed: run `agentica install`
+  again.
   `boards/android/ui.agc` gives the same names, and no program changes.
 
 ### Fixed

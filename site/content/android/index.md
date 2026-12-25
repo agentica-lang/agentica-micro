@@ -88,8 +88,8 @@ def main() -> Void
 end
 ```
 
-Install the package that the UI kit uses, compile, then build, install and
-start the app on the connected phone:
+Install the packages that the UI kit uses, `ui` and `elm-loop`, compile, then
+build, install and start the app on the connected phone:
 
 ```sh
 agentica install
