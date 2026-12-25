@@ -4,11 +4,13 @@
 use std::cell::{Cell, RefCell};
 use std::num::NonZeroUsize;
 
+use micro_canvas::canvas::Canvas;
 use micro_hosted::heap::{self, RunLimit};
 use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
 
 use crate::turns::{self, Next};
+use crate::window::Window;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
 
@@ -65,6 +67,7 @@ impl Console for Page {
 
 struct Program {
     vm: Vm<'static>,
+    canvas: &'static Canvas<'static, Window>,
     /// From the load on, so that the program has all of it.
     _limit: RunLimit,
 }
@@ -88,9 +91,12 @@ extern "C" fn room(length: usize) -> *mut u8 {
 #[unsafe(no_mangle)]
 extern "C" fn start() {
     std::panic::set_hook(Box::new(|info| say(STDERR, format!("{info}\n").as_bytes())));
+    let window: &Window = Box::leak(Box::new(Window::new([0.0, 0.0], 1.0)));
+    let canvas: &Canvas<'_, _> = Box::leak(Box::new(Canvas::new(window, &Page, None)));
     match Vm::load(BYTES.take().leak()) {
         Ok(vm) => PROGRAM.set(Some(Program {
             vm,
+            canvas,
             _limit: RunLimit::new(MAX_HEAP),
         })),
         Err(error) => {
@@ -105,10 +111,10 @@ extern "C" fn start() {
 #[unsafe(no_mangle)]
 extern "C" fn turn(slice: f64) -> f64 {
     PROGRAM.with_borrow_mut(|program| {
-        let Some(Program { vm, .. }) = program else {
+        let Some(Program { vm, canvas, .. }) = program else {
             return -1.0;
         };
-        match turns::run(vm, &mut Page, (slice * 1e6) as u64) {
+        match turns::run(vm, &mut Page, canvas, (slice * 1e6) as u64) {
             Next::After(left) => left as f64 / 1e6,
             Next::Over(code) => {
                 CODE.set(code);
