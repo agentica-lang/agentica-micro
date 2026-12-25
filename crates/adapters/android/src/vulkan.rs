@@ -1472,7 +1472,8 @@ mod renderer {
         family: u32,
         queue: Handle,
         /// Null when the device gave none. Each swapchain makes its pipelines
-        /// again, and with it only the first one waits for the compiler.
+        /// again, and with it only the first of each kind waits for the
+        /// compiler.
         pipelines: Handle,
         extensions: Extensions,
         window: Option<NativeWindow>,

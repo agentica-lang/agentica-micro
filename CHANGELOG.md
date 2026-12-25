@@ -4,12 +4,13 @@
 
 ### Fixed
 
-- With `AndroidCanvas.vulkan`, large shapes cost the GPU less than half as much:
-  a translucent rect over the whole screen, with a menu of large boxes with
-  round corners on it, took more than a refresh to draw. The picture is the same.
-- With `AndroidCanvas.vulkan`, the next frame after a turn of the screen or after
-  the app comes back is there in less than half the time. The first one of a
-  start comes some 50 ms later.
+- With `AndroidCanvas.vulkan`, large shapes cost the GPU less than half as
+  much: a translucent rect over the whole screen, with a menu of large boxes
+  with round corners on it, took more than a refresh to draw. The picture is the
+  same.
+- With `AndroidCanvas.vulkan`, the next frame after a turn of the screen or
+  after the app comes back is there in less than half the time. The first one of
+  a start comes some 50 ms later.
 
 ## [0.6.0] - 2026-12-25
 

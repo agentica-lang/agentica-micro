@@ -172,19 +172,19 @@ have `large.vert`: with its lines in `canvas.vert` a frame of small shapes lost
 repeats it, so smaller parts lose. That GPU lowers its clock when a frame
 leaves it time: compare the times of `vkCmdWriteTimestamp` only between
 frames that fill it. It takes some 40 ms to make a pipeline, and each new
-swapchain, as after a turn, makes them all: a `VkPipelineCache` of the
-device, in memory, leaves that to the first one. To check the edges,
-`fixtures/android/edges.agcb` shows one still frame by each painter in turn.
-For the cost, `crowd.agcb`
-logs a line for a normal frame, for that one behind a menu and behind a card
-of buttons, and for a heavy frame, with each painter. A resize recreates the
-swapchain at the pixel size; the program still sees dp. On a turned screen
-the images keep the sides of the panel and the vertices are drawn turned
-(`Turn` in `src/gpu.rs`), so Android has nothing to turn or stretch.
-To check it, use a scene with another shape in each corner, both
-landscape sides and upside down: a symmetric one hides a turn. The log
-has the size and the turn of the images, and `dumpsys SurfaceFlinger`
-says `DEVICE` for the surface when the GPU does not compose it.
+swapchain, as after a turn, makes them all: a `VkPipelineCache` of the device,
+in memory, leaves that to the first of each kind, and serves those of a
+`Scene` too. To check the edges, `fixtures/android/edges.agcb` shows one still
+frame by each painter in turn. For the cost, `crowd.agcb` logs a line for a
+normal frame, for that one behind a menu and behind a card of buttons, and for
+a heavy frame, with each painter. A resize recreates the swapchain at the
+pixel size; the program still sees dp. On a turned screen the images keep the
+sides of the panel and the vertices are drawn turned (`Turn` in `src/gpu.rs`),
+so Android has nothing to turn or stretch. To check it, use a scene with
+another shape in each corner, both landscape sides and upside down: a
+symmetric one hides a turn. The log has the size and the turn of the images,
+and `dumpsys SurfaceFlinger` says `DEVICE` for the surface when the GPU does
+not compose it.
 `AndroidCanvas.vulkan(true)` answers true only once that renderer is
 presenting. A frame the backend refuses — a widget tree, an unknown
 or truncated word, a polygon that crosses itself, a sprite naming
