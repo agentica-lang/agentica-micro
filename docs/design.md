@@ -1000,7 +1000,7 @@ than from this page. The conventions a listing cannot show:
   what only Android has. The root manifest is their workspace, so a program
   here reads them from their folder. Outside, `micro` brings the ones of the
   tags in that manifest: a change of one is a new tag there.
-  `boards/android/canvas.agc` re-exports `canvas`.
+  `boards/android/canvas.agc` re-exports both.
 - The GameKit libraries (game-loop, camera-2d, collision-2d, animation,
   particles-2d, tilemap) are external packages of agentica-lang/packages,
   pinned by tag in the root `agentica.toml`; `pathfinding-2d` is published
