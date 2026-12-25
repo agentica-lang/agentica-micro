@@ -5,7 +5,7 @@ import java.nio.charset.StandardCharsets;
 
 /** A tree of widgets, from the words that src/canvas.rs writes. src/tree.rs has checked it. */
 final class Tree {
-    // As in boards/android/ui/wire.agc.
+    // As in src/wire.agc of the package ui.
     static final int ROW = 0;
     static final int COL = 1;
     static final int BOX = 2;

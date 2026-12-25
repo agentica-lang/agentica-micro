@@ -88,8 +88,8 @@ def main() -> Void
 end
 ```
 
-Install the package that the UI kit uses, compile, then build, install and
-start the app on the connected phone:
+Install the packages that the UI kit uses, `ui` and `elm-loop`, compile, then
+build, install and start the app on the connected phone:
 
 ```sh
 agentica install
@@ -130,7 +130,7 @@ with its full path.
 ## How the loop works
 
 This is the Elm loop of
-[agentica-tui](https://www.agentica-lang.com/agentica-tui/elm-loop/), with a
+[elm-loop](https://www.agentica-lang.com/packages/elm-loop/), with a
 phone as its screen. `Ui.run` shows `view(model)`. A press on a button, or a
 new value of a widget, gives a message to `update`, which gives the next model,
 and the screen shows `view` again.

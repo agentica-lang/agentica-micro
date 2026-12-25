@@ -36,16 +36,16 @@
 
 import {Canvas, Event} from "canvas"
 import {Phone} from "phone"
-import Loop from "pkg/tui/loop"
-import Tree from "ui/node"
-import Wire from "ui/wire"
+import Loop from "pkg/elm-loop/loop"
+import Tree from "pkg/ui/node"
+import Kit from "pkg/ui/ui"
+import Wire from "pkg/ui/wire"
 
 export Loop.Cmd
 export Loop.Step
 export Tree.Align
 export Tree.Look
 export Tree.Node
-export Tree.Reading
 export Tree.Tone
 export Tree.WebEvent
 export Tree.button
@@ -70,6 +70,14 @@ struct App[M, Msg]
   subscriptions: Optional[Fn[M, List[Sub[Msg]]]] = none
 end
 
+## What a motion sensor says (`Sub.Sensors`): the accelerometer, in m/s²
+## including gravity, or the gyroscope, in rad/s. The three numbers are
+## the phone's x, y and z axes.
+enum Reading
+  Accel(Float, Float, Float)
+  Gyro(Float, Float, Float)
+end
+
 enum Sub[Msg]
   ## The message every so many milliseconds (10 or more). None come while the app is hidden, so a clock reads the time
   ## and does not count them. Each one makes a new tree: with a short period a long press says nothing, as it is past
@@ -80,7 +88,7 @@ enum Sub[Msg]
   ## at the pause are dropped — and they come again on resume if this subscription is still there. If the phone
   ## refuses the sensors, no reading comes: taking the subscription away and giving it again retries. With several
   ## `Sensors` subscriptions, the last one's function is the one used. Each one makes a new tree, as a tick does.
-  Sensors(Fn[Tree.Reading, Msg])
+  Sensors(Fn[Reading, Msg])
 end
 
 ## Opens `url` as the phone opens a link (the browser for a web page, the app for any other scheme it handles) and
@@ -130,196 +138,84 @@ end
 ## Runs `app` until a command is `Cmd.Quit`, and gives the last model, or an error when one of its functions stops
 ## with a runtime error.
 def run[M, Msg](app: App[M, Msg]) -> Result[M]
-  # A cell of one value that only the loop's task uses: `draw` puts there the trees it sent, for `update`.
-  trees: Channel[List[Sent[Msg]]] = Channel.new(1)
-  _ = trees.send([], 0)
-  # The function the sensor readings go through, as `subscriptions` last saw it. None when no `Sub.Sensors` is wanted.
-  sensors: Channel[Optional[Fn[Tree.Reading, Msg]]] = Channel.new(1)
-  _ = sensors.send(none, 0)
-  inner: Loop.App[Kit[M], Signal[Msg], Picture[Msg], Event] = Loop.App(
-    model: Kit(model: app.model),
-    update: ->(kit: Kit[M], signal: Signal[Msg]) { update(app, trees, sensors, kit, signal) },
-    view: ->(kit: Kit[M]) {
-      Picture(flat: Wire.flat(app.view.call(kit.model), Wire.Flat()), count: kit.count, heard: kit.heard)
-    },
-    subscriptions: ->(kit: Kit[M]) { subscriptions(app, kit.model, sensors) },
-    cmds: app.cmds.map { |cmd| lifted(cmd) },
+  # If the sensors are on. A cell that only the loop's task uses.
+  sensors: Channel[Bool] = Channel.new(1)
+  _ = sensors.send(false, 0)
+  screen: Kit.Screen[Reading] = Kit.Screen(draw: &draw, next_event: &next_event)
+  inner: Kit.App[M, Msg, Reading] = Kit.App(
+    model: app.model,
+    update: app.update,
+    view: app.view,
+    cmds: app.cmds,
+    back: app.back,
+    subscriptions: app.subscriptions.map { |wanted| listening(wanted, sensors) },
   )
 
-  backend: Loop.Backend[Picture[Msg], Event, Seen] = Loop.Backend(
-    draw: ->(picture: Picture[Msg], before: Optional[Seen]) { draw(trees, picture, before) },
-    next_event: ->(ms: Int) { next_event(ms) },
-  )
-
-  case Loop.program(backend, inner)
-    ok(kit) -> ok(kit.model)
-    error(e) -> error(e.message)
-  end
+  Kit.run(screen, inner)
 end
 
 private
 
-# The trees a press may belong to: it is for the one that was on the screen when the finger came down.
-MAX_SENT = 64
-
-# `count` goes up with each thing to answer, and `heard` is the number of the last value that a widget sent.
-struct Kit[M]
-  model: M
-  count: Int = 0
-  heard: Int = 0
+def listening[M, Msg](wanted: Fn[M, List[Sub[Msg]]], sensors: Channel[Bool]) -> Fn[M, List[Kit.Sub[Msg, Reading]]]
+  ->(model: M) { listened(wanted.call(model), sensors) }
 end
 
-struct Picture[Msg]
-  flat: Wire.Flat[Msg]
-  count: Int
-  heard: Int
-end
-
-enum Signal[Msg]
-  Phone(Event)
-  App(Msg)
-end
-
-# The last tree that the screen got.
-struct Seen
-  count: Int
-  lines: List[Wire.Line]
-end
-
-struct Sent[Msg]
-  version: Int
-  nodes: List[Tree.Node[Msg]]
-end
-
-def lifted[Msg](cmd: Loop.Cmd[Msg]) -> Loop.Cmd[Signal[Msg]]
-  case cmd
-    Loop.Cmd.Run(work) -> Loop.Cmd.Run(-> { Signal.App(work.call()) })
-    Loop.Cmd.Suspend(work) -> Loop.Cmd.Suspend(-> { Signal.App(work.call()) })
-    Loop.Cmd.Quit -> Loop.Cmd.Quit
+def listened[Msg](wanted: List[Sub[Msg]], sensors: Channel[Bool]) -> List[Kit.Sub[Msg, Reading]]
+  subs: List[Kit.Sub[Msg, Reading]] = []
+  # Only the last `Sensors` counts.
+  readings: List[Kit.Sub[Msg, Reading]] = []
+  for sub in wanted
+    case sub
+      Sub.Tick(ms, msg) -> subs = subs.push(Kit.Sub.Tick(ms, msg))
+      Sub.Sensors(to_msg) -> readings = [Kit.Sub.Events(to_msg)]
+    end
   end
+
+  was = sensors.recv(0).unwrap!
+  on = not readings.empty?
+  _ = sensors.send(on, 0)
+  # Only a change asks the phone: it starts with the sensors off, and
+  # asking for what already is would fail where there is no Phone.
+  if on != was
+    Phone.sensors(on)
+  end
+
+  readings + subs
 end
 
-def subscriptions[M, Msg](
-  app: App[M, Msg],
-  model: M,
-  sensors: Channel[Optional[Fn[Tree.Reading, Msg]]],
-) -> List[Loop.Sub[Signal[Msg], Event]]
-  events: List[Loop.Sub[Signal[Msg], Event]] = [Loop.Sub.Events(->(event: Event) { Signal.Phone(event) })]
-  case app.subscriptions
-    some(wanted) ->
-      ticks: List[Loop.Sub[Signal[Msg], Event]] = []
-      to_msg: Optional[Fn[Tree.Reading, Msg]] = none
-      for sub in wanted.call(model)
-        case sub
-          Sub.Tick(ms, msg) -> ticks = ticks.push(Loop.Sub.Tick(ms, Signal.App(msg)))
-          Sub.Sensors(map) -> to_msg = some(map)
-        end
-      end
+# Puts the tree on the screen and gives its version, a new one also when it shows the same as the last: its widgets
+# may say something else.
+def draw(lines: List[Wire.Line], same: Bool, heard: Int) -> Result[Int]
+  if same
+    version = Canvas.same_tree(heard)
+    Canvas.present()
+    return ok(version)
+  end
 
-      was = sensors.recv(0).unwrap!
-      _ = sensors.send(to_msg, 0)
-      on = false
-      case to_msg
-        some(_) -> on = true
-        none -> nil
-      end
+  version = Canvas.tree(heard)
+  for line in lines
+    Canvas.widget(line.kind, Wire.flags(line), line.value, line.children, line.texts)
+  end
 
-      had = false
-      case was
-        some(_) -> had = true
-        none -> nil
-      end
+  Canvas.present()
+  ok(version)
+end
 
-      # Only a change asks the phone: it starts with the sensors off, and
-      # asking for what already is would fail where there is no Phone.
-      if on != had
-        Phone.sensors(on)
-      end
-      events + ticks
-    none -> events
+def next_event(ms: Int) -> Result[Optional[Kit.Event[Reading]]]
+  Canvas.wait(ms)
+  case Canvas.event()
+    Event.Widget(version, number, serial, value, text) ->
+      ok(some(Kit.Event.Widget(version, number, serial, value, text)))
+    Event.Back -> ok(some(Kit.Event.Back))
+    Event.Sensor(kind, x, y, z) -> ok(some(Kit.Event.Own(reading(kind, x, y, z))))
+    _ -> ok(none)
   end
 end
 
 # The reading of a `Sensor` event, by its kind: 1 is the gyroscope, anything else the accelerometer.
-def reading(kind: Int, x: Float, y: Float, z: Float) -> Tree.Reading
+def reading(kind: Int, x: Float, y: Float, z: Float) -> Reading
   case kind
-    1 -> Tree.Reading.Gyro(x, y, z)
-    _ -> Tree.Reading.Accel(x, y, z)
+    1 -> Reading.Gyro(x, y, z)
+    _ -> Reading.Accel(x, y, z)
   end
-end
-
-def update[M, Msg](
-  app: App[M, Msg],
-  trees: Channel[List[Sent[Msg]]],
-  sensors: Channel[Optional[Fn[Tree.Reading, Msg]]],
-  kit: Kit[M],
-  signal: Signal[Msg],
-) -> Loop.Step[Kit[M], Signal[Msg]]
-  said: Optional[Msg] = none
-  case signal
-    Signal.App(msg) -> said = some(msg)
-    Signal.Phone(Event.Widget(version, number, serial, value, text)) ->
-      said = message(trees, version, number, value, text)
-      if serial > 0
-        kit = kit.with(count: kit.count + 1, heard: serial)
-      end
-    Signal.Phone(Event.Sensor(kind, x, y, z)) ->
-      to_msg = sensors.recv(0).unwrap!
-      _ = sensors.send(to_msg, 0)
-      case to_msg
-        some(map) -> said = some(map.call(reading(kind, x, y, z)))
-        none -> nil
-      end
-    Signal.Phone(Event.Back) ->
-      return Loop.Step(model: kit, cmds: [Loop.Cmd.Quit]) if app.back.none?
-
-      said = app.back
-    Signal.Phone(_) -> nil
-  end
-
-  case said
-    some(msg) ->
-      after = app.update.call(kit.model, msg)
-      Loop.Step(model: kit.with(model: after.model, count: kit.count + 1), cmds: after.cmds.map { |cmd| lifted(cmd) })
-    none -> Loop.Step(model: kit)
-  end
-end
-
-# What the widget says in the tree that the user saw; nothing when that tree is too old. The tree goes first, so one in
-# use stays: a finger on a slider makes a new tree with each move.
-def message[Msg](trees: Channel[List[Sent[Msg]]], version: Int, number: Int, value: Int, text: String) -> Optional[Msg]
-  all = trees.recv(0).unwrap!
-  seen = all.filter { |sent| sent.version == version }
-  _ = trees.send(seen + all.filter { |sent| sent.version != version }, 0)
-  for sent in seen
-    return Wire.message(sent.nodes[number], value, text) if number < sent.nodes.size
-  end
-
-  none
-end
-
-# With no message since the last tree there is nothing to show.
-def draw[Msg](trees: Channel[List[Sent[Msg]]], picture: Picture[Msg], before: Optional[Seen]) -> Result[Seen]
-  lines = picture.flat.lines
-  same = false
-  case before
-    some(seen) ->
-      return ok(seen) if seen.count == picture.count
-
-      same = seen.lines == lines
-    none -> nil
-  end
-
-  version = Wire.send(lines, same, picture.heard)
-  others = trees.recv(0).unwrap!
-  _ = trees.send(([Sent(version: version, nodes: picture.flat.nodes)] + others).take(MAX_SENT), 0)
-  ok(Seen(count: picture.count, lines: lines))
-end
-
-def next_event(ms: Int) -> Result[Optional[Event]]
-  Canvas.wait(ms)
-  event = Canvas.event()
-  return ok(none) if event == Event.Idle
-
-  ok(some(event))
 end
