@@ -302,6 +302,8 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
             "$glslc" -fshader-stage=$stage "$app/../shaders/$shader.$stage" -o "$app/../shaders/${shader}_$stage.spv"
         done
     done
+    "$glslc" "$app/../shaders/large.vert" -o "$app/../shaders/large_vert.spv"
+    "$glslc" "$app/../shaders/plain.frag" -o "$app/../shaders/plain_frag.spv"
     rustup target add "$target"
     linker="CARGO_TARGET_${target^^}_LINKER"
     env "${linker//-/_}=$ndk/${target}26-clang" \

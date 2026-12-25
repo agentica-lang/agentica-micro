@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- With `AndroidCanvas.vulkan`, large shapes cost the GPU less than half as much:
+  a translucent rect over the whole screen, with a menu of large boxes with
+  round corners on it, took more than a refresh to draw. The picture is the same.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added

@@ -8,7 +8,9 @@
 //!
 //! A circle, a line and a rounded rect are the same box with round
 //! corners, whose edge `canvas.frag` works out for each pixel. A shape
-//! samples no texture, so it stays in the run of the sprites around it.
+//! samples no texture, so it stays in the run of the sprites around it. That
+//! work for each pixel is too much for one that takes much of the screen: what
+//! such a shape covers whole is a `Part` drawn apart, by `plain.frag`.
 //! Index arithmetic here assumes a 64-bit `usize`: the justfile builds
 //! arm64 and x86_64 only.
 
@@ -41,6 +43,10 @@ const CROSS_CHECK_MAX: usize = 512;
 pub(crate) const MAX_TEXTURES: usize = 1024;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const MAX_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
+
+/// From how many pixels on the plain part of a shape is drawn apart. A smaller
+/// one saves less than the change of pipeline costs.
+const LARGE: f32 = 40_000.0;
 
 const CLEAR: u32 = 1;
 const RECT: u32 = 2;
@@ -219,6 +225,37 @@ pub enum Unsupported {
     Text,
 }
 
+/// What a run draws of its quads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub enum Part {
+    Whole,
+    /// All of a large quad that has one color.
+    Plain,
+    /// The middle of a large box with round corners, away from its edges.
+    Middle,
+    /// The rest of that box.
+    Rim,
+}
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+impl Part {
+    /// The first vertex and how many, of `canvas.vert` for `Whole` and of
+    /// `large.vert` for the others.
+    pub(crate) fn vertices(self) -> (u32, u32) {
+        match self {
+            Self::Whole | Self::Plain => (0, 6),
+            Self::Middle => (6, 6),
+            Self::Rim => (12, 24),
+        }
+    }
+
+    /// Whether `plain.frag` draws it, which reads no texture.
+    pub(crate) fn plain(self) -> bool {
+        matches!(self, Self::Plain | Self::Middle)
+    }
+}
+
 /// A run of quads whose sprites sample one texture (`None`: it has none).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -226,6 +263,7 @@ pub struct DrawRun {
     pub first: u32,
     pub count: u32,
     pub texture: Option<TextureKey>,
+    pub part: Part,
 }
 
 /// What one frame decodes to, in dp mapped to clip space.
@@ -317,13 +355,19 @@ impl Builder {
     }
 
     fn close(&mut self) {
+        self.close_as(&[Part::Whole]);
+    }
+
+    /// Closes the run with the parts of its quads to draw.
+    fn close_as(&mut self, parts: &[Part]) {
         let end = self.quads.len();
         if end > self.start {
-            self.runs.push(DrawRun {
+            self.runs.extend(parts.iter().map(|part| DrawRun {
                 first: self.start as u32,
                 count: (end - self.start) as u32,
                 texture: self.texture,
-            });
+                part: *part,
+            }));
         }
         self.start = end;
     }
@@ -331,14 +375,44 @@ impl Builder {
     /// The corners are in dp. A shape so large that its numbers overflow is
     /// not drawn.
     fn quad(&mut self, corners: [[f32; 2]; 4], detail: [f32; 4], color: [u8; 4]) {
+        let parts = self.parts(corners, detail);
         let corners = corners.map(|corner| self.screen.clip(corner));
         if finite(corners.as_flattened()) && finite(&detail) {
+            if !parts.is_empty() {
+                self.close();
+                self.texture = None;
+            }
             self.quads.push(Quad {
                 corners,
                 detail,
                 color,
             });
+            if !parts.is_empty() {
+                self.close_as(parts);
+            }
         }
+    }
+
+    /// The runs of its own that a shape takes: none when it is small, or a
+    /// sprite.
+    fn parts(&self, [a, b, c, d]: [[f32; 2]; 4], detail: [f32; 4]) -> &'static [Part] {
+        let [x, y, radius, kind] = detail;
+        if kind >= 0.0 {
+            return &[];
+        }
+        if radius > 0.0 {
+            // As `large.vert`.
+            let [x, y] = [x, y].map(|half| half - 0.2929 * radius - 1.0);
+            let large = x > 0.0 && y > 0.0 && 4.0 * x * y >= LARGE;
+            return if large {
+                &[Part::Middle, Part::Rim]
+            } else {
+                &[]
+            };
+        }
+        let across = (c[0] - a[0]) * (d[1] - b[1]) - (c[1] - a[1]) * (d[0] - b[0]);
+        let pixels = across.abs() / 2.0 * self.screen.density.powi(2);
+        if pixels >= LARGE { &[Part::Plain] } else { &[] }
     }
 
     /// The box around `centre` with half sides `half` and round corners,
@@ -1070,8 +1144,8 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::{
-        Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, Quad, Screen, TextureCache, TextureKey,
-        Turn, Unsupported, triangulate,
+        Batch, DrawRun, MAX_POLYGON_POINTS, MAX_TEXTURES, Part, Quad, Screen, TextureCache,
+        TextureKey, Turn, Unsupported, triangulate,
     };
     use crate::image::Image;
     use crate::letters::{Measure, Unwritten, Written};
@@ -1291,6 +1365,44 @@ mod tests {
     }
 
     #[test]
+    fn what_a_large_shape_covers_whole_is_drawn_apart() {
+        let screen = Screen {
+            dp: [500.0, 500.0],
+            ..SCREEN
+        };
+        let small = rect_words(0.0, 0.0, 10.0, 10.0, 0.0);
+        let large = |radius| rect_words(0.0, 0.0, 120.0, 100.0, radius);
+        let triangle = polygon_words(&[[0.0, 0.0], [200.0, 0.0], [0.0, 200.0]]);
+        let split = vec![Part::Middle, Part::Rim];
+        let rows = [
+            (small.clone(), vec![]),
+            (rect_words(0.0, 0.0, 100.0, 90.0, 0.0), vec![]),
+            (rect_words(0.0, 0.0, 110.0, 100.0, 20.0), vec![]),
+            (large(0.0), vec![Part::Plain]),
+            (large(10.0), split.clone()),
+            (vec![3, word(200.0), word(200.0), word(100.0), RED], split),
+            (triangle, vec![Part::Plain]),
+        ];
+        for (shape, parts) in rows {
+            let words = [small.clone(), shape, small.clone()].concat();
+            let batch = decode(&frame(words), screen);
+            assert_eq!(batch.quads.len(), 3);
+            let runs: Vec<_> = batch
+                .runs
+                .iter()
+                .map(|r| (r.first, r.count, r.part))
+                .collect();
+            let mut want = vec![(0, 1, Part::Whole)];
+            want.extend(parts.iter().map(|part| (1, 1, *part)));
+            want.push((2, 1, Part::Whole));
+            if parts.is_empty() {
+                want = vec![(0, 3, Part::Whole)];
+            }
+            assert_eq!(runs, want);
+        }
+    }
+
+    #[test]
     fn a_clear_restarts_the_frame() {
         let mut words = rect_words(0.0, 0.0, 10.0, 10.0, 0.0);
         words.extend([1, 0xFF00_00FF]);
@@ -1440,6 +1552,7 @@ mod tests {
                 first: 0,
                 count: 6,
                 texture: Some(key(i, i as u64, 10, 10)),
+                part: Part::Whole,
             })
             .collect();
         let batch = Batch {
