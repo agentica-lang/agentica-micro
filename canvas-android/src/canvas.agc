@@ -19,7 +19,9 @@ host module AndroidCanvas
   ## or with a clear that is not opaque. `adb logcat -s agentica` says why, once
   ## for each reason. Going to Java and back takes about two refreshes
   ## more: a program with many such frames is better with `vulkan(false)`.
-  ## Vulkan goes off for good only when the device fails.
+  ## When the device or the surface fails, Vulkan starts again by itself, and
+  ## the last frame shows once more. If that fails too it goes off, until the
+  ## program asks again or, for a lost surface, until the next window.
   ##
   ## With Vulkan these frames are not shown either: one taken while the size
   ## changes, the app is being hidden, the GPU gives no image in time, or Vulkan

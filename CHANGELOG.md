@@ -4,6 +4,10 @@
 
 ### Changed
 
+- With `AndroidCanvas.vulkan`, a lost surface or device, a frame that does not
+  end in time or a lack of memory no longer hands the screen to the Java painter
+  at once: Vulkan starts again, with the meshes and images, and only a second
+  failure in a row turns it off.
 - With `AndroidCanvas.vulkan`, `adb logcat -s agentica` has the GPU, its driver
   and its version of Vulkan at the start, and the call and the result of Vulkan
   in the reason when the Java painter takes over.

@@ -12,9 +12,9 @@
 //! image is not held) is never taken: it is left to the Java painter,
 //! that one alone, and the next one is drawn here again.
 //! Anything failing at runtime — no Vulkan, no graphics+present
-//! queue family, no usable format, a lost surface, a texture that
-//! will not upload — turns the mode off, so the Java painter is
-//! always the fallback.
+//! queue family, no usable format — turns the mode off, so the Java
+//! painter is always the fallback. A lost surface or device, a late
+//! frame and a lack of memory get one more try first (`recovery.rs`).
 //!
 //! The meshes of `Scene` are drawn first, under all of that, by
 //! `renderer/scene.rs`: only a frame that has some pays for them.
@@ -27,6 +27,9 @@
 //! a frame only after it decoded and textured it, one at a time; until then
 //! it fills the one place of the surface, so a program that draws
 //! faster waits in its next `present`.
+
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod recovery;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -306,6 +309,7 @@ mod renderer {
     mod letters;
     mod scene;
 
+    use super::recovery::{Cause, Recovery, Step};
     use super::{
         ACTIVE, Batch, DrawOutcome, Pace, Quad, SESSION, WANTED, classify_acquire,
         classify_present, ticks,
@@ -317,7 +321,7 @@ mod renderer {
     use crate::letters::{Letters, Unwritten};
     use crate::scene::Drawn;
     use crate::surface::{Frame, Surface};
-    use fault::{Fault, explained, failed, missing};
+    use fault::{Fault, called, explained, failed, missing};
     use flight::Flight;
     use std::collections::BTreeMap;
     use std::ffi::c_void;
@@ -1581,6 +1585,11 @@ mod renderer {
         set: Handle,
     }
 
+    struct Broken {
+        cause: Cause,
+        reason: String,
+    }
+
     struct Renderer {
         instance: Handle,
         device: Handle,
@@ -1596,6 +1605,10 @@ mod renderer {
         extent: Extent2d,
         wanted: bool,
         announced: bool,
+        /// Nothing is drawn until `recover` has made it good.
+        broken: Option<Broken>,
+        /// It was given up for a lost surface, so the next window turns it on.
+        waits_for_window: bool,
         /// What the log has once: why frames were left to Java, and the like.
         said: Vec<String>,
         swapchain: Option<Box<Swapchain>>,
@@ -1868,6 +1881,8 @@ mod renderer {
                     },
                     wanted: false,
                     announced: false,
+                    broken: None,
+                    waits_for_window: false,
                     said: Vec::new(),
                     swapchain: None,
                     pool: NULL,
@@ -1896,6 +1911,17 @@ mod renderer {
         fn want(&mut self, on: bool) {
             self.wanted = on;
             WANTED.store(on, Ordering::SeqCst);
+        }
+
+        fn is_ready(&self) -> bool {
+            self.wanted && self.broken.is_none() && self.swapchain.is_some()
+        }
+
+        /// Leaves the last fault to `recover`, as `what`.
+        fn breaks(&mut self, what: &str) {
+            let cause = fault::last_cause();
+            let reason = explained(what);
+            self.broken = Some(Broken { cause, reason });
         }
 
         fn log(&self, line: &str) {
@@ -3257,12 +3283,19 @@ mod renderer {
                     return None;
                 }
                 if failed!(vkDeviceWaitIdle(device)) {
-                    // The copy may still be in flight on a lost
-                    // device: destroying the staging buffer, the
-                    // image or its memory underneath it is unsafe,
-                    // so the handles are leaked (refs dropped,
-                    // nothing freed) and the upload simply fails,
-                    // which falls back to the Java painter.
+                    // A lost device ended the copy. Else it may still
+                    // go on, and what it uses is leaked, not freed.
+                    if fault::last_cause() == Cause::Device {
+                        fail(
+                            image,
+                            memory,
+                            view,
+                            set,
+                            staging,
+                            staging_memory,
+                            self.desc_pool,
+                        );
+                    }
                     return None;
                 }
                 let view_info = ImageViewCreateInfo {
@@ -3481,13 +3514,16 @@ mod renderer {
                     run_sets.push(set);
                 }
                 let mut image = 0u32;
-                let result = (self.extensions.acquire_next_image)(
-                    self.device,
-                    swapchain.handle,
-                    WAIT_NS,
-                    self.now.image_ready,
-                    NULL,
-                    &mut image,
+                let result = called!(
+                    "vkAcquireNextImageKHR",
+                    (self.extensions.acquire_next_image)(
+                        self.device,
+                        swapchain.handle,
+                        WAIT_NS,
+                        self.now.image_ready,
+                        NULL,
+                        &mut image,
+                    )
                 );
                 let acquired = classify_acquire(result);
                 if matches!(acquired, Skip | Fallback) {
@@ -3629,7 +3665,10 @@ mod renderer {
                     images: &image,
                     results: std::ptr::null_mut(),
                 };
-                let result = (self.extensions.queue_present)(self.queue, &present);
+                let result = called!(
+                    "vkQueuePresentKHR",
+                    (self.extensions.queue_present)(self.queue, &present)
+                );
                 let outcome = classify_present(result, suboptimal);
                 if outcome == Fallback {
                     // Before the wait, which would hide it.
@@ -3689,6 +3728,40 @@ mod renderer {
             }
         }
 
+        /// All that an upload can bring back.
+        // SAFETY: same contract as `make_swapchain`, with no swapchain.
+        unsafe fn drop_caches(&mut self) {
+            // SAFETY: as this function; the device is idle first.
+            unsafe {
+                self.drop_descriptors();
+                self.drop_scene_buffers();
+                self.drop_quads();
+            }
+        }
+
+        /// A new device in the place of the lost one, with nothing of it but
+        /// the window. `false` leaves the lost one, with nothing in it.
+        // SAFETY: same contract as `make_swapchain`, with no swapchain: a
+        // window has one surface at a time.
+        unsafe fn renew(&mut self) -> bool {
+            // SAFETY: as this function.
+            unsafe { self.drop_caches() };
+            let Some(new) = Self::new() else {
+                return false;
+            };
+            let old = std::mem::replace(self, new);
+            self.take_over(old);
+            true
+        }
+
+        fn take_over(&mut self, mut old: Self) {
+            self.window = old.window.take();
+            self.extent = old.extent;
+            self.wanted = old.wanted;
+            self.announced = old.announced;
+            self.said = std::mem::take(&mut old.said);
+        }
+
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn destroy(&mut self) {
             // SAFETY: called once from Drop (fields are nulled as they
@@ -3699,9 +3772,7 @@ mod renderer {
             unsafe {
                 self.drop_swapchain();
                 self.drop_sync();
-                self.drop_descriptors();
-                self.drop_scene_buffers();
-                self.drop_quads();
+                self.drop_caches();
                 if !self.pool.is_null() {
                     // Command buffers die with the pool.
                     vkDestroyCommandPool(self.device, self.pool, std::ptr::null());
@@ -3762,6 +3833,8 @@ mod renderer {
 
     type SharedSender = std::sync::mpsc::Sender<Command>;
 
+    /// The start of the times of `Recovery`.
+    static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
     static SLOT: Mutex<Option<(u64, SharedSender)>> = Mutex::new(None);
     static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     pub(crate) static RUNNING: std::sync::atomic::AtomicBool =
@@ -3911,22 +3984,71 @@ mod renderer {
         }
     }
 
-    fn fallback(surface: &Surface, renderer: &mut Renderer, reason: &str) {
-        // Before the teardown, which may fail too.
-        renderer.log(&explained(&format!("vulkan: Canvas fallback: {reason}")));
-        // SAFETY: the render thread owns these handles.
-        unsafe {
-            // The swapchain goes first: its teardown waits for the
-            // device, so no fence or semaphore can still be pending
-            // when the sync objects are destroyed below.
-            renderer.drop_swapchain();
-            renderer.drop_sync();
-            renderer.drop_scene_buffers();
-        }
+    /// Turns the renderer off, once its swapchain is gone.
+    fn give_up(surface: &Surface, renderer: &mut Renderer, broken: Broken) {
+        renderer.log(&format!("vulkan: Canvas fallback: {}", broken.reason));
+        // SAFETY: the render thread owns these handles, and the teardown of
+        // the swapchain waited for the device.
+        unsafe { renderer.drop_scene_buffers() };
         renderer.want(false);
         ACTIVE.store(false, Ordering::SeqCst);
+        renderer.waits_for_window = broken.cause == Cause::Surface;
+        if broken.cause == Cause::Device {
+            // Nobody uses a lost device again.
+            renderer.broken = Some(broken);
+        }
         // For Java, if it was taken before the failure.
         surface.show_again();
+    }
+
+    /// Makes good what `broken` says, on a window. `false` when it gave up. It
+    /// ends, as `Recovery` allows few tries in a row.
+    fn recover(surface: &Surface, renderer: &mut Renderer, recovery: &mut Recovery) -> bool {
+        while let Some(broken) = renderer.broken.take() {
+            // SAFETY: the render thread owns these handles. The swapchain goes
+            // first: its teardown waits for the device, so no fence or
+            // semaphore is pending when the sync objects are destroyed.
+            unsafe {
+                renderer.drop_swapchain();
+                renderer.drop_sync();
+            }
+            let step = recovery.step(broken.cause, START.elapsed());
+            if step == Step::GiveUp {
+                give_up(surface, renderer, broken);
+                return false;
+            }
+            renderer.log(&format!("vulkan: {step:?} again: {}", broken.reason));
+            // SAFETY: as above.
+            let ready = unsafe {
+                if step == Step::Caches {
+                    renderer.drop_caches();
+                }
+                if step == Step::Device && !renderer.renew() {
+                    let reason = explained("no new device");
+                    give_up(surface, renderer, Broken { reason, ..broken });
+                    return false;
+                }
+                prepare(renderer)
+            };
+            if !ready {
+                renderer.breaks("no new swapchain");
+            }
+        }
+        true
+    }
+
+    /// For a request of the program: whether there are images to draw in.
+    fn turn_on(surface: &Surface, renderer: &mut Renderer, recovery: &mut Recovery) -> bool {
+        if renderer.window.is_none() {
+            // Not a failure: the Java painter goes on until there is one.
+            renderer.log_once("vulkan: not on: no window yet".into());
+            return false;
+        }
+        // SAFETY: the render thread reads its window.
+        if renderer.broken.is_none() && !unsafe { prepare(renderer) } {
+            renderer.breaks("no swapchain");
+        }
+        recover(surface, renderer, recovery)
     }
 
     /// Leaves `frame` to the Java painter, and says why once.
@@ -3947,12 +4069,8 @@ mod renderer {
             if renderer.swapchain.is_some() {
                 return true;
             }
-            if renderer.window.is_none() {
-                // No window to present on yet: unready, so the caller
-                // keeps the Java painter instead of parking presents.
-                missing("window yet");
-                return false;
-            }
+            // What went before is no reason for a failure here.
+            fault::forget();
             renderer.make_frame() && renderer.make_swapchain()
         }
     }
@@ -3961,7 +4079,7 @@ mod renderer {
     unsafe fn recreate(renderer: &mut Renderer) -> bool {
         // SAFETY: as the callers state.
         unsafe {
-            // As in `fallback`: idle and drop the swapchain before the
+            // As in `recover`: idle and drop the swapchain before the
             // sync objects, so nothing pending is destroyed under it.
             renderer.drop_swapchain();
             renderer.drop_sync();
@@ -3974,24 +4092,23 @@ mod renderer {
             return;
         };
         renderer.extent = Extent2d { width, height };
-        if renderer.swapchain.is_some() {
-            // SAFETY: the render thread reads its window.
-            let ready = unsafe { recreate(renderer) };
-            if !ready {
-                fallback(surface, renderer, "no new swapchain");
-            } else {
-                ACTIVE.store(renderer.wanted, Ordering::SeqCst);
-                if renderer.wanted {
-                    // The new images have nothing yet.
-                    surface.show_again();
-                }
-            }
+        if renderer.swapchain.is_none() || renderer.broken.is_some() {
+            return;
+        }
+        // SAFETY: the render thread reads its window.
+        if !unsafe { recreate(renderer) } {
+            renderer.breaks("no new swapchain");
+        } else if renderer.wanted {
+            ACTIVE.store(true, Ordering::SeqCst);
+            // The new images have nothing yet.
+            surface.show_again();
         }
     }
 
     fn handle(
         surface: &Surface,
         renderer: &mut Option<Renderer>,
+        recovery: &mut Recovery,
         command: Command,
         session: &mut u64,
         resize: &mut Option<(u32, u32)>,
@@ -4025,8 +4142,9 @@ mod renderer {
                 // activates, whenever its answer would have come.
                 let ok = match renderer.as_mut() {
                     Some(renderer) if super::set_token_current(token) => {
-                        // SAFETY: the render thread reads its window.
-                        let prepared = on && unsafe { prepare(renderer) };
+                        let prepared = on && turn_on(surface, renderer, recovery);
+                        // The program has its answer, and may ask again.
+                        renderer.waits_for_window = false;
                         let ready = prepared && super::set_token_current(token);
                         if ready {
                             renderer.announced = false;
@@ -4034,9 +4152,7 @@ mod renderer {
                         }
                         renderer.want(ready);
                         ACTIVE.store(ready, Ordering::SeqCst);
-                        if on && !prepared {
-                            renderer.log_once(explained("vulkan: not on"));
-                        } else if on && !ready {
+                        if prepared && !ready {
                             renderer.log_once("vulkan: not on: it took too long".into());
                         }
                         if !ready {
@@ -4067,15 +4183,18 @@ mod renderer {
                     drop(old);
                     renderer.extent = Extent2d { width, height };
                     renderer.announced = false;
-                    if renderer.wanted {
+                    recovery.new_window();
+                    if std::mem::take(&mut renderer.waits_for_window) {
+                        renderer.want(true);
+                    }
+                    if renderer.wanted && renderer.broken.is_none() {
                         // SAFETY: as above.
-                        let ready = unsafe { prepare(renderer) };
-                        if ready {
+                        if unsafe { prepare(renderer) } {
                             ACTIVE.store(true, Ordering::SeqCst);
                             // After `ACTIVE`: Java takes no frame from here on.
                             surface.show_again();
                         } else {
-                            fallback(surface, renderer, "no swapchain for the new window");
+                            renderer.breaks("no swapchain for the new window");
                         }
                     }
                 }
@@ -4101,6 +4220,7 @@ mod renderer {
         RUNNING.store(true, Ordering::SeqCst);
         let mut session = session_now();
         let pen = crate::jni::pen();
+        let mut recovery = Recovery::default();
         let mut renderer = Renderer::new();
         if renderer.is_none() {
             let reason = explained("vulkan: Canvas fallback: no instance or device");
@@ -4110,9 +4230,9 @@ mod renderer {
             if session_now() != session {
                 break 'outer;
             }
-            let ready = renderer
-                .as_ref()
-                .is_some_and(|r| r.wanted && r.swapchain.is_some());
+            #[cfg(feature = "faults")]
+            fault::read_plan();
+            let ready = renderer.as_ref().is_some_and(Renderer::is_ready);
             let mut resize: Option<(u32, u32)> = None;
             let mut batch = 0usize;
             let mut first = true;
@@ -4124,7 +4244,14 @@ mod renderer {
                 };
                 first = false;
                 let Some(command) = message else { break };
-                handle(surface, &mut renderer, command, &mut session, &mut resize);
+                handle(
+                    surface,
+                    &mut renderer,
+                    &mut recovery,
+                    command,
+                    &mut session,
+                    &mut resize,
+                );
                 batch += 1;
                 if batch >= 128 {
                     break;
@@ -4136,9 +4263,19 @@ mod renderer {
             if session_now() != session {
                 break 'outer;
             }
-            let ready = renderer
-                .as_ref()
-                .is_some_and(|r| r.wanted && r.swapchain.is_some());
+            // After the commands: one may have taken the window away, and then
+            // it waits for the next one.
+            if let Some(renderer) = renderer.as_mut()
+                && renderer.wanted
+                && renderer.broken.is_some()
+                && renderer.window.is_some()
+                && recover(surface, renderer, &mut recovery)
+                && session_now() == session
+            {
+                ACTIVE.store(true, Ordering::SeqCst);
+                surface.show_again();
+            }
+            let ready = renderer.as_ref().is_some_and(Renderer::is_ready);
             if !ready {
                 continue 'outer;
             }
@@ -4193,9 +4330,10 @@ mod renderer {
                     continue 'outer;
                 }
                 renderer.decoded = began.elapsed();
+                fault::forget();
                 // SAFETY: the render thread owns the handles.
                 if !unsafe { renderer.settle() } {
-                    fallback(surface, renderer, "a frame does not end");
+                    renderer.breaks("a frame does not end");
                     continue 'outer;
                 }
                 // SAFETY: textures upload on this thread, and wait for the
@@ -4212,13 +4350,13 @@ mod renderer {
                         continue 'outer;
                     }
                     Err(Trouble::Device(reason)) => {
-                        fallback(surface, renderer, reason);
+                        renderer.breaks(reason);
                         continue 'outer;
                     }
                 }
                 // SAFETY: as above.
                 if !unsafe { renderer.ensure_quads(batch.quads.len()) } {
-                    fallback(surface, renderer, "no buffer for the shapes");
+                    renderer.breaks("no buffer for the shapes");
                     continue 'outer;
                 }
                 // SAFETY: as above. Also in a program that goes on in 2D.
@@ -4227,7 +4365,7 @@ mod renderer {
                     // SAFETY: as above.
                     && let Err(reason) = unsafe { renderer.prepare_scene(scene) }
                 {
-                    fallback(surface, renderer, reason);
+                    renderer.breaks(reason);
                     continue 'outer;
                 }
                 if session_now() != session {
@@ -4246,6 +4384,7 @@ mod renderer {
                 use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
                 if matches!(outcome, Presented | PresentedRecreate) {
                     surface.presented();
+                    recovery.presented();
                 }
                 match outcome {
                     Presented => {
@@ -4263,7 +4402,7 @@ mod renderer {
                         // here is a fallback, never a retry loop.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
-                            fallback(surface, renderer, "no new swapchain");
+                            renderer.breaks("no new swapchain");
                         }
                     }
                     // After the second that the acquire waited.
@@ -4275,14 +4414,14 @@ mod renderer {
                         // SAFETY: as above.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
-                            fallback(surface, renderer, "no new swapchain");
+                            renderer.breaks("no new swapchain");
                         } else if renderer.wanted {
                             // About a refresh, if it goes on like this.
                             std::thread::sleep(Duration::from_millis(16));
                             surface.show_again();
                         }
                     }
-                    Fallback => fallback(surface, renderer, "a frame failed to draw"),
+                    Fallback => renderer.breaks("a frame failed to draw"),
                 }
             }
         }
