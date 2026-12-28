@@ -273,7 +273,8 @@ frame gets a new surface and swapchain, a lack of memory also frees the images,
 texts and meshes, and a lost device gets a new `Renderer`, which takes only the
 window from the old one. The second failure in a row turns the mode off: with no
 frame since the first, within 10 seconds and 60 frames of it, or within 10
-seconds for a device. The next window tries again, with no new request. A
+seconds for a device. If Vulkan was on, the next window then tries again, with no
+new request; a request that was answered `false` leaves nothing for later. A
 failure waits in `Renderer::broken` until the commands were read, so a window
 that went away is seldom used; Android then says that the surface is lost or
 that the window is in use. What the swapchain had is destroyed after a wait for
@@ -315,15 +316,16 @@ their size and turn. In that pass the meshes come first and the shapes of
 mesh takes the pass it always had. The parts of a frame are the instances of one
 buffer, sorted by mesh, so each mesh is one draw whatever its parts. A mesh is
 uploaded at the first frame that shows it, and freed at a frame after the
-program and the frames have dropped it, or when Vulkan fails. One that the
+program and the frames have dropped it, or when Vulkan goes off or starts again
+for a lost device or a lack of memory. One that the
 program keeps stays while it draws in 2D, as it may show it again; so does the
 depth buffer, until the swapchain goes. `AndroidCanvas.vulkan(false)` frees all the meshes.
 
 `Scene.available` is true also while a hidden app has no window. Back from
 there, Java takes the frames until the renderer has its window, so the program
 never waits for it. Java drops those with meshes, and the renderer then draws
-the last one again (`Surface::show_again`). A window that fails turns Vulkan
-off, and Java draws that last one. Meanwhile the Java painter has the last words
+the last one again (`Surface::show_again`). A window that fails gets one more
+try; if that fails too, Vulkan goes off and Java draws that last one. Meanwhile the Java painter has the last words
 that it drew, which may be an old 2D screen. On the Moto G6 Plus a film of three
 returns does not show it, as the picture that the system keeps of the app is
 over it.

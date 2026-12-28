@@ -110,7 +110,13 @@ pub(super) fn explained(what: &str) -> String {
 macro_rules! called {
     ($name:expr, $call:expr) => {
         match $crate::vulkan::renderer::fault::planned($name) {
-            Some(result) => result,
+            Some(result) => {
+                // What comes after it relies on the wait.
+                if $name == "vkDeviceWaitIdle" {
+                    let _ = $call;
+                }
+                result
+            }
             None => $call,
         }
     };

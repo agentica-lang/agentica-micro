@@ -22,6 +22,7 @@ host module AndroidCanvas
   ## When the device or the surface fails, Vulkan starts again by itself, and
   ## the last frame shows once more. If that fails too it goes off, until the
   ## program asks again or the app has a new window, as when it was hidden.
+  ## After an answer `false` it stays off until the program asks again.
   ##
   ## With Vulkan these frames may not show either: one from when the size
   ## changes, the app is being hidden, the GPU gives no image in time or Vulkan

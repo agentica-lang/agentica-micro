@@ -323,6 +323,7 @@ mod renderer {
     use crate::surface::{Frame, Surface};
     use fault::{Fault, called, explained, failed, missing};
     use flight::Flight;
+    use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::ffi::c_void;
     use std::sync::atomic::Ordering;
@@ -1607,6 +1608,8 @@ mod renderer {
         announced: bool,
         /// Nothing is drawn until `recover` has made it good.
         broken: Option<Broken>,
+        /// The log has it.
+        lost: Cell<bool>,
         /// It was given up for what may pass, so the next window turns it on.
         waits_for_window: bool,
         /// What the log has once: why frames were left to Java, and the like.
@@ -1882,6 +1885,7 @@ mod renderer {
                     wanted: false,
                     announced: false,
                     broken: None,
+                    lost: Cell::new(false),
                     waits_for_window: false,
                     said: Vec::new(),
                     swapchain: None,
@@ -1920,6 +1924,7 @@ mod renderer {
         /// Leaves the last fault to `recover`, as `what`.
         fn breaks(&mut self, what: &str) {
             let cause = fault::last_cause();
+            self.lost.set(self.lost.get() || cause == Cause::Device);
             let reason = explained(what);
             self.broken = Some(Broken { cause, reason });
         }
@@ -1942,10 +1947,12 @@ mod renderer {
         unsafe fn idle(&self) -> bool {
             // SAFETY: as this function.
             let failed = unsafe { failed!(vkDeviceWaitIdle(self.device)) };
-            if failed {
+            let lost = failed && fault::last_cause() == Cause::Device;
+            let known = self.lost.replace(self.lost.get() || lost);
+            if failed && !(lost && known) {
                 self.log(&format!("vulkan: {}", fault::last()));
             }
-            failed && fault::last_cause() == Cause::Device
+            lost
         }
 
         // SAFETY: called on the render thread, which owns every handle.
@@ -3986,7 +3993,8 @@ mod renderer {
     /// Turns the renderer off, once its swapchain is gone.
     fn give_up(surface: &Surface, renderer: &mut Renderer, broken: Broken, waits: bool) {
         let line = format!("vulkan: Canvas fallback: {}", broken.reason);
-        if renderer.wanted {
+        let was_on = renderer.wanted;
+        if was_on {
             renderer.log(&line);
         } else {
             // For a program that asks at each frame.
@@ -4001,8 +4009,10 @@ mod renderer {
             // Nobody uses a lost device again.
             renderer.broken = Some(broken);
         }
-        // For Java, if it was taken before the failure.
-        surface.show_again();
+        if was_on {
+            // For Java, if it was taken before the failure.
+            surface.show_again();
+        }
     }
 
     enum Tried {
@@ -4164,10 +4174,11 @@ mod renderer {
                 // activates, whenever its answer would have come.
                 let ok = match renderer.as_mut() {
                     Some(renderer) if super::set_token_current(token) => {
-                        renderer.waits_for_window = false;
                         // Then a frame was lost with it.
                         let anew = renderer.broken.is_some();
                         let prepared = on && turn_on(surface, renderer, recovery);
+                        // A program that heard `false` never finds it on later.
+                        renderer.waits_for_window = false;
                         let ready = prepared && super::set_token_current(token);
                         if ready {
                             renderer.announced = false;
@@ -4310,6 +4321,8 @@ mod renderer {
             {
                 ACTIVE.store(true, Ordering::SeqCst);
                 surface.show_again();
+                // The program may have turned it off meanwhile.
+                continue 'outer;
             }
             let ready = renderer.as_ref().is_some_and(Renderer::is_ready);
             if !ready {
