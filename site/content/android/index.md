@@ -137,6 +137,7 @@ Google Play takes a new app as an app bundle, signed with a key of yours.
 Make the key once, and keep it and its password out of the repository:
 
 ```sh
+mkdir -p ~/keys
 keytool -genkeypair -keystore ~/keys/upload.p12 -alias upload \
   -keyalg RSA -keysize 4096 -validity 10000
 ```

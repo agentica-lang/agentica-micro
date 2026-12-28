@@ -373,6 +373,10 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         exit 2
     fi
     version=${MICRO_APP_VERSION:-$(cargo pkgid -p micro-android | sed 's/.*[#@]//')}
+    if [[ $version =~ ^[[:space:]]*[@?] ]]; then
+        printf 'MICRO_APP_VERSION cannot start with @ or ?: %s\n' "$version" >&2
+        exit 2
+    fi
     internet=${MICRO_APP_INTERNET:-yes}
     [[ $internet =~ ^(yes|no)$ ]] ||
         { printf 'MICRO_APP_INTERNET is not yes or no: %s\n' "$internet" >&2; exit 2; }
@@ -385,6 +389,9 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         MICRO_APP_KEY_PASS=$pass keytool -list -keystore "$key" -alias "$alias" \
             -storepass:env MICRO_APP_KEY_PASS > /dev/null ||
             { printf 'MICRO_APP_KEY does not open, or has no such alias: %s\n' "$key" >&2; exit 2; }
+    elif [ -n "${MICRO_APP_KEY_ALIAS:-}$pass" ]; then
+        echo 'MICRO_APP_KEY_ALIAS and MICRO_APP_KEY_PASS need MICRO_APP_KEY' >&2
+        exit 2
     fi
     # The shaders: rebuilt with the pinned NDK glslc (the checked-in
     # SPIR-V is what a plain cargo build of the android target includes).
@@ -518,7 +525,7 @@ android-bundle PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     tools=${ANDROID_HOME:-$HOME/android/sdk}/build-tools/{{android_build_tools}}
     out=target/android
     tool=$out/bundletool-{{bundletool}}.jar
-    if ! sha256sum --status -c <<< "{{bundletool_sha256}}  $tool" 2> /dev/null; then
+    if [ ! -f "$tool" ] || ! sha256sum --status -c <<< "{{bundletool_sha256}}  $tool"; then
         curl -fsSL -o "$tool" "https://github.com/google/bundletool/releases/download/{{bundletool}}/bundletool-all-{{bundletool}}.jar"
         sha256sum -c <<< "{{bundletool_sha256}}  $tool"
     fi
@@ -565,6 +572,8 @@ profile-android PROGRAM FORMAT="report" SECONDS="10":
         fi
     done
     just android "$1" aarch64 profile
+    # An adb server that starts here would keep it.
+    unset MICRO_APP_KEY_PASS
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
     app=${MICRO_APP_ID:-com.agenticalang.micro}
     folder=/sdcard/Android/data/$app/files/profile
@@ -596,6 +605,8 @@ android-profile-check:
 android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     #!/usr/bin/env bash
     set -euo pipefail
+    # An adb server that starts here would keep it.
+    unset MICRO_APP_KEY_PASS
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
     "$adb" install --no-incremental -r target/android/agentica-micro.apk
     "$adb" shell am start -S -n "${MICRO_APP_ID:-com.agenticalang.micro}/com.agenticalang.micro.MainActivity"
