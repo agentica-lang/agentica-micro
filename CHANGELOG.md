@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-28
+
 ### Changed
 
 - With `AndroidCanvas.vulkan`, a lost surface or device, a frame that does not
@@ -471,7 +473,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.8.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.8.1...HEAD
+[0.8.1]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.8.0...0.8.1
 [0.8.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.7.0...0.8.0
 [0.7.0]:

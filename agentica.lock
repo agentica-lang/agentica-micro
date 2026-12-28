@@ -35,7 +35,7 @@ workspace = true
 name = "canvas-android"
 git = "https://github.com/agentica-lang/agentica-micro"
 subdir = "canvas-android"
-tag = "canvas-android-0.1.1"
+tag = "canvas-android-0.1.2"
 workspace = true
 
 [[package]]
