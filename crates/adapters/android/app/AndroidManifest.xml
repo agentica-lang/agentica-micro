@@ -2,15 +2,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.agenticalang.micro">
 
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Vulkan is optional, not a requirement: devices without it
          run the Java painter. -->
     <uses-feature android:name="android.hardware.vulkan.version" android:required="false" />
+    <!-- Without `enableOnBackInvokedCallback="false"`, Android 16 gives Back to
+         neither `onBackPressed` nor the key listener of a web page. -->
     <application
         android:allowBackup="false"
+        android:enableOnBackInvokedCallback="false"
         android:icon="@drawable/icon"
         android:label="Agentica Micro"
         android:theme="@style/Full">

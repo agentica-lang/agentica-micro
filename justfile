@@ -308,8 +308,10 @@ site:
 verify: fmt-check lint test targets doc
 
 android_build_tools := "35.0.0"
-android_platform := "android-35"
+android_platform := "android-36"
 android_ndk := "27.2.12479018"
+bundletool := "1.18.3"
+bundletool_sha256 := "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 
 # Type-checks the modules and programs of the Android app. Installs the packages
 # of agentica.toml, as the UI kit uses `ui` and `elm-loop`. CI runs it.
@@ -324,9 +326,9 @@ android-check: _agentica-pin
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
 # signed with the debug key of the Android tools, made if there is none. Needs
 # a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
-# FEATURES are Cargo features of micro-android. MICRO_APP_ID and
-# MICRO_APP_LABEL give the app another id and name than its manifest, and
-# MICRO_APP_RES is a res folder of its own, with its icon, over the one here.
+# FEATURES are Cargo features of micro-android. The variables MICRO_APP_* give
+# the app its id, name, icon, version and key: site/content/android/index.md
+# has them all.
 android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -336,7 +338,9 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     ndk=$sdk/ndk/{{android_ndk}}/toolchains/llvm/prebuilt/linux-x86_64/bin
     app=crates/adapters/android/app
     out=target/android
-    key=$HOME/.android/debug.keystore
+    # No program that runs here gets the password but the ones that sign.
+    pass=${MICRO_APP_KEY_PASS:-}
+    unset MICRO_APP_KEY_PASS
     case "{{ARCH}}" in
         aarch64) abi=arm64-v8a ;;
         x86_64) abi=x86_64 ;;
@@ -362,6 +366,32 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         # place of the icon here on every screen.
         [ -f "$res/drawable/icon.xml" ] || [ -f "$res/drawable/icon.png" ] ||
             { printf 'MICRO_APP_RES has no drawable/icon.xml or drawable/icon.png: %s\n' "$res" >&2; exit 2; }
+    fi
+    code=${MICRO_APP_VERSION_CODE:-1}
+    if ! [[ $code =~ ^[1-9][0-9]{0,9}$ ]] || [ "$code" -gt 2100000000 ]; then
+        printf 'MICRO_APP_VERSION_CODE is not a number from 1 to 2100000000: %s\n' "$code" >&2
+        exit 2
+    fi
+    version=${MICRO_APP_VERSION:-$(cargo pkgid -p micro-android | sed 's/.*[#@]//')}
+    if [[ $version =~ ^[[:space:]]*[@?] ]]; then
+        printf 'MICRO_APP_VERSION cannot start with @ or ?: %s\n' "$version" >&2
+        exit 2
+    fi
+    internet=${MICRO_APP_INTERNET:-yes}
+    [[ $internet =~ ^(yes|no)$ ]] ||
+        { printf 'MICRO_APP_INTERNET is not yes or no: %s\n' "$internet" >&2; exit 2; }
+    key=${MICRO_APP_KEY:-}
+    if [ -n "$key" ]; then
+        key=$(cd {{quote(invocation_directory())}} && realpath -m -- "$key")
+        alias=${MICRO_APP_KEY_ALIAS:-}
+        [ -n "$alias" ] && [ -n "$pass" ] ||
+            { echo 'MICRO_APP_KEY needs MICRO_APP_KEY_ALIAS and MICRO_APP_KEY_PASS' >&2; exit 2; }
+        MICRO_APP_KEY_PASS=$pass keytool -list -keystore "$key" -alias "$alias" \
+            -storepass:env MICRO_APP_KEY_PASS > /dev/null ||
+            { printf 'MICRO_APP_KEY does not open, or has no such alias: %s\n' "$key" >&2; exit 2; }
+    elif [ -n "${MICRO_APP_KEY_ALIAS:-}$pass" ]; then
+        echo 'MICRO_APP_KEY_ALIAS and MICRO_APP_KEY_PASS need MICRO_APP_KEY' >&2
+        exit 2
     fi
     # The shaders: rebuilt with the pinned NDK glslc (the checked-in
     # SPIR-V is what a plain cargo build of the android target includes).
@@ -420,18 +450,24 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         "$tools/aapt2" compile --dir "$res" -o "$out/build/app-res.zip"
         overlay=(--auto-add-overlay -R "$out/build/app-res.zip")
     fi
-    manifest=$app/AndroidManifest.xml
+    manifest=$out/build/AndroidManifest.xml
+    text=$(<"$app/AndroidManifest.xml")
+    # Puts $2 in the place of $1 in the manifest.
+    edit() {
+        [[ $text == *"$1"* ]] || { printf 'no %s in the manifest\n' "$1" >&2; exit 1; }
+        text=${text/"$1"/"$2"}
+    }
     if [ -n "$label" ]; then
-        old='android:label="Agentica Micro"'
-        text=$(<"$manifest")
-        [[ $text == *"$old"* ]] || { printf 'no %s in %s\n' "$old" "$manifest" >&2; exit 1; }
-        new="android:label=\"$(sed 's/\\/\\\\/g; s/&/\&amp;/g; s/</\&lt;/g; s/"/\&quot;/g' <<< "$label")\""
-        manifest=$out/build/AndroidManifest.xml
-        printf '%s\n' "${text/"$old"/"$new"}" > "$manifest"
+        edit 'android:label="Agentica Micro"' \
+            "android:label=\"$(sed 's/\\/\\\\/g; s/&/\&amp;/g; s/</\&lt;/g; s/"/\&quot;/g' <<< "$label")\""
     fi
+    if [ "$internet" = no ]; then
+        edit '<uses-permission android:name="android.permission.INTERNET" />' ''
+    fi
+    printf '%s\n' "$text" > "$manifest"
     "$tools/aapt2" link -I "$platform" --manifest "$manifest" \
         ${MICRO_APP_ID:+--rename-manifest-package "$MICRO_APP_ID"} \
-        --version-code 1 --version-name "$(cargo pkgid -p micro-android | sed 's/.*[#@]//')" \
+        --version-code "$code" --version-name "$version" \
         -A "$out/build/assets" -o "$out/build/app.apk" "${overlay[@]}" "$out/build/res.zip"
     javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/build/classes" \
         $(find "$app/java" -name '*.java')
@@ -463,18 +499,62 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
         $(find "$out/build/classes" -name '*.class')
     (cd "$out/build" && jar --update --file app.apk -C dex classes.dex lib)
-    if [ ! -e "$key" ]; then
-        mkdir -p "$(dirname "$key")"
-        keytool -genkeypair -keystore "$key" -storepass android -alias androiddebugkey \
-            -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+    if [ -z "$key" ]; then
+        key=$HOME/.android/debug.keystore alias=androiddebugkey pass=android
+        if [ ! -e "$key" ]; then
+            mkdir -p "$(dirname "$key")"
+            keytool -genkeypair -keystore "$key" -storepass android -alias androiddebugkey \
+                -keyalg RSA -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+        fi
     fi
     "$tools/zipalign" -f -P 16 4 "$out/build/app.apk" "$out/build/aligned.apk"
-    "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
-        --ks-pass pass:android --key-pass pass:android \
+    MICRO_APP_KEY_PASS=$pass "$tools/apksigner" sign --ks "$key" --ks-key-alias "$alias" \
+        --ks-pass env:MICRO_APP_KEY_PASS --key-pass env:MICRO_APP_KEY_PASS \
         --out "$out/agentica-micro.apk" "$out/build/aligned.apk"
     "$tools/zipalign" -c -P 16 4 "$out/agentica-micro.apk"
     "$tools/apksigner" verify --verbose "$out/agentica-micro.apk"
     ls -l "$out/agentica-micro.apk"
+
+# Builds the app of `android`, and from it the app bundle that a store takes, as
+# target/android/agentica-micro.aab. The first run downloads bundletool.
+android-bundle PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pass=${MICRO_APP_KEY_PASS:-}
+    unset MICRO_APP_KEY_PASS
+    tools=${ANDROID_HOME:-$HOME/android/sdk}/build-tools/{{android_build_tools}}
+    out=target/android
+    tool=$out/bundletool-{{bundletool}}.jar
+    if [ ! -f "$tool" ] || ! sha256sum --status -c <<< "{{bundletool_sha256}}  $tool"; then
+        curl -fsSL -o "$tool" "https://github.com/google/bundletool/releases/download/{{bundletool}}/bundletool-all-{{bundletool}}.jar"
+        sha256sum -c <<< "{{bundletool_sha256}}  $tool"
+    fi
+    module=$out/build/module
+    rm -f "$out/agentica-micro.aab"
+    "$tools/aapt2" convert --output-format proto -o "$out/build/proto.apk" "$out/build/app.apk"
+    mkdir -p "$module/manifest" "$module/dex"
+    (cd "$module" && jar --extract --file ../proto.apk)
+    mv "$module/AndroidManifest.xml" "$module/manifest/"
+    mv "$module/classes.dex" "$module/dex/"
+    rm -rf "$module/META-INF"
+    jar --create --no-manifest --file "$out/build/base.zip" -C "$module" .
+    # Sounds are played from inside the APK, so they cannot be compressed there.
+    printf '%s\n' '{"compression": {"uncompressedGlob": ["assets/**"]},
+        "optimizations": {"uncompressNativeLibraries": {"enabled": true, "alignment": "PAGE_ALIGNMENT_16K"}}}' \
+        > "$out/build/bundle.json"
+    java -jar "$tool" build-bundle --modules="$out/build/base.zip" \
+        --config="$out/build/bundle.json" --output="$out/build/app.aab"
+    java -jar "$tool" validate --bundle="$out/build/app.aab" > /dev/null
+    if [ -n "${MICRO_APP_KEY:-}" ]; then
+        key=$(cd {{quote(invocation_directory())}} && realpath -m -- "$MICRO_APP_KEY")
+        alias=$MICRO_APP_KEY_ALIAS
+    else
+        key=$HOME/.android/debug.keystore alias=androiddebugkey pass=android
+        echo 'Signed with the debug key, which a store refuses: set MICRO_APP_KEY' >&2
+    fi
+    MICRO_APP_KEY_PASS=$pass jarsigner -keystore "$key" -storepass:env MICRO_APP_KEY_PASS \
+        -signedjar "$out/agentica-micro.aab" "$out/build/app.aab" "$alias" > /dev/null
+    ls -l "$out/agentica-micro.aab"
 
 # Opens PROGRAM (.agcb) on the connected phone and prints what each of its VMs
 # did in SECONDS, or their stacks with the FORMAT `folded` or `folded:STEPS`.
@@ -486,11 +566,14 @@ profile-android PROGRAM FORMAT="report" SECONDS="10":
         { echo "unknown format $2: report, folded or folded:STEPS" >&2; exit 2; }
     [[ $3 =~ ^[1-9][0-9]*$ ]] || { echo "bad number of seconds: $3" >&2; exit 2; }
     # The other `just` starts here, and not where this one did.
-    if [ -n "${MICRO_APP_RES:-}" ]; then
-        MICRO_APP_RES=$(cd {{quote(invocation_directory())}} && realpath -m -- "$MICRO_APP_RES")
-        export MICRO_APP_RES
-    fi
+    for name in MICRO_APP_RES MICRO_APP_KEY; do
+        if [ -n "${!name:-}" ]; then
+            export "$name=$(cd {{quote(invocation_directory())}} && realpath -m -- "${!name}")"
+        fi
+    done
     just android "$1" aarch64 profile
+    # An adb server that starts here would keep it.
+    unset MICRO_APP_KEY_PASS
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
     app=${MICRO_APP_ID:-com.agenticalang.micro}
     folder=/sdcard/Android/data/$app/files/profile
@@ -522,6 +605,8 @@ android-profile-check:
 android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     #!/usr/bin/env bash
     set -euo pipefail
+    # An adb server that starts here would keep it.
+    unset MICRO_APP_KEY_PASS
     adb=${ANDROID_HOME:-$HOME/android/sdk}/platform-tools/adb
     "$adb" install --no-incremental -r target/android/agentica-micro.apk
     "$adb" shell am start -S -n "${MICRO_APP_ID:-com.agenticalang.micro}/com.agenticalang.micro.MainActivity"

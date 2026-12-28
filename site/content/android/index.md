@@ -31,7 +31,7 @@ uses the Linux x86_64 Android NDK.
 | [agentica](https://www.agentica-lang.com/agentica/) | 0.49.0 or newer |
 | A JDK | 17 or newer (`javac`, `jar`, `keytool`) |
 | Android build-tools | 35.0.0 |
-| Android platform | `android-35` |
+| Android platform | `android-36` |
 | Android NDK | 27.2.12479018 |
 | Android platform-tools | `adb` |
 
@@ -44,7 +44,7 @@ not set. `sdkmanager` asks you to accept the licenses first:
 export ANDROID_HOME=$HOME/android/sdk
 sdkmanager --sdk_root=$ANDROID_HOME --licenses
 sdkmanager --sdk_root=$ANDROID_HOME --install \
-  "build-tools;35.0.0" "platforms;android-35" \
+  "build-tools;35.0.0" "platforms;android-36" \
   "ndk;27.2.12479018" "platform-tools"
 ```
 
@@ -126,6 +126,43 @@ MICRO_APP_RES=res just android-run counter.agcb
 A relative `MICRO_APP_RES` starts at the folder where you run `just`, but the
 program at the root of the repository. From another folder, give the program
 with its full path.
+
+## An app for a store
+
+Google Play takes a new app as an app bundle, signed with a key of yours.
+`just android-bundle` builds the app and then
+`target/android/agentica-micro.aab` from it. Its first run downloads
+[bundletool](https://github.com/google/bundletool).
+
+Make the key once, and keep it and its password out of the repository:
+
+```sh
+mkdir -p ~/keys
+keytool -genkeypair -keystore ~/keys/upload.p12 -alias upload \
+  -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then, for each upload, with a higher version code:
+
+```sh
+read -rs MICRO_APP_KEY_PASS && export MICRO_APP_KEY_PASS
+export MICRO_APP_KEY=~/keys/upload.p12 MICRO_APP_KEY_ALIAS=upload
+export MICRO_APP_ID=com.example.counter MICRO_APP_LABEL="Counter" MICRO_APP_RES=res
+MICRO_APP_VERSION_CODE=2 MICRO_APP_VERSION=1.1.0 just android-bundle counter.agcb
+```
+
+| Setting | Without it | What it is |
+| --- | --- | --- |
+| `MICRO_APP_VERSION_CODE` | 1 | A number up to 2100000000, higher in each upload |
+| `MICRO_APP_VERSION` | the version of the VM | The version that people see |
+| `MICRO_APP_KEY` | the debug key, which a store refuses | The key store; a relative path starts as that of `MICRO_APP_RES` |
+| `MICRO_APP_KEY_ALIAS` | | The name of the key in it |
+| `MICRO_APP_KEY_PASS` | | The password of the key store, and of the key |
+| `MICRO_APP_INTERNET` | `yes` | `no` leaves out the permission: `TCP` and web pages then fail with an error |
+
+`just android`, `android-run` and `profile-android` take them too. A phone
+refuses an app over one with the same id and another key: remove that one first,
+and its `Store` goes with it.
 
 ## How the loop works
 
