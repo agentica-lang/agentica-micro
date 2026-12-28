@@ -1589,6 +1589,8 @@ mod renderer {
     struct Broken {
         cause: Cause,
         reason: String,
+        /// Since `START`, before the wait of the teardown.
+        at: Duration,
     }
 
     struct Renderer {
@@ -1926,7 +1928,11 @@ mod renderer {
             let cause = fault::last_cause();
             self.lost.set(self.lost.get() || cause == Cause::Device);
             let reason = explained(what);
-            self.broken = Some(Broken { cause, reason });
+            self.broken = Some(Broken {
+                cause,
+                reason,
+                at: START.elapsed(),
+            });
         }
 
         fn log(&self, line: &str) {
@@ -4036,7 +4042,7 @@ mod renderer {
             }
             renderer.drop_sync();
         }
-        let step = recovery.step(broken.cause, START.elapsed());
+        let step = recovery.step(broken.cause, broken.at);
         if step == Step::GiveUp {
             give_up(surface, renderer, broken, recovery.waits_for_window());
             return Tried::GaveUp;

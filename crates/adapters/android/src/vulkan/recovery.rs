@@ -77,12 +77,12 @@ impl Recovery {
     const GOOD: u32 = 60;
 
     pub(crate) fn step(&mut self, cause: Cause, now: Duration) -> Step {
-        let good = |it: &Option<Try>| it.is_none_or(|it| it.frames >= Self::GOOD);
-        if good(&self.retried) && good(&self.renewed) {
+        let apart = |it: Try| it.frames > 0 && now >= it.at + Self::APART;
+        let over = |it: Try| it.frames >= Self::GOOD || apart(it);
+        if self.retried.is_none_or(over) && self.renewed.is_none_or(over) {
             self.may_pass = false;
         }
         self.may_pass |= cause.may_pass();
-        let apart = |it: Try| it.frames > 0 && now >= it.at + Self::APART;
         let made = Some(Try { at: now, frames: 0 });
         match cause {
             Cause::Other => Step::GiveUp,
@@ -92,7 +92,7 @@ impl Recovery {
                 Step::Device
             }
             Cause::Device => Step::GiveUp,
-            _ if good(&self.retried) || self.retried.is_none_or(apart) => {
+            _ if self.retried.is_none_or(over) => {
                 self.retried = made;
                 match cause {
                     Cause::Memory => Step::Caches,
@@ -236,6 +236,23 @@ mod tests {
                 let step = recovery.step(last, Duration::from_millis(after));
                 assert_eq!(step, *wanted, "{failures:?} after {after}");
             }
+        }
+    }
+
+    #[test]
+    fn a_failure_of_long_ago_does_not_wait_for_a_window() {
+        for (after, frames, waits) in [
+            (SOON, 1, true),
+            (SOON, GOOD, false),
+            (LATER, 1, false),
+            (LATER, 0, true),
+        ] {
+            let mut recovery = Recovery::default();
+            recovery.step(Cause::Surface, Duration::ZERO);
+            (0..frames).for_each(|_| recovery.presented());
+            recovery.step(Cause::Other, Duration::from_millis(after));
+            let row = format!("{after} ms, {frames} frames");
+            assert_eq!(recovery.waits_for_window(), waits, "{row}");
         }
     }
 
