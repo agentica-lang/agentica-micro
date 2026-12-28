@@ -12,6 +12,7 @@
   `just android` its version, and `MICRO_APP_KEY`, `MICRO_APP_KEY_ALIAS` and
   `MICRO_APP_KEY_PASS` sign it with a key of yours.
 - `MICRO_APP_INTERNET=no` builds that app without the permission for the network.
+- `MICRO_APP_ORIENTATION=landscape` or `portrait` keeps that app that way.
 
 ### Changed
 
