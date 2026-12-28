@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- With `AndroidCanvas.vulkan`, `adb logcat -s agentica` has the GPU, its driver
+  and its version of Vulkan at the start, and the call and the result of Vulkan
+  in the reason when the Java painter takes over.
+
 ## [0.8.0] - 2026-12-28
 
 ### Added

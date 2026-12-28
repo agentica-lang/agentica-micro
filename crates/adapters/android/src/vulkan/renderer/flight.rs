@@ -6,6 +6,7 @@
 //! texts by its barriers, and the depth of a scene by the dependency of its
 //! pass. To destroy anything, wait for the device.
 
+use super::fault::{explained, failed};
 use super::scene::HostBuffer;
 use super::{
     CommandBufferAllocateInfo, FenceCreateInfo, Handle, NULL, OK, QueryPoolCreateInfo, Renderer,
@@ -68,7 +69,13 @@ impl Renderer {
         };
         let mut made = [NULL; 3];
         // SAFETY: as this function, with room for the three.
-        if unsafe { vkAllocateCommandBuffers(self.device, &info, made.as_mut_ptr()) } != OK {
+        if unsafe {
+            failed!(vkAllocateCommandBuffers(
+                self.device,
+                &info,
+                made.as_mut_ptr()
+            ))
+        } {
             return false;
         }
         [
@@ -138,7 +145,15 @@ impl Renderer {
         let count = frames.len() as u32;
         // SAFETY: as this function; `frames` has so many.
         frames.iter().all(|done| !done.is_null())
-            && unsafe { vkWaitForFences(self.device, count, frames.as_ptr(), 1, WAIT_NS) } == OK
+            && !unsafe {
+                failed!(vkWaitForFences(
+                    self.device,
+                    count,
+                    frames.as_ptr(),
+                    1,
+                    WAIT_NS
+                ))
+            }
     }
 
     // SAFETY: as `make_commands`; `now` has a clock and records, outside
@@ -196,8 +211,15 @@ unsafe fn semaphore(device: Handle) -> Handle {
     };
     let mut made = NULL;
     // SAFETY: as this function.
-    let result = unsafe { vkCreateSemaphore(device, &info, std::ptr::null(), &mut made) };
-    if result == OK { made } else { NULL }
+    let failed = unsafe {
+        failed!(vkCreateSemaphore(
+            device,
+            &info,
+            std::ptr::null(),
+            &mut made
+        ))
+    };
+    if failed { NULL } else { made }
 }
 
 /// The first wait for it passes.
@@ -210,8 +232,8 @@ unsafe fn ended_fence(device: Handle) -> Handle {
     };
     let mut made = NULL;
     // SAFETY: as this function.
-    let result = unsafe { vkCreateFence(device, &info, std::ptr::null(), &mut made) };
-    if result == OK { made } else { NULL }
+    let failed = unsafe { failed!(vkCreateFence(device, &info, std::ptr::null(), &mut made)) };
+    if failed { NULL } else { made }
 }
 
 // SAFETY: `device` is live.
@@ -229,6 +251,17 @@ unsafe fn clock(device: Handle, bits: u32) -> Handle {
     };
     let mut made = NULL;
     // SAFETY: as this function.
-    let result = unsafe { vkCreateQueryPool(device, &info, std::ptr::null(), &mut made) };
-    if result == OK { made } else { NULL }
+    let failed = unsafe {
+        failed!(vkCreateQueryPool(
+            device,
+            &info,
+            std::ptr::null(),
+            &mut made
+        ))
+    };
+    if failed {
+        crate::jni::log_line(&explained("vulkan: no clock"));
+        return NULL;
+    }
+    made
 }

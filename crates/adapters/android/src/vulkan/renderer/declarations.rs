@@ -14,8 +14,9 @@ use super::scene::{DepthState, vkCmdBindIndexBuffer, vkCmdDrawIndexed, vkCmdPush
 use super::*;
 use crate::gpu::Turn;
 
-const SOURCES: [(&str, &str); 4] = [
+const SOURCES: [(&str, &str); 5] = [
     ("vulkan.rs", include_str!("../../vulkan.rs")),
+    ("fault.rs", include_str!("fault.rs")),
     ("flight.rs", include_str!("flight.rs")),
     ("letters.rs", include_str!("letters.rs")),
     ("scene.rs", include_str!("scene.rs")),
@@ -598,8 +599,30 @@ fn structs_are_as_in_the_registry() {
     type Properties = vk::PhysicalDeviceProperties;
     assert_eq!(size_of::<DeviceProperties>(), size_of::<Properties>());
     assert_eq!(align_of::<DeviceProperties>(), align_of::<Properties>());
-    let tick = offset_of!(Properties, limits.timestamp_period);
-    assert_eq!(offset_of!(DeviceProperties, tick), tick);
+    for (ours, theirs) in [
+        (
+            offset_of!(DeviceProperties, api),
+            offset_of!(Properties, api_version),
+        ),
+        (
+            offset_of!(DeviceProperties, driver),
+            offset_of!(Properties, driver_version),
+        ),
+        (
+            offset_of!(DeviceProperties, vendor),
+            offset_of!(Properties, vendor_id),
+        ),
+        (
+            offset_of!(DeviceProperties, name),
+            offset_of!(Properties, device_name),
+        ),
+        (
+            offset_of!(DeviceProperties, tick),
+            offset_of!(Properties, limits.timestamp_period),
+        ),
+    ] {
+        assert_eq!(ours, theirs);
+    }
 
     let mut declared = BTreeSet::new();
     for (_, source) in SOURCES {
