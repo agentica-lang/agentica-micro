@@ -98,14 +98,20 @@ impl Renderer {
             let made = [&mut self.now, &mut self.before].into_iter().all(|flight| {
                 flight.image_ready = semaphore(device);
                 flight.done = ended_fence(device);
-                // A frame goes without it.
-                flight.clock = clock(device, bits);
                 flight.has_sync()
             });
             if !made {
                 self.drop_sync();
+                return false;
             }
-            made
+            // A frame goes without it.
+            for flight in [&mut self.now, &mut self.before] {
+                flight.clock = clock(device, bits);
+            }
+            if bits > 0 && (self.now.clock.is_null() || self.before.clock.is_null()) {
+                self.log_once(explained("vulkan: no clock"));
+            }
+            true
         }
     }
 
@@ -259,9 +265,5 @@ unsafe fn clock(device: Handle, bits: u32) -> Handle {
             &mut made
         ))
     };
-    if failed {
-        crate::jni::log_line(&explained("vulkan: no clock"));
-        return NULL;
-    }
-    made
+    if failed { NULL } else { made }
 }

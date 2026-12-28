@@ -329,6 +329,7 @@ mod renderer {
     type Handle = *mut c_void;
     type Result = i32;
     const OK: Result = 0;
+    const INCOMPLETE: Result = 5;
     const FIFO: i32 = 2;
     // VkShaderStageFlagBits (pinned NDK vulkan_core.h): the fragment
     // bit is 0x10; 0x2 is tessellation control, not fragment.
@@ -2036,8 +2037,9 @@ mod renderer {
                 let mut present_modes = vec![0i32; modes.max(1) as usize];
                 if modes > 0 {
                     let room = present_modes.as_mut_ptr();
-                    unread |=
-                        fault::noted(name, modes_of(self.physical, surface, &mut modes, room));
+                    let result = modes_of(self.physical, surface, &mut modes, room);
+                    // FIFO may be among those that it gave.
+                    unread |= result != INCOMPLETE && fault::noted(name, result);
                 }
                 if unread {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
@@ -2822,10 +2824,8 @@ mod renderer {
         // texture and the descriptor objects behind them.
         unsafe fn drop_descriptors(&mut self) {
             // SAFETY: the device is idle first, so no set is freed
-            // under a pending draw; null fields are skipped. The
-            // idle's result goes unchecked on purpose: teardown
-            // proceeds regardless (on a lost device the destroys
-            // are driver-tolerated no-ops), with no retry loop.
+            // under a pending draw; null fields are skipped. If
+            // the wait fails, as on a lost device, the teardown goes on.
             unsafe {
                 if self.device.is_null() {
                     return;
@@ -2878,8 +2878,7 @@ mod renderer {
         // the frame naming it has not been recorded), then its
         // handles die and the pure cache forgets it.
         unsafe fn destroy_texture(&mut self, key: TextureKey) {
-            // SAFETY: as above. The idle's result is unchecked as
-            // in the drop paths: eviction proceeds either way.
+            // SAFETY: as above. The eviction goes on if the wait fails.
             unsafe {
                 self.idle();
                 if let Some(entry) = self.textures.remove(&key) {
@@ -2967,6 +2966,7 @@ mod renderer {
                     .find_memory(&requirements, VISIBLE_AND_COHERENT)
                     .or_else(|| self.find_memory(&requirements, 0))
                 else {
+                    missing("type of memory");
                     fail(
                         image,
                         memory,
@@ -3086,6 +3086,7 @@ mod renderer {
                     .find_memory(&img_requirements, DEVICE_LOCAL)
                     .or_else(|| self.find_memory(&img_requirements, 0))
                 else {
+                    missing("type of memory");
                     fail(
                         image,
                         memory,
@@ -3631,7 +3632,9 @@ mod renderer {
                 let result = (self.extensions.queue_present)(self.queue, &present);
                 let outcome = classify_present(result, suboptimal);
                 if outcome == Fallback {
+                    // Before the wait, which would hide it.
                     fault::note(Fault::Call("vkQueuePresentKHR", result));
+                    return Fallback;
                 }
                 // A program in time waits for the end of its frame, as a second
                 // one would only be shown later. A timeout here means the
@@ -3655,9 +3658,8 @@ mod renderer {
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn drop_swapchain(&mut self) {
             // SAFETY: the device is idle first; handles are dropped once.
-            // The idle checks nothing: a lost device still tears
-            // down here, the destroys are no-ops for it, and no
-            // retry waits on a device that may never answer.
+            // If the wait fails, as on a lost device, the teardown goes
+            // on: the destroys are no-ops for it.
             unsafe {
                 self.idle();
                 if let Some(mut swapchain) = self.swapchain.take() {
@@ -4024,16 +4026,18 @@ mod renderer {
                 let ok = match renderer.as_mut() {
                     Some(renderer) if super::set_token_current(token) => {
                         // SAFETY: the render thread reads its window.
-                        let ready =
-                            on && unsafe { prepare(renderer) } && super::set_token_current(token);
+                        let prepared = on && unsafe { prepare(renderer) };
+                        let ready = prepared && super::set_token_current(token);
                         if ready {
                             renderer.announced = false;
                             renderer.said.clear();
                         }
                         renderer.want(ready);
                         ACTIVE.store(ready, Ordering::SeqCst);
-                        if on && !ready {
+                        if on && !prepared {
                             renderer.log_once(explained("vulkan: not on"));
+                        } else if on && !ready {
+                            renderer.log_once("vulkan: not on: it took too long".into());
                         }
                         if !ready {
                             // SAFETY: the render thread owns the handles, and

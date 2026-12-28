@@ -411,6 +411,7 @@ fn numbers() -> Vec<Number> {
         "DEPTH_FORMATS" [Format::D32_SFLOAT, Format::X8_D24_UNORM_PACK32];
         "TEXTURE_COMPONENTS" [ComponentSwizzle::IDENTITY, ComponentSwizzle::IDENTITY,
             ComponentSwizzle::IDENTITY, ComponentSwizzle::IDENTITY];
+        "INCOMPLETE" [Result::INCOMPLETE];
         "GRAPHICS_QUEUE" [QueueFlags::GRAPHICS];
         "SAMPLED_FEATURE" [FormatFeatureFlags::SAMPLED_IMAGE];
         "COLOR_ASPECT" [ImageAspectFlags::COLOR];

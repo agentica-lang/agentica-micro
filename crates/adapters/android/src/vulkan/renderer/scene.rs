@@ -294,8 +294,8 @@ impl Renderer {
                 memory_type_index,
             };
             let mut memory = NULL;
-            // SAFETY: the result is checked: what failed gives no handle.
             let none = std::ptr::null();
+            // SAFETY: the result is checked: what failed gives no handle.
             if !unsafe { failed!(vkAllocateMemory(self.device, &info, none, &mut memory)) } {
                 forget();
                 return memory;
@@ -355,11 +355,15 @@ impl Renderer {
         // SAFETY: each create is checked and its handle goes to `target`; the
         // structs that a call points to live until it returns.
         unsafe {
-            let format = DEPTH_FORMATS.into_iter().find(|format| {
+            let found = DEPTH_FORMATS.into_iter().find(|format| {
                 let mut has: FormatProperties = std::mem::zeroed();
                 vkGetPhysicalDeviceFormatProperties(self.physical, *format, &mut has);
                 has.optimal_tiling_features & DEPTH_ATTACHMENT_FEATURE != 0
-            })?;
+            });
+            let Some(format) = found else {
+                missing("depth format");
+                return None;
+            };
             let image = ImageCreateInfo {
                 s_type: 14,
                 next: std::ptr::null(),
@@ -513,8 +517,8 @@ impl Renderer {
             dependencies: &dependency,
         };
         let mut pass = NULL;
-        // SAFETY: what `info` points to lives until the call returns.
         let none = std::ptr::null();
+        // SAFETY: what `info` points to lives until the call returns.
         let failed = unsafe { failed!(vkCreateRenderPass(self.device, &info, none, &mut pass)) };
         (!failed).then_some(pass)
     }
