@@ -1,6 +1,7 @@
 //! What went wrong, for the log: the last call of Vulkan that failed on this
 //! thread, by its name and that of its result.
 
+use super::super::recovery::{Cause, cause};
 use super::{DeviceProperties, OK};
 use std::cell::Cell;
 use std::fmt;
@@ -71,6 +72,19 @@ pub(super) fn lacks(it: bool, what: &'static str) -> bool {
     it
 }
 
+/// The last fault, for the log.
+pub(super) fn last() -> String {
+    LAST.get().map_or(String::new(), |fault| fault.to_string())
+}
+
+/// Why the last fault was.
+pub(super) fn last_cause() -> Cause {
+    match LAST.get() {
+        Some(Fault::Call(call, result)) => cause(call, result),
+        _ => Cause::Other,
+    }
+}
+
 /// For a fault that another way made good.
 pub(super) fn forget() {
     LAST.set(None);
@@ -92,16 +106,99 @@ pub(super) fn explained(what: &str) -> String {
     }
 }
 
+/// Makes the call, but where a test build has a failure in its place.
+macro_rules! called {
+    ($name:expr, $call:expr) => {
+        match $crate::vulkan::renderer::fault::planned($name) {
+            Some(result) => {
+                // What comes after it relies on the wait.
+                if $name == "vkDeviceWaitIdle" {
+                    let _ = $call;
+                }
+                result
+            }
+            None => $call,
+        }
+    };
+}
+pub(super) use called;
+
 /// `failed!(vkName(..))`, or with the name of a loaded function before.
 macro_rules! failed {
     ($call:ident($($given:expr),* $(,)?)) => {
-        $crate::vulkan::renderer::fault::noted(stringify!($call), $call($($given),*))
+        $crate::vulkan::renderer::fault::failed!(stringify!($call), $call($($given),*))
     };
-    ($name:literal, $result:expr) => {
-        $crate::vulkan::renderer::fault::noted($name, $result)
+    ($name:expr, $call:expr) => {
+        $crate::vulkan::renderer::fault::noted(
+            $name,
+            $crate::vulkan::renderer::fault::called!($name, $call),
+        )
     };
 }
 pub(super) use failed;
+
+#[cfg(not(feature = "faults"))]
+pub(super) fn planned(_: &str) -> Option<i32> {
+    None
+}
+
+#[cfg(feature = "faults")]
+pub(super) use plan::{planned, read as read_plan};
+
+/// The failures of a test build: `vkQueueSubmit,-4,2;7` in the property
+/// `debug.agentica.fault` has the next 2 calls fail with -4, and
+/// `vkQueuePresentKHR,hold,1;8` makes one after 8 seconds, to lose a window
+/// meanwhile. There may be several before the last number, which is any other
+/// one, to have the same again.
+#[cfg(feature = "faults")]
+mod plan {
+    use std::cell::RefCell;
+    use std::time::Duration;
+
+    struct Plan {
+        call: String,
+        /// `None` holds it.
+        result: Option<i32>,
+        left: u32,
+    }
+
+    thread_local! {
+        static PLANS: RefCell<(String, Vec<Plan>)> = RefCell::default();
+    }
+
+    pub(in super::super) fn read() {
+        let text = crate::jni::property(c"debug.agentica.fault");
+        PLANS.with_borrow_mut(|(last, plans)| {
+            if *last == text {
+                return;
+            }
+            let plan = |text: &str| {
+                let mut words = text.split(',');
+                Some(Plan {
+                    call: words.next()?.to_owned(),
+                    result: words.next()?.parse().ok(),
+                    left: words.next()?.parse().ok()?,
+                })
+            };
+            *plans = text.split(';').filter_map(plan).collect();
+            *last = text;
+        });
+    }
+
+    pub(in super::super) fn planned(call: &str) -> Option<i32> {
+        let result = PLANS.with_borrow_mut(|(_, plans)| {
+            let mut plans = plans.iter_mut();
+            let plan = plans.find(|plan| plan.left > 0 && plan.call == call)?;
+            plan.left -= 1;
+            Some(plan.result)
+        })?;
+        if result.is_none() {
+            crate::jni::log_line(&format!("vulkan: holds {call}"));
+            std::thread::sleep(Duration::from_secs(8));
+        }
+        result
+    }
+}
 
 /// The GPU, who made it, its driver and its Vulkan, for the log.
 pub(super) fn gpu(it: &DeviceProperties) -> String {

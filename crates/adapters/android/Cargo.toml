@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 
 [features]
 profile = ["micro-vm/profile"]
+# For a test build: Vulkan fails when `debug.agentica.fault` says so.
+faults = []
 
 [dependencies]
 micro-canvas.workspace = true

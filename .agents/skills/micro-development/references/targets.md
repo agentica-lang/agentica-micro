@@ -264,12 +264,29 @@ alpha is not `0xFF` — is never taken from the surface: it is marked
 there (`Surface::refuse`) for the untouched Java painter, that very
 frame alone, and the renderer draws the next one. The buffer of the
 quads grows, so no number of shapes is refused. A runtime failure (no
-Vulkan, no usable format, no memory, a texture that will not upload)
-turns the mode off until the program asks again or a new run begins,
-so unsupported devices always run.
+Vulkan, no usable format) turns the mode off until the program asks again
+or a new run begins, so unsupported devices always run.
+
+Some failures get one more try first, with the last frame shown again
+(`src/vulkan/recovery.rs` decides, `recover` does it): a lost surface or a late
+frame gets a new surface and swapchain, a lack of memory also frees the images,
+texts and meshes, and a lost device gets a new `Renderer`, which takes only the
+window from the old one. The second failure in a row turns the mode off: with no
+frame since the first, within 10 seconds and 60 frames of it, or within 10
+seconds for a device. If Vulkan was on, the next window then tries again, with
+no new request; a request that was answered `false` leaves nothing for later. A
+failure waits in `Renderer::broken` until the commands were read, so a window
+that went away is seldom used; Android then says that the surface is lost or
+that the window is in use. What the swapchain had is destroyed after a wait for
+the device. To try it, build with `just android PROGRAM aarch64 faults` and set
+the property `debug.agentica.fault` (`renderer/fault.rs` has its form):
+`vkQueueSubmit,-4,2;1` is two lost devices in a row. In that build the 10
+seconds are 1.
+
 The log has the GPU, its driver and its Vulkan when the renderer starts, and the
 reason of each failure with the call and its `VkResult` by name
 (`renderer/fault.rs`): a new call goes through `failed!`.
+
 Polygon work is bounded too: past 2,048 points a polygon is refused,
 and the segment-crossing check that catches crossed polygons runs only
 up to 512 points — a crossed polygon larger than that may fill
@@ -301,18 +318,19 @@ their size and turn. In that pass the meshes come first and the shapes of
 mesh takes the pass it always had. The parts of a frame are the instances of one
 buffer, sorted by mesh, so each mesh is one draw whatever its parts. A mesh is
 uploaded at the first frame that shows it, and freed at a frame after the
-program and the frames have dropped it, or when Vulkan fails. One that the
-program keeps stays while it draws in 2D, as it may show it again; so does the
-depth buffer, until the swapchain goes. `AndroidCanvas.vulkan(false)` frees all the meshes.
+program and the frames have dropped it, or when Vulkan goes off or starts again
+for a lost device or a lack of memory. One that the program keeps stays while it
+draws in 2D, as it may show it again; so does the depth buffer, until the
+swapchain goes. `AndroidCanvas.vulkan(false)` frees all the meshes.
 
 `Scene.available` is true also while a hidden app has no window. Back from
 there, Java takes the frames until the renderer has its window, so the program
 never waits for it. Java drops those with meshes, and the renderer then draws
-the last one again (`Surface::show_again`). A window that fails turns Vulkan
-off, and Java draws that last one. Meanwhile the Java painter has the last words
-that it drew, which may be an old 2D screen. On the Moto G6 Plus a film of three
-returns does not show it, as the picture that the system keeps of the app is
-over it.
+the last one again (`Surface::show_again`). A window that fails gets one more
+try; if that fails too, Vulkan goes off and Java draws that last one. Meanwhile
+the Java painter has the last words that it drew, which may be an old 2D screen.
+On the Moto G6 Plus a film of three returns does not show it, as the picture
+that the system keeps of the app is over it.
 
 To check it: `fixtures/android/scene.agcb` (turn the screen each way, leave and
 come back; a touch on the left half sends Vulkan away) and, for the cost,

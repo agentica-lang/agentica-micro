@@ -299,7 +299,7 @@ impl<'a> Scene<'a> {
     pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
         with_registry(
             [
-                &|_| done(HostValue::Bool((self.ready)())),
+                &|_| done(HostValue::Bool((self.was_ready)() && (self.ready)())),
                 &|args| heap::host_io(|| self.mesh(&args)),
                 &|args| self.camera(&args),
                 &|args| self.light(&args),
@@ -603,12 +603,16 @@ mod tests {
 
     #[test]
     fn a_draw_fails_only_in_a_run_that_never_had_vulkan() {
-        for (is, was) in [(false, false), (true, true), (false, true)] {
+        // The third: the renderer is on, but its answer came too late.
+        for (is, was) in [(false, false), (true, true), (true, false), (false, true)] {
             offered(&|| is, &|| was, |_, _, call| {
                 let mesh = mesh(call);
                 let draw = || call("Scene.draw", at(mesh, 0.0, 0.0, 1.0));
                 assert_eq!(draw(), if was { number(0, 0) } else { Err(NO_3D) });
-                assert_eq!(call("Scene.available", vec![]), done(HostValue::Bool(is)));
+                assert_eq!(
+                    call("Scene.available", vec![]),
+                    done(HostValue::Bool(is && was))
+                );
                 if was {
                     let unknown = call("Scene.draw", at(9, 0.0, 0.0, 1.0));
                     assert_eq!(unknown, Err(ARGUMENTS));

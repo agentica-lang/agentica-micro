@@ -13,7 +13,7 @@ fmt-check:
 lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo clippy --locked -p micro-native --features profile --test profile -- -D warnings
-    cargo clippy --locked -p micro-android --features profile --all-targets -- -D warnings
+    cargo clippy --locked -p micro-android --features profile,faults --all-targets -- -D warnings
     cargo clippy --locked -p micro-browser -p micro-canvas --target wasm32-unknown-unknown -- -D warnings
 
 # The architecture test reads the excluded crates offline: fetch their sources.
@@ -605,9 +605,9 @@ profile-android PROGRAM FORMAT="report" SECONDS="10":
     fi
     cat target/android/profile/vm-*
 
-# The phone's half of the feature `profile`, which no other check compiles.
+# The phone's half of the features of a test build, which no other check compiles.
 android-profile-check:
-    cargo check --locked --target aarch64-linux-android -p micro-android --features profile
+    cargo check --locked --target aarch64-linux-android -p micro-android --features profile,faults
 
 # Builds the app and opens it on the connected phone.
 android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)

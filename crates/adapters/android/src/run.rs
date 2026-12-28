@@ -317,7 +317,7 @@ fn run_vm<'a>(
         program.vms.fetch_add(1, Relaxed) + 1,
         launch.args,
         &folder,
-        &crate::jni::profile_property,
+        &|| crate::jni::property(c"debug.agentica.profile"),
         &shared,
         &*program.log,
     ));
