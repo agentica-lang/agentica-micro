@@ -271,15 +271,16 @@ Some failures get one more try first, with the last frame shown again
 (`src/vulkan/recovery.rs` decides, `recover` does it): a lost surface or a late
 frame gets a new surface and swapchain, a lack of memory also frees the images,
 texts and meshes, and a lost device gets a new `Renderer`, which takes only the
-window from the old one. The second failure in a row turns the mode off: within
-10 seconds and 60 frames of the first, or within 10 seconds for a device. After
-a lost surface the next window turns it on again. A failure waits in
-`Renderer::broken` until the commands were read, so a window that went away is
-never used, and what the swapchain had is destroyed after a wait for the device.
-To try it, build with `just android PROGRAM aarch64 faults` and make the next
-calls fail: `adb shell setprop debug.agentica.fault vkQueueSubmit,-4,2,1` is two
-lost devices in a row, and another last number has the same again. In that build
-the 10 seconds are 1.
+window from the old one. The second failure in a row turns the mode off: with no
+frame since the first, within 10 seconds and 60 frames of it, or within 10
+seconds for a device. The next window tries again, with no new request. A
+failure waits in `Renderer::broken` until the commands were read, so a window
+that went away is seldom used; Android then says that the surface is lost or
+that the window is in use. What the swapchain had is destroyed after a wait for
+the device. To try it, build with `just android PROGRAM aarch64 faults` and set
+the property `debug.agentica.fault` (`renderer/fault.rs` has its form):
+`vkQueueSubmit,-4,2;1` is two lost devices in a row. In that build the 10 seconds
+are 1.
 The log has the GPU, its driver and its Vulkan when the renderer starts, and the
 reason of each failure with the call and its `VkResult` by name
 (`renderer/fault.rs`): a new call goes through `failed!`.

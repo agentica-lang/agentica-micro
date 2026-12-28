@@ -72,6 +72,11 @@ pub(super) fn lacks(it: bool, what: &'static str) -> bool {
     it
 }
 
+/// The last fault, for the log.
+pub(super) fn last() -> String {
+    LAST.get().map_or(String::new(), |fault| fault.to_string())
+}
+
 /// Why the last fault was.
 pub(super) fn last_cause() -> Cause {
     match LAST.get() {
@@ -134,48 +139,58 @@ pub(super) fn planned(_: &str) -> Option<i32> {
 #[cfg(feature = "faults")]
 pub(super) use plan::{planned, read as read_plan};
 
-/// The failures of a test build: `vkQueueSubmit,-4,2,7` in the property
-/// `debug.agentica.fault` has the next 2 calls fail with -4. The last number is
-/// any other one, to have the same again.
+/// The failures of a test build: `vkQueueSubmit,-4,2;7` in the property
+/// `debug.agentica.fault` has the next 2 calls fail with -4, and
+/// `vkQueuePresentKHR,hold,1;8` makes one after 3 seconds, to lose a window
+/// meanwhile. There may be several before the last number, which is any other
+/// one, to have the same again.
 #[cfg(feature = "faults")]
 mod plan {
     use std::cell::RefCell;
+    use std::time::Duration;
 
-    #[derive(Default)]
     struct Plan {
-        text: String,
         call: String,
-        result: i32,
+        /// `None` holds it.
+        result: Option<i32>,
         left: u32,
     }
 
     thread_local! {
-        static PLAN: RefCell<Plan> = RefCell::default();
+        static PLANS: RefCell<(String, Vec<Plan>)> = RefCell::default();
     }
 
     pub(in super::super) fn read() {
         let text = crate::jni::property(c"debug.agentica.fault");
-        PLAN.with_borrow_mut(|plan| {
-            if plan.text == text {
+        PLANS.with_borrow_mut(|(last, plans)| {
+            if *last == text {
                 return;
             }
-            let mut words = text.split(',');
-            let mut word = || words.next().unwrap_or("");
-            *plan = Plan {
-                call: word().to_owned(),
-                result: word().parse().unwrap_or(0),
-                left: word().parse().unwrap_or(0),
-                text: text.clone(),
+            let plan = |text: &str| {
+                let mut words = text.split(',');
+                Some(Plan {
+                    call: words.next()?.to_owned(),
+                    result: words.next()?.parse().ok(),
+                    left: words.next()?.parse().ok()?,
+                })
             };
+            *plans = text.split(';').filter_map(plan).collect();
+            *last = text;
         });
     }
 
     pub(in super::super) fn planned(call: &str) -> Option<i32> {
-        PLAN.with_borrow_mut(|plan| {
-            let now = plan.left > 0 && plan.call == call;
-            plan.left -= u32::from(now);
-            now.then_some(plan.result)
-        })
+        let result = PLANS.with_borrow_mut(|(_, plans)| {
+            let mut plans = plans.iter_mut();
+            let plan = plans.find(|plan| plan.left > 0 && plan.call == call)?;
+            plan.left -= 1;
+            Some(plan.result)
+        })?;
+        if result.is_none() {
+            crate::jni::log_line(&format!("vulkan: holds {call}"));
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        result
     }
 }
 

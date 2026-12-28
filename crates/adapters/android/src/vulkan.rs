@@ -168,7 +168,7 @@ pub(crate) enum DrawOutcome {
     Skip,
     /// The swapchain is gone: rebuild swapchain and sync objects.
     Recreate,
-    /// Anything else: stop here and let the Java painter take over.
+    /// Anything else: `recover` tries once more, or the Java painter goes on.
     Fallback,
 }
 
@@ -1607,7 +1607,7 @@ mod renderer {
         announced: bool,
         /// Nothing is drawn until `recover` has made it good.
         broken: Option<Broken>,
-        /// It was given up for a lost surface, so the next window turns it on.
+        /// It was given up for what may pass, so the next window turns it on.
         waits_for_window: bool,
         /// What the log has once: why frames were left to Java, and the like.
         said: Vec<String>,
@@ -1936,15 +1936,16 @@ mod renderer {
         }
 
         /// Waits for the device before something is destroyed, which goes on
-        /// in any case.
+        /// in any case. Whether the device is lost, and then that is the last
+        /// fault.
         // SAFETY: called on the render thread, which owns every handle.
-        unsafe fn idle(&self) {
+        unsafe fn idle(&self) -> bool {
             // SAFETY: as this function.
-            let result = unsafe { vkDeviceWaitIdle(self.device) };
-            if result != OK {
-                let fault = Fault::Call("vkDeviceWaitIdle", result);
-                self.log(&format!("vulkan: {fault}"));
+            let failed = unsafe { failed!(vkDeviceWaitIdle(self.device)) };
+            if failed {
+                self.log(&format!("vulkan: {}", fault::last()));
             }
+            failed && fault::last_cause() == Cause::Device
         }
 
         // SAFETY: called on the render thread, which owns every handle.
@@ -3677,12 +3678,8 @@ mod renderer {
                 }
                 // A program in time waits for the end of its frame, as a second
                 // one would only be shown later. A timeout here means the
-                // sync objects are in an unknown state, so they are
-                // rebuilt, never reused. The outcome is discarded with
-                // it: the frame was presented, but reporting Fallback
-                // turns Vulkan off, this superseded frame is the one
-                // lost to the timeout, and the next frame Java draws
-                // replaces it on the screen.
+                // sync objects are in an unknown state, so `recover` rebuilds
+                // them, and shows this frame again.
                 let step = std::mem::replace(&mut self.submitted, Instant::now()).elapsed();
                 let work = (self.decoded + recorded).as_secs_f32() * 1e3 + self.gpu;
                 let second = self.pace.second(work, step.as_secs_f32() * 1e3) && may_overlap;
@@ -3694,13 +3691,14 @@ mod renderer {
             }
         }
 
+        /// Whether the device is lost, as `idle`.
         // SAFETY: same contract as `make_swapchain`.
-        unsafe fn drop_swapchain(&mut self) {
+        unsafe fn drop_swapchain(&mut self) -> bool {
             // SAFETY: the device is idle first; handles are dropped once.
             // If the wait fails, as on a lost device, the teardown goes
             // on: the destroys are no-ops for it.
             unsafe {
-                self.idle();
+                let lost = self.idle();
                 if let Some(mut swapchain) = self.swapchain.take() {
                     if let Some(scene) = swapchain.scene.take() {
                         self.destroy_scene_target(&scene);
@@ -3725,6 +3723,7 @@ mod renderer {
                         std::ptr::null(),
                     );
                 }
+                lost
             }
         }
 
@@ -3985,14 +3984,19 @@ mod renderer {
     }
 
     /// Turns the renderer off, once its swapchain is gone.
-    fn give_up(surface: &Surface, renderer: &mut Renderer, broken: Broken) {
-        renderer.log(&format!("vulkan: Canvas fallback: {}", broken.reason));
-        // SAFETY: the render thread owns these handles, and the teardown of
-        // the swapchain waited for the device.
-        unsafe { renderer.drop_scene_buffers() };
+    fn give_up(surface: &Surface, renderer: &mut Renderer, broken: Broken, waits: bool) {
+        let line = format!("vulkan: Canvas fallback: {}", broken.reason);
+        if renderer.wanted {
+            renderer.log(&line);
+        } else {
+            // For a program that asks at each frame.
+            renderer.log_once(line);
+        }
+        // SAFETY: the render thread owns these handles, and the swapchain is gone.
+        unsafe { renderer.drop_caches() };
         renderer.want(false);
         ACTIVE.store(false, Ordering::SeqCst);
-        renderer.waits_for_window = broken.cause == Cause::Surface;
+        renderer.waits_for_window = waits;
         if broken.cause == Cause::Device {
             // Nobody uses a lost device again.
             renderer.broken = Some(broken);
@@ -4001,40 +4005,50 @@ mod renderer {
         surface.show_again();
     }
 
-    /// Makes good what `broken` says, on a window. `false` when it gave up. It
-    /// ends, as `Recovery` allows few tries in a row.
-    fn recover(surface: &Surface, renderer: &mut Renderer, recovery: &mut Recovery) -> bool {
-        while let Some(broken) = renderer.broken.take() {
-            // SAFETY: the render thread owns these handles. The swapchain goes
-            // first: its teardown waits for the device, so no fence or
-            // semaphore is pending when the sync objects are destroyed.
-            unsafe {
-                renderer.drop_swapchain();
-                renderer.drop_sync();
+    enum Tried {
+        Ready,
+        /// It failed too, and `broken` says how.
+        Again,
+        GaveUp,
+    }
+
+    /// One try to make good what `broken` says, on a window.
+    fn recover(surface: &Surface, renderer: &mut Renderer, recovery: &mut Recovery) -> Tried {
+        let Some(mut broken) = renderer.broken.take() else {
+            return Tried::Ready;
+        };
+        // SAFETY: the render thread owns these handles. The swapchain goes
+        // first: its teardown waits for the device, so no fence or semaphore is
+        // pending when the sync objects are destroyed.
+        unsafe {
+            if renderer.drop_swapchain() {
+                broken.cause = Cause::Device;
             }
-            let step = recovery.step(broken.cause, START.elapsed());
-            if step == Step::GiveUp {
-                give_up(surface, renderer, broken);
-                return false;
-            }
-            renderer.log(&format!("vulkan: {step:?} again: {}", broken.reason));
-            // SAFETY: as above.
-            let ready = unsafe {
-                if step == Step::Caches {
-                    renderer.drop_caches();
-                }
-                if step == Step::Device && !renderer.renew() {
-                    let reason = explained("no new device");
-                    give_up(surface, renderer, Broken { reason, ..broken });
-                    return false;
-                }
-                prepare(renderer)
-            };
-            if !ready {
-                renderer.breaks("no new swapchain");
-            }
+            renderer.drop_sync();
         }
-        true
+        let step = recovery.step(broken.cause, START.elapsed());
+        if step == Step::GiveUp {
+            give_up(surface, renderer, broken, recovery.waits_for_window());
+            return Tried::GaveUp;
+        }
+        renderer.log(&format!("vulkan: {step:?} again: {}", broken.reason));
+        // SAFETY: as above.
+        let ready = unsafe {
+            if step == Step::Caches {
+                renderer.drop_caches();
+            }
+            if step == Step::Device && !renderer.renew() {
+                broken.reason = explained("no new device");
+                give_up(surface, renderer, broken, recovery.waits_for_window());
+                return Tried::GaveUp;
+            }
+            prepare(renderer)
+        };
+        if ready {
+            return Tried::Ready;
+        }
+        renderer.breaks("no new swapchain");
+        Tried::Again
     }
 
     /// For a request of the program: whether there are images to draw in.
@@ -4044,11 +4058,19 @@ mod renderer {
             renderer.log_once("vulkan: not on: no window yet".into());
             return false;
         }
+        recovery.asked();
         // SAFETY: the render thread reads its window.
         if renderer.broken.is_none() && !unsafe { prepare(renderer) } {
             renderer.breaks("no swapchain");
         }
-        recover(surface, renderer, recovery)
+        // It ends, as each kind of failure has one try.
+        loop {
+            match recover(surface, renderer, recovery) {
+                Tried::Ready => return true,
+                Tried::Again => {}
+                Tried::GaveUp => return false,
+            }
+        }
     }
 
     /// Leaves `frame` to the Java painter, and says why once.
@@ -4081,9 +4103,9 @@ mod renderer {
         unsafe {
             // As in `recover`: idle and drop the swapchain before the
             // sync objects, so nothing pending is destroyed under it.
-            renderer.drop_swapchain();
+            let lost = renderer.drop_swapchain();
             renderer.drop_sync();
-            prepare(renderer)
+            !lost && prepare(renderer)
         }
     }
 
@@ -4142,9 +4164,10 @@ mod renderer {
                 // activates, whenever its answer would have come.
                 let ok = match renderer.as_mut() {
                     Some(renderer) if super::set_token_current(token) => {
-                        let prepared = on && turn_on(surface, renderer, recovery);
-                        // The program has its answer, and may ask again.
                         renderer.waits_for_window = false;
+                        // Then a frame was lost with it.
+                        let anew = renderer.broken.is_some();
+                        let prepared = on && turn_on(surface, renderer, recovery);
                         let ready = prepared && super::set_token_current(token);
                         if ready {
                             renderer.announced = false;
@@ -4152,6 +4175,9 @@ mod renderer {
                         }
                         renderer.want(ready);
                         ACTIVE.store(ready, Ordering::SeqCst);
+                        if ready && anew {
+                            surface.show_again();
+                        }
                         if prepared && !ready {
                             renderer.log_once("vulkan: not on: it took too long".into());
                         }
@@ -4177,13 +4203,21 @@ mod renderer {
             } => {
                 if let Some(renderer) = renderer.as_mut() {
                     // SAFETY: the render thread reads its window.
-                    unsafe { renderer.drop_swapchain() };
+                    if unsafe { renderer.drop_swapchain() } {
+                        renderer.breaks("a new window");
+                    }
                     let old = renderer.window.take();
                     renderer.window = Some(window);
                     drop(old);
                     renderer.extent = Extent2d { width, height };
                     renderer.announced = false;
                     recovery.new_window();
+                    let made_good = |it: &mut Broken| !it.cause.outlives_window();
+                    if renderer.broken.take_if(made_good).is_some() {
+                        // SAFETY: the device is idle. The frame that failed may
+                        // have left a semaphore signaled.
+                        unsafe { renderer.drop_sync() };
+                    }
                     if std::mem::take(&mut renderer.waits_for_window) {
                         renderer.want(true);
                     }
@@ -4207,7 +4241,9 @@ mod renderer {
                 ACTIVE.store(false, Ordering::SeqCst);
                 if let Some(renderer) = renderer.as_mut() {
                     // SAFETY: waits idle before destroying.
-                    unsafe { renderer.drop_swapchain() };
+                    if unsafe { renderer.drop_swapchain() } {
+                        renderer.breaks("the window goes away");
+                    }
                     // Released only now, after the teardown above.
                     drop(renderer.window.take());
                 }
@@ -4263,13 +4299,13 @@ mod renderer {
             if session_now() != session {
                 break 'outer;
             }
-            // After the commands: one may have taken the window away, and then
-            // it waits for the next one.
+            // One try after the commands: one of them may have taken the window
+            // away, and then it waits for the next one.
             if let Some(renderer) = renderer.as_mut()
                 && renderer.wanted
                 && renderer.broken.is_some()
                 && renderer.window.is_some()
-                && recover(surface, renderer, &mut recovery)
+                && matches!(recover(surface, renderer, &mut recovery), Tried::Ready)
                 && session_now() == session
             {
                 ACTIVE.store(true, Ordering::SeqCst);
@@ -4398,8 +4434,7 @@ mod renderer {
                             renderer.announced = true;
                             renderer.log("vulkan: presenting Canvas (FIFO)");
                         }
-                        // SAFETY: as above; rebuilt once, a failure
-                        // here is a fallback, never a retry loop.
+                        // SAFETY: as above; a failure is for `recover`.
                         let ready = unsafe { recreate(renderer) };
                         if !ready {
                             renderer.breaks("no new swapchain");

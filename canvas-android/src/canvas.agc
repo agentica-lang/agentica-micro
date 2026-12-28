@@ -21,12 +21,12 @@ host module AndroidCanvas
   ## more: a program with many such frames is better with `vulkan(false)`.
   ## When the device or the surface fails, Vulkan starts again by itself, and
   ## the last frame shows once more. If that fails too it goes off, until the
-  ## program asks again or, for a lost surface, until the next window.
+  ## program asks again or the app has a new window, as when it was hidden.
   ##
-  ## With Vulkan these frames are not shown either: one taken while the size
-  ## changes, the app is being hidden, the GPU gives no image in time, or Vulkan
-  ## fails while it draws it; one presented just before `vulkan(false)`: turn
-  ## it off, then draw; and seldom one that is next to a frame which Vulkan
+  ## With Vulkan these frames may not show either: one from when the size
+  ## changes, the app is being hidden, the GPU gives no image in time or Vulkan
+  ## fails, if a newer one is there; one presented just before `vulkan(false)`:
+  ## turn it off, then draw; and seldom one that is next to a frame which Vulkan
   ## leaves to Java.
   ##
   ## `vulkan(true)` waits until the screen has taken the frames from before it:

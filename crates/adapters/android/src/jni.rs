@@ -750,7 +750,8 @@ unsafe fn copied(env: Env, buffer: Object, length: i32) -> Vec<u8> {
     unsafe { slice::from_raw_parts(address(env, buffer), length) }.to_vec()
 }
 
-/// What `adb shell setprop debug.agentica.profile` asks for (`profile.rs`).
+/// What `adb shell setprop` asks of a test build: `debug.agentica.profile`
+/// (`profile.rs`) and `debug.agentica.fault` (`renderer/fault.rs`).
 #[cfg(all(any(feature = "profile", feature = "faults"), target_os = "android"))]
 pub fn property(name: &std::ffi::CStr) -> String {
     use std::ffi::{CStr, c_int};
