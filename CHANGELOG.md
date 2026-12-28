@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-28
+
 ### Added
 
 - `just android-bundle PROGRAM.agcb` builds an Android app bundle (`.aab`), the
@@ -456,7 +458,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.7.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.8.0...HEAD
+[0.8.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.7.0...0.8.0
 [0.7.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.6.2...0.7.0
 [0.6.2]:
