@@ -9,19 +9,19 @@
 use std::ffi::c_void;
 use std::sync::{Arc, Weak};
 
+use super::fault::{failed, forget, missing};
 use super::flight::COLOR_OUTPUT;
 use super::{
     AttachmentDescription, AttachmentReference, BYTES_4, BufferCreateInfo, CanvasPipelines,
     ClearValue, DEPTH_ASPECT, DEVICE_LOCAL, Extent3d, FLOATS_4, FormatProperties,
     FramebufferCreateInfo, Handle, ImageCreateInfo, ImageViewCreateInfo, MemoryAllocateInfo,
-    MemoryRequirements, NULL, OK, PipelineSpec, RenderPassCreateInfo, Renderer, STAGE_VERTEX, Spv,
+    MemoryRequirements, NULL, PipelineSpec, RenderPassCreateInfo, Renderer, STAGE_VERTEX, Spv,
     SubpassDependency, SubpassDescription, SubresourceRange, Swapchain, VISIBLE_AND_COHERENT,
     VertexAttribute, VertexBinding, vkAllocateMemory, vkBindBufferMemory, vkBindImageMemory,
     vkCmdBindPipeline, vkCmdBindVertexBuffers, vkCreateBuffer, vkCreateFramebuffer, vkCreateImage,
     vkCreateImageView, vkCreateRenderPass, vkDestroyBuffer, vkDestroyFramebuffer, vkDestroyImage,
-    vkDestroyImageView, vkDestroyRenderPass, vkDeviceWaitIdle, vkFreeMemory,
-    vkGetBufferMemoryRequirements, vkGetImageMemoryRequirements,
-    vkGetPhysicalDeviceFormatProperties, vkMapMemory,
+    vkDestroyImageView, vkDestroyRenderPass, vkFreeMemory, vkGetBufferMemoryRequirements,
+    vkGetImageMemoryRequirements, vkGetPhysicalDeviceFormatProperties, vkMapMemory,
 };
 use crate::mesh::{self, Mesh};
 use crate::scene::{Drawn, Instance, MAX_PARTS};
@@ -202,7 +202,7 @@ impl Renderer {
         }
         // SAFETY: no frame uses them after the wait.
         unsafe {
-            vkDeviceWaitIdle(self.device);
+            self.idle();
             for made in dead {
                 self.destroy_host_buffer(&made.buffer);
             }
@@ -247,7 +247,12 @@ impl Renderer {
         };
         // SAFETY: each step is checked, and a failure destroys the ones before.
         unsafe {
-            if vkCreateBuffer(self.device, &info, std::ptr::null(), &mut made.handle) != OK {
+            if failed!(vkCreateBuffer(
+                self.device,
+                &info,
+                std::ptr::null(),
+                &mut made.handle
+            )) {
                 return None;
             }
             let mut needs: MemoryRequirements = std::mem::zeroed();
@@ -255,8 +260,15 @@ impl Renderer {
             made.memory = self.allocate(&needs, &[VISIBLE_AND_COHERENT]);
             let mut mapped = std::ptr::null_mut();
             if made.memory.is_null()
-                || vkBindBufferMemory(self.device, made.handle, made.memory, 0) != OK
-                || vkMapMemory(self.device, made.memory, 0, u64::MAX, 0, &mut mapped) != OK
+                || failed!(vkBindBufferMemory(self.device, made.handle, made.memory, 0))
+                || failed!(vkMapMemory(
+                    self.device,
+                    made.memory,
+                    0,
+                    u64::MAX,
+                    0,
+                    &mut mapped
+                ))
             {
                 self.destroy_host_buffer(&made);
                 return None;
@@ -270,6 +282,7 @@ impl Renderer {
     /// and gives, or null.
     // SAFETY: as `prepare_scene`.
     unsafe fn allocate(&self, needs: &MemoryRequirements, wanted: &[u32]) -> Handle {
+        missing("type of memory");
         for want in wanted {
             let Some(memory_type_index) = self.find_memory(needs, *want) else {
                 continue;
@@ -281,10 +294,10 @@ impl Renderer {
                 memory_type_index,
             };
             let mut memory = NULL;
+            let none = std::ptr::null();
             // SAFETY: the result is checked: what failed gives no handle.
-            let made =
-                unsafe { vkAllocateMemory(self.device, &info, std::ptr::null(), &mut memory) };
-            if made == OK {
+            if !unsafe { failed!(vkAllocateMemory(self.device, &info, none, &mut memory)) } {
+                forget();
                 return memory;
             }
         }
@@ -342,11 +355,15 @@ impl Renderer {
         // SAFETY: each create is checked and its handle goes to `target`; the
         // structs that a call points to live until it returns.
         unsafe {
-            let format = DEPTH_FORMATS.into_iter().find(|format| {
+            let found = DEPTH_FORMATS.into_iter().find(|format| {
                 let mut has: FormatProperties = std::mem::zeroed();
                 vkGetPhysicalDeviceFormatProperties(self.physical, *format, &mut has);
                 has.optimal_tiling_features & DEPTH_ATTACHMENT_FEATURE != 0
-            })?;
+            });
+            let Some(format) = found else {
+                missing("depth format");
+                return None;
+            };
             let image = ImageCreateInfo {
                 s_type: 14,
                 next: std::ptr::null(),
@@ -369,7 +386,7 @@ impl Renderer {
                 initial_layout: 0,
             };
             let mut made = NULL;
-            if vkCreateImage(device, &image, std::ptr::null(), &mut made) != OK {
+            if failed!(vkCreateImage(device, &image, std::ptr::null(), &mut made)) {
                 return None;
             }
             target.depth = made;
@@ -377,7 +394,12 @@ impl Renderer {
             vkGetImageMemoryRequirements(device, target.depth, &mut needs);
             target.depth_memory = self.allocate(&needs, &[LAZILY_ALLOCATED, DEVICE_LOCAL, 0]);
             if target.depth_memory.is_null()
-                || vkBindImageMemory(device, target.depth, target.depth_memory, 0) != OK
+                || failed!(vkBindImageMemory(
+                    device,
+                    target.depth,
+                    target.depth_memory,
+                    0
+                ))
             {
                 return None;
             }
@@ -392,7 +414,12 @@ impl Renderer {
                 subresource_range: SubresourceRange::whole(DEPTH_ASPECT),
             };
             let mut made = NULL;
-            if vkCreateImageView(device, &view, std::ptr::null(), &mut made) != OK {
+            if failed!(vkCreateImageView(
+                device,
+                &view,
+                std::ptr::null(),
+                &mut made
+            )) {
                 return None;
             }
             target.depth_view = made;
@@ -411,7 +438,12 @@ impl Renderer {
                     layers: 1,
                 };
                 let mut framebuffer = NULL;
-                if vkCreateFramebuffer(device, &info, std::ptr::null(), &mut framebuffer) != OK {
+                if failed!(vkCreateFramebuffer(
+                    device,
+                    &info,
+                    std::ptr::null(),
+                    &mut framebuffer
+                )) {
                     return None;
                 }
                 target.framebuffers.push(framebuffer);
@@ -485,9 +517,10 @@ impl Renderer {
             dependencies: &dependency,
         };
         let mut pass = NULL;
+        let none = std::ptr::null();
         // SAFETY: what `info` points to lives until the call returns.
-        let made = unsafe { vkCreateRenderPass(self.device, &info, std::ptr::null(), &mut pass) };
-        (made == OK).then_some(pass)
+        let failed = unsafe { failed!(vkCreateRenderPass(self.device, &info, none, &mut pass)) };
+        (!failed).then_some(pass)
     }
 
     // SAFETY: as `prepare_scene`.

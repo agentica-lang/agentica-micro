@@ -4,7 +4,7 @@ use super::scene::HostBuffer;
 use super::{
     BufferImageCopy, COLOR_ASPECT, Extent3d, Handle, ImageMemoryBarrier, Offset3d, Renderer,
     SubresourceLayers, SubresourceRange, TextureEntry, Trouble, vkCmdCopyBufferToImage,
-    vkCmdPipelineBarrier, vkDeviceWaitIdle,
+    vkCmdPipelineBarrier,
 };
 use crate::gpu::TextureKey;
 use crate::letters::{COLUMNS, Letters, ROWS};
@@ -154,7 +154,7 @@ impl Renderer {
         // SAFETY: no frame uses the old one after the wait.
         unsafe {
             if let Some(old) = old {
-                vkDeviceWaitIdle(self.device);
+                self.idle();
                 self.destroy_host_buffer(&old);
             }
             self.make_host_buffer(bytes.next_power_of_two().max(LEAST), usage)

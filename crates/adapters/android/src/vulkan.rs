@@ -301,6 +301,7 @@ pub(crate) fn alive() -> bool {
 mod renderer {
     #[cfg(test)]
     mod declarations;
+    mod fault;
     mod flight;
     mod letters;
     mod scene;
@@ -316,6 +317,7 @@ mod renderer {
     use crate::letters::{Letters, Unwritten};
     use crate::scene::Drawn;
     use crate::surface::{Frame, Surface};
+    use fault::{Fault, explained, failed, missing};
     use flight::Flight;
     use std::collections::BTreeMap;
     use std::ffi::c_void;
@@ -327,6 +329,7 @@ mod renderer {
     type Handle = *mut c_void;
     type Result = i32;
     const OK: Result = 0;
+    const INCOMPLETE: Result = 5;
     const FIFO: i32 = 2;
     // VkShaderStageFlagBits (pinned NDK vulkan_core.h): the fragment
     // bit is 0x10; 0x2 is tessellation control, not fragment.
@@ -431,18 +434,16 @@ mod renderer {
     /// `VkPhysicalDeviceProperties`, of which only `timestampPeriod` is read.
     #[repr(C, align(8))]
     struct DeviceProperties {
-        before: [u8; 720],
+        api: u32,
+        driver: u32,
+        vendor: u32,
+        device: u32,
+        kind: i32,
+        name: [u8; 256],
+        before: [u8; 444],
         /// The nanoseconds of a step of the clock of the GPU.
         tick: f32,
         after: [u8; 100],
-    }
-
-    impl DeviceProperties {
-        const EMPTY: Self = Self {
-            before: [0; 720],
-            tick: 0.0,
-            after: [0; 100],
-        };
     }
 
     #[repr(C)]
@@ -1595,8 +1596,8 @@ mod renderer {
         extent: Extent2d,
         wanted: bool,
         announced: bool,
-        /// Why frames were left to Java, each reason once.
-        refusals: Vec<String>,
+        /// What the log has once: why frames were left to Java, and the like.
+        said: Vec<String>,
         swapchain: Option<Box<Swapchain>>,
         pool: Handle,
         /// The frame to draw next, and the last one, which the GPU may still
@@ -1657,7 +1658,7 @@ mod renderer {
                     extensions: ext_names.as_ptr(),
                 };
                 let mut instance: Handle = NULL;
-                if vkCreateInstance(&info, std::ptr::null(), &mut instance) != OK
+                if failed!(vkCreateInstance(&info, std::ptr::null(), &mut instance))
                     || instance.is_null()
                 {
                     return None;
@@ -1680,13 +1681,20 @@ mod renderer {
             unsafe {
                 let ext_device = c"VK_KHR_swapchain";
                 let mut count = 0u32;
-                if vkEnumeratePhysicalDevices(instance, &mut count, std::ptr::null_mut()) != OK
-                    || count == 0
+                if failed!(vkEnumeratePhysicalDevices(
+                    instance,
+                    &mut count,
+                    std::ptr::null_mut()
+                )) || fault::lacks(count == 0, "GPU")
                 {
                     return None;
                 }
                 let mut devices = vec![NULL; count as usize];
-                if vkEnumeratePhysicalDevices(instance, &mut count, devices.as_mut_ptr()) != OK {
+                if failed!(vkEnumeratePhysicalDevices(
+                    instance,
+                    &mut count,
+                    devices.as_mut_ptr()
+                )) {
                     return None;
                 }
                 let mut chosen: Option<(Handle, u32, u32)> = None;
@@ -1745,9 +1753,13 @@ mod renderer {
                     chosen = Some((physical, family, bits));
                     break;
                 }
-                let (physical, family, clock_bits) = chosen?;
-                let mut limits = DeviceProperties::EMPTY;
+                let Some((physical, family, clock_bits)) = chosen else {
+                    missing("GPU that draws and has the format of the images");
+                    return None;
+                };
+                let mut limits: DeviceProperties = std::mem::zeroed();
                 vkGetPhysicalDeviceProperties(physical, &mut limits);
+                crate::jni::log_line(&fault::gpu(&limits));
                 let mut device: Handle = NULL;
                 let priority = 1.0f32;
                 let queue_info = DeviceQueueCreateInfo {
@@ -1771,14 +1783,19 @@ mod renderer {
                     extensions: dev_ext.as_ptr(),
                     enabled_features: std::ptr::null(),
                 };
-                if vkCreateDevice(physical, &device_info, std::ptr::null(), &mut device) != OK
-                    || device.is_null()
+                if failed!(vkCreateDevice(
+                    physical,
+                    &device_info,
+                    std::ptr::null(),
+                    &mut device
+                )) || device.is_null()
                 {
                     return None;
                 }
                 let mut queue: Handle = NULL;
                 vkGetDeviceQueue(device, family, 0, &mut queue);
                 if queue.is_null() {
+                    missing("queue");
                     vkDestroyDevice(device, std::ptr::null());
                     return None;
                 }
@@ -1813,6 +1830,7 @@ mod renderer {
                 })() {
                     Some(extensions) => extensions,
                     None => {
+                        missing("function for the swapchain");
                         vkDestroyDevice(device, std::ptr::null());
                         return None;
                     }
@@ -1826,7 +1844,13 @@ mod renderer {
                 };
                 let mut pipelines: Handle = NULL;
                 let none = std::ptr::null();
-                if vkCreatePipelineCache(device, &cache_info, none, &mut pipelines) != OK {
+                if failed!(vkCreatePipelineCache(
+                    device,
+                    &cache_info,
+                    none,
+                    &mut pipelines
+                )) {
+                    crate::jni::log_line(&explained("vulkan: no pipeline cache"));
                     pipelines = NULL;
                 }
                 Some(Self {
@@ -1844,7 +1868,7 @@ mod renderer {
                     },
                     wanted: false,
                     announced: false,
-                    refusals: Vec::new(),
+                    said: Vec::new(),
                     swapchain: None,
                     pool: NULL,
                     now: Flight::NONE,
@@ -1878,6 +1902,25 @@ mod renderer {
             crate::jni::log_line(line);
         }
 
+        fn log_once(&mut self, line: String) {
+            if !self.said.contains(&line) {
+                self.log(&line);
+                self.said.push(line);
+            }
+        }
+
+        /// Waits for the device before something is destroyed, which goes on
+        /// in any case.
+        // SAFETY: called on the render thread, which owns every handle.
+        unsafe fn idle(&self) {
+            // SAFETY: as this function.
+            let result = unsafe { vkDeviceWaitIdle(self.device) };
+            if result != OK {
+                let fault = Fault::Call("vkDeviceWaitIdle", result);
+                self.log(&format!("vulkan: {fault}"));
+            }
+        }
+
         // SAFETY: called on the render thread, which owns every handle.
         unsafe fn make_swapchain(&mut self) -> bool {
             // SAFETY: the window and device are checked live on this thread.
@@ -1886,6 +1929,7 @@ mod renderer {
                     return false;
                 };
                 if self.extent.width == 0 || self.extent.height == 0 {
+                    missing("size of the window");
                     return false;
                 }
                 let surface_info = AndroidSurfaceCreateInfo {
@@ -1895,47 +1939,56 @@ mod renderer {
                     window,
                 };
                 let mut surface: Handle = NULL;
-                if (self.extensions.create_surface)(
-                    self.instance,
-                    &surface_info,
-                    std::ptr::null(),
-                    &mut surface,
-                ) != OK
-                    || surface.is_null()
+                if failed!(
+                    "vkCreateAndroidSurfaceKHR",
+                    (self.extensions.create_surface)(
+                        self.instance,
+                        &surface_info,
+                        std::ptr::null(),
+                        &mut surface,
+                    )
+                ) || surface.is_null()
                 {
                     return false;
                 }
                 let mut supported = 0u32;
-                if (self.extensions.surface_support)(
-                    self.physical,
-                    self.family,
-                    surface,
-                    &mut supported,
-                ) != OK
-                    || supported == 0
+                if failed!(
+                    "vkGetPhysicalDeviceSurfaceSupportKHR",
+                    (self.extensions.surface_support)(
+                        self.physical,
+                        self.family,
+                        surface,
+                        &mut supported,
+                    )
+                ) || fault::lacks(supported == 0, "queue that presents")
                 {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
                 // SAFETY: a zeroed capabilities struct is fully overwritten.
                 let mut caps: SurfaceCapabilities = std::mem::zeroed();
-                if (self.extensions.surface_capabilities)(self.physical, surface, &mut caps) != OK {
+                if failed!(
+                    "vkGetPhysicalDeviceSurfaceCapabilitiesKHR",
+                    (self.extensions.surface_capabilities)(self.physical, surface, &mut caps)
+                ) {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
                 if caps.supported_usage_flags & super::USAGE_COLOR_ATTACHMENT == 0 {
-                    // No COLOR_ATTACHMENT usage: nothing to render into.
+                    missing("image to draw in");
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
                 let mut format_count = 0u32;
-                if (self.extensions.surface_formats)(
-                    self.physical,
-                    surface,
-                    &mut format_count,
-                    std::ptr::null_mut(),
-                ) != OK
-                    || format_count == 0
+                if failed!(
+                    "vkGetPhysicalDeviceSurfaceFormatsKHR",
+                    (self.extensions.surface_formats)(
+                        self.physical,
+                        surface,
+                        &mut format_count,
+                        std::ptr::null_mut(),
+                    )
+                ) || fault::lacks(format_count == 0, "format")
                 {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
@@ -1947,13 +2000,15 @@ mod renderer {
                     };
                     format_count as usize
                 ];
-                if (self.extensions.surface_formats)(
-                    self.physical,
-                    surface,
-                    &mut format_count,
-                    formats.as_mut_ptr(),
-                ) != OK
-                {
+                if failed!(
+                    "vkGetPhysicalDeviceSurfaceFormatsKHR",
+                    (self.extensions.surface_formats)(
+                        self.physical,
+                        surface,
+                        &mut format_count,
+                        formats.as_mut_ptr(),
+                    )
+                ) {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
@@ -1963,6 +2018,7 @@ mod renderer {
                     formats.iter().map(|f| (f.format, f.color_space)).collect();
                 let chosen = super::choose_format(&pairs);
                 let Some((format, color_space)) = chosen else {
+                    missing("usable format");
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 };
@@ -1973,23 +2029,25 @@ mod renderer {
                     .find(|flag| caps.supported_composite_alpha & flag != 0)
                     .unwrap_or(COMPOSITE_ALPHAS[0]);
                 let mut modes = 0u32;
-                (self.extensions.surface_present_modes)(
-                    self.physical,
-                    surface,
-                    &mut modes,
-                    std::ptr::null_mut(),
-                );
+                let modes_of = self.extensions.surface_present_modes;
+                let none = std::ptr::null_mut();
+                let name = "vkGetPhysicalDeviceSurfacePresentModesKHR";
+                let mut unread =
+                    fault::noted(name, modes_of(self.physical, surface, &mut modes, none));
                 let mut present_modes = vec![0i32; modes.max(1) as usize];
                 if modes > 0 {
-                    (self.extensions.surface_present_modes)(
-                        self.physical,
-                        surface,
-                        &mut modes,
-                        present_modes.as_mut_ptr(),
-                    );
+                    let room = present_modes.as_mut_ptr();
+                    let result = modes_of(self.physical, surface, &mut modes, room);
+                    // FIFO may be among those that it gave.
+                    unread |= result != INCOMPLETE && fault::noted(name, result);
+                }
+                if unread {
+                    (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
+                    return false;
                 }
                 if modes == 0 || !present_modes.contains(&FIFO) {
                     // FIFO is mandatory in Vulkan; its absence is a no.
+                    missing("FIFO");
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
@@ -2020,6 +2078,7 @@ mod renderer {
                     }
                 };
                 if extent.width == 0 || extent.height == 0 {
+                    missing("size of the surface");
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
@@ -2054,31 +2113,40 @@ mod renderer {
                     old_swapchain: NULL,
                 };
                 let mut swapchain: Handle = NULL;
-                if (self.extensions.create_swapchain)(
-                    self.device,
-                    &create,
-                    std::ptr::null(),
-                    &mut swapchain,
-                ) != OK
-                    || swapchain.is_null()
+                if failed!(
+                    "vkCreateSwapchainKHR",
+                    (self.extensions.create_swapchain)(
+                        self.device,
+                        &create,
+                        std::ptr::null(),
+                        &mut swapchain,
+                    )
+                ) || swapchain.is_null()
                 {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
                 let mut image_count = 0u32;
-                (self.extensions.get_swapchain_images)(
-                    self.device,
-                    swapchain,
-                    &mut image_count,
-                    std::ptr::null_mut(),
+                let uncounted = failed!(
+                    "vkGetSwapchainImagesKHR",
+                    (self.extensions.get_swapchain_images)(
+                        self.device,
+                        swapchain,
+                        &mut image_count,
+                        std::ptr::null_mut(),
+                    )
                 );
                 let mut images = vec![NULL; image_count.max(1) as usize];
-                if (self.extensions.get_swapchain_images)(
-                    self.device,
-                    swapchain,
-                    &mut image_count,
-                    images.as_mut_ptr(),
-                ) != OK
+                if uncounted
+                    || failed!(
+                        "vkGetSwapchainImagesKHR",
+                        (self.extensions.get_swapchain_images)(
+                            self.device,
+                            swapchain,
+                            &mut image_count,
+                            images.as_mut_ptr(),
+                        )
+                    )
                 {
                     (self.extensions.destroy_swapchain)(self.device, swapchain, std::ptr::null());
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
@@ -2108,8 +2176,12 @@ mod renderer {
                         subresource_range: SubresourceRange::whole(COLOR_ASPECT),
                     };
                     let mut view: Handle = NULL;
-                    if vkCreateImageView(self.device, &view_info, std::ptr::null(), &mut view) != OK
-                    {
+                    if failed!(vkCreateImageView(
+                        self.device,
+                        &view_info,
+                        std::ptr::null(),
+                        &mut view
+                    )) {
                         torn(self, &mut views, &mut Vec::new());
                         (self.extensions.destroy_swapchain)(
                             self.device,
@@ -2169,9 +2241,12 @@ mod renderer {
                     dependencies: &dependency,
                 };
                 let mut render_pass: Handle = NULL;
-                if vkCreateRenderPass(self.device, &pass_info, std::ptr::null(), &mut render_pass)
-                    != OK
-                {
+                if failed!(vkCreateRenderPass(
+                    self.device,
+                    &pass_info,
+                    std::ptr::null(),
+                    &mut render_pass
+                )) {
                     torn(self, &mut views, &mut Vec::new());
                     (self.extensions.destroy_swapchain)(self.device, swapchain, std::ptr::null());
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
@@ -2190,13 +2265,12 @@ mod renderer {
                         layers: 1,
                     };
                     let mut framebuffer: Handle = NULL;
-                    if vkCreateFramebuffer(
+                    if failed!(vkCreateFramebuffer(
                         self.device,
                         &fb_info,
                         std::ptr::null(),
                         &mut framebuffer,
-                    ) != OK
-                    {
+                    )) {
                         // Every framebuffer made so far rides in a
                         // slot's second half; free them all, not none.
                         let mut made: Vec<Handle> = views
@@ -2236,13 +2310,12 @@ mod renderer {
                 };
                 for _ in &views {
                     let mut semaphore: Handle = NULL;
-                    if vkCreateSemaphore(
+                    if failed!(vkCreateSemaphore(
                         self.device,
                         &semaphore_info,
                         std::ptr::null(),
                         &mut semaphore,
-                    ) != OK
-                        || semaphore.is_null()
+                    )) || semaphore.is_null()
                     {
                         for done in rendered.drain(..) {
                             vkDestroySemaphore(self.device, done, std::ptr::null());
@@ -2369,8 +2442,6 @@ mod renderer {
             // SAFETY: shader bytes are the checked-in SPIR-V; every create
             // is checked and a failure destroys what was made.
             unsafe {
-                // Stage and VkResult on failure: what the driver
-                // rejected is the first thing a device report shows.
                 let shader = |bytes: &[u8], stage: &str| -> Option<Handle> {
                     if !bytes.len().is_multiple_of(4) || bytes.is_empty() {
                         return None;
@@ -2383,17 +2454,14 @@ mod renderer {
                         code: bytes.as_ptr(),
                     };
                     let mut module: Handle = NULL;
-                    let made = vkCreateShaderModule(
+                    if failed!(vkCreateShaderModule(
                         self.device,
                         &info as *const ShaderModuleCreateInfo as *const c_void,
                         std::ptr::null(),
                         &mut module,
-                    );
-                    if made != OK || module.is_null() {
-                        crate::jni::log_line(&format!(
-                            "vulkan: {} {stage} shader module failed VkResult={made}",
-                            spec.name
-                        ));
+                    )) || module.is_null()
+                    {
+                        self.log(&format!("vulkan: {} {stage} shader failed", spec.name));
                         return None;
                     }
                     Some(module)
@@ -2524,17 +2592,14 @@ mod renderer {
                     push_constants: &push_constants,
                 };
                 let mut layout: Handle = NULL;
-                let made = vkCreatePipelineLayout(
+                if failed!(vkCreatePipelineLayout(
                     self.device,
                     &layout_info,
                     std::ptr::null(),
                     &mut layout,
-                );
-                if made != OK || layout.is_null() {
-                    crate::jni::log_line(&format!(
-                        "vulkan: {} pipeline layout failed VkResult={made}",
-                        spec.name
-                    ));
+                )) || layout.is_null()
+                {
+                    self.log(&format!("vulkan: {} pipeline layout failed", spec.name));
                     fail(self.device, vert, frag);
                     return None;
                 }
@@ -2560,20 +2625,17 @@ mod renderer {
                     base_pipeline_index: -1,
                 };
                 let mut pipeline: Handle = NULL;
-                let created = vkCreateGraphicsPipelines(
+                let failed = failed!(vkCreateGraphicsPipelines(
                     self.device,
                     self.pipelines,
                     1,
                     &info,
                     std::ptr::null(),
                     &mut pipeline,
-                );
+                ));
                 fail(self.device, vert, frag);
-                if created != OK || pipeline.is_null() {
-                    crate::jni::log_line(&format!(
-                        "vulkan: {} pipeline failed VkResult={created}",
-                        spec.name
-                    ));
+                if failed || pipeline.is_null() {
+                    self.log(&format!("vulkan: {} pipeline failed", spec.name));
                     vkDestroyPipelineLayout(self.device, layout, std::ptr::null());
                     return None;
                 }
@@ -2611,8 +2673,12 @@ mod renderer {
                     queue_family_index: self.family,
                 };
                 let mut pool: Handle = NULL;
-                if vkCreateCommandPool(self.device, &pool_info, std::ptr::null(), &mut pool) != OK
-                    || pool.is_null()
+                if failed!(vkCreateCommandPool(
+                    self.device,
+                    &pool_info,
+                    std::ptr::null(),
+                    &mut pool
+                )) || pool.is_null()
                 {
                     return false;
                 }
@@ -2671,13 +2737,12 @@ mod renderer {
                     bindings: &binding,
                 };
                 let mut layout: Handle = NULL;
-                if vkCreateDescriptorSetLayout(
+                if failed!(vkCreateDescriptorSetLayout(
                     self.device,
                     &layout_info,
                     std::ptr::null(),
                     &mut layout,
-                ) != OK
-                    || layout.is_null()
+                )) || layout.is_null()
                 {
                     return false;
                 }
@@ -2703,8 +2768,12 @@ mod renderer {
                     unnormalized_coordinates: 0,
                 };
                 let mut sampler: Handle = NULL;
-                if vkCreateSampler(self.device, &sampler_info, std::ptr::null(), &mut sampler) != OK
-                    || sampler.is_null()
+                if failed!(vkCreateSampler(
+                    self.device,
+                    &sampler_info,
+                    std::ptr::null(),
+                    &mut sampler
+                )) || sampler.is_null()
                 {
                     self.drop_descriptors();
                     return false;
@@ -2727,9 +2796,12 @@ mod renderer {
                     pool_sizes: sizes.as_ptr(),
                 };
                 let mut pool: Handle = NULL;
-                if vkCreateDescriptorPool(self.device, &pool_info, std::ptr::null(), &mut pool)
-                    != OK
-                    || pool.is_null()
+                if failed!(vkCreateDescriptorPool(
+                    self.device,
+                    &pool_info,
+                    std::ptr::null(),
+                    &mut pool
+                )) || pool.is_null()
                 {
                     self.drop_descriptors();
                     return false;
@@ -2752,15 +2824,13 @@ mod renderer {
         // texture and the descriptor objects behind them.
         unsafe fn drop_descriptors(&mut self) {
             // SAFETY: the device is idle first, so no set is freed
-            // under a pending draw; null fields are skipped. The
-            // idle's result goes unchecked on purpose: teardown
-            // proceeds regardless (on a lost device the destroys
-            // are driver-tolerated no-ops), with no retry loop.
+            // under a pending draw; null fields are skipped. If
+            // the wait fails, as on a lost device, the teardown goes on.
             unsafe {
                 if self.device.is_null() {
                     return;
                 }
-                vkDeviceWaitIdle(self.device);
+                self.idle();
                 for entry in std::mem::take(&mut self.textures).into_values() {
                     self.destroy_entry_handles(&entry);
                 }
@@ -2808,10 +2878,9 @@ mod renderer {
         // the frame naming it has not been recorded), then its
         // handles die and the pure cache forgets it.
         unsafe fn destroy_texture(&mut self, key: TextureKey) {
-            // SAFETY: as above. The idle's result is unchecked as
-            // in the drop paths: eviction proceeds either way.
+            // SAFETY: as above. The eviction goes on if the wait fails.
             unsafe {
-                vkDeviceWaitIdle(self.device);
+                self.idle();
                 if let Some(entry) = self.textures.remove(&key) {
                     self.destroy_entry_handles(&entry);
                 }
@@ -2882,8 +2951,12 @@ mod renderer {
                     queue_family_index_count: 0,
                     queue_family_indices: std::ptr::null(),
                 };
-                if vkCreateBuffer(device, &buffer_info, std::ptr::null(), &mut staging) != OK
-                    || staging.is_null()
+                if failed!(vkCreateBuffer(
+                    device,
+                    &buffer_info,
+                    std::ptr::null(),
+                    &mut staging
+                )) || staging.is_null()
                 {
                     return None;
                 }
@@ -2893,6 +2966,7 @@ mod renderer {
                     .find_memory(&requirements, VISIBLE_AND_COHERENT)
                     .or_else(|| self.find_memory(&requirements, 0))
                 else {
+                    missing("type of memory");
                     fail(
                         image,
                         memory,
@@ -2910,8 +2984,12 @@ mod renderer {
                     allocation_size: requirements.size,
                     memory_type_index: host,
                 };
-                if vkAllocateMemory(device, &mem_info, std::ptr::null(), &mut staging_memory) != OK
-                    || staging_memory.is_null()
+                if failed!(vkAllocateMemory(
+                    device,
+                    &mem_info,
+                    std::ptr::null(),
+                    &mut staging_memory
+                )) || staging_memory.is_null()
                 {
                     fail(
                         image,
@@ -2924,7 +3002,7 @@ mod renderer {
                     );
                     return None;
                 }
-                if vkBindBufferMemory(device, staging, staging_memory, 0) != OK {
+                if failed!(vkBindBufferMemory(device, staging, staging_memory, 0)) {
                     fail(
                         image,
                         memory,
@@ -2937,8 +3015,14 @@ mod renderer {
                     return None;
                 }
                 let mut mapped: *mut c_void = std::ptr::null_mut();
-                if vkMapMemory(device, staging_memory, 0, u64::MAX, 0, &mut mapped) != OK
-                    || mapped.is_null()
+                if failed!(vkMapMemory(
+                    device,
+                    staging_memory,
+                    0,
+                    u64::MAX,
+                    0,
+                    &mut mapped
+                )) || mapped.is_null()
                 {
                     fail(
                         image,
@@ -2978,8 +3062,12 @@ mod renderer {
                     queue_family_indices: std::ptr::null(),
                     initial_layout: 0,
                 };
-                if vkCreateImage(device, &image_info, std::ptr::null(), &mut image) != OK
-                    || image.is_null()
+                if failed!(vkCreateImage(
+                    device,
+                    &image_info,
+                    std::ptr::null(),
+                    &mut image
+                )) || image.is_null()
                 {
                     fail(
                         image,
@@ -2998,6 +3086,7 @@ mod renderer {
                     .find_memory(&img_requirements, DEVICE_LOCAL)
                     .or_else(|| self.find_memory(&img_requirements, 0))
                 else {
+                    missing("type of memory");
                     fail(
                         image,
                         memory,
@@ -3015,9 +3104,13 @@ mod renderer {
                     allocation_size: img_requirements.size,
                     memory_type_index: local,
                 };
-                if vkAllocateMemory(device, &img_mem_info, std::ptr::null(), &mut memory) != OK
-                    || memory.is_null()
-                    || vkBindImageMemory(device, image, memory, 0) != OK
+                if failed!(vkAllocateMemory(
+                    device,
+                    &img_mem_info,
+                    std::ptr::null(),
+                    &mut memory
+                )) || memory.is_null()
+                    || failed!(vkBindImageMemory(device, image, memory, 0))
                 {
                     fail(
                         image,
@@ -3031,7 +3124,7 @@ mod renderer {
                     return None;
                 }
                 let commands = self.upload_commands;
-                if vkResetCommandBuffer(commands, 0) != OK {
+                if failed!(vkResetCommandBuffer(commands, 0)) {
                     fail(
                         image,
                         memory,
@@ -3049,7 +3142,7 @@ mod renderer {
                     flags: 0,
                     inheritance: std::ptr::null(),
                 };
-                if vkBeginCommandBuffer(commands, &begin) != OK {
+                if failed!(vkBeginCommandBuffer(commands, &begin)) {
                     fail(
                         image,
                         memory,
@@ -3128,7 +3221,7 @@ mod renderer {
                     1,
                     &second,
                 );
-                if vkEndCommandBuffer(commands) != OK {
+                if failed!(vkEndCommandBuffer(commands)) {
                     fail(
                         image,
                         memory,
@@ -3151,7 +3244,7 @@ mod renderer {
                     signal_count: 0,
                     signals: std::ptr::null(),
                 };
-                if vkQueueSubmit(self.queue, 1, &submit, NULL) != OK {
+                if failed!(vkQueueSubmit(self.queue, 1, &submit, NULL)) {
                     fail(
                         image,
                         memory,
@@ -3163,7 +3256,7 @@ mod renderer {
                     );
                     return None;
                 }
-                if vkDeviceWaitIdle(device) != OK {
+                if failed!(vkDeviceWaitIdle(device)) {
                     // The copy may still be in flight on a lost
                     // device: destroying the staging buffer, the
                     // image or its memory underneath it is unsafe,
@@ -3182,8 +3275,12 @@ mod renderer {
                     components: super::TEXTURE_COMPONENTS,
                     subresource_range: SubresourceRange::whole(COLOR_ASPECT),
                 };
-                if vkCreateImageView(device, &view_info, std::ptr::null(), &mut view) != OK
-                    || view.is_null()
+                if failed!(vkCreateImageView(
+                    device,
+                    &view_info,
+                    std::ptr::null(),
+                    &mut view
+                )) || view.is_null()
                 {
                     fail(
                         image,
@@ -3203,7 +3300,8 @@ mod renderer {
                     descriptor_set_count: 1,
                     set_layouts: &self.desc_layout,
                 };
-                if vkAllocateDescriptorSets(device, &alloc_info, &mut set) != OK || set.is_null() {
+                if failed!(vkAllocateDescriptorSets(device, &alloc_info, &mut set)) || set.is_null()
+                {
                     fail(
                         image,
                         memory,
@@ -3340,19 +3438,23 @@ mod renderer {
             // instead of reusing possibly-signaled semaphores.
             unsafe {
                 use super::DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
+                let lacking = |what| {
+                    missing(what);
+                    Fallback
+                };
                 if !self.now.is_ready() {
-                    return Fallback;
+                    return lacking("commands");
                 }
                 let Some(quads) = self.now.quads.as_ref() else {
-                    return Fallback;
+                    return lacking("buffer for the shapes");
                 };
                 let Some(swapchain) = self.swapchain.as_deref() else {
-                    return Fallback;
+                    return lacking("swapchain");
                 };
                 let target = match (scene, swapchain.scene.as_ref()) {
                     (None, _) => None,
                     (Some(scene), Some(target)) => Some((scene, target)),
-                    (Some(_), None) => return Fallback,
+                    (Some(_), None) => return lacking("depth buffer"),
                 };
                 // Every run's set must be resident before acquiring an
                 // image: pure bookkeeping, and a miss here has spent
@@ -3361,7 +3463,7 @@ mod renderer {
                 // than draw with a stale handle.
                 let white = match self.white.as_deref() {
                     Some(white) => white.set,
-                    None => return Fallback,
+                    None => return lacking("white image"),
                 };
                 let mut run_sets: Vec<Handle> = Vec::with_capacity(batch.runs.len());
                 for run in &batch.runs {
@@ -3369,24 +3471,28 @@ mod renderer {
                         None => white,
                         Some(TextureKey::LETTERS) => match self.texts.set() {
                             Some(set) => set,
-                            None => return Fallback,
+                            None => return lacking("image of the texts"),
                         },
                         Some(key) => match self.textures.get(&key) {
                             Some(entry) => entry.set,
-                            None => return Fallback,
+                            None => return lacking("image of a sprite"),
                         },
                     };
                     run_sets.push(set);
                 }
                 let mut image = 0u32;
-                let acquired = classify_acquire((self.extensions.acquire_next_image)(
+                let result = (self.extensions.acquire_next_image)(
                     self.device,
                     swapchain.handle,
                     WAIT_NS,
                     self.now.image_ready,
                     NULL,
                     &mut image,
-                ));
+                );
+                let acquired = classify_acquire(result);
+                if matches!(acquired, Skip | Fallback) {
+                    fault::note(Fault::Call("vkAcquireNextImageKHR", result));
+                }
                 let suboptimal = acquired == PresentedRecreate;
                 match acquired {
                     Presented | PresentedRecreate => {}
@@ -3395,7 +3501,7 @@ mod renderer {
                     Fallback => return Fallback,
                 }
                 if image as usize >= swapchain.views.len() {
-                    return Fallback;
+                    return lacking("such image in the swapchain");
                 }
                 let acquired = Instant::now();
                 if let Some(gpu) = self.gpu_time() {
@@ -3406,7 +3512,7 @@ mod renderer {
                     quads.mapped.cast::<Quad>(),
                     batch.quads.len(),
                 );
-                if vkResetCommandBuffer(self.now.commands, 0) != OK {
+                if failed!(vkResetCommandBuffer(self.now.commands, 0)) {
                     return Fallback;
                 }
                 let begin = CommandBufferBeginInfo {
@@ -3415,7 +3521,7 @@ mod renderer {
                     flags: 0,
                     inheritance: std::ptr::null(),
                 };
-                if vkBeginCommandBuffer(self.now.commands, &begin) != OK {
+                if failed!(vkBeginCommandBuffer(self.now.commands, &begin)) {
                     return Fallback;
                 }
                 // To read the clock takes some of the time that it saves. An odd
@@ -3434,7 +3540,7 @@ mod renderer {
                     ),
                     Some((_, target)) => match target.pass(image as usize) {
                         Some(pass) => pass,
-                        None => return Fallback,
+                        None => return lacking("pipelines for the meshes"),
                     },
                 };
                 let clears = [ClearValue { color: batch.clear }, scene::CLEAR_DEPTH];
@@ -3488,7 +3594,7 @@ mod renderer {
                 if timed {
                     self.stop_clock();
                 }
-                if vkEndCommandBuffer(self.now.commands) != OK {
+                if failed!(vkEndCommandBuffer(self.now.commands)) {
                     return Fallback;
                 }
                 let rendered = swapchain.rendered[image as usize];
@@ -3505,10 +3611,10 @@ mod renderer {
                     signals: &rendered,
                 };
                 let recorded = acquired.elapsed();
-                if vkResetFences(self.device, 1, &self.now.done) != OK {
+                if failed!(vkResetFences(self.device, 1, &self.now.done)) {
                     return Fallback;
                 }
-                if vkQueueSubmit(self.queue, 1, &submit, self.now.done) != OK {
+                if failed!(vkQueueSubmit(self.queue, 1, &submit, self.now.done)) {
                     return Fallback;
                 }
                 self.texts.letters.submitted(copied);
@@ -3523,10 +3629,13 @@ mod renderer {
                     images: &image,
                     results: std::ptr::null_mut(),
                 };
-                let outcome = classify_present(
-                    (self.extensions.queue_present)(self.queue, &present),
-                    suboptimal,
-                );
+                let result = (self.extensions.queue_present)(self.queue, &present);
+                let outcome = classify_present(result, suboptimal);
+                if outcome == Fallback {
+                    // Before the wait, which would hide it.
+                    fault::note(Fault::Call("vkQueuePresentKHR", result));
+                    return Fallback;
+                }
                 // A program in time waits for the end of its frame, as a second
                 // one would only be shown later. A timeout here means the
                 // sync objects are in an unknown state, so they are
@@ -3549,11 +3658,10 @@ mod renderer {
         // SAFETY: same contract as `make_swapchain`.
         unsafe fn drop_swapchain(&mut self) {
             // SAFETY: the device is idle first; handles are dropped once.
-            // The idle checks nothing: a lost device still tears
-            // down here, the destroys are no-ops for it, and no
-            // retry waits on a device that may never answer.
+            // If the wait fails, as on a lost device, the teardown goes
+            // on: the destroys are no-ops for it.
             unsafe {
-                vkDeviceWaitIdle(self.device);
+                self.idle();
                 if let Some(mut swapchain) = self.swapchain.take() {
                     if let Some(scene) = swapchain.scene.take() {
                         self.destroy_scene_target(&scene);
@@ -3804,6 +3912,8 @@ mod renderer {
     }
 
     fn fallback(surface: &Surface, renderer: &mut Renderer, reason: &str) {
+        // Before the teardown, which may fail too.
+        renderer.log(&explained(&format!("vulkan: Canvas fallback: {reason}")));
         // SAFETY: the render thread owns these handles.
         unsafe {
             // The swapchain goes first: its teardown waits for the
@@ -3815,7 +3925,6 @@ mod renderer {
         }
         renderer.want(false);
         ACTIVE.store(false, Ordering::SeqCst);
-        renderer.log(&format!("vulkan: {reason}; Canvas fallback"));
         // For Java, if it was taken before the failure.
         surface.show_again();
     }
@@ -3824,12 +3933,11 @@ mod renderer {
     fn refuse(surface: &Surface, renderer: &mut Renderer, frame: &Arc<Frame>, reason: String) {
         // The frames before it end first.
         // SAFETY: the render thread owns these handles.
-        let _ = unsafe { renderer.settle_both() };
-        surface.refuse(frame);
-        if !renderer.refusals.contains(&reason) {
-            renderer.log(&format!("vulkan: Canvas draws a frame ({reason})"));
-            renderer.refusals.push(reason);
+        if !unsafe { renderer.settle_both() } {
+            renderer.log_once(explained("vulkan: a frame does not end"));
         }
+        surface.refuse(frame);
+        renderer.log_once(format!("vulkan: Canvas draws a frame ({reason})"));
     }
 
     // SAFETY: `renderer` is owned by the render thread calling this.
@@ -3842,17 +3950,10 @@ mod renderer {
             if renderer.window.is_none() {
                 // No window to present on yet: unready, so the caller
                 // keeps the Java painter instead of parking presents.
+                missing("window yet");
                 return false;
             }
-            if !renderer.make_frame() {
-                renderer.log("vulkan: command or vertex setup failed");
-                return false;
-            }
-            if !renderer.make_swapchain() {
-                renderer.log("vulkan: swapchain setup failed");
-                return false;
-            }
-            true
+            renderer.make_frame() && renderer.make_swapchain()
         }
     }
 
@@ -3925,19 +4026,24 @@ mod renderer {
                 let ok = match renderer.as_mut() {
                     Some(renderer) if super::set_token_current(token) => {
                         // SAFETY: the render thread reads its window.
-                        let ready =
-                            on && unsafe { prepare(renderer) } && super::set_token_current(token);
+                        let prepared = on && unsafe { prepare(renderer) };
+                        let ready = prepared && super::set_token_current(token);
                         if ready {
                             renderer.announced = false;
-                            renderer.refusals.clear();
+                            renderer.said.clear();
                         }
                         renderer.want(ready);
                         ACTIVE.store(ready, Ordering::SeqCst);
+                        if on && !prepared {
+                            renderer.log_once(explained("vulkan: not on"));
+                        } else if on && !ready {
+                            renderer.log_once("vulkan: not on: it took too long".into());
+                        }
                         if !ready {
                             // SAFETY: the render thread owns the handles, and
                             // no frame uses them after the wait.
                             unsafe {
-                                vkDeviceWaitIdle(renderer.device);
+                                renderer.idle();
                                 renderer.drop_scene_buffers();
                             }
                         }
@@ -3997,7 +4103,8 @@ mod renderer {
         let pen = crate::jni::pen();
         let mut renderer = Renderer::new();
         if renderer.is_none() {
-            crate::jni::log_line("vulkan: no instance or device; Canvas fallback");
+            let reason = explained("vulkan: Canvas fallback: no instance or device");
+            crate::jni::log_line(&reason);
         }
         'outer: loop {
             if session_now() != session {
@@ -4160,7 +4267,10 @@ mod renderer {
                         }
                     }
                     // After the second that the acquire waited.
-                    Skip => surface.show_again(),
+                    Skip => {
+                        renderer.log_once(explained("vulkan: a frame waits"));
+                        surface.show_again();
+                    }
                     Recreate => {
                         // SAFETY: as above.
                         let ready = unsafe { recreate(renderer) };

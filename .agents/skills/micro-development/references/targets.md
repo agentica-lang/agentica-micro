@@ -267,6 +267,9 @@ quads grows, so no number of shapes is refused. A runtime failure (no
 Vulkan, no usable format, no memory, a texture that will not upload)
 turns the mode off until the program asks again or a new run begins,
 so unsupported devices always run.
+The log has the GPU, its driver and its Vulkan when the renderer starts, and the
+reason of each failure with the call and its `VkResult` by name
+(`renderer/fault.rs`): a new call goes through `failed!`.
 Polygon work is bounded too: past 2,048 points a polygon is refused,
 and the segment-crossing check that catches crossed polygons runs only
 up to 512 points — a crossed polygon larger than that may fill

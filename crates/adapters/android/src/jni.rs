@@ -1004,7 +1004,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
         // unused as the handle drops.
         let window = unsafe { ANativeWindow_fromSurface(env, surface) };
         if window.is_null() {
-            log("vulkan: no native window; Canvas fallback");
+            log("vulkan: Canvas fallback: no native window");
             no_window();
             return;
         }
