@@ -15,7 +15,7 @@ use super::{
 };
 
 // `VkPipelineStageFlagBits` and `VkQueryResultFlagBits`.
-const COLOR_OUTPUT: u32 = 0x400;
+pub(super) const COLOR_OUTPUT: u32 = 0x400;
 const BOTTOM: u32 = 0x2000;
 const BITS_64: u32 = 0x1;
 

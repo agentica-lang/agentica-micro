@@ -2,9 +2,9 @@
 
 use super::scene::HostBuffer;
 use super::{
-    BufferImageCopy, Extent3d, Handle, ImageMemoryBarrier, Offset3d, Renderer, SubresourceLayers,
-    SubresourceRange, TextureEntry, Trouble, vkCmdCopyBufferToImage, vkCmdPipelineBarrier,
-    vkDeviceWaitIdle,
+    BufferImageCopy, COLOR_ASPECT, Extent3d, Handle, ImageMemoryBarrier, Offset3d, Renderer,
+    SubresourceLayers, SubresourceRange, TextureEntry, Trouble, vkCmdCopyBufferToImage,
+    vkCmdPipelineBarrier, vkDeviceWaitIdle,
 };
 use crate::gpu::TextureKey;
 use crate::letters::{COLUMNS, Letters, ROWS};
@@ -71,7 +71,7 @@ impl Renderer {
                 buffer_row_length: 0,
                 buffer_image_height: 0,
                 image_subresource: SubresourceLayers {
-                    aspect_mask: 0x1,
+                    aspect_mask: COLOR_ASPECT,
                     mip_level: 0,
                     base_array_layer: 0,
                     layer_count: 1,
@@ -100,13 +100,7 @@ impl Renderer {
                 src_queue_family_index: u32::MAX,
                 dst_queue_family_index: u32::MAX,
                 image: image.image,
-                subresource_range: SubresourceRange {
-                    aspect_mask: 0x1,
-                    base_mip_level: 0,
-                    level_count: 1,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                },
+                subresource_range: SubresourceRange::whole(COLOR_ASPECT),
             };
             let none = std::ptr::null();
             // SAFETY: as this function; the barrier lives until it returns.

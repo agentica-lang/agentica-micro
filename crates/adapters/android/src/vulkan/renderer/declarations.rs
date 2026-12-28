@@ -1,9 +1,11 @@
 //! The declarations of this adapter against those of `ash`, which come from the
 //! registry of Vulkan. The sources are read too: a struct or a function that is
-//! in no table fails, and so does a number with another value than its name here.
-//! Not seen: the numbers in the arguments of a call.
+//! in no table fails, and so does a number with no row or with another value. A
+//! row may have several values, and each is good wherever its name appears. Not
+//! seen: numbers in the arguments of a call, and locals.
 
-use std::collections::BTreeSet;
+use std::any::type_name;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::{align_of, offset_of, size_of};
 
 use ash::vk;
@@ -12,15 +14,15 @@ use super::scene::{DepthState, vkCmdBindIndexBuffer, vkCmdDrawIndexed, vkCmdPush
 use super::*;
 use crate::gpu::Turn;
 
-const SOURCES: [&str; 4] = [
-    include_str!("../../vulkan.rs"),
-    include_str!("flight.rs"),
-    include_str!("letters.rs"),
-    include_str!("scene.rs"),
+const SOURCES: [(&str, &str); 4] = [
+    ("vulkan.rs", include_str!("../../vulkan.rs")),
+    ("flight.rs", include_str!("flight.rs")),
+    ("letters.rs", include_str!("letters.rs")),
+    ("scene.rs", include_str!("scene.rs")),
 ];
 
-/// Where a field starts, and its size.
-type Place = (usize, usize);
+/// Where a field starts, its size, and whether it is of floats.
+type Place = (usize, usize, bool);
 
 struct Struct {
     name: &'static str,
@@ -33,6 +35,11 @@ struct Struct {
 
 fn size<S, F>(_: fn(&S) -> &F) -> usize {
     size_of::<F>()
+}
+
+fn floats<S, F>(_: fn(&S) -> &F) -> bool {
+    let name = type_name::<F>();
+    name.contains("f32") && !name.contains('*')
 }
 
 macro_rules! structs {
@@ -50,7 +57,11 @@ macro_rules! structs {
                 ],
                 fields: vec![$((
                     stringify!($field),
-                    (offset_of!($ours, $field), size::<$ours, _>(|it| &it.$field)),
+                    (
+                        offset_of!($ours, $field),
+                        size::<$ours, _>(|it| &it.$field),
+                        floats::<$ours, _>(|it| &it.$field),
+                    ),
                     structs!(@$theirs $field $(: $first $(. $in)? $(+ $more)?)?),
                 )),*],
                 tag: None,
@@ -63,6 +74,7 @@ macro_rules! structs {
             offset_of!(vk::$theirs, $first $(. $in)?),
             size::<vk::$theirs, _>(|it| &it.$first $(. $in)?)
                 $(+ size::<vk::$theirs, _>(|it| &it.$more))?,
+            floats::<vk::$theirs, _>(|it| &it.$first $(. $in)?),
         )
     };
 }
@@ -275,7 +287,7 @@ macro_rules! pointer {
 macro_rules! functions {
     ($($p:tt $($ours:ident = $theirs:ident)*;)*) => {
         [$($((
-            stringify!($ours),
+            (stringify!($ours), stringify!($theirs)),
             sizes(|()| $ours as pointer!("C" $p)),
             sizes(|it: vk::$theirs| it as pointer!("system" $p)),
         )),*),*]
@@ -286,14 +298,15 @@ macro_rules! extensions {
     ($($p:tt $($ours:ident = $theirs:ident)*;)*) => {{
         let _ = |it: Extensions| { let Extensions { $($($ours: _),*),* } = it; };
         [$($((
-            stringify!($ours),
+            (stringify!($ours), stringify!($theirs)),
             sizes(|it: Extensions| it.$ours as pointer!("C" $p)),
             sizes(|it: vk::$theirs| it as pointer!("system" $p)),
         )),*),*]
     }};
 }
 
-type Function = (&'static str, Vec<usize>, Vec<usize>);
+/// Its name here and in `ash`, and the sizes of both.
+type Function = ((&'static str, &'static str), Vec<usize>, Vec<usize>);
 
 #[rustfmt::skip]
 fn linked_functions() -> Vec<Function> {
@@ -397,6 +410,13 @@ fn numbers() -> Vec<Number> {
         "DEPTH_FORMATS" [Format::D32_SFLOAT, Format::X8_D24_UNORM_PACK32];
         "TEXTURE_COMPONENTS" [ComponentSwizzle::IDENTITY, ComponentSwizzle::IDENTITY,
             ComponentSwizzle::IDENTITY, ComponentSwizzle::IDENTITY];
+        "GRAPHICS_QUEUE" [QueueFlags::GRAPHICS];
+        "SAMPLED_FEATURE" [FormatFeatureFlags::SAMPLED_IMAGE];
+        "COLOR_ASPECT" [ImageAspectFlags::COLOR];
+        "DEPTH_ASPECT" [ImageAspectFlags::DEPTH];
+        "COMPOSITE_ALPHAS" [CompositeAlphaFlagsKHR::OPAQUE, CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
+            CompositeAlphaFlagsKHR::POST_MULTIPLIED, CompositeAlphaFlagsKHR::INHERIT];
+        "VIEWPORT_AND_SCISSOR" [DynamicState::VIEWPORT, DynamicState::SCISSOR];
         "STAGE_VERTEX" [ShaderStageFlags::VERTEX];
         "STAGE_FRAGMENT" [ShaderStageFlags::FRAGMENT];
         "USAGE_COLOR_ATTACHMENT" [ImageUsageFlags::COLOR_ATTACHMENT];
@@ -435,6 +455,7 @@ fn numbers() -> Vec<Number> {
             or [ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL];
         "BufferCreateInfo.usage" [BufferUsageFlags::TRANSFER_SRC];
         "BufferCreateInfo.sharing_mode" [SharingMode::EXCLUSIVE];
+        "ColorBlendState.logic_op" [LogicOp::CLEAR];
         "ColorBlendAttachment.src_color_blend" [BlendFactor::SRC_ALPHA];
         "ColorBlendAttachment.dst_color_blend" [BlendFactor::ONE_MINUS_SRC_ALPHA];
         "ColorBlendAttachment.color_blend_op" [BlendOp::ADD];
@@ -451,7 +472,7 @@ fn numbers() -> Vec<Number> {
         "DescriptorSetLayoutBinding.descriptor_type" [DescriptorType::COMBINED_IMAGE_SAMPLER];
         "FenceCreateInfo.flags" [FenceCreateFlags::SIGNALED];
         "ImageCreateInfo.image_type" [ImageType::TYPE_2D];
-        "ImageCreateInfo.format" [Format::B8G8R8A8_UNORM];
+        "TEXTURE_FORMAT" [Format::B8G8R8A8_UNORM];
         "ImageCreateInfo.samples" [SampleCountFlags::TYPE_1];
         "ImageCreateInfo.tiling" [ImageTiling::OPTIMAL];
         "ImageCreateInfo.usage" [ImageUsageFlags::TRANSFER_DST | ImageUsageFlags::SAMPLED];
@@ -465,7 +486,6 @@ fn numbers() -> Vec<Number> {
         "ImageMemoryBarrier.new_layout" [ImageLayout::TRANSFER_DST_OPTIMAL]
             or [ImageLayout::SHADER_READ_ONLY_OPTIMAL];
         "ImageViewCreateInfo.view_type" [ImageViewType::TYPE_2D];
-        "ImageViewCreateInfo.format" [Format::B8G8R8A8_UNORM];
         "InputAssemblyState.topology" [PrimitiveTopology::TRIANGLE_LIST];
         "MultisampleState.samples" [SampleCountFlags::TYPE_1];
         "PipelineSpec.cull_mode" [CullModeFlags::NONE] or [CullModeFlags::BACK];
@@ -478,12 +498,15 @@ fn numbers() -> Vec<Number> {
         "SamplerCreateInfo.address_mode_u" [SamplerAddressMode::CLAMP_TO_EDGE];
         "SamplerCreateInfo.address_mode_v" [SamplerAddressMode::CLAMP_TO_EDGE];
         "SamplerCreateInfo.address_mode_w" [SamplerAddressMode::CLAMP_TO_EDGE];
+        "SamplerCreateInfo.compare_op" [CompareOp::NEVER];
+        "SamplerCreateInfo.border_color" [BorderColor::FLOAT_TRANSPARENT_BLACK];
+        "SubpassDependency.src_access_mask" [AccessFlags::NONE];
         "SubpassDependency.src_stage_mask" [PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
         "SubpassDependency.dst_stage_mask" [PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT];
         "SubpassDependency.dst_access_mask" [AccessFlags::COLOR_ATTACHMENT_WRITE];
         "SubpassDescription.bind_point" [PipelineBindPoint::GRAPHICS];
-        "SubresourceLayers.aspect_mask" [ImageAspectFlags::COLOR];
-        "SubresourceRange.aspect_mask" [ImageAspectFlags::COLOR];
+        "SurfaceFormat.format" [Format::UNDEFINED];
+        "SurfaceFormat.color_space" [ColorSpaceKHR::SRGB_NONLINEAR];
         "SwapchainCreateInfo.sharing_mode" [SharingMode::EXCLUSIVE];
         "VertexBinding.input_rate" [VertexInputRate::VERTEX] or [VertexInputRate::INSTANCE];
         "WriteDescriptorSet.descriptor_type" [DescriptorType::COMBINED_IMAGE_SAMPLER];
@@ -493,6 +516,9 @@ fn numbers() -> Vec<Number> {
 /// `0x2 | 0x4`, or some of them in brackets. `None` for anything else.
 fn read(value: &str) -> Option<Vec<i64>> {
     let one = |number: &str| {
+        if number.trim() == "u32::MAX" {
+            return Some(u32::MAX.into());
+        }
         let number = number.trim().replace('_', "");
         match number.strip_prefix("0x") {
             Some(digits) => i64::from_str_radix(digits, 16).ok(),
@@ -510,13 +536,16 @@ fn read(value: &str) -> Option<Vec<i64>> {
 /// leaves them.
 fn written() -> Vec<(String, Vec<i64>)> {
     let mut found = Vec::new();
-    for source in SOURCES {
+    for (_, source) in SOURCES {
         let mut blocks: Vec<&str> = Vec::new();
         for line in source.lines().map(str::trim) {
             if line.starts_with('}') {
                 blocks.pop();
             }
-            let line = line.strip_prefix("pub(crate) ").unwrap_or(line);
+            let line = ["pub(crate) ", "pub(super) "]
+                .iter()
+                .find_map(|public| line.strip_prefix(public))
+                .unwrap_or(line);
             let constant = line.strip_prefix("const ").and_then(|line| {
                 let (name, value) = line.strip_suffix(';')?.split_once(" = ")?;
                 Some((name.split(':').next()?.to_owned(), value))
@@ -573,7 +602,7 @@ fn structs_are_as_in_the_registry() {
     assert_eq!(offset_of!(DeviceProperties, tick), tick);
 
     let mut declared = BTreeSet::new();
-    for source in SOURCES {
+    for (_, source) in SOURCES {
         for block in source.split("#[repr(C").skip(1) {
             let name = block.split("struct ").nth(1).unwrap_or("");
             declared.extend(name.split([' ', '<']).next());
@@ -589,14 +618,31 @@ fn structs_are_as_in_the_registry() {
 fn functions_are_as_in_the_registry() {
     let linked = linked_functions();
     let mut wrong = Vec::new();
-    for (name, ours, theirs) in linked.iter().chain(&loaded_functions()) {
+    let loaded = loaded_functions();
+    for ((name, _), ours, theirs) in linked.iter().chain(&loaded) {
         if ours != theirs {
             wrong.push(format!("{name}: sizes {ours:?}, not {theirs:?}"));
         }
     }
+    for ((ours, theirs), ..) in &linked {
+        if theirs.strip_prefix("PFN_") != Some(ours) {
+            wrong.push(format!("{ours} is compared with {theirs}"));
+        }
+    }
+    // As in `field: proc(device, b"vkName\0")?`.
+    let loads = SOURCES[0].1.split("Some(Extensions {").nth(1).unwrap_or("");
+    for ((field, theirs), ..) in &loaded {
+        let load = loads.split(&format!(" {field}: ")).nth(1).unwrap_or("");
+        let name = load.split(['"', '\\']).nth(1);
+        if name != theirs.strip_prefix("PFN_") {
+            wrong.push(format!(
+                "{field} loads {name:?} and is compared with {theirs}"
+            ));
+        }
+    }
     assert_none(&wrong);
 
-    let lines = SOURCES.iter().flat_map(|source| source.lines());
+    let lines = SOURCES.iter().flat_map(|source| source.1.lines());
     let declared = lines.filter_map(|line| {
         let (before, rest) = line.split_once("fn vk")?;
         let name = rest.split('(').next()?;
@@ -604,9 +650,23 @@ fn functions_are_as_in_the_registry() {
             .contains(&before.trim())
             .then(|| format!("vk{name}"))
     });
-    let known = linked.iter().map(|it| it.0.to_owned());
+    let known = linked.iter().map(|it| it.0.0.to_owned());
     assert_eq!(declared.collect::<BTreeSet<_>>(), known.collect());
 }
+
+/// The fields that hold a count, a size, an index, a place, a version or a yes
+/// or no, which have no name in Vulkan, by how their names end.
+#[rustfmt::skip]
+const PLAIN: &[&str] = &[
+    "count", "enable", "_layer", "layers", "_level", "levels", "offset", "binding",
+    "_features",
+    "WAIT_NS", "against", "alpha_to_coverage", "alpha_to_one", "attachment",
+    "base_pipeline_index", "bounds_test", "buffer_image_height", "buffer_row_length",
+    "clipped", "depth", "depth_clamp", "discard", "dst_array_element", "dst_subpass",
+    "engine_version", "frames", "height", "initial_data_size", "primitive_restart",
+    "push_constant_bytes", "sample_shading", "statistics", "stencil_test", "subpass",
+    "timestamp_bits", "unnormalized_coordinates", "version", "width", "z",
+];
 
 #[test]
 fn numbers_are_as_in_the_registry() {
@@ -614,25 +674,59 @@ fn numbers_are_as_in_the_registry() {
         let tag = vec![vec![it.tag?]];
         Some((format!("{}.s_type", it.name), tag))
     });
-    let numbers = numbers()
-        .into_iter()
-        .map(|(name, wanted)| (name.to_owned(), wanted));
+    let constants = [
+        ("VULKAN_1_0", vk::API_VERSION_1_0),
+        ("SubpassDependency.src_subpass", vk::SUBPASS_EXTERNAL),
+        (
+            "ImageMemoryBarrier.src_queue_family_index",
+            vk::QUEUE_FAMILY_IGNORED,
+        ),
+        (
+            "ImageMemoryBarrier.dst_queue_family_index",
+            vk::QUEUE_FAMILY_IGNORED,
+        ),
+    ];
+    let constants = constants.map(|(name, value)| (name, vec![vec![value.into()]]));
+    let rows = numbers().into_iter().chain(constants);
+    let rows = rows.map(|(name, wanted)| (name.to_owned(), wanted));
+    let rows: BTreeMap<_, _> = rows.chain(tags).collect();
     let written = written();
     let mut wrong = Vec::new();
-    for (name, wanted) in numbers.chain(tags) {
-        let here: Vec<_> = written
-            .iter()
-            .filter(|it| it.0 == name)
-            .map(|it| &it.1)
-            .collect();
-        for value in here.iter().filter(|value| !wanted.contains(value)) {
-            wrong.push(format!("{name}: {value:?}, not {wanted:?}"));
+    for (name, value) in &written {
+        let field = name.rsplit('.').next().unwrap_or("");
+        match rows.get(name) {
+            Some(wanted) if wanted.contains(value) => {}
+            Some(wanted) => wrong.push(format!("{name}: {value:?}, not {wanted:?}")),
+            None if PLAIN.iter().any(|end| field.ends_with(end))
+                || (field.ends_with("flags") && value == &[0]) => {}
+            None => wrong.push(format!("{name}: {value:?} has no row")),
         }
-        for value in wanted.iter().filter(|value| !here.contains(value)) {
-            wrong.push(format!("{name}: {value:?} is nowhere"));
+    }
+    for (name, wanted) in &rows {
+        for value in wanted {
+            if !written.iter().any(|it| it.0 == *name && it.1 == *value) {
+                wrong.push(format!("{name}: {value:?} is nowhere"));
+            }
         }
     }
     assert_none(&wrong);
+}
+
+#[test]
+fn all_the_sources_are_read() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/vulkan/renderer");
+    let files = std::fs::read_dir(folder).expect("the folder of the renderer");
+    let mut files: BTreeSet<_> = files
+        .map(|file| {
+            file.expect("a file")
+                .file_name()
+                .into_string()
+                .expect("a name")
+        })
+        .collect();
+    assert!(files.remove("declarations.rs"));
+    files.insert("vulkan.rs".into());
+    assert_eq!(files, SOURCES.map(|source| source.0.to_owned()).into());
 }
 
 #[test]

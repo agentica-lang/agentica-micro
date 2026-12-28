@@ -198,7 +198,9 @@ a swapchain the Rust render thread owns. Hand FFI to the NDK
 approval and size for one swapchain); `unsafe` is allowed there and
 in `jni.rs` only. A test on the PC compares the structs, functions and
 numbers with those of `ash` (`renderer/declarations.rs`): a new one needs
-its row there, and the numbers in the arguments of a call are not seen. `gpu.rs` of `crates/adapters/canvas/` is the pure
+its row there. It does not see numbers in the arguments of a call or in
+locals: give them a constant.
+`gpu.rs` of `crates/adapters/canvas/` is the pure
 half: it decodes the frame's words into one batch of quads, the
 instances of one buffer: a shape, a sprite (atlas source rect, rotation
 about the destination centre, tint) or a triangle of a polygon (by
