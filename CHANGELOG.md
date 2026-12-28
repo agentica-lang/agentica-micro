@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- `just android-bundle PROGRAM.agcb` builds an Android app bundle (`.aab`), the
+  format that Google Play takes for new apps.
+- `MICRO_APP_VERSION_CODE` and `MICRO_APP_VERSION` give the app of
+  `just android` its version, and `MICRO_APP_KEY`, `MICRO_APP_KEY_ALIAS` and
+  `MICRO_APP_KEY_PASS` sign it with a key of yours.
+- `MICRO_APP_INTERNET=no` builds that app without the permission for the network.
+
+### Changed
+
+- The Android app targets Android 16 (API 36), as Google Play asks. The build
+  needs the platform `android-36`. Back reaches a program as before.
+
 ## [0.7.0] - 2026-12-26
 
 ### Added
