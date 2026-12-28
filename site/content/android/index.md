@@ -159,6 +159,7 @@ MICRO_APP_VERSION_CODE=2 MICRO_APP_VERSION=1.1.0 just android-bundle counter.agc
 | `MICRO_APP_KEY_ALIAS` | | The name of the key in it |
 | `MICRO_APP_KEY_PASS` | | The password of the key store, and of the key |
 | `MICRO_APP_INTERNET` | `yes` | `no` leaves out the permission: `TCP` and web pages then fail with an error |
+| `MICRO_APP_ORIENTATION` | `any` | `landscape` or `portrait` keeps the app that way, either side up; a tablet with Android 16 can ignore it |
 
 `just android`, `android-run` and `profile-android` take them too. A phone
 refuses an app over one with the same id and another key: remove that one first,
