@@ -380,6 +380,9 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     internet=${MICRO_APP_INTERNET:-yes}
     [[ $internet =~ ^(yes|no)$ ]] ||
         { printf 'MICRO_APP_INTERNET is not yes or no: %s\n' "$internet" >&2; exit 2; }
+    orientation=${MICRO_APP_ORIENTATION:-any}
+    [[ $orientation =~ ^(any|landscape|portrait)$ ]] ||
+        { printf 'MICRO_APP_ORIENTATION is not any, landscape or portrait: %s\n' "$orientation" >&2; exit 2; }
     key=${MICRO_APP_KEY:-}
     if [ -n "$key" ]; then
         key=$(cd {{quote(invocation_directory())}} && realpath -m -- "$key")
@@ -463,6 +466,11 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     fi
     if [ "$internet" = no ]; then
         edit '<uses-permission android:name="android.permission.INTERNET" />' ''
+    fi
+    if [ "$orientation" != any ]; then
+        # `sensor`: either way up, as the phone is held.
+        edit 'android:screenOrientation="unspecified"' \
+            "android:screenOrientation=\"sensor${orientation^}\""
     fi
     printf '%s\n' "$text" > "$manifest"
     "$tools/aapt2" link -I "$platform" --manifest "$manifest" \
