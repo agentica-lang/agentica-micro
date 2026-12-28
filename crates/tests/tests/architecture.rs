@@ -51,6 +51,9 @@ const EXTERNAL: &[(&str, &str)] = &[
     ("micro-qemu", "embedded-alloc"),
 ];
 
+/// The external crates that only the tests of a crate may use.
+const DEV_EXTERNAL: &[(&str, &str)] = &[("micro-android", "ash")];
+
 /// The crates with a workspace of their own, which the root excludes.
 const EXCLUDED: &[&str] = &["crates/adapters/esp32s3", "crates/adapters/qemu"];
 
@@ -132,7 +135,7 @@ fn graph_of(dir: &Path, manifest: Option<&Path>, kinds: &str) -> Graph {
 }
 
 /// The breaches of the rule: an unknown crate, a crate in another folder, an
-/// edge that is not allowed, a dev edge to anything but the testkit.
+/// edge that is not allowed, a dev edge that is not to the testkit nor listed.
 fn violations(prod: &Graph, dev: &Graph) -> Vec<String> {
     let mut out = Vec::new();
     for (name, (folder, deps)) in prod {
@@ -151,7 +154,9 @@ fn violations(prod: &Graph, dev: &Graph) -> Vec<String> {
     }
     for (name, (_, deps)) in dev {
         for dep in deps.iter().filter(|d| *d != "micro-testkit") {
-            out.push(format!("{name} dev-depends on {dep}"));
+            if !DEV_EXTERNAL.contains(&(name.as_str(), dep.as_str())) {
+                out.push(format!("{name} dev-depends on {dep}"));
+            }
         }
     }
     out

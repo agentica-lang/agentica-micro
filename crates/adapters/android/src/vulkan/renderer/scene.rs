@@ -37,16 +37,16 @@ pub(super) const CLEAR_DEPTH: ClearValue = ClearValue {
 /// `VkPipelineDepthStencilStateCreateInfo`, with no stencil.
 #[repr(C)]
 pub(super) struct DepthState {
-    s_type: i32,
-    next: *const c_void,
-    flags: u32,
-    test: u32,
-    write: u32,
-    compare: i32,
-    bounds_test: u32,
-    stencil_test: u32,
-    stencil: [u32; 14],
-    bounds: [f32; 2],
+    pub(super) s_type: i32,
+    pub(super) next: *const c_void,
+    pub(super) flags: u32,
+    pub(super) test: u32,
+    pub(super) write: u32,
+    pub(super) compare: i32,
+    pub(super) bounds_test: u32,
+    pub(super) stencil_test: u32,
+    pub(super) stencil: [u32; 14],
+    pub(super) bounds: [f32; 2],
 }
 
 const _: () = {
@@ -60,7 +60,7 @@ const _: () = {
 impl DepthState {
     /// `on` tests and writes (what is less is nearer); off does neither.
     fn new(on: bool) -> Self {
-        Self {
+        DepthState {
             s_type: 25,
             next: std::ptr::null(),
             flags: 0,
@@ -84,10 +84,15 @@ struct PushedView {
     ambient: [f32; 4],
 }
 
-#[link(name = "vulkan")]
+#[cfg_attr(target_os = "android", link(name = "vulkan"))]
 unsafe extern "C" {
-    fn vkCmdBindIndexBuffer(commands: Handle, buffer: Handle, offset: u64, index_type: i32);
-    fn vkCmdPushConstants(
+    pub(super) fn vkCmdBindIndexBuffer(
+        commands: Handle,
+        buffer: Handle,
+        offset: u64,
+        index_type: i32,
+    );
+    pub(super) fn vkCmdPushConstants(
         commands: Handle,
         layout: Handle,
         stage_flags: u32,
@@ -95,7 +100,7 @@ unsafe extern "C" {
         size: u32,
         values: *const c_void,
     );
-    fn vkCmdDrawIndexed(
+    pub(super) fn vkCmdDrawIndexed(
         commands: Handle,
         index_count: u32,
         instance_count: u32,

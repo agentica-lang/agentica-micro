@@ -18,3 +18,7 @@ micro-hosted.workspace = true
 micro-link.workspace = true
 micro-ports.workspace = true
 micro-vm = { workspace = true, features = ["http"] }
+
+# The Vulkan declarations are compared with those of `ash`.
+[dev-dependencies]
+ash.workspace = true

@@ -295,9 +295,12 @@ pub(crate) fn alive() -> bool {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 #[allow(unsafe_code)]
 mod renderer {
+    #[cfg(test)]
+    mod declarations;
     mod flight;
     mod letters;
     mod scene;
@@ -342,17 +345,15 @@ mod renderer {
     /// it, after its swapchain is destroyed. Dropping a queued command
     /// drops the handle with it, so a window is released exactly once and
     /// never by a caller that merely timed out waiting.
-    #[cfg(target_os = "android")]
     pub(crate) struct NativeWindow(pub(crate) *mut std::ffi::c_void);
 
-    #[cfg(target_os = "android")]
     impl Drop for NativeWindow {
         fn drop(&mut self) {
             if !self.0.is_null() {
                 // SAFETY: this handle came from ANativeWindow_fromSurface and
                 // is dropped once, here, on the thread that owns it.
                 unsafe {
-                    #[link(name = "android")]
+                    #[cfg_attr(target_os = "android", link(name = "android"))]
                     unsafe extern "C" {
                         fn ANativeWindow_release(window: *mut std::ffi::c_void);
                     }
@@ -596,6 +597,15 @@ mod renderer {
         width: u32,
         height: u32,
         layers: u32,
+    }
+
+    #[repr(C)]
+    struct ShaderModuleCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        code_size: usize,
+        code: *const u8,
     }
 
     #[repr(C)]
@@ -1094,7 +1104,7 @@ mod renderer {
         unnormalized_coordinates: u32,
     }
 
-    #[link(name = "vulkan")]
+    #[cfg_attr(target_os = "android", link(name = "vulkan"))]
     unsafe extern "C" {
         fn vkCreateInstance(
             info: *const InstanceCreateInfo,
@@ -2367,14 +2377,6 @@ mod renderer {
                 let shader = |bytes: &[u8], stage: &str| -> Option<Handle> {
                     if !bytes.len().is_multiple_of(4) || bytes.is_empty() {
                         return None;
-                    }
-                    #[repr(C)]
-                    struct ShaderModuleCreateInfo {
-                        s_type: i32,
-                        next: *const c_void,
-                        flags: u32,
-                        code_size: usize,
-                        code: *const u8,
                     }
                     let info = ShaderModuleCreateInfo {
                         s_type: 16,
@@ -4217,19 +4219,20 @@ mod tests {
     #[test]
     fn results_classify() {
         use DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
-        // VkResult: 0 ok, 1 not ready, 2 timeout, 1000001003 suboptimal,
-        // -1000001004 out of date; anything else is a fallback.
-        assert_eq!(classify_acquire(0), Presented);
-        assert_eq!(classify_acquire(1), Skip);
-        assert_eq!(classify_acquire(2), Skip);
-        assert_eq!(classify_acquire(1000001003), PresentedRecreate);
-        assert_eq!(classify_acquire(-1000001004), Recreate);
-        assert_eq!(classify_acquire(-3), Fallback);
-        assert_eq!(classify_present(0, false), Presented);
+        use ash::vk::Result;
+        let acquire = |result: Result| classify_acquire(result.as_raw());
+        assert_eq!(acquire(Result::SUCCESS), Presented);
+        assert_eq!(acquire(Result::NOT_READY), Skip);
+        assert_eq!(acquire(Result::TIMEOUT), Skip);
+        assert_eq!(acquire(Result::SUBOPTIMAL_KHR), PresentedRecreate);
+        assert_eq!(acquire(Result::ERROR_OUT_OF_DATE_KHR), Recreate);
+        assert_eq!(acquire(Result::ERROR_INITIALIZATION_FAILED), Fallback);
+        let present = |result: Result| classify_present(result.as_raw(), false);
+        assert_eq!(present(Result::SUCCESS), Presented);
         assert_eq!(classify_present(0, true), PresentedRecreate);
-        assert_eq!(classify_present(1000001003, false), PresentedRecreate);
-        assert_eq!(classify_present(-1000001004, false), Recreate);
-        assert_eq!(classify_present(-1000000000, false), Fallback);
+        assert_eq!(present(Result::SUBOPTIMAL_KHR), PresentedRecreate);
+        assert_eq!(present(Result::ERROR_OUT_OF_DATE_KHR), Recreate);
+        assert_eq!(present(Result::ERROR_SURFACE_LOST_KHR), Fallback);
     }
 
     #[test]
