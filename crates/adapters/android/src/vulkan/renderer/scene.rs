@@ -9,16 +9,18 @@
 use std::ffi::c_void;
 use std::sync::{Arc, Weak};
 
+use super::flight::COLOR_OUTPUT;
 use super::{
     AttachmentDescription, AttachmentReference, BYTES_4, BufferCreateInfo, CanvasPipelines,
-    ClearValue, Extent3d, FLOATS_4, FormatProperties, FramebufferCreateInfo, Handle,
-    ImageCreateInfo, ImageViewCreateInfo, MemoryAllocateInfo, MemoryRequirements, NULL, OK,
-    PipelineSpec, RenderPassCreateInfo, Renderer, STAGE_VERTEX, Spv, SubpassDependency,
-    SubpassDescription, Swapchain, VertexAttribute, VertexBinding, vkAllocateMemory,
-    vkBindBufferMemory, vkBindImageMemory, vkCmdBindPipeline, vkCmdBindVertexBuffers,
-    vkCreateBuffer, vkCreateFramebuffer, vkCreateImage, vkCreateImageView, vkCreateRenderPass,
-    vkDestroyBuffer, vkDestroyFramebuffer, vkDestroyImage, vkDestroyImageView, vkDestroyRenderPass,
-    vkDeviceWaitIdle, vkFreeMemory, vkGetBufferMemoryRequirements, vkGetImageMemoryRequirements,
+    ClearValue, DEPTH_ASPECT, DEVICE_LOCAL, Extent3d, FLOATS_4, FormatProperties,
+    FramebufferCreateInfo, Handle, ImageCreateInfo, ImageViewCreateInfo, MemoryAllocateInfo,
+    MemoryRequirements, NULL, OK, PipelineSpec, RenderPassCreateInfo, Renderer, STAGE_VERTEX, Spv,
+    SubpassDependency, SubpassDescription, SubresourceRange, Swapchain, VISIBLE_AND_COHERENT,
+    VertexAttribute, VertexBinding, vkAllocateMemory, vkBindBufferMemory, vkBindImageMemory,
+    vkCmdBindPipeline, vkCmdBindVertexBuffers, vkCreateBuffer, vkCreateFramebuffer, vkCreateImage,
+    vkCreateImageView, vkCreateRenderPass, vkDestroyBuffer, vkDestroyFramebuffer, vkDestroyImage,
+    vkDestroyImageView, vkDestroyRenderPass, vkDeviceWaitIdle, vkFreeMemory,
+    vkGetBufferMemoryRequirements, vkGetImageMemoryRequirements,
     vkGetPhysicalDeviceFormatProperties, vkMapMemory,
 };
 use crate::mesh::{self, Mesh};
@@ -37,21 +39,19 @@ pub(super) const CLEAR_DEPTH: ClearValue = ClearValue {
 /// `VkPipelineDepthStencilStateCreateInfo`, with no stencil.
 #[repr(C)]
 pub(super) struct DepthState {
-    s_type: i32,
-    next: *const c_void,
-    flags: u32,
-    test: u32,
-    write: u32,
-    compare: i32,
-    bounds_test: u32,
-    stencil_test: u32,
-    stencil: [u32; 14],
-    bounds: [f32; 2],
+    pub(super) s_type: i32,
+    pub(super) next: *const c_void,
+    pub(super) flags: u32,
+    pub(super) test: u32,
+    pub(super) write: u32,
+    pub(super) compare: i32,
+    pub(super) bounds_test: u32,
+    pub(super) stencil_test: u32,
+    pub(super) stencil: [u32; 14],
+    pub(super) bounds: [f32; 2],
 }
 
 const _: () = {
-    assert!(std::mem::size_of::<DepthState>() == 104);
-    assert!(std::mem::offset_of!(DepthState, bounds) == 96);
     assert!(std::mem::size_of::<Instance>() == 52);
     // The least that a device has for the push constants is 128 bytes.
     assert!(std::mem::size_of::<PushedView>() == 112);
@@ -60,7 +60,7 @@ const _: () = {
 impl DepthState {
     /// `on` tests and writes (what is less is nearer); off does neither.
     fn new(on: bool) -> Self {
-        Self {
+        DepthState {
             s_type: 25,
             next: std::ptr::null(),
             flags: 0,
@@ -84,10 +84,15 @@ struct PushedView {
     ambient: [f32; 4],
 }
 
-#[link(name = "vulkan")]
+#[cfg_attr(target_os = "android", link(name = "vulkan"))]
 unsafe extern "C" {
-    fn vkCmdBindIndexBuffer(commands: Handle, buffer: Handle, offset: u64, index_type: i32);
-    fn vkCmdPushConstants(
+    pub(super) fn vkCmdBindIndexBuffer(
+        commands: Handle,
+        buffer: Handle,
+        offset: u64,
+        index_type: i32,
+    );
+    pub(super) fn vkCmdPushConstants(
         commands: Handle,
         layout: Handle,
         stage_flags: u32,
@@ -95,7 +100,7 @@ unsafe extern "C" {
         size: u32,
         values: *const c_void,
     );
-    fn vkCmdDrawIndexed(
+    pub(super) fn vkCmdDrawIndexed(
         commands: Handle,
         index_count: u32,
         instance_count: u32,
@@ -224,7 +229,6 @@ impl Renderer {
     /// a submit makes what was written before it visible to the device.
     // SAFETY: as `prepare_scene`.
     pub(super) unsafe fn make_host_buffer(&self, size: usize, usage: u32) -> Option<HostBuffer> {
-        const VISIBLE_AND_COHERENT: u32 = 0x2 | 0x4;
         let info = BufferCreateInfo {
             s_type: 12,
             next: std::ptr::null(),
@@ -334,7 +338,6 @@ impl Renderer {
         // The depth never leaves the pass, so a phone may need no memory.
         const DEPTH_AND_TRANSIENT: u32 = 0x20 | 0x40;
         const LAZILY_ALLOCATED: u32 = 0x10;
-        const DEVICE_LOCAL: u32 = 0x1;
         let device = self.device;
         // SAFETY: each create is checked and its handle goes to `target`; the
         // structs that a call points to live until it returns.
@@ -385,8 +388,8 @@ impl Renderer {
                 image: target.depth,
                 view_type: 1,
                 format,
-                components: [0; 4],
-                subresource_range: [0x2, 0, 1, 0, 1],
+                components: super::super::TEXTURE_COMPONENTS,
+                subresource_range: SubresourceRange::whole(DEPTH_ASPECT),
             };
             let mut made = NULL;
             if vkCreateImageView(device, &view, std::ptr::null(), &mut made) != OK {
@@ -422,7 +425,6 @@ impl Renderer {
 
     // SAFETY: as `prepare_scene`.
     unsafe fn make_scene_pass(&self, color: i32, depth: i32) -> Option<Handle> {
-        const COLOR_OUTPUT: u32 = 0x400;
         const EARLY_DEPTH: u32 = 0x100;
         const LATE_DEPTH: u32 = 0x200;
         const COLOR_WRITE: u32 = 0x100;

@@ -3,9 +3,9 @@
 An adapter implements the ports and owns the entry point, the wait and the
 memory region. It uses `micro-vm` and `micro-ports` only (load through
 `Vm::load`), plus `micro-board` for a board with its host modules (`qemu`), and
-may dev-depend on `micro-testkit`. A platform crate (a HAL,
-`wasm-bindgen`) belongs to the adapter. If logic is copied between adapters, it
-belongs in the core or a port.
+may dev-depend on `micro-testkit` (`android` also on `ash`, see below). A
+platform crate (a HAL, `wasm-bindgen`) belongs to the adapter. If logic is
+copied between adapters, it belongs in the core or a port.
 
 | Target | Rust target | Wait | Memory |
 |---|---|---|---|
@@ -196,7 +196,11 @@ presents `Canvas` frames from a SurfaceView under the screen, over
 a swapchain the Rust render thread owns. Hand FFI to the NDK
 `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
 approval and size for one swapchain); `unsafe` is allowed there and
-in `jni.rs` only. `gpu.rs` of `crates/adapters/canvas/` is the pure
+in `jni.rs` only. A test on the PC compares the structs, functions and
+numbers with those of `ash` (`renderer/declarations.rs`): a new one needs
+its row there. It does not see numbers in the arguments of a call or in
+locals: give them a constant.
+`gpu.rs` of `crates/adapters/canvas/` is the pure
 half: it decodes the frame's words into one batch of quads, the
 instances of one buffer: a shape, a sprite (atlas source rect, rotation
 about the destination centre, tint) or a triangle of a polygon (by

@@ -797,7 +797,7 @@ fn log(line: &str) {
 }
 
 /// `log`, for the Vulkan renderer thread.
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
 pub(crate) fn log_line(line: &str) {
     log(line);
 }

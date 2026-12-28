@@ -295,9 +295,12 @@ pub(crate) fn alive() -> bool {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 #[allow(unsafe_code)]
 mod renderer {
+    #[cfg(test)]
+    mod declarations;
     mod flight;
     mod letters;
     mod scene;
@@ -333,6 +336,14 @@ mod renderer {
     // VkFormat.
     const FLOATS_4: i32 = 109;
     const BYTES_4: i32 = 37;
+    const TEXTURE_FORMAT: i32 = 44;
+    const VULKAN_1_0: u32 = 0x40_0000;
+    const GRAPHICS_QUEUE: u32 = 0x1;
+    const SAMPLED_FEATURE: u32 = 0x1;
+    const VISIBLE_AND_COHERENT: u32 = 0x2 | 0x4;
+    const DEVICE_LOCAL: u32 = 0x1;
+    const COLOR_ASPECT: u32 = 0x1;
+    const DEPTH_ASPECT: u32 = 0x2;
 
     /// pCode must be 4-byte aligned; a plain &[u8] is not.
     #[repr(align(4))]
@@ -342,17 +353,15 @@ mod renderer {
     /// it, after its swapchain is destroyed. Dropping a queued command
     /// drops the handle with it, so a window is released exactly once and
     /// never by a caller that merely timed out waiting.
-    #[cfg(target_os = "android")]
     pub(crate) struct NativeWindow(pub(crate) *mut std::ffi::c_void);
 
-    #[cfg(target_os = "android")]
     impl Drop for NativeWindow {
         fn drop(&mut self) {
             if !self.0.is_null() {
                 // SAFETY: this handle came from ANativeWindow_fromSurface and
                 // is dropped once, here, on the thread that owns it.
                 unsafe {
-                    #[link(name = "android")]
+                    #[cfg_attr(target_os = "android", link(name = "android"))]
                     unsafe extern "C" {
                         fn ANativeWindow_release(window: *mut std::ffi::c_void);
                     }
@@ -435,8 +444,6 @@ mod renderer {
             after: [0; 100],
         };
     }
-
-    const _: () = assert!(size_of::<DeviceProperties>() == 824);
 
     #[repr(C)]
     struct QueryPoolCreateInfo {
@@ -522,7 +529,7 @@ mod renderer {
         view_type: i32,
         format: i32,
         components: [i32; 4],
-        subresource_range: [u32; 5],
+        subresource_range: SubresourceRange,
     }
 
     #[repr(C)]
@@ -596,6 +603,15 @@ mod renderer {
         width: u32,
         height: u32,
         layers: u32,
+    }
+
+    #[repr(C)]
+    struct ShaderModuleCreateInfo {
+        s_type: i32,
+        next: *const c_void,
+        flags: u32,
+        code_size: usize,
+        code: *const u8,
     }
 
     #[repr(C)]
@@ -957,6 +973,18 @@ mod renderer {
         layer_count: u32,
     }
 
+    impl SubresourceRange {
+        const fn whole(aspect_mask: u32) -> Self {
+            Self {
+                aspect_mask,
+                base_mip_level: 0,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            }
+        }
+    }
+
     #[repr(C)]
     struct SubresourceLayers {
         aspect_mask: u32,
@@ -1094,7 +1122,7 @@ mod renderer {
         unnormalized_coordinates: u32,
     }
 
-    #[link(name = "vulkan")]
+    #[cfg_attr(target_os = "android", link(name = "vulkan"))]
     unsafe extern "C" {
         fn vkCreateInstance(
             info: *const InstanceCreateInfo,
@@ -1465,32 +1493,6 @@ mod renderer {
         }
     }
 
-    // Layouts transcribed from the pinned NDK vulkan_core.h.
-    const _: () = {
-        assert!(std::mem::size_of::<CommandBufferBeginInfo>() == 32);
-        assert!(std::mem::offset_of!(CommandBufferBeginInfo, inheritance) == 24);
-        assert!(std::mem::size_of::<MemoryProperties>() == 520);
-        assert!(std::mem::offset_of!(MemoryProperties, heaps) == 264);
-        assert!(std::mem::size_of::<QueueFamily>() == 24);
-        assert!(std::mem::offset_of!(QueueFamily, granularity) == 12);
-        assert!(std::mem::size_of::<ImageCreateInfo>() == 88);
-        assert!(std::mem::offset_of!(ImageCreateInfo, extent) == 28);
-        assert!(std::mem::offset_of!(ImageCreateInfo, initial_layout) == 80);
-        assert!(std::mem::size_of::<ImageMemoryBarrier>() == 72);
-        assert!(std::mem::offset_of!(ImageMemoryBarrier, image) == 40);
-        assert!(std::mem::size_of::<BufferImageCopy>() == 56);
-        assert!(std::mem::offset_of!(BufferImageCopy, image_offset) == 32);
-        assert!(std::mem::size_of::<SamplerCreateInfo>() == 80);
-        assert!(std::mem::size_of::<DescriptorSetLayoutCreateInfo>() == 32);
-        assert!(std::mem::size_of::<DescriptorPoolCreateInfo>() == 40);
-        assert!(std::mem::size_of::<DescriptorSetAllocateInfo>() == 40);
-        assert!(std::mem::size_of::<WriteDescriptorSet>() == 64);
-        assert!(std::mem::offset_of!(WriteDescriptorSet, image_info) == 40);
-        assert!(std::mem::size_of::<DescriptorImageInfo>() == 24);
-        assert!(std::mem::size_of::<SubresourceRange>() == 20);
-        assert!(std::mem::size_of::<FormatProperties>() == 12);
-    };
-
     fn instance_proc<T: Sized>(instance: Handle, name: &[u8]) -> Option<T> {
         // SAFETY: as `proc`, at the instance level. Surface creation and
         // the physical-device surface queries are instance functions.
@@ -1638,7 +1640,7 @@ mod renderer {
                     version: 0x00400000,
                     engine_name: c"agentica-micro".as_ptr().cast::<i8>(),
                     engine_version: 0x00400000,
-                    api_version: (1 << 22),
+                    api_version: VULKAN_1_0,
                 };
                 let ext_names = [
                     c"VK_KHR_surface".as_ptr().cast::<i8>(),
@@ -1715,7 +1717,7 @@ mod renderer {
                     let Some((family, bits)) = properties
                         .iter()
                         .enumerate()
-                        .find(|(_, q)| q.flags & 0x1 != 0 && q.queue_count > 0)
+                        .find(|(_, q)| q.flags & GRAPHICS_QUEUE != 0 && q.queue_count > 0)
                         .map(|(index, q)| (index as u32, q.timestamp_bits))
                     else {
                         continue;
@@ -1729,8 +1731,12 @@ mod renderer {
                         optimal_tiling_features: 0,
                         buffer_features: 0,
                     };
-                    vkGetPhysicalDeviceFormatProperties(physical, 44, &mut format_properties);
-                    if format_properties.optimal_tiling_features & 0x1 == 0 {
+                    vkGetPhysicalDeviceFormatProperties(
+                        physical,
+                        TEXTURE_FORMAT,
+                        &mut format_properties,
+                    );
+                    if format_properties.optimal_tiling_features & SAMPLED_FEATURE == 0 {
                         continue;
                     }
                     // A present-capable family needs a surface; without a
@@ -1917,7 +1923,7 @@ mod renderer {
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
                 }
-                if caps.supported_usage_flags & 0x10 == 0 {
+                if caps.supported_usage_flags & super::USAGE_COLOR_ATTACHMENT == 0 {
                     // No COLOR_ATTACHMENT usage: nothing to render into.
                     (self.extensions.destroy_surface)(self.instance, surface, std::ptr::null());
                     return false;
@@ -1961,10 +1967,11 @@ mod renderer {
                     return false;
                 };
                 // VkCompositeAlphaFlagBitsKHR, first supported wins.
-                let composite_alpha = [0x1u32, 0x2, 0x4, 0x8]
+                const COMPOSITE_ALPHAS: [u32; 4] = [0x1, 0x2, 0x4, 0x8];
+                let composite_alpha = COMPOSITE_ALPHAS
                     .into_iter()
                     .find(|flag| caps.supported_composite_alpha & flag != 0)
-                    .unwrap_or(0x1);
+                    .unwrap_or(COMPOSITE_ALPHAS[0]);
                 let mut modes = 0u32;
                 (self.extensions.surface_present_modes)(
                     self.physical,
@@ -2097,8 +2104,8 @@ mod renderer {
                         image: *image,
                         view_type: 1,
                         format,
-                        components: [0, 0, 0, 0],
-                        subresource_range: [0x1, 0, 1, 0, 1],
+                        components: super::TEXTURE_COMPONENTS,
+                        subresource_range: SubresourceRange::whole(COLOR_ASPECT),
                     };
                     let mut view: Handle = NULL;
                     if vkCreateImageView(self.device, &view_info, std::ptr::null(), &mut view) != OK
@@ -2368,14 +2375,6 @@ mod renderer {
                     if !bytes.len().is_multiple_of(4) || bytes.is_empty() {
                         return None;
                     }
-                    #[repr(C)]
-                    struct ShaderModuleCreateInfo {
-                        s_type: i32,
-                        next: *const c_void,
-                        flags: u32,
-                        code_size: usize,
-                        code: *const u8,
-                    }
                     let info = ShaderModuleCreateInfo {
                         s_type: 16,
                         next: std::ptr::null(),
@@ -2502,13 +2501,13 @@ mod renderer {
                     attachments: &blend_attachment,
                     blend_constants: [0.0; 4],
                 };
-                let dynamics = [0i32, 1i32];
+                const VIEWPORT_AND_SCISSOR: [i32; 2] = [0, 1];
                 let dynamic = DynamicState {
                     s_type: 27,
                     next: std::ptr::null(),
                     flags: 0,
                     dynamic_count: 2,
-                    dynamics: dynamics.as_ptr(),
+                    dynamics: VIEWPORT_AND_SCISSOR.as_ptr(),
                 };
                 let push_constants = PushConstantRange {
                     stage_flags: STAGE_VERTEX as u32,
@@ -2891,7 +2890,7 @@ mod renderer {
                 let mut requirements: MemoryRequirements = std::mem::zeroed();
                 vkGetBufferMemoryRequirements(device, staging, &mut requirements);
                 let Some(host) = self
-                    .find_memory(&requirements, 0x6)
+                    .find_memory(&requirements, VISIBLE_AND_COHERENT)
                     .or_else(|| self.find_memory(&requirements, 0))
                 else {
                     fail(
@@ -2963,7 +2962,7 @@ mod renderer {
                     next: std::ptr::null(),
                     flags: 0,
                     image_type: 1,
-                    format: 44,
+                    format: TEXTURE_FORMAT,
                     extent: Extent3d {
                         width: key.columns,
                         height: key.rows,
@@ -2996,7 +2995,7 @@ mod renderer {
                 let mut img_requirements: MemoryRequirements = std::mem::zeroed();
                 vkGetImageMemoryRequirements(device, image, &mut img_requirements);
                 let Some(local) = self
-                    .find_memory(&img_requirements, 0x1)
+                    .find_memory(&img_requirements, DEVICE_LOCAL)
                     .or_else(|| self.find_memory(&img_requirements, 0))
                 else {
                     fail(
@@ -3062,13 +3061,7 @@ mod renderer {
                     );
                     return None;
                 }
-                let range = SubresourceRange {
-                    aspect_mask: 0x1,
-                    base_mip_level: 0,
-                    level_count: 1,
-                    base_array_layer: 0,
-                    layer_count: 1,
-                };
+                let range = SubresourceRange::whole(COLOR_ASPECT);
                 let first = ImageMemoryBarrier {
                     s_type: 45,
                     next: std::ptr::null(),
@@ -3098,7 +3091,7 @@ mod renderer {
                     buffer_row_length: 0,
                     buffer_image_height: 0,
                     image_subresource: SubresourceLayers {
-                        aspect_mask: 0x1,
+                        aspect_mask: COLOR_ASPECT,
                         mip_level: 0,
                         base_array_layer: 0,
                         layer_count: 1,
@@ -3185,9 +3178,9 @@ mod renderer {
                     flags: 0,
                     image,
                     view_type: 1,
-                    format: 44,
+                    format: TEXTURE_FORMAT,
                     components: super::TEXTURE_COMPONENTS,
-                    subresource_range: [0x1, 0, 1, 0, 1],
+                    subresource_range: SubresourceRange::whole(COLOR_ASPECT),
                 };
                 if vkCreateImageView(device, &view_info, std::ptr::null(), &mut view) != OK
                     || view.is_null()
@@ -3499,7 +3492,7 @@ mod renderer {
                     return Fallback;
                 }
                 let rendered = swapchain.rendered[image as usize];
-                let stage = 0x400u32;
+                let stage = flight::COLOR_OUTPUT;
                 let submit = SubmitInfo {
                     s_type: 4,
                     next: std::ptr::null(),
@@ -4217,19 +4210,20 @@ mod tests {
     #[test]
     fn results_classify() {
         use DrawOutcome::{Fallback, Presented, PresentedRecreate, Recreate, Skip};
-        // VkResult: 0 ok, 1 not ready, 2 timeout, 1000001003 suboptimal,
-        // -1000001004 out of date; anything else is a fallback.
-        assert_eq!(classify_acquire(0), Presented);
-        assert_eq!(classify_acquire(1), Skip);
-        assert_eq!(classify_acquire(2), Skip);
-        assert_eq!(classify_acquire(1000001003), PresentedRecreate);
-        assert_eq!(classify_acquire(-1000001004), Recreate);
-        assert_eq!(classify_acquire(-3), Fallback);
-        assert_eq!(classify_present(0, false), Presented);
+        use ash::vk::Result;
+        let acquire = |result: Result| classify_acquire(result.as_raw());
+        assert_eq!(acquire(Result::SUCCESS), Presented);
+        assert_eq!(acquire(Result::NOT_READY), Skip);
+        assert_eq!(acquire(Result::TIMEOUT), Skip);
+        assert_eq!(acquire(Result::SUBOPTIMAL_KHR), PresentedRecreate);
+        assert_eq!(acquire(Result::ERROR_OUT_OF_DATE_KHR), Recreate);
+        assert_eq!(acquire(Result::ERROR_INITIALIZATION_FAILED), Fallback);
+        let present = |result: Result| classify_present(result.as_raw(), false);
+        assert_eq!(present(Result::SUCCESS), Presented);
         assert_eq!(classify_present(0, true), PresentedRecreate);
-        assert_eq!(classify_present(1000001003, false), PresentedRecreate);
-        assert_eq!(classify_present(-1000001004, false), Recreate);
-        assert_eq!(classify_present(-1000000000, false), Fallback);
+        assert_eq!(present(Result::SUBOPTIMAL_KHR), PresentedRecreate);
+        assert_eq!(present(Result::ERROR_OUT_OF_DATE_KHR), Recreate);
+        assert_eq!(present(Result::ERROR_SURFACE_LOST_KHR), Fallback);
     }
 
     #[test]
@@ -4300,7 +4294,7 @@ mod tests {
 
     #[test]
     fn format_choice_prefers_unorm_srgb() {
-        use super::{USAGE_COLOR_ATTACHMENT, USAGE_VERTEX_BUFFER, choose_format};
+        use super::choose_format;
         // (format, color space); color space 0 is SRGB_NONLINEAR.
         assert_eq!(choose_format(&[(50, 0), (44, 0)]), Some((44, 0)));
         assert_eq!(choose_format(&[(43, 0), (37, 0)]), Some((37, 0)));
@@ -4313,8 +4307,6 @@ mod tests {
         // A lone UNDEFINED is a wildcard, never shadowed by a search.
         assert_eq!(choose_format(&[(0, 0)]), Some((44, 0)));
         assert_eq!(choose_format(&[]), None);
-        assert_eq!(USAGE_COLOR_ATTACHMENT, 0x10);
-        assert_eq!(USAGE_VERTEX_BUFFER, 0x80);
     }
 
     #[test]

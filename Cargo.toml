@@ -59,6 +59,7 @@ lto = "fat"
 codegen-units = 1
 
 [workspace.dependencies]
+ash = { version = "=0.38.0", default-features = false }
 libm = { version = "=0.2.16", default-features = false }
 micro-board = { path = "crates/adapters/board" }
 micro-builtins = { path = "crates/core/builtins" }
