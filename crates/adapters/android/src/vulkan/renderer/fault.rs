@@ -147,7 +147,7 @@ pub(super) use plan::{planned, read as read_plan};
 
 /// The failures of a test build: `vkQueueSubmit,-4,2;7` in the property
 /// `debug.agentica.fault` has the next 2 calls fail with -4, and
-/// `vkQueuePresentKHR,hold,1;8` makes one after 3 seconds, to lose a window
+/// `vkQueuePresentKHR,hold,1;8` makes one after 8 seconds, to lose a window
 /// meanwhile. There may be several before the last number, which is any other
 /// one, to have the same again.
 #[cfg(feature = "faults")]
@@ -194,7 +194,7 @@ mod plan {
         })?;
         if result.is_none() {
             crate::jni::log_line(&format!("vulkan: holds {call}"));
-            std::thread::sleep(Duration::from_secs(3));
+            std::thread::sleep(Duration::from_secs(8));
         }
         result
     }

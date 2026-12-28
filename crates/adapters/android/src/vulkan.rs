@@ -1935,6 +1935,14 @@ mod renderer {
             });
         }
 
+        /// A new reason to try: what broke before is as if it broke now, or a
+        /// device that was given up would look too recent for ever.
+        fn breaks_now(&mut self) {
+            if let Some(broken) = &mut self.broken {
+                broken.at = START.elapsed();
+            }
+        }
+
         fn log(&self, line: &str) {
             crate::jni::log_line(line);
         }
@@ -4075,6 +4083,7 @@ mod renderer {
             return false;
         }
         recovery.asked();
+        renderer.breaks_now();
         // SAFETY: the render thread reads its window.
         if renderer.broken.is_none() && !unsafe { prepare(renderer) } {
             renderer.breaks("no swapchain");
@@ -4229,6 +4238,7 @@ mod renderer {
                     renderer.extent = Extent2d { width, height };
                     renderer.announced = false;
                     recovery.new_window();
+                    renderer.breaks_now();
                     let made_good = |it: &mut Broken| !it.cause.outlives_window();
                     if renderer.broken.take_if(made_good).is_some() {
                         // SAFETY: the device is idle. The frame that failed may
