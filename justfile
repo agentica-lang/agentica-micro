@@ -383,6 +383,9 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     orientation=${MICRO_APP_ORIENTATION:-any}
     [[ $orientation =~ ^(any|landscape|portrait)$ ]] ||
         { printf 'MICRO_APP_ORIENTATION is not any, landscape or portrait: %s\n' "$orientation" >&2; exit 2; }
+    category=${MICRO_APP_CATEGORY:-}
+    [[ $category =~ ^(game)?$ ]] ||
+        { printf 'MICRO_APP_CATEGORY is not game: %s\n' "$category" >&2; exit 2; }
     key=${MICRO_APP_KEY:-}
     if [ -n "$key" ]; then
         key=$(cd {{quote(invocation_directory())}} && realpath -m -- "$key")
@@ -409,7 +412,7 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     rustup target add "$target"
     linker="CARGO_TARGET_${target^^}_LINKER"
     env "${linker//-/_}=$ndk/${target}26-clang" \
-        RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384" \
+        RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384,--build-id=sha1" \
         cargo build --locked --release --target "$target" -p micro-android --features "{{FEATURES}}"
     rm -rf "$out/build"
     mkdir -p "$out/build/"{classes,dex,assets,"lib/$abi"}
@@ -472,6 +475,9 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         edit 'android:screenOrientation="unspecified"' \
             "android:screenOrientation=\"sensor${orientation^}\""
     fi
+    if [ -n "$category" ]; then
+        edit '<application' "<application android:appCategory=\"$category\""
+    fi
     printf '%s\n' "$text" > "$manifest"
     "$tools/aapt2" link -I "$platform" --manifest "$manifest" \
         ${MICRO_APP_ID:+--rename-manifest-package "$MICRO_APP_ID"} \
@@ -530,7 +536,9 @@ android-bundle PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     set -euo pipefail
     pass=${MICRO_APP_KEY_PASS:-}
     unset MICRO_APP_KEY_PASS
-    tools=${ANDROID_HOME:-$HOME/android/sdk}/build-tools/{{android_build_tools}}
+    sdk=${ANDROID_HOME:-$HOME/android/sdk}
+    tools=$sdk/build-tools/{{android_build_tools}}
+    ndk=$sdk/ndk/{{android_ndk}}/toolchains/llvm/prebuilt/linux-x86_64/bin
     out=target/android
     tool=$out/bundletool-{{bundletool}}.jar
     if [ ! -f "$tool" ] || ! sha256sum --status -c <<< "{{bundletool_sha256}}  $tool"; then
@@ -550,7 +558,20 @@ android-bundle PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     printf '%s\n' '{"compression": {"uncompressedGlob": ["assets/**"]},
         "optimizations": {"uncompressNativeLibraries": {"enabled": true, "alignment": "PAGE_ALIGNMENT_16K"}}}' \
         > "$out/build/bundle.json"
+    # The names of the functions, for the crash reports of the store. A phone
+    # does not get them, and a store finds them by the build id.
+    lib=arm64-v8a/libmicro_android.so
+    symbols=$out/build/libmicro_android.so.sym
+    "$ndk/llvm-objcopy" --strip-debug \
+        target/aarch64-linux-android/release/libmicro_android.so "$symbols"
+    build_id() { "$ndk/llvm-readelf" -n "$1" | sed -n 's/^ *Build ID: //p'; }
+    build=$(build_id "$module/lib/$lib")
+    if [ -z "$build" ] || [ "$build" != "$(build_id "$symbols")" ]; then
+        echo 'libmicro_android.so and its symbols do not have the same build id' >&2
+        exit 1
+    fi
     java -jar "$tool" build-bundle --modules="$out/build/base.zip" \
+        --metadata-file="com.android.tools.build.debugsymbols/$lib.sym:$symbols" \
         --config="$out/build/bundle.json" --output="$out/build/app.aab"
     java -jar "$tool" validate --bundle="$out/build/app.aab" > /dev/null
     if [ -n "${MICRO_APP_KEY:-}" ]; then
