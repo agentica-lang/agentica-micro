@@ -162,6 +162,7 @@ jobs:
           MICRO_APP_VERSION: 1.2.0
           MICRO_APP_INTERNET: "no"
           MICRO_APP_ORIENTATION: landscape
+          MICRO_APP_CATEGORY: game
           MICRO_APP_KEY: ../../target/check.p12
           MICRO_APP_KEY_ALIAS: check
           MICRO_APP_KEY_PASS: only-for-this-check
@@ -180,7 +181,11 @@ jobs:
           java -jar target/android/bundletool-*.jar dump manifest --bundle target/android/agentica-micro.aab \
             --xpath /manifest/@android:versionCode | grep -x 7
           "$aapt2" dump xmltree --file AndroidManifest.xml target/android/agentica-micro.apk \
-            | grep 'screenOrientation(0x0101001e)=6$'
+            > manifest.txt
+          grep 'screenOrientation(0x0101001e)=6$' manifest.txt
+          grep 'appCategory(0x01010545)=0$' manifest.txt
+          unzip -l target/android/agentica-micro.aab \
+            | grep 'BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/libmicro_android.so.sym$'
           grep "^application-label:'Other & more'" badging.txt
           grep "^launchable-activity: name='com.agenticalang.micro.MainActivity'" badging.txt
           "$aapt2" dump xmltree --file res/drawable/icon.xml target/android/agentica-micro.apk \

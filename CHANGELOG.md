@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- `MICRO_APP_CATEGORY=game` marks the app of `just android` as a game: Android
+  16 then keeps its `MICRO_APP_ORIENTATION` on a large screen too.
+
+### Changed
+
+- The app bundle of `just android-bundle` has the names of the functions of the
+  VM, so the crash reports of Google Play show them. The app on a phone does not
+  grow.
+
 ## [0.8.1] - 2026-12-28
 
 ### Changed
