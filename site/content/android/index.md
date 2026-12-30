@@ -460,7 +460,8 @@ when they have run:
 A program that draws with `Canvas` calls the module `Phone`, which has their
 limits too
 ([`boards/android/phone.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/phone.agc)).
-There the sensors come as `Event.Sensor`.
+There the sensors come as `Event.Sensor`, and the module `Gamepad` reads game
+controllers ([below](#game-controllers)).
 
 A program of the kit can call `Phone.language()` too: the language that the user
 wants, as a tag such as `pt-BR`. Call it again to see a change.
@@ -664,6 +665,43 @@ those of Android alone in
 and a longer typing program is
 [`fixtures/android/typing.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/typing.agc).
 
+### Game controllers
+
+`Gamepad` reads up to four controllers, by USB or Bluetooth, each in a place
+from 0 to 3. It says how they are now, and gives no event, so read it at each
+frame:
+
+```agentica
+import {Canvas, Event} from "boards/android/canvas"
+import {Gamepad} from "boards/android/gamepad"
+
+SOUTH = 1
+
+def main() -> Void
+  x = 200.0
+  before = 0
+  while Canvas.event() != Event.Back
+    x += Gamepad.axis(0, 0) * 4.0
+    buttons = Gamepad.buttons(0)
+    if buttons.bit_and(SOUTH) != 0 && before.bit_and(SOUTH) == 0
+      x = 200.0
+    end
+
+    before = buttons
+    Canvas.clear(0xFF0E0E14)
+    Canvas.circle(x, 200.0, 24.0, 0xFF22D3EE)
+    Canvas.present()
+    Canvas.wait(16)
+  end
+end
+```
+
+While a program draws, a button of a controller never comes as `Event.Back`. On a
+screen of the kit it also moves over the widgets and presses them.
+
+The value of each button and the number of each axis are in
+[`boards/android/gamepad.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/gamepad.agc).
+
 ## Vulkan and 3D
 
 `AndroidCanvas.vulkan(true)` asks for the GPU at run time, and answers whether
@@ -777,7 +815,8 @@ end
 - Up to 16 VMs can run at once (including retained ended peers). Each VM has
   its own 256 MiB heap budget, so N VMs can use up to N x 256 MiB plus pipe
   buffers.
-- Only the first VM has the screen, `Store`, `Sound`, `Phone`, `TCP` and `TLS`.
+- Only the first VM has the screen, `Store`, `Sound`, `Phone`, `Gamepad`, `TCP`
+  and `TLS`.
   A child VM has `Link`, the clock, the log and its own heap. There a call of
   `Canvas` fails with `RUNTIME-HOST`, and one of `TCP` or `TLS` with
   `RUNTIME-UNSUPPORTED-BUILTIN`.

@@ -195,6 +195,14 @@ No test runs the views. On a phone, after a change of `Widgets.java` or
   process (`am start --activity-clear-task`): they show the last tree;
 - a program that fails with widgets on the screen: it shows the failure.
 
+A game controller goes from `Gamepads.java` to `src/gamepad.rs`, which has all
+the rules and is tested in memory. On a phone, after a change of the Java, try
+`fixtures/android/gamepad.agcb`: a short tap of each button and arrow, two at
+once, the triggers, the controller switched off with a button down, and the app
+hidden with one down. Back of the phone and a keyboard go on as before. With
+`widgets.agcb` the controller moves over the widgets, presses them and goes
+back.
+
 The Vulkan backend (spike card #1946, Canvas backend card #1947)
 presents `Canvas` frames from a SurfaceView under the screen, over
 a swapchain the Rust render thread owns. Hand FFI to the NDK

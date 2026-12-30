@@ -45,5 +45,5 @@ any web server can serve them.
 - A program that draws stands still while its page is hidden, as an app on
   Android.
 - The page has only `Canvas`. A program that calls `AndroidCanvas`, the UI kit,
-  `Store`, `Sound`, `Scene` or `Link` does not start: the page shows
+  `Store`, `Sound`, `Scene`, `Gamepad` or `Link` does not start: the page shows
   `invalid bytecode: unknown builtin` and the name of the call.

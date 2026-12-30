@@ -2,7 +2,7 @@
 //! program on its own thread, `surface` is what it shares with the UI
 //! thread and the screen of `Canvas` (`micro-canvas`), `android_canvas` the
 //! `AndroidCanvas` host module, `store` the `Store` one,
-//! `sound` the `Sound` one, `scene` the `Scene` one with its `mesh` format and
+//! `sound` the `Sound` one, `gamepad` the `Gamepad` one, `scene` the `Scene` one with its `mesh` format and
 //! the arithmetic of `space`, `vulkan` the renderer, and `jni` the calls from
 //! Java.
 
@@ -10,6 +10,7 @@
 
 mod android_canvas;
 mod extras;
+mod gamepad;
 #[allow(unsafe_code)]
 mod jni;
 mod mesh;

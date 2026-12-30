@@ -126,4 +126,33 @@ final class Native {
      * gyroscope, then the three axes as the phone gives them.
      */
     static native void sensor(int kind, float x, float y, float z);
+
+    /** The numbers of the game controllers that are connected now. */
+    static native void pads(ByteBuffer devices, int count);
+
+    /** A key of a controller, by its {@code KeyEvent} code; whether it is a button of {@code Gamepad}. */
+    static native boolean padKey(int device, int code, boolean down, boolean repeated);
+
+    /**
+     * All the axes of a controller, as {@code MotionEvent} names them, and whether it has any of the four of the
+     * triggers, and RX and RY.
+     */
+    static native void padMoved(
+            int device,
+            float x,
+            float y,
+            float z,
+            float rz,
+            float rx,
+            float ry,
+            float leftTrigger,
+            float rightTrigger,
+            float brake,
+            float gas,
+            float hatX,
+            float hatY,
+            boolean hasTriggers,
+            boolean hasRxRy);
+
+    static native void padsLetGo();
 }

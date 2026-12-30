@@ -10,6 +10,7 @@ use micro_canvas::event::Events;
 pub use micro_canvas::event::{Event, Widget};
 use micro_hosted::threads::Wake;
 
+use crate::gamepad::Pads;
 use crate::image::Image;
 use crate::scene::Drawn;
 
@@ -70,6 +71,7 @@ struct State {
     /// The run had a size.
     sized: bool,
     events: Events,
+    pads: Pads,
     /// Presented and not taken yet.
     next: Option<Arc<Frame>>,
     /// Vulkan left `next` to Java, which takes it after so many looks.
@@ -170,6 +172,7 @@ impl Surface {
                 full: 0.0,
                 sized: false,
                 events: Events::new(),
+                pads: Pads::new(),
                 next: None,
                 refused: None,
                 last: None,
@@ -204,6 +207,8 @@ impl Surface {
         state.full = 0.0;
         state.sized = false;
         state.events.clear();
+        // The controllers are those of the phone, whatever program runs.
+        state.pads.let_go();
         state.next = None;
         state.last = None;
         state.shown = None;
@@ -293,6 +298,11 @@ impl Surface {
         self.changed.notify_all();
     }
 
+    /// What the game controllers do.
+    pub fn pads<R>(&self, op: impl FnOnce(&mut Pads) -> R) -> R {
+        op(&mut self.lock().pads)
+    }
+
     /// See `Events::push_text`.
     pub fn push_text(&self, text: &str) -> bool {
         let mut state = self.lock();
@@ -318,6 +328,7 @@ impl Surface {
     pub fn pause(&self, paused: bool) {
         let mut state = self.lock();
         state.paused = paused;
+        state.pads.let_go();
         // A paused app must not meet the readings queued before it was
         // paused when it resumes: they are stale by then.
         if paused {

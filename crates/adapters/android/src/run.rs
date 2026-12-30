@@ -23,6 +23,7 @@ use crate::android_canvas::{self, AndroidCanvas};
 use crate::canvas::{self, Pictures as PicturesOps};
 use crate::extras::{Ops as PhoneOps, Phone};
 use crate::frame;
+use crate::gamepad::with_gamepad;
 #[cfg(feature = "profile")]
 use crate::profile::{self, Profiler};
 use crate::scene::{self, Scene};
@@ -206,7 +207,11 @@ pub(crate) fn with_merged<R>(
 /// The registry of a VM with no screen.
 fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     android_canvas::without_screen(|canvas| {
-        scene::without_scene(|scene| with_merged(canvas, scene, body))
+        scene::without_scene(|scene| {
+            with_merged(canvas, scene, |merged| {
+                with_gamepad(None, |gamepad| with_merged(merged, gamepad, body))
+            })
+        })
     })
 }
 
@@ -430,7 +435,13 @@ fn run_first(
             };
         let with_scene: &dyn Fn(HostRegistry<'_>) -> Result<(), String> =
             &|merged: HostRegistry<'_>| {
-                scene.with_functions(|scene| with_merged(merged, scene, with_sound))
+                scene.with_functions(|scene| {
+                    with_merged(merged, scene, |merged| {
+                        with_gamepad(Some(surface), |gamepad| {
+                            with_merged(merged, gamepad, with_sound)
+                        })
+                    })
+                })
             };
         // `NetRandom` is stateless, so the first VM and every child get
         // the real source: `/dev/urandom` read from this process.

@@ -8,6 +8,7 @@ use std::{panic, ptr, slice};
 use crate::canvas::Pictures;
 use crate::extras::Ops as PhoneOps;
 use crate::frame::MAX_WORDS;
+use crate::gamepad::{Has, Pads};
 use crate::letters::Measure;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
@@ -1183,4 +1184,72 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_sensor(
     z: f32,
 ) {
     SURFACE.push_sensor(kind, x, y, z);
+}
+
+/// The controllers that are connected now, from `Gamepads.java`.
+///
+/// # Safety
+/// Called by the JVM; `devices` is a direct buffer of at least `count` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_pads(
+    env: Env,
+    _: Object,
+    devices: Object,
+    count: i32,
+) {
+    // SAFETY: as the function's contract says.
+    let bytes = unsafe { copied(env, devices, count.saturating_mul(4)) };
+    let (numbers, _) = bytes.as_chunks();
+    let devices: Vec<i32> = numbers.iter().map(|n| i32::from_ne_bytes(*n)).collect();
+    SURFACE.pads(|pads| pads.connect(&devices));
+}
+
+/// Whether the key is a button of `Gamepad`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_padKey(
+    _: Env,
+    _: Object,
+    device: i32,
+    code: i32,
+    down: u8,
+    repeated: u8,
+) -> u8 {
+    SURFACE
+        .pads(|pads| pads.key(device, code, down != 0, repeated != 0))
+        .into()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_padMoved(
+    _: Env,
+    _: Object,
+    device: i32,
+    x: f32,
+    y: f32,
+    z: f32,
+    rz: f32,
+    rx: f32,
+    ry: f32,
+    left: f32,
+    right: f32,
+    brake: f32,
+    gas: f32,
+    hat_x: f32,
+    hat_y: f32,
+    has_triggers: u8,
+    has_rx_ry: u8,
+) {
+    let axes = [x, y, z, rz, rx, ry, left, right, brake, gas, hat_x, hat_y];
+    let has = Has {
+        triggers: has_triggers != 0,
+        rx_ry: has_rx_ry != 0,
+    };
+    SURFACE.pads(|pads| pads.moved(device, axes, has));
+}
+
+/// The window lost the focus, so Android tells it no more of what is down, or
+/// the widgets gave way to shapes.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_agenticalang_micro_Native_padsLetGo(_: Env, _: Object) {
+    SURFACE.pads(Pads::let_go);
 }
