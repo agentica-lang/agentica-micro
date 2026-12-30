@@ -124,8 +124,9 @@ digits or `_`. `just android`, `android-run`, `android-bundle` and
 
 `MICRO_APP_RES` is a `res` folder of Android with the icon of the app,
 `drawable/icon.xml` or `drawable/icon.png`. A resource takes the place of the
-one of the VM with the same name, whatever its file is called. A style is merged: it keeps the items of the VM that it does not set.
-The folder can have more, such as the two layers of an adaptive icon:
+one of the VM with the same name, whatever its file is called. A style is
+merged: it keeps the items of the VM that it does not set. The folder can have
+more, such as the two layers of an adaptive icon:
 
 ```sh
 MICRO_APP_RES=res just android-run counter.agcb
@@ -535,22 +536,23 @@ end
 
 `Canvas.load(name)` makes one from a PNG in the folder
 [`assets`](#name-icon-and-files). The package
-[`tilemap`](https://github.com/agentica-lang/game-kit/tree/main/packages/tilemap) has
-helpers for a map of tiles over such an image.
+[`tilemap`](https://github.com/agentica-lang/game-kit/tree/main/packages/tilemap)
+has helpers for a map of tiles over such an image.
 
 Make a sprite once and keep it. For a picture whose pixels change, such as a
 fire or a small screen, make the image again for each frame: an image goes away
-when the program drops it and no frame shows it. A shooter with sprites and a fire is
+when the program drops it and no frame shows it. A shooter with sprites and a
+fire is
 [`fixtures/android/arcade.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/arcade.agc).
 
 ### Input
 
 A program that draws only when something changes waits for input with
 `Canvas.wait(ms)`, then reads one event with `Canvas.event()`. The events are
-`Down`, `Move` and `Up` with the id of a finger and its position, `Back`, `Resize` (the
-size changed, such as when the keyboard opens), the typed `Text`, `Backspace`
-and `Enter`, and `Idle` when there is none. This program puts a dot where a
-finger touches, and keeps the newest 5,000:
+`Down`, `Move` and `Up` with the id of a finger and its position, `Back`,
+`Resize` (the size changed, such as when the keyboard opens), the typed `Text`,
+`Backspace` and `Enter`, and `Idle` when there is none. This program puts a dot
+where a finger touches, and keeps the newest 5,000:
 
 ```agentica
 import {Canvas, Event} from "boards/android/canvas"
@@ -828,8 +830,8 @@ MICRO_APP_VERSION_CODE=2 MICRO_APP_VERSION=1.1.0 just android-bundle counter.agc
 | `MICRO_APP_ORIENTATION` | `any` | `landscape` or `portrait` keeps the app that way, either side up; a tablet with Android 16 can ignore it, but not for a game |
 | `MICRO_APP_CATEGORY` | | `game` marks the app as a game |
 
-A phone refuses an app over one with the same id and another key: remove that one first,
-and its `Store` goes with it.
+A phone refuses an app over one with the same id and another key: remove that
+one first, and its `Store` goes with it.
 
 ## Limits
 
@@ -849,8 +851,8 @@ and its `Store` goes with it.
   different small images takes some 0.12 seconds, and one with 2,000 sprites of
   3 images 0.05.
 - An image has 1 to 2,048 pixels a side, and one of `Canvas.image` at most 256
-  colors. The images take 17 MiB at most at a time (4 bytes for a pixel and 256 for an image);
-  past that the call gets `RUNTIME-HOST`. An image made again for each frame
-  needs room next to the one on the screen and the one of the frame that waits
-  for it. Android 8 smooths the pixels of an image.
+  colors. The images take 17 MiB at most at a time (4 bytes for a pixel and 256
+  for an image); past that the call gets `RUNTIME-HOST`. An image made again for
+  each frame needs room next to the one on the screen and the one of the frame
+  that waits for it. Android 8 smooths the pixels of an image.
 - At most 256 input events wait to be read; the oldest `Move` goes first.

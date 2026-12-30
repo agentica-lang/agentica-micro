@@ -32,6 +32,8 @@ just qemu-run hello.agcb 262144
 
 A program that calls `System.exit(42)` makes QEMU exit with status 42. `just qemu-check` runs sixteen programs and compares each exit status, stdout and stderr with the files next to the program (`NAME.expected` for stdout, `NAME.stderr` and `NAME.exit` when they are not empty and 0): `hello`, an old bytecode file (exit 2), `System.exit(42)`, `fixtures/qemu/heap-growth.agcb` with a 65,536-byte heap (it prints `before`, reports `RUNTIME-HEAP-LIMIT`, and exits with status 70), and the board programs of `fixtures/board/` described below. The check is `checks/qemu_test.agc`, which the pinned Agentica release runs with `agentica test`: put that `agentica` on `PATH`, or its path in `AGENTICA`. CI runs it on every pull request; `just esp32s3-qemu-check` runs locally only.
 
+`just qemu` builds the firmware with the sample programs of the repository in place of yours, and runs them all.
+
 ## Serial and Gpio on the QEMU board
 
 The QEMU board ships two host modules, declared in `boards/qemu/serial.agc` and `boards/qemu/gpio.agc`. Import them by path from your program; the firmware provides their functions.

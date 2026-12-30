@@ -8,13 +8,13 @@ the same core on each target. It is experimental.
 | Where it runs | State |
 | --- | --- |
 | [Android][android] | The most complete target: apps with Android's own widgets, 2D and 3D drawing with Vulkan, sound, storage, TCP and HTTPS. For arm64, Android 8.0 or later |
-| [The browser](site/content/browser.md) | 2D drawing with WebGL2, touches, mouse and keyboard. No network, and the keyboard of a phone does not open |
+| [The browser](https://github.com/agentica-lang/agentica-micro/blob/main/site/content/browser.md) | 2D drawing with WebGL2, touches, mouse and keyboard. No network, and the keyboard of a phone does not open |
 | [ESP32-S3][esp32s3] | One board, the AVM badge: its screen and its keys. No network |
-| [Cortex-M][qemu] | In the QEMU emulator only, with a serial port and two LEDs |
+| [Cortex-M][qemu] | In the QEMU emulator only, with serial ports and two LEDs |
 | [Linux x86_64][start] | A command in each release: tasks, TCP and plain HTTP. No files and no TLS |
 | [WASI preview 1][start] | A module in each release: tasks, timers, standard input and output. No network |
 
-Read the [documentation][docs] and the [changelog](CHANGELOG.md).
+Read the [documentation][docs] and the [changelog](https://github.com/agentica-lang/agentica-micro/blob/main/CHANGELOG.md).
 
 ## Case study: FuseWard TD
 
@@ -116,7 +116,7 @@ wasmtime run --dir=. -- agentica-micro-*-wasm32-wasip1.wasm run -- prog.agcb
 ```
 
 The options and exit codes are in
-[Getting started](site/content/getting-started.md#options-and-exit-codes).
+[Getting started](https://github.com/agentica-lang/agentica-micro/blob/main/site/content/getting-started.md#options-and-exit-codes).
 
 ## Why it exists
 

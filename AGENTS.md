@@ -17,8 +17,9 @@ canvas/, canvas-android/
                   `AndroidCanvas`; the root agentica.toml is their workspace
 boards/           host module declarations (.agc) a target ships, incl. the
                   Android side of the UI kit (`android/ui.agc`) and `link/`.
-                  The GameKit libraries are packages of agentica-lang/packages
-                  (`pkg/game-loop/*` and friends), not boards.
+                  The libraries for games (`pkg/game-loop/*` and friends) are
+                  packages of https://github.com/agentica-lang/game-kit, not
+                  boards; agentica.toml pins tags of agentica-lang/packages.
 scripts/android/  the build of the Android app and of its bundle, for `just`
 checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
