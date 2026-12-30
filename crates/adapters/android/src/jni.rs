@@ -8,7 +8,7 @@ use std::{panic, ptr, slice};
 use crate::canvas::Pictures;
 use crate::extras::Ops as PhoneOps;
 use crate::frame::MAX_WORDS;
-use crate::gamepad::Pads;
+use crate::gamepad::{Has, Pads};
 use crate::letters::Measure;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
@@ -1212,9 +1212,10 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_padKey(
     device: i32,
     code: i32,
     down: u8,
+    repeated: u8,
 ) -> u8 {
     SURFACE
-        .pads(|pads| pads.key(device, code, down != 0))
+        .pads(|pads| pads.key(device, code, down != 0, repeated != 0))
         .into()
 }
 
@@ -1227,18 +1228,27 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_padMoved(
     y: f32,
     z: f32,
     rz: f32,
+    rx: f32,
+    ry: f32,
     left: f32,
     right: f32,
     brake: f32,
     gas: f32,
     hat_x: f32,
     hat_y: f32,
+    has_triggers: u8,
+    has_rx_ry: u8,
 ) {
-    let axes = [x, y, z, rz, left, right, brake, gas, hat_x, hat_y];
-    SURFACE.pads(|pads| pads.moved(device, axes));
+    let axes = [x, y, z, rz, rx, ry, left, right, brake, gas, hat_x, hat_y];
+    let has = Has {
+        triggers: has_triggers != 0,
+        rx_ry: has_rx_ry != 0,
+    };
+    SURFACE.pads(|pads| pads.moved(device, axes, has));
 }
 
-/// The window lost the focus: Android tells it no more of what is down.
+/// The window lost the focus, so Android tells it no more of what is down, or
+/// the widgets gave way to shapes.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_agenticalang_micro_Native_padsLetGo(_: Env, _: Object) {
     SURFACE.pads(Pads::let_go);

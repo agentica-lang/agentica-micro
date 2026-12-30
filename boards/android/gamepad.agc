@@ -3,9 +3,10 @@
 # VM only, like Canvas.
 #
 # `pad` is a place, 0 to 3. A controller takes the first free one when it comes
-# and keeps it while it is connected; a fifth one waits for a place. In a place
-# with no controller nothing is down and every axis is 0.0. Another `pad`, or
-# an axis that is not below, is RUNTIME-HOST.
+# and keeps it while it is connected; a fifth one waits for a place. One with no
+# axes, not even for its arrows, is not heard. In a place with no controller
+# nothing is down and every axis is 0.0. Another `pad`, or an axis that is not
+# below, is RUNTIME-HOST.
 #
 # The buttons, by their place on the controller and not by their letter, each
 # with its value in the mask:

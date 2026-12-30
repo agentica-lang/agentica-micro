@@ -182,7 +182,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                     screen.invalidate();
                 }
             } else {
-                widgets.clear();
+                clearWidgets();
                 screen.invalidate();
             }
             if (Native.painting()) {
@@ -194,7 +194,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         boolean gpu = Native.gpuActive();
         screen.setGpu(gpu);
         if (gpu) {
-            widgets.clear();
+            clearWidgets();
         }
         int asked = Native.keyboard();
         if (asked >= 0) {
@@ -206,6 +206,13 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         screen.settle(typing);
         widgets.fit();
         Choreographer.getInstance().postFrameCallback(this);
+    }
+
+    private void clearWidgets() {
+        if (widgets.shown()) {
+            widgets.clear();
+            gamepads.shapes();
+        }
     }
 
     /** Listens to the frames of the window only while Vulkan waits for one, as each has a cost. */

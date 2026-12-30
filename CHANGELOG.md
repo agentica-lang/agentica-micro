@@ -10,7 +10,8 @@
 ### Changed
 
 - On Android a button of a game controller no longer arrives as `Event.Back`
-  while a program draws with `Canvas`. On a screen of the UI kit it still does.
+  while a program draws with `Canvas`, nor closes the screen of a program that
+  failed. On a screen of the UI kit it still does.
 
 ## [0.10.0] - 2026-12-30
 

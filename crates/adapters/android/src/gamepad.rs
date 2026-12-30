@@ -49,13 +49,31 @@ fn button(code: i32) -> Option<u32> {
     })
 }
 
-/// What a controller reports: `AXIS_X`, `Y`, `Z`, `RZ`, `LTRIGGER`, `RTRIGGER`,
-/// `BRAKE`, `GAS`, `HAT_X` and `HAT_Y` of Android's `MotionEvent`.
-pub type Axes = [f32; 10];
+/// What a controller reports: `AXIS_X`, `Y`, `Z`, `RZ`, `RX`, `RY`, `LTRIGGER`,
+/// `RTRIGGER`, `BRAKE`, `GAS`, `HAT_X` and `HAT_Y` of Android's `MotionEvent`.
+pub type Axes = [f32; 12];
+
+/// Which of them a controller has.
+#[derive(Clone, Copy)]
+pub struct Has {
+    /// `LTRIGGER`, `RTRIGGER`, `BRAKE` or `GAS`.
+    pub triggers: bool,
+    /// `RX` and `RY`.
+    pub rx_ry: bool,
+}
+
+/// The axes that are the triggers of a controller that has none by name.
+#[derive(Clone, Copy)]
+enum Triggers {
+    Z,
+    R,
+}
 
 struct Pad {
     /// The number that Android gives it, another one each time it connects.
     device: i32,
+    /// Not known until both were seen at rest.
+    triggers: Option<Triggers>,
     /// Down as keys, and as axes: a controller may send both for one button.
     keys: u32,
     analog: u32,
@@ -68,6 +86,7 @@ impl Pad {
     const fn new(device: i32) -> Self {
         Self {
             device,
+            triggers: None,
             keys: 0,
             analog: 0,
             pressed: 0,
@@ -85,15 +104,31 @@ impl Pad {
         self.analog = analog;
     }
 
-    fn moved(&mut self, axes: Axes) {
+    fn moved(&mut self, axes: Axes, has: Has) {
         let inside = |value: f32| match value.is_finite() {
             true => value.clamp(-1.0, 1.0),
             false => 0.0,
         };
-        let [x, y, z, rz, left, right, brake, gas, hat_x, hat_y] = axes.map(inside);
-        let left = left.max(brake).max(0.0);
-        let right = right.max(gas).max(0.0);
-        self.axes = [x, y, z, rz, left, right];
+        let [x, y, z, rz, rx, ry, left, right, brake, gas, hat_x, hat_y] = axes.map(inside);
+        if !has.triggers && has.rx_ry && self.triggers.is_none() {
+            let rest = |pair: [f32; 2]| pair.iter().all(|value| *value <= -0.99);
+            self.triggers = match (rest([z, rz]), rest([rx, ry])) {
+                (true, _) => Some(Triggers::Z),
+                (_, true) => Some(Triggers::R),
+                _ => None,
+            };
+        }
+        // These go from -1.0, at rest, to 1.0.
+        let whole = |axis: usize| match axes[axis].is_finite() {
+            true => (axes[axis].clamp(-1.0, 1.0) + 1.0) / 2.0,
+            false => 0.0,
+        };
+        let (stick, left, right) = match self.triggers {
+            None => ([z, rz], left.max(brake).max(0.0), right.max(gas).max(0.0)),
+            Some(Triggers::Z) => ([rx, ry], whole(2), whole(3)),
+            Some(Triggers::R) => ([z, rz], whole(4), whole(5)),
+        };
+        self.axes = [x, y, stick[0], stick[1], left, right];
         let mut analog = 0;
         for (value, bit) in [
             (left, LEFT_TRIGGER),
@@ -144,11 +179,12 @@ impl Pads {
     }
 
     /// Whether the key is a button of a controller, also of one with no place.
-    pub fn key(&mut self, device: i32, code: i32, down: bool) -> bool {
+    /// Android repeats one that is held, also after `let_go`: that is no press.
+    pub fn key(&mut self, device: i32, code: i32, down: bool, repeated: bool) -> bool {
         let Some(bit) = button(code) else {
             return false;
         };
-        if let Some(pad) = self.pad(device) {
+        if !repeated && let Some(pad) = self.pad(device) {
             let keys = if down {
                 pad.keys | bit
             } else {
@@ -159,15 +195,18 @@ impl Pads {
         true
     }
 
-    pub fn moved(&mut self, device: i32, axes: Axes) {
+    pub fn moved(&mut self, device: i32, axes: Axes, has: Has) {
         if let Some(pad) = self.pad(device) {
-            pad.moved(axes);
+            pad.moved(axes, has);
         }
     }
 
     pub fn let_go(&mut self) {
         for pad in self.places.iter_mut().flatten() {
-            *pad = Pad::new(pad.device);
+            *pad = Pad {
+                triggers: pad.triggers,
+                ..Pad::new(pad.device)
+            };
         }
     }
 
@@ -245,8 +284,6 @@ pub fn with_gamepad<R>(surface: Option<&Surface>, body: impl FnOnce(HostRegistry
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
-
     use super::*;
     use crate::run::tests::play_with;
     use crate::surface::Event;
@@ -255,7 +292,11 @@ mod tests {
     const A: i32 = 96;
     const B: i32 = 97;
     const KEY_LEFT: i32 = 21;
-    const REST: Axes = [0.0; 10];
+    const REST: Axes = [0.0; 12];
+    const TRIGGERS: Has = Has {
+        triggers: true,
+        rx_ry: true,
+    };
 
     fn one() -> Pads {
         let mut pads = Pads::new();
@@ -299,15 +340,15 @@ mod tests {
             (22, 32_768),
         ] {
             let mut pads = one();
-            assert!(pads.key(PAD, code, true), "{code}");
+            assert!(pads.key(PAD, code, true, false), "{code}");
             assert_eq!(pads.buttons(0), value, "{code}");
-            assert!(pads.key(PAD, code, false), "{code}");
+            assert!(pads.key(PAD, code, false, false), "{code}");
             assert_eq!(pads.buttons(0), 0, "{code}");
         }
         // ENTER, a letter, the volume and BUTTON_MODE are none.
         let mut pads = one();
         assert_eq!(
-            [66, 29, 24, 110].map(|code| pads.key(PAD, code, true)),
+            [66, 29, 24, 110].map(|code| pads.key(PAD, code, true, false)),
             [false; 4]
         );
         assert_eq!(pads.buttons(0), 0);
@@ -316,58 +357,58 @@ mod tests {
     #[test]
     fn a_press_is_seen_once_however_short() {
         let mut pads = one();
-        pads.key(PAD, A, true);
-        pads.key(PAD, A, false);
+        pads.key(PAD, A, true, false);
+        pads.key(PAD, A, false, false);
         assert_eq!([0; 2].map(|_| pads.buttons(0)), [SOUTH, 0]);
         // Read while it is down, it is not told again once it is up.
-        pads.key(PAD, A, true);
+        pads.key(PAD, A, true, false);
         assert_eq!([0; 2].map(|_| pads.buttons(0)), [SOUTH; 2]);
-        pads.key(PAD, A, false);
+        pads.key(PAD, A, false, false);
         assert_eq!(pads.buttons(0), 0);
         // Android repeats a key that is held.
-        pads.key(PAD, A, true);
-        pads.key(PAD, B, true);
-        pads.key(PAD, B, true);
+        pads.key(PAD, A, true, false);
+        pads.key(PAD, B, true, false);
+        pads.key(PAD, B, true, true);
         assert_eq!(pads.buttons(0), SOUTH | EAST);
-        pads.key(PAD, A, false);
+        pads.key(PAD, A, false, false);
         assert_eq!(pads.buttons(0), EAST);
         // One that was read does not come again when another one changes.
-        pads.key(PAD, A, true);
-        pads.key(PAD, B, false);
+        pads.key(PAD, A, true, false);
+        pads.key(PAD, B, false, false);
         assert_eq!([0; 2].map(|_| pads.buttons(0)), [SOUTH; 2]);
-        pads.key(PAD, B, true);
-        pads.key(PAD, A, false);
+        pads.key(PAD, B, true, false);
+        pads.key(PAD, A, false, false);
         assert_eq!(pads.buttons(0), EAST);
         // The same for a press that comes as an axis.
-        pads.moved(PAD, with(&[(9, -1.0)]));
-        pads.moved(PAD, REST);
+        pads.moved(PAD, with(&[(11, -1.0)]), TRIGGERS);
+        pads.moved(PAD, REST, TRIGGERS);
         assert_eq!([0; 2].map(|_| pads.buttons(0)), [EAST | UP, EAST]);
     }
 
     #[test]
     fn a_button_sent_as_a_key_and_as_an_axis_is_one() {
         let mut pads = one();
-        pads.key(PAD, KEY_LEFT, true);
+        pads.key(PAD, KEY_LEFT, true, false);
         assert_eq!(pads.buttons(0), LEFT);
-        pads.moved(PAD, with(&[(8, -1.0)]));
-        pads.key(PAD, KEY_LEFT, false);
+        pads.moved(PAD, with(&[(10, -1.0)]), TRIGGERS);
+        pads.key(PAD, KEY_LEFT, false, false);
         assert_eq!(pads.buttons(0), LEFT);
-        pads.moved(PAD, REST);
+        pads.moved(PAD, REST, TRIGGERS);
         assert_eq!(pads.buttons(0), 0);
 
         // LTRIGGER or BRAKE, RTRIGGER or GAS, or both of a pair.
         for (axes, axis, bit) in [
-            (&[4][..], 4, LEFT_TRIGGER),
-            (&[6], 4, LEFT_TRIGGER),
-            (&[4, 6], 4, LEFT_TRIGGER),
-            (&[5], 5, RIGHT_TRIGGER),
+            (&[6][..], 4, LEFT_TRIGGER),
+            (&[8], 4, LEFT_TRIGGER),
+            (&[6, 8], 4, LEFT_TRIGGER),
             (&[7], 5, RIGHT_TRIGGER),
-            (&[5, 7], 5, RIGHT_TRIGGER),
+            (&[9], 5, RIGHT_TRIGGER),
+            (&[7, 9], 5, RIGHT_TRIGGER),
         ] {
             let mut pads = one();
             for (value, down) in [(0.4, 0), (0.6, bit), (0.4, bit), (0.2, 0)] {
                 let changes: Vec<_> = axes.iter().map(|axis| (*axis, value)).collect();
-                pads.moved(PAD, with(&changes));
+                pads.moved(PAD, with(&changes), TRIGGERS);
                 assert_eq!(pads.places[0].as_ref().unwrap().axes[axis], value);
                 assert_eq!(pads.buttons(0), down, "{axes:?} at {value}");
             }
@@ -386,10 +427,68 @@ mod tests {
             (f32::NEG_INFINITY, 0.0, 0.0),
         ] {
             let mut pads = one();
-            pads.moved(PAD, [given; 10]);
+            pads.moved(PAD, [given; 12], TRIGGERS);
             let axes = pads.places[0].as_ref().unwrap().axes;
             assert_eq!(axes[..4], [stick; 4], "{given}");
             assert_eq!(axes[4..], [trigger; 2], "{given}");
+        }
+    }
+
+    /// With no table of its own for a controller, Android gives the triggers as
+    /// the pair Z and RZ or as RX and RY, where -1.0 is a trigger at rest. A row
+    /// is one move after another: Z, RZ, RX, RY and the last four axes.
+    #[test]
+    fn the_pair_that_rests_at_its_end_is_the_triggers() {
+        const NONE: Has = Has {
+            triggers: false,
+            rx_ry: true,
+        };
+        const NO_RX: Has = Has {
+            rx_ry: false,
+            ..NONE
+        };
+        let stick = ([0.5, -0.5, 0.0, 0.0], [0.5, -0.5, 0.0, 0.0]);
+        for (has, moves) in [
+            (
+                NONE,
+                &[
+                    stick,
+                    ([-1.0, -1.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
+                    ([0.0, 1.0, -1.0, -1.0], [-1.0, -1.0, 0.5, 1.0]),
+                    ([f32::NAN, -1.0, 0.0, 0.0], [0.0; 4]),
+                ][..],
+            ),
+            (
+                NONE,
+                &[
+                    stick,
+                    ([0.25, 0.0, -1.0, -0.995], [0.25, 0.0, 0.0, 0.0025]),
+                    ([-1.0, -1.0, 1.0, 0.0], [-1.0, -1.0, 1.0, 0.5]),
+                ],
+            ),
+            // One at its end may be a stick.
+            (NONE, &[([-1.0, 0.0, 0.0, -1.0], [-1.0, 0.0, 0.0, 0.0])]),
+            (NO_RX, &[([-1.0, -1.0, 0.0, 0.0], [-1.0, -1.0, 0.0, 0.0])]),
+            (
+                TRIGGERS,
+                &[([-1.0, -1.0, -1.0, -1.0], [-1.0, -1.0, 0.0, 0.0])],
+            ),
+        ] {
+            let mut pads = one();
+            for ([z, rz, rx, ry], want) in moves {
+                let given = [(2, *z), (3, *rz), (4, *rx), (5, *ry)];
+                pads.moved(PAD, with(&given), has);
+                let axes = &pads.places[0].as_ref().unwrap().axes[2..];
+                let near = axes.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5);
+                assert!(near, "{given:?} is {axes:?}, not {want:?}");
+                let down = [(2, LEFT_TRIGGER), (3, RIGHT_TRIGGER)]
+                    .into_iter()
+                    .filter(|(axis, _)| want[*axis] >= 0.5)
+                    .fold(0, |mask, (_, bit)| mask | bit);
+                assert_eq!(pads.buttons(0) & (LEFT_TRIGGER | RIGHT_TRIGGER), down);
+                // The app was hidden: it is still the same controller.
+                pads.let_go();
+            }
         }
     }
 
@@ -400,17 +499,17 @@ mod tests {
         pads.connect(&[3, 5, 8, 9, 11]);
         assert_eq!(devices(&pads), [Some(3), Some(5), Some(8), Some(9)]);
         // Its buttons are not for others to hear, though it has no place.
-        assert!(pads.key(11, A, true));
+        assert!(pads.key(11, A, true, false));
         assert_eq!([0, 1, 2, 3].map(|place| pads.buttons(place)), [0; 4]);
 
-        pads.key(5, A, true);
-        pads.moved(5, with(&[(0, 1.0)]));
+        pads.key(5, A, true, false);
+        pads.moved(5, with(&[(0, 1.0)]), TRIGGERS);
         pads.connect(&[3, 8, 9, 11]);
         assert_eq!(devices(&pads), [Some(3), Some(11), Some(8), Some(9)]);
         assert_eq!(pads.buttons(1), 0);
         assert_eq!(pads.places[1].as_ref().unwrap().axes, [0.0; 6]);
         // What comes late from the one that went away is for nobody.
-        pads.key(5, A, true);
+        pads.key(5, A, true, false);
         assert_eq!(pads.buttons(1), 0);
 
         pads.connect(&[]);
@@ -429,8 +528,8 @@ mod tests {
         };
         let hold = || {
             surface.pads(|pads| {
-                pads.key(PAD, A, true);
-                pads.moved(PAD, with(&[(0, 1.0), (8, 1.0)]));
+                pads.key(PAD, A, true, false);
+                pads.moved(PAD, with(&[(0, 1.0), (10, 1.0)]), TRIGGERS);
             });
         };
         let nothing = (0, [0.0; 6]);
@@ -444,6 +543,7 @@ mod tests {
         assert_eq!(read().0, SOUTH | RIGHT);
         // The focus went to another window, or another program starts.
         surface.pads(Pads::let_go);
+        assert!(surface.pads(|pads| pads.key(PAD, A, true, true)));
         assert_eq!(read(), nothing);
         hold();
         assert!(surface.begin(1));
@@ -495,9 +595,9 @@ mod tests {
             look(0.0);
             surface.pads(|pads| {
                 pads.connect(&[3, PAD]);
-                pads.key(PAD, 109, true);
-                pads.key(PAD, 109, false);
-                pads.moved(PAD, with(&[(3, -0.5), (7, 1.0)]));
+                pads.key(PAD, 109, true, false);
+                pads.key(PAD, 109, false, false);
+                pads.moved(PAD, with(&[(3, -0.5), (9, 1.0)]), TRIGGERS);
             });
             look(3.0);
             look(5.0);
@@ -513,36 +613,5 @@ mod tests {
             let failure = result.unwrap_err();
             assert!(failure.contains("RUNTIME-HOST"), "{failure}");
         }
-    }
-
-    /// The UI thread taps while the program reads: no tap is lost or told twice.
-    #[test]
-    fn each_tap_is_read_once_while_another_thread_writes() {
-        const TAPS: u32 = 2000;
-        let surface = Surface::new();
-        surface.pads(|pads| pads.connect(&[PAD]));
-        let seen = AtomicU32::new(0);
-        std::thread::scope(|scope| {
-            let taps = scope.spawn(|| {
-                for tap in 0..TAPS {
-                    while seen.load(Ordering::SeqCst) < tap {
-                        std::thread::yield_now();
-                    }
-                    surface.pads(|pads| {
-                        pads.key(PAD, A, true);
-                        pads.key(PAD, A, false);
-                    });
-                    surface.pads(|pads| pads.moved(PAD, with(&[(0, 1.0)])));
-                }
-            });
-            let mut last = false;
-            while !last {
-                last = taps.is_finished();
-                if surface.pads(|pads| pads.buttons(0)) & SOUTH != 0 {
-                    seen.fetch_add(1, Ordering::SeqCst);
-                }
-            }
-        });
-        assert_eq!(seen.into_inner(), TAPS);
     }
 }

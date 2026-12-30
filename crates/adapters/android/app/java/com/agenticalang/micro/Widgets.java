@@ -128,9 +128,6 @@ final class Widgets extends FrameLayout {
 
     /** Shapes take their place. */
     void clear() {
-        if (getVisibility() == INVISIBLE) {
-            return;
-        }
         View[] gone = new View[getChildCount()];
         for (int i = 0; i < gone.length; i++) {
             gone[i] = getChildAt(i);
