@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
 ### Added
 
 - `MICRO_APP_CATEGORY=game` marks the app of `just android` as a game: Android
@@ -486,7 +488,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.8.1...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.9.0...HEAD
+[0.9.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.8.1...0.9.0
 [0.8.1]:
   https://github.com/agentica-lang/agentica-micro/compare/0.8.0...0.8.1
 [0.8.0]:
