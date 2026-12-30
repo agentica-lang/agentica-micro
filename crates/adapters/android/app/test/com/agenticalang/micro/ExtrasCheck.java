@@ -2,10 +2,12 @@ package com.agenticalang.micro;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Locale;
 
 /**
  * Checks {@code Extras.boundedUtf8}: the clipboard text is cut at the byte
- * limit at a whole character, and nothing past the limit is encoded.
+ * limit at a whole character, and nothing past the limit is encoded; and
+ * {@code Extras.tag}, the language that a program reads.
  * The recipe {@code android-java-check} runs it, with the platform jar on the
  * classpath.
  */
@@ -20,7 +22,26 @@ final class ExtrasCheck {
         }
     }
 
+    private static void checkTag(String expected, Locale first) {
+        String got = Extras.tag(first);
+        if (!expected.equals(got)) {
+            throw new AssertionError("tag(" + first + ") = \"" + got + "\", want \"" + expected + "\"");
+        }
+    }
+
     public static void main(String[] args) {
+        for (String same : new String[] {
+            "pt-BR", "tr", "zh-Hans-CN", "es-419", "ar-EG-u-nu-latn", "x-private", "und", "und-ES"
+        }) {
+            checkTag(same, Locale.forLanguageTag(same));
+        }
+        // Java may keep an old code of a language; its tag has the new one.
+        checkTag("he-IL", Locale.forLanguageTag("iw-IL"));
+        checkTag("id-ID", Locale.forLanguageTag("in-ID"));
+        checkTag("und", Locale.ROOT);
+        // The first of an empty list.
+        checkTag("und", null);
+
         check("hello", "hello", 64);
         check("hel", "hello", 3);
         check("", "hello", 0);

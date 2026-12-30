@@ -628,6 +628,7 @@ struct JavaExtras {
     share_text: Object,
     clipboard_set: Object,
     clipboard_get: Object,
+    language: Object,
     vibrate: Object,
     sensors: Object,
     release: Object,
@@ -653,6 +654,12 @@ impl JavaExtras {
                 c"clipboardGet".as_ptr(),
                 c"(Ljava/nio/ByteBuffer;)I".as_ptr(),
             );
+            let language = jni!(env, 33, GetMethod)(
+                env,
+                class,
+                c"language".as_ptr(),
+                c"(Ljava/nio/ByteBuffer;)I".as_ptr(),
+            );
             let vibrate =
                 jni!(env, 33, GetMethod)(env, class, c"vibrate".as_ptr(), c"(J)V".as_ptr());
             let sensors =
@@ -666,6 +673,7 @@ impl JavaExtras {
                 share_text,
                 clipboard_set,
                 clipboard_get,
+                language,
                 vibrate,
                 sensors,
                 release,
@@ -685,6 +693,17 @@ impl JavaExtras {
                 jni!(env, 17, Clear)(env);
             }
         }
+    }
+
+    fn call_read(&self, method: Object, out: &mut [u8]) -> i32 {
+        let buffer = direct(self.env, out);
+        let mut answer = -1;
+        if !buffer.is_null() {
+            let args = [Argument { object: buffer }];
+            answer = answer_of(self.env, self.object, method, &args, -1);
+        }
+        delete(self.env, buffer);
+        answer
     }
 
     fn call_text(&self, method: Object, text: &str) {
@@ -711,14 +730,11 @@ impl PhoneOps for JavaExtras {
     }
 
     fn clipboard_get(&self, out: &mut [u8]) -> i32 {
-        let buffer = direct(self.env, out);
-        let mut answer = -1;
-        if !buffer.is_null() {
-            let args = [Argument { object: buffer }];
-            answer = answer_of(self.env, self.object, self.clipboard_get, &args, -1);
-        }
-        delete(self.env, buffer);
-        answer
+        self.call_read(self.clipboard_get, out)
+    }
+
+    fn language(&self, out: &mut [u8]) -> i32 {
+        self.call_read(self.language, out)
     }
 
     fn vibrate(&self, ms: i64) {

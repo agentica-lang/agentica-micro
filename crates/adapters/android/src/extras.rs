@@ -1,6 +1,6 @@
 //! The `Phone` host module (`boards/android/phone.agc`): opening a url,
-//! sharing text, the clipboard, a vibration and the motion sensors,
-//! through the `Ops` bridge that `Extras.java` answers. Every call is
+//! sharing text, the clipboard, the language, a vibration and the motion
+//! sensors, through the `Ops` bridge that `Extras.java` answers. Every call is
 //! charged to the limits of `phone.agc` before the bridge is touched.
 //! The sensors themselves come back as `Event.Sensor` (see `event.rs` of
 //! `micro-canvas`); this module only turns them on and off.
@@ -13,17 +13,22 @@ use micro_ports::{
 /// The longest text of `open_url`, `share_text`, `clipboard_set` and
 /// `clipboard_get`, in UTF-8 bytes.
 pub const MAX_TEXT: usize = 64 * 1024;
+/// The longest tag of `language`, in bytes; a longer one reads as "und".
+const MAX_TAG: usize = 256;
 /// The longest vibration, in milliseconds.
 pub const MAX_MS: i64 = 10_000;
 
 /// The bridge to Java. `clipboard_get` writes what is on the clipboard
 /// into `out` (cut at its length) and gives how many bytes it wrote, or
-/// -1 when the phone gives nothing.
+/// -1 when the phone gives nothing. `language` writes the tag, "und" for
+/// no language, and gives its length, or -1 when it does not fit or cannot
+/// be read.
 pub trait Ops {
     fn open_url(&self, url: &str);
     fn share_text(&self, text: &str);
     fn clipboard_set(&self, text: &str);
     fn clipboard_get(&self, out: &mut [u8]) -> i32;
+    fn language(&self, out: &mut [u8]) -> i32;
     fn vibrate(&self, ms: i64);
     fn sensors(&self, on: bool);
     /// Stops the sensors, once the program is over.
@@ -116,6 +121,20 @@ impl<'a> Phone<'a> {
         done(HostValue::Compound(tree))
     }
 
+    fn language(&self, args: &[HostValue]) -> Call {
+        if !args.is_empty() {
+            return Err(ARGUMENTS);
+        }
+        let mut out = [0; MAX_TAG];
+        let written = heap::host_io(|| self.ops.language(&mut out));
+        let tag = usize::try_from(written)
+            .ok()
+            .and_then(|length| std::str::from_utf8(out.get(..length)?).ok())
+            .filter(|tag| !tag.is_empty())
+            .unwrap_or("und");
+        done(HostValue::String(tag.to_owned()))
+    }
+
     fn vibrate(&self, args: &[HostValue]) -> Call {
         let [HostValue::Int(ms)] = args else {
             return Err(ARGUMENTS);
@@ -149,13 +168,15 @@ fn with_registry<R>(phone: &Phone<'_>, body: impl FnOnce(HostRegistry<'_>) -> R)
     let clipboard_set =
         |args: Vec<HostValue>| phone.send(&args, |ops, text| ops.clipboard_set(text));
     let clipboard_get = |args: Vec<HostValue>| phone.clipboard_get(&args);
+    let language = |args: Vec<HostValue>| phone.language(&args);
     let vibrate = |args: Vec<HostValue>| phone.vibrate(&args);
     let sensors = |args: Vec<HostValue>| phone.sensors(&args);
-    let calls: [&dyn Fn(Vec<HostValue>) -> Call; 6] = [
+    let calls: [&dyn Fn(Vec<HostValue>) -> Call; 7] = [
         &open_url,
         &share_text,
         &clipboard_set,
         &clipboard_get,
+        &language,
         &vibrate,
         &sensors,
     ];
@@ -190,8 +211,9 @@ fn with_registry<R>(phone: &Phone<'_>, body: impl FnOnce(HostRegistry<'_>) -> R)
             HostReturn::Value(HostType::Optional(&String)),
             calls[3],
         ),
-        function("Phone.vibrate", &[Int], HostReturn::Value(Void), calls[4]),
-        function("Phone.sensors", &[Bool], HostReturn::Value(Void), calls[5]),
+        function("Phone.language", &[], HostReturn::Value(String), calls[4]),
+        function("Phone.vibrate", &[Int], HostReturn::Value(Void), calls[5]),
+        function("Phone.sensors", &[Bool], HostReturn::Value(Void), calls[6]),
     ];
     body(HostRegistry::new(&functions))
 }
@@ -217,6 +239,7 @@ pub fn without_phone<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
             &[],
             HostReturn::Value(HostType::Optional(&String)),
         ),
+        function("Phone.language", &[], HostReturn::Value(String)),
         function("Phone.vibrate", &[Int], HostReturn::Value(Void)),
         function("Phone.sensors", &[Bool], HostReturn::Value(Void)),
     ];
@@ -250,6 +273,7 @@ mod tests {
         shared: Vec<String>,
         copied: Vec<String>,
         clipboard: Option<String>,
+        language: Option<Vec<u8>>,
         vibrations: Vec<i64>,
         switches: Vec<bool>,
         released: bool,
@@ -303,6 +327,16 @@ mod tests {
             let written = bytes.len().min(out.len());
             out[..written].copy_from_slice(&bytes[..written]);
             written as i32
+        }
+
+        fn language(&self, out: &mut [u8]) -> i32 {
+            let state = self.state.lock().unwrap();
+            let Some(tag) = &state.language else {
+                return -1;
+            };
+            let written = tag.len().min(out.len());
+            out[..written].copy_from_slice(&tag[..written]);
+            tag.len() as i32
         }
 
         fn vibrate(&self, ms: i64) {
@@ -464,6 +498,78 @@ mod tests {
                 optional(Some(&"a".repeat(MAX_TEXT - 1)))
             );
         });
+    }
+
+    /// Each call asks the phone again, as the user may change the language, and
+    /// an answer that is not a tag reads as "und".
+    #[test]
+    fn the_language_is_the_tag_that_the_phone_gives_now() {
+        let long = [b'a'; MAX_TAG + 1];
+        offered(None, |_, fake, call| {
+            for (given, read) in [
+                (Some(&b"zh-Hans-CN"[..]), "zh-Hans-CN"),
+                (Some(b"ar-EG-u-nu-latn"), "ar-EG-u-nu-latn"),
+                (None, "und"),
+                (Some(b""), "und"),
+                (Some(b"\xFF"), "und"),
+                (Some(&long), "und"),
+            ] {
+                fake.state.lock().unwrap().language = given.map(<[u8]>::to_vec);
+                assert_eq!(
+                    call("Phone.language", vec![]),
+                    Ok(HostCall::Done(HostValue::String(read.to_owned())))
+                );
+            }
+            assert_eq!(
+                call("Phone.language", vec![HostValue::Int(1)]),
+                Err(ARGUMENTS)
+            );
+        });
+    }
+
+    #[test]
+    fn a_program_reads_the_language_in_the_first_vm_only() {
+        use crate::surface::{Event, Surface};
+        use std::sync::Arc;
+
+        let run = |phone: Option<&Fake>| {
+            let surface = Arc::new(Surface::new());
+            assert!(surface.begin(0));
+            surface.resize(400.0, 800.0, 800.0);
+            surface.push(Event::Back);
+            let log = Arc::new(Mutex::new(Vec::new()));
+            let result = std::thread::scope(|scope| {
+                let run_surface = Arc::clone(&surface);
+                let lines = Arc::clone(&log);
+                let running = scope.spawn(move || {
+                    crate::run::run(
+                        include_bytes!("../../../../fixtures/android/language.agcb"),
+                        run_surface,
+                        None,
+                        None,
+                        None,
+                        None,
+                        phone.map(|fake| fake as &dyn Ops),
+                        Arc::new(move |line| lines.lock().unwrap().push(line.to_string())),
+                    )
+                });
+                while !running.is_finished() {
+                    let _ = surface.take();
+                    std::thread::yield_now();
+                }
+                running.join().unwrap()
+            });
+            let said = log.lock().unwrap().join("\n");
+            (result, said)
+        };
+        let fake = Fake::new(None);
+        fake.state.lock().unwrap().language = Some(b"pt-BR".to_vec());
+        assert_eq!(run(Some(&fake)), (Ok(()), "pt-BR".to_owned()));
+        let failure = run(None).0.unwrap_err();
+        assert!(
+            failure.contains("RUNTIME-HOST") && failure.contains(NO_PHONE),
+            "{failure}"
+        );
     }
 
     const PROGRAM: &[u8] = include_bytes!("../../../../fixtures/android/extras.agcb");

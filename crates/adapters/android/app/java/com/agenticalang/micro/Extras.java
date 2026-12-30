@@ -10,23 +10,26 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.LocaleList;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * The Java side of the {@code Phone} host module ({@code boards/android/phone.agc},
- * {@code src/extras.rs}): opening a url, sharing text, the clipboard, a
- * vibration and the motion sensors, all of which the phone does with no
+ * {@code src/extras.rs}): opening a url, sharing text, the clipboard, the
+ * language, a vibration and the motion sensors, all of which the phone does with no
  * permission to ask for. Made in {@code Native.start} with the application
  * context, like {@code Store}; the calls come from the VM thread, except
  * the sensor readings, which {@code SensorManager} hands to the listener
  * on the main handler and the listener passes straight to {@code Native}.
  * Nothing an intent, the clipboard or the vibrator refuses crosses JNI:
- * it is quietly not done. The one exception is a clipboard read with
- * nothing to give, answered -1 as {@code src/extras.rs} expects.
+ * it is quietly not done. The exceptions are a clipboard with
+ * nothing to give and a language that cannot be read, answered -1 as
+ * {@code src/extras.rs} expects.
  */
 final class Extras implements SensorEventListener {
     // A null context (as in TcpCheck, which never calls these) makes every
@@ -136,6 +139,28 @@ final class Extras implements SensorEventListener {
         } catch (RuntimeException ignored) {
             return -1;
         }
+    }
+
+    /**
+     * Writes the tag of the user's language into {@code out} and gives its
+     * length, or -1 when it does not fit or cannot be read; no language is
+     * "und". The process keeps the list up to date, with the language of this
+     * app first if it has its own. {@code Locale.getDefault} is not it: Android may pick there a later
+     * language of the user, one that the resources of the app have.
+     */
+    int language(ByteBuffer out) {
+        try {
+            byte[] bytes = tag(LocaleList.getDefault().get(0)).getBytes(StandardCharsets.UTF_8);
+            out.put(bytes);
+            return bytes.length;
+        } catch (RuntimeException ignored) {
+            return -1;
+        }
+    }
+
+    /** The BCP 47 tag of {@code first}, "und" for the null of an empty list. */
+    static String tag(Locale first) {
+        return first == null ? "und" : first.toLanguageTag();
     }
 
     /** Vibrates for {@code ms} milliseconds; 0 does nothing. */

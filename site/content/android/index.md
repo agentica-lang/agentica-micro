@@ -462,6 +462,9 @@ limits too
 ([`boards/android/phone.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/phone.agc)).
 There the sensors come as `Event.Sensor`.
 
+A program of the kit can call `Phone.language()` too: the language that the user
+wants, as a tag such as `pt-BR`. Call it again to see a change.
+
 ## Canvas
 
 For a drawing or a game, skip the kit and use `Canvas`. A frame starts empty:
