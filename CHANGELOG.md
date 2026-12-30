@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-30
+
 ### Added
 
 - `Phone.language()` on Android gives the language that the user wants, as a
@@ -493,7 +495,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.9.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.10.0...HEAD
+[0.10.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.9.0...0.10.0
 [0.9.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.8.1...0.9.0
 [0.8.1]:
