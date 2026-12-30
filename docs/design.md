@@ -1030,14 +1030,13 @@ than from this page. The conventions a listing cannot show:
   here reads them from their folder. Outside, `micro` brings the ones of the
   tags in that manifest: a change of one is a new tag there.
   `boards/android/canvas.agc` re-exports both.
-- The GameKit libraries (game-loop, camera-2d, collision-2d, animation,
-  particles-2d, tilemap) are external packages of agentica-lang/packages,
-  pinned by tag in the root `agentica.toml`; `pathfinding-2d` is published
-  alongside them there for games to depend on directly, and pinned here
-  when a fixture uses it. The pinned six are
-  imported as `pkg/<domain>/<module>`: they import no host module and no
-  board type, so any target's glue can sit under them. `boards/` keeps
-  only the Canvas glue fixtures.
+- The libraries for games are packages of
+  https://github.com/agentica-lang/game-kit. Six of them (game-loop, camera-2d,
+  collision-2d, animation, particles-2d, tilemap) are pinned in the root
+  `agentica.toml`, by tags of agentica-lang/packages, and imported as
+  `pkg/<domain>/<module>`: they import no host module and no board type, so any
+  target's glue can sit under them. `pathfinding-2d` is pinned here when a
+  fixture uses it. `boards/` keeps only the Canvas glue fixtures.
 - `fixtures/format/<area>/<case>.hex` + `.expect` are hand-built loader rows.
 - Board, android, net and link programs ship as `.agc` + compiled `.agcb`
   (net and link also `.stdout`); android also has `canvas.frame` + `.shapes`,
