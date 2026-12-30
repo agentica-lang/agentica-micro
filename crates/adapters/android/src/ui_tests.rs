@@ -71,7 +71,7 @@ fn play<T: Send>(program: &[u8], hand: impl FnOnce(&Surface) -> T + Send) -> (T,
     (seen, log)
 }
 
-/// `just android` checks that Java reads the same words.
+/// `just android-java-check` checks that Java reads the same words.
 #[test]
 fn a_tree_is_the_words_that_java_reads() {
     for (program, expected) in [
@@ -147,7 +147,8 @@ fn a_tree_that_shows_the_same_has_a_version_of_its_own() {
     assert_eq!((again, log.len()), ((true, 0), 2));
 }
 
-/// `EchoCheck`, in `just android`, has what a widget does with the number.
+/// `EchoCheck`, in `just android-java-check`, has what a widget does with the
+/// number.
 #[test]
 fn a_tree_says_the_last_value_it_answers() {
     let ((), log) = play(VALUES, |surface| {

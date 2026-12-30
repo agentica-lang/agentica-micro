@@ -120,7 +120,9 @@ the connected phone; without a program both take the demo hub,
 `fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
 its output is in `adb logcat -s agentica`. The tests of
 `cargo test -p micro-android -p micro-canvas` cover all but the Java and JNI
-sides.
+sides. After a change of the Java or of the words of a frame, run
+`just android-java-check`: `just android` only builds, and `just verify` has
+neither, as they need the Android SDK and a JDK. CI runs both.
 
 Where an app spends its work: `just profile-android PROGRAM.agcb` builds it
 with the feature `profile`, opens it and prints what each VM did in 10 seconds.
@@ -168,7 +170,7 @@ which numbers it, then changes `src/tree.rs`, `Tree.java` and
 `Widgets.java`, and gets a part in `fixtures/android/widgets.agc` or
 `values.agc` (those with a value) and a page in `storybook.agc`. The first tree of each is its `.frame`
 (checked by `cargo test`) and its `.tree` (the same words read by `TreeCheck`,
-in `just android`). `just android-check` checks the types of it all.
+in `just android-java-check`). `just android-check` checks the types of it all.
 
 No test runs the views. On a phone, after a change of `Widgets.java` or
 `MainActivity.java`, try with `widgets.agcb` and `values.agcb`:
@@ -421,10 +423,10 @@ above as that pass.
 `AndroidCanvas.keyboard` is a request that the UI thread picks up once a frame. A
 keyboard edits the text it has sent, so `Typed.java` (plain Java) keeps that
 text and turns each edit into Backspaces and new Text; `Keyboard.java` connects
-it to Android. `just android` runs `TypedCheck` over it: a new kind of edit gets
-a row there. `MainActivity.fit` takes the keyboard off `Canvas.height()` by the
-window's visible frame, as a full screen window is not resized for it on every
-version. Known limit: a keyboard cannot move the cursor or select, so its arrows
+it to Android. `just android-java-check` runs `TypedCheck` over it: a new kind
+of edit gets a row there. `MainActivity.fit` takes the keyboard off
+`Canvas.height()` by the window's visible frame, as a full screen window is not
+resized for it on every version. Known limit: a keyboard cannot move the cursor or select, so its arrows
 and its swipe over the space bar do nothing. Try both on the phone with
 `fixtures/android/typing.agcb`.
 

@@ -328,7 +328,7 @@ android-check: _agentica-pin
 # a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
 # FEATURES are Cargo features of micro-android. The variables MICRO_APP_* give
 # the app its id, name, icon, version and key: site/content/android/index.md
-# has them all.
+# has them all. The checks of its Java are `android-java-check`.
 android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -485,31 +485,6 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
         -A "$out/build/assets" -o "$out/build/app.apk" "${overlay[@]}" "$out/build/res.zip"
     javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/build/classes" \
         $(find "$app/java" -name '*.java')
-    # The round trip of a frame: cargo test checks that Rust writes the words
-    # of the .frame files, and this that Java reads them.
-    javac --release 17 -classpath "$out/build/classes:$platform" -d "$out/build/test" \
-        $(find "$app/test" -name '*.java')
-    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
-        < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
-    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.FrameCheck \
-        < fixtures/android/sprite-rot.frame | diff fixtures/android/sprite-rot.shapes -
-    for tree in widgets values; do
-        java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TreeCheck \
-            < fixtures/android/$tree.frame | diff fixtures/android/$tree.tree -
-    done
-    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.EchoCheck
-    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PressCheck
-    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.PainterCheck
-    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TouchCheck
-    java -cp "$out/build/classes:$out/build/test" com.agenticalang.micro.TypedCheck
-    java -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.StoreCheck
-    java -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.ExtrasCheck
-    java -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.SoundCheck
-    java -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.PicturesCheck
-    cargo build --locked -p micro-android
-    timeout 25 java --enable-native-access=ALL-UNNAMED -Djava.library.path=target/debug \
-        -cp "$out/build/classes:$out/build/test:$platform" com.agenticalang.micro.TcpCheck \
-        fixtures/android/tcp.agcb | diff fixtures/android/tcp.stdout -
     "$tools/d8" --release --min-api 26 --lib "$platform" --output "$out/build/dex" \
         $(find "$out/build/classes" -name '*.class')
     (cd "$out/build" && jar --update --file app.apk -C dex classes.dex lib)
@@ -528,6 +503,47 @@ android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     "$tools/zipalign" -c -P 16 4 "$out/agentica-micro.apk"
     "$tools/apksigner" verify --verbose "$out/agentica-micro.apk"
     ls -l "$out/agentica-micro.apk"
+
+# Checks the Java of the Android app on this machine: it compiles the sources of
+# `android` and runs the programs of app/test, one of them with the VM. Run it
+# after a change of the Java or of the words of a frame; CI runs it. Needs a JDK
+# and the platform above, but not the other tools.
+android-java-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    platform=${ANDROID_HOME:-$HOME/android/sdk}/platforms/{{android_platform}}/android.jar
+    app=crates/adapters/android/app
+    out=target/android/java-check
+    # Only the programs that sign get the password.
+    unset MICRO_APP_KEY_PASS
+    rm -rf "$out"
+    javac --release 17 -Xlint:-options -classpath "$platform" -d "$out/classes" \
+        $(find "$app/java" -name '*.java')
+    # The round trip of a frame: cargo test checks that Rust writes the words
+    # of the .frame files, and this that Java reads them.
+    javac --release 17 -classpath "$out/classes:$platform" -d "$out/test" \
+        $(find "$app/test" -name '*.java')
+    java -cp "$out/classes:$out/test" com.agenticalang.micro.FrameCheck \
+        < fixtures/android/canvas.frame | diff fixtures/android/canvas.shapes -
+    java -cp "$out/classes:$out/test" com.agenticalang.micro.FrameCheck \
+        < fixtures/android/sprite-rot.frame | diff fixtures/android/sprite-rot.shapes -
+    for tree in widgets values; do
+        java -cp "$out/classes:$out/test" com.agenticalang.micro.TreeCheck \
+            < fixtures/android/$tree.frame | diff fixtures/android/$tree.tree -
+    done
+    java -cp "$out/classes:$out/test" com.agenticalang.micro.EchoCheck
+    java -cp "$out/classes:$out/test" com.agenticalang.micro.PressCheck
+    java -cp "$out/classes:$out/test" com.agenticalang.micro.PainterCheck
+    java -cp "$out/classes:$out/test" com.agenticalang.micro.TouchCheck
+    java -cp "$out/classes:$out/test" com.agenticalang.micro.TypedCheck
+    java -cp "$out/classes:$out/test:$platform" com.agenticalang.micro.StoreCheck
+    java -cp "$out/classes:$out/test:$platform" com.agenticalang.micro.ExtrasCheck
+    java -cp "$out/classes:$out/test:$platform" com.agenticalang.micro.SoundCheck
+    java -cp "$out/classes:$out/test:$platform" com.agenticalang.micro.PicturesCheck
+    cargo build --locked -p micro-android
+    timeout 25 java --enable-native-access=ALL-UNNAMED -Djava.library.path=target/debug \
+        -cp "$out/classes:$out/test:$platform" com.agenticalang.micro.TcpCheck \
+        fixtures/android/tcp.agcb | diff fixtures/android/tcp.stdout -
 
 # Builds the app of `android`, and from it the app bundle that a store takes, as
 # target/android/agentica-micro.aab. The first run downloads bundletool.
