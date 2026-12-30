@@ -16,7 +16,7 @@ def main() -> Void
 end
 ```
 
-Compile it with Agentica 0.49.0, then build and run the firmware
+Compile it with Agentica 0.49.0 or newer, then build and run the firmware
 with the bytecode embedded.
 
 ```sh
@@ -24,13 +24,15 @@ agentica compile hello.agc -o hello.agcb
 just qemu-run hello.agcb
 ```
 
-The program prints `hello` followed by a newline, and QEMU exits with status 0. The optional second argument sets the static heap size in bytes; the default is 524288:
+The program prints `hello` followed by a newline, through semihosting, and QEMU exits with status 0. Standard input is at its end. The optional second argument sets the static heap size in bytes; the default is 524288:
 
 ```sh
 just qemu-run hello.agcb 262144
 ```
 
 A program that calls `System.exit(42)` makes QEMU exit with status 42. `just qemu-check` runs sixteen programs and compares each exit status, stdout and stderr with the files next to the program (`NAME.expected` for stdout, `NAME.stderr` and `NAME.exit` when they are not empty and 0): `hello`, an old bytecode file (exit 2), `System.exit(42)`, `fixtures/qemu/heap-growth.agcb` with a 65,536-byte heap (it prints `before`, reports `RUNTIME-HEAP-LIMIT`, and exits with status 70), and the board programs of `fixtures/board/` described below. The check is `checks/qemu_test.agc`, which the pinned Agentica release runs with `agentica test`: put that `agentica` on `PATH`, or its path in `AGENTICA`. CI runs it on every pull request; `just esp32s3-qemu-check` runs locally only.
+
+`just qemu` builds the firmware with the sample programs of the repository in place of yours, and runs them all.
 
 ## Serial and Gpio on the QEMU board
 
