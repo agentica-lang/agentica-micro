@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-31
+
 ### Added
 
 - `Gamepad` on Android reads up to four game controllers: which are connected,
@@ -506,7 +508,9 @@
 - WASI can block when it writes task crash notices to standard error.
 
 [Unreleased]:
-  https://github.com/agentica-lang/agentica-micro/compare/0.10.0...HEAD
+  https://github.com/agentica-lang/agentica-micro/compare/0.11.0...HEAD
+[0.11.0]:
+  https://github.com/agentica-lang/agentica-micro/compare/0.10.0...0.11.0
 [0.10.0]:
   https://github.com/agentica-lang/agentica-micro/compare/0.9.0...0.10.0
 [0.9.0]:
