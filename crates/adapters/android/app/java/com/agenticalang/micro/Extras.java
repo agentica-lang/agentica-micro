@@ -27,8 +27,9 @@ import java.util.Locale;
  * the sensor readings, which {@code SensorManager} hands to the listener
  * on the main handler and the listener passes straight to {@code Native}.
  * Nothing an intent, the clipboard or the vibrator refuses crosses JNI:
- * it is quietly not done. The exceptions are a clipboard or a
- * language with nothing to give, answered -1 as {@code src/extras.rs} expects.
+ * it is quietly not done. The exceptions are a clipboard with
+ * nothing to give and a language that cannot be read, answered -1 as
+ * {@code src/extras.rs} expects.
  */
 final class Extras implements SensorEventListener {
     // A null context (as in TcpCheck, which never calls these) makes every
@@ -142,9 +143,9 @@ final class Extras implements SensorEventListener {
 
     /**
      * Writes the tag of the user's language into {@code out} and gives its
-     * length, or -1 when there is none or it does not fit. The process keeps
-     * the list up to date, with the language of this app first if it has its
-     * own. {@code Locale.getDefault} is not it: Android may pick there a later
+     * length, or -1 when it does not fit or cannot be read; no language is
+     * "und". The process keeps the list up to date, with the language of this
+     * app first if it has its own. {@code Locale.getDefault} is not it: Android may pick there a later
      * language of the user, one that the resources of the app have.
      */
     int language(ByteBuffer out) {

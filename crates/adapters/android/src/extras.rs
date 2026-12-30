@@ -20,8 +20,9 @@ pub const MAX_MS: i64 = 10_000;
 
 /// The bridge to Java. `clipboard_get` writes what is on the clipboard
 /// into `out` (cut at its length) and gives how many bytes it wrote, or
-/// -1 when the phone gives nothing. `language` does so with the tag, and
-/// never cuts it.
+/// -1 when the phone gives nothing. `language` writes the tag, "und" for
+/// no language, and gives its length, or -1 when it does not fit or cannot
+/// be read.
 pub trait Ops {
     fn open_url(&self, url: &str);
     fn share_text(&self, text: &str);
