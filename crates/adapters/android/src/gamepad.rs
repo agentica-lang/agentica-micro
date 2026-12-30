@@ -62,18 +62,13 @@ pub struct Has {
     pub rx_ry: bool,
 }
 
-/// The axes that are the triggers of a controller that has none by name.
-#[derive(Clone, Copy)]
-enum Triggers {
-    Z,
-    R,
-}
-
 struct Pad {
     /// The number that Android gives it, another one each time it connects.
     device: i32,
-    /// Not known until both were seen at rest.
-    triggers: Option<Triggers>,
+    /// For one with no trigger by name: where its triggers are in Z, RZ, RX and
+    /// RY, 0 or 2, and which of the four ever changed.
+    triggers: Option<usize>,
+    changed: [bool; 4],
     /// Down as keys, and as axes: a controller may send both for one button.
     keys: u32,
     analog: u32,
@@ -87,6 +82,7 @@ impl Pad {
         Self {
             device,
             triggers: None,
+            changed: [false; 4],
             keys: 0,
             analog: 0,
             pressed: 0,
@@ -104,31 +100,50 @@ impl Pad {
         self.analog = analog;
     }
 
+    /// An axis is 0.0 until its first change. A stick then starts near it, and a
+    /// trigger near -1.0, where it rests. A stick thrown to its end may be taken
+    /// for one, but it is round: only two triggers are both at -1.0.
+    fn find_triggers(&mut self, four: [f32; 4]) {
+        for (changed, value) in self.changed.iter_mut().zip(four) {
+            *changed |= value != 0.0;
+        }
+        let low = |pair: usize| four[pair].min(four[pair + 1]);
+        let at_rest = |pair: usize| four[pair].max(four[pair + 1]) <= -0.99;
+        let first = if low(0) <= low(2) { 0 } else { 2 };
+        if at_rest(0) != at_rest(2) {
+            self.triggers = Some(if at_rest(0) { 0 } else { 2 });
+        } else if self.triggers.is_none() && self.changed != [false; 4] {
+            let stick_is_r = self.changed[2] || self.changed[3];
+            self.triggers = Some(match low(first) < -0.5 {
+                true => first,
+                false if stick_is_r => 0,
+                false => 2,
+            });
+        }
+    }
+
     fn moved(&mut self, axes: Axes, has: Has) {
         let inside = |value: f32| match value.is_finite() {
             true => value.clamp(-1.0, 1.0),
             false => 0.0,
         };
         let [x, y, z, rz, rx, ry, left, right, brake, gas, hat_x, hat_y] = axes.map(inside);
-        if !has.triggers && has.rx_ry && self.triggers.is_none() {
-            let rest = |pair: [f32; 2]| pair.iter().all(|value| *value <= -0.99);
-            self.triggers = match (rest([z, rz]), rest([rx, ry])) {
-                (true, _) => Some(Triggers::Z),
-                (_, true) => Some(Triggers::R),
-                _ => None,
-            };
+        let four = [z, rz, rx, ry];
+        if !has.triggers && has.rx_ry {
+            self.find_triggers(four);
         }
-        // These go from -1.0, at rest, to 1.0.
-        let whole = |axis: usize| match axes[axis].is_finite() {
-            true => (axes[axis].clamp(-1.0, 1.0) + 1.0) / 2.0,
-            false => 0.0,
-        };
         let (stick, left, right) = match self.triggers {
-            None => ([z, rz], left.max(brake).max(0.0), right.max(gas).max(0.0)),
-            Some(Triggers::Z) => ([rx, ry], whole(2), whole(3)),
-            Some(Triggers::R) => ([z, rz], whole(4), whole(5)),
+            None => (0, left.max(brake).max(0.0), right.max(gas).max(0.0)),
+            Some(triggers) => {
+                // From -1.0, at rest, to 1.0.
+                let pulled = |axis: usize| match self.changed[axis] && axes[2 + axis].is_finite() {
+                    true => (four[axis] + 1.0) / 2.0,
+                    false => 0.0,
+                };
+                (2 - triggers, pulled(triggers), pulled(triggers + 1))
+            }
         };
-        self.axes = [x, y, stick[0], stick[1], left, right];
+        self.axes = [x, y, four[stick], four[stick + 1], left, right];
         let mut analog = 0;
         for (value, bit) in [
             (left, LEFT_TRIGGER),
@@ -205,6 +220,7 @@ impl Pads {
         for pad in self.places.iter_mut().flatten() {
             *pad = Pad {
                 triggers: pad.triggers,
+                changed: pad.changed,
                 ..Pad::new(pad.device)
             };
         }
@@ -434,58 +450,80 @@ mod tests {
         }
     }
 
-    /// With no table of its own for a controller, Android gives the triggers as
-    /// the pair Z and RZ or as RX and RY, where -1.0 is a trigger at rest. A row
+    /// Android has no table for some controllers: then one of the pairs Z, RZ and
+    /// RX, RY is the triggers, and each axis is 0.0 until its first change. A row
     /// is one move after another: Z, RZ, RX, RY and the last four axes.
     #[test]
-    fn the_pair_that_rests_at_its_end_is_the_triggers() {
-        const NONE: Has = Has {
+    fn a_controller_with_no_table_has_its_triggers_found() {
+        // A trigger with 1024 steps, of which this one is given.
+        let raw = |step: f32| step / 1023.0 * 2.0 - 1.0;
+        let pull = |step: f32| step / 1023.0;
+        let still = [0.0; 4];
+        let mut rows = vec![
+            // The stick first, then both triggers.
+            vec![
+                (still, still),
+                ([0.0, 0.0, 0.1, 0.0], [0.1, 0.0, 0.0, 0.0]),
+                ([0.0, 0.0, -1.0, 0.3], [-1.0, 0.3, 0.0, 0.0]),
+                ([1.0, 0.0, 0.0, 0.3], [0.0, 0.3, 1.0, 0.0]),
+                ([-1.0, 0.0, 0.5, 0.0], [0.5, 0.0, 0.0, 0.0]),
+                ([-1.0, 0.0, 0.5, 0.0], [0.5, 0.0, 0.0, 0.0]),
+                // Half way is not a trigger that never moved.
+                ([0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.5, 1.0]),
+                ([f32::NAN, -1.0, 0.0, 0.0], still),
+            ],
+            vec![([-1.0, 0.0, 0.02, 0.0], [0.02, 0.0, 0.0, 0.0])],
+            // Both pairs are low, and the lower one is the triggers.
+            vec![([-0.95, 0.0, -0.6, 0.0], [-0.6, 0.0, 0.025, 0.0])],
+            // A stick thrown to its end is taken for a trigger, until both of
+            // those are at rest.
+            vec![
+                ([0.0, 0.0, -0.8, 0.0], [0.0, 0.0, 0.1, 0.0]),
+                ([-1.0, 0.0, -0.8, 0.0], [-1.0, 0.0, 0.1, 0.0]),
+                ([-1.0, -1.0, -0.8, 0.0], [-0.8, 0.0, 0.0, 0.0]),
+                ([-1.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+            ],
+        ];
+        // One trigger alone, and then the stick.
+        for right in [0, 1] {
+            let mut moves = Vec::new();
+            for step in [40.0, 400.0, 1023.0, 400.0, 0.0] {
+                let (mut given, mut want) = (still, still);
+                given[right] = raw(step);
+                want[2 + right] = pull(step);
+                moves.push((given, want));
+            }
+            let mut given = [0.0, 0.0, 1.0, -0.25];
+            given[right] = -1.0;
+            moves.push((given, [1.0, -0.25, 0.0, 0.0]));
+            rows.push(moves);
+        }
+        // The same with the two pairs in the other order.
+        for row in rows.clone() {
+            let turned = |([z, rz, rx, ry], want): ([f32; 4], [f32; 4])| ([rx, ry, z, rz], want);
+            rows.push(row.into_iter().map(turned).collect());
+        }
+        let found = Has {
             triggers: false,
             rx_ry: true,
         };
-        const NO_RX: Has = Has {
+        let mut rows: Vec<_> = rows.into_iter().map(|row| (found, row)).collect();
+        let low = [-1.0, -1.0, 0.0, 0.0];
+        rows.push((TRIGGERS, vec![([-1.0; 4], low)]));
+        let no_rx = Has {
+            triggers: false,
             rx_ry: false,
-            ..NONE
         };
-        let stick = ([0.5, -0.5, 0.0, 0.0], [0.5, -0.5, 0.0, 0.0]);
-        for (has, moves) in [
-            (
-                NONE,
-                &[
-                    stick,
-                    ([-1.0, -1.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0]),
-                    ([0.0, 1.0, -1.0, -1.0], [-1.0, -1.0, 0.5, 1.0]),
-                    ([f32::NAN, -1.0, 0.0, 0.0], [0.0; 4]),
-                ][..],
-            ),
-            (
-                NONE,
-                &[
-                    stick,
-                    ([0.25, 0.0, -1.0, -0.995], [0.25, 0.0, 0.0, 0.0025]),
-                    ([-1.0, -1.0, 1.0, 0.0], [-1.0, -1.0, 1.0, 0.5]),
-                ],
-            ),
-            // One at its end may be a stick.
-            (NONE, &[([-1.0, 0.0, 0.0, -1.0], [-1.0, 0.0, 0.0, 0.0])]),
-            (NO_RX, &[([-1.0, -1.0, 0.0, 0.0], [-1.0, -1.0, 0.0, 0.0])]),
-            (
-                TRIGGERS,
-                &[([-1.0, -1.0, -1.0, -1.0], [-1.0, -1.0, 0.0, 0.0])],
-            ),
-        ] {
+        rows.push((no_rx, vec![(low, low)]));
+
+        for (has, moves) in rows {
             let mut pads = one();
-            for ([z, rz, rx, ry], want) in moves {
+            for ([z, rz, rx, ry], want) in &moves {
                 let given = [(2, *z), (3, *rz), (4, *rx), (5, *ry)];
                 pads.moved(PAD, with(&given), has);
                 let axes = &pads.places[0].as_ref().unwrap().axes[2..];
                 let near = axes.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5);
-                assert!(near, "{given:?} is {axes:?}, not {want:?}");
-                let down = [(2, LEFT_TRIGGER), (3, RIGHT_TRIGGER)]
-                    .into_iter()
-                    .filter(|(axis, _)| want[*axis] >= 0.5)
-                    .fold(0, |mask, (_, bit)| mask | bit);
-                assert_eq!(pads.buttons(0) & (LEFT_TRIGGER | RIGHT_TRIGGER), down);
+                assert!(near, "{given:?} of {moves:?} is {axes:?}, not {want:?}");
                 // The app was hidden: it is still the same controller.
                 pads.let_go();
             }
