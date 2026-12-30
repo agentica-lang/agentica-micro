@@ -13,7 +13,7 @@ A microcontroller image contains both the VM and one compiled program. The board
 | Memory | A static heap region, sized when the firmware is built. |
 | Host | An adapter for the board's clock, console, stdin and optional host functions. |
 
-The host adapter supplies the `Clock`, `Console` and `Memory` ports, plus non-blocking stdin, as described in the [design](/design/). The VM core supports cooperative tasks, channels and timers with one scheduler. I/O goes through the host's console. There are no files, network access or FFI on this target.
+The host adapter supplies the `Clock`, `Console` and `Memory` ports, plus non-blocking stdin, as described in the [design](../design.md). The VM core supports cooperative tasks, channels and timers with one scheduler. I/O goes through the host's console. There are no files, network access or FFI on this target.
 
 The shared mechanics come first, in [Board functions](board-functions.md). Then pick a board:
 
