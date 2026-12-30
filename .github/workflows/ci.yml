@@ -145,7 +145,10 @@ jobs:
               "build-tools;$tools" "platforms;$platform" "ndk;$ndk" > /dev/null
           fi
 
-      - name: Build the app and check the frame round trip
+      - name: Check the Java of the app and the frame round trip
+        run: just android-java-check
+
+      - name: Build the app
         run: |
           just android fixtures/android/canvas.agcb
           "$ANDROID_HOME/build-tools/$(just --evaluate android_build_tools)/aapt2" \

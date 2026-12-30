@@ -6,9 +6,8 @@ import java.util.Arrays;
 /**
  * Checks {@code Extras.boundedUtf8}: the clipboard text is cut at the byte
  * limit at a whole character, and nothing past the limit is encoded.
- * Run by hand (or as one more line in the {@code android} recipe, with the
- * platform jar on both classpaths, as {@code StoreCheck} runs):
- * {@code java -cp <classes>:<test>:<platform> com.agenticalang.micro.ExtrasCheck}
+ * The recipe {@code android-java-check} runs it, with the platform jar on the
+ * classpath.
  */
 final class ExtrasCheck {
     private static void check(String expected, String value, int limit) {
