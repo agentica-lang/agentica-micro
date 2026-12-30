@@ -102,21 +102,26 @@ impl Pad {
 
     /// An axis is 0.0 until its first change. A stick then starts near it, and a
     /// trigger near -1.0, where it rests. A stick thrown to its end may be taken
-    /// for one, but it is round: only two triggers are both at -1.0.
+    /// for one. As its corner may read as two triggers at rest, those undo the
+    /// guess only while the pair that was taken is near the centre, as a stick.
     fn find_triggers(&mut self, four: [f32; 4]) {
         for (changed, value) in self.changed.iter_mut().zip(four) {
             *changed |= value != 0.0;
         }
-        let low = |pair: usize| four[pair].min(four[pair + 1]);
-        let at_rest = |pair: usize| four[pair].max(four[pair + 1]) <= -0.99;
-        let first = if low(0) <= low(2) { 0 } else { 2 };
-        if at_rest(0) != at_rest(2) {
-            self.triggers = Some(if at_rest(0) { 0 } else { 2 });
-        } else if self.triggers.is_none() && self.changed != [false; 4] {
-            let stick_is_r = self.changed[2] || self.changed[3];
+        let changed = |pair: usize| self.changed[pair] || self.changed[pair + 1];
+        if let Some(taken) = self.triggers {
+            let other = 2 - taken;
+            let centred = four[taken].abs().max(four[taken + 1].abs()) <= 0.5;
+            let at_rest = four[other].max(four[other + 1]) <= -0.99;
+            if at_rest && centred && changed(taken) {
+                self.triggers = Some(other);
+            }
+        } else if changed(0) || changed(2) {
+            let low = |pair: usize| four[pair].min(four[pair + 1]);
+            let first = if low(0) <= low(2) { 0 } else { 2 };
             self.triggers = Some(match low(first) < -0.5 {
                 true => first,
-                false if stick_is_r => 0,
+                false if changed(2) => 0,
                 false => 2,
             });
         }
@@ -475,12 +480,21 @@ mod tests {
             vec![([-1.0, 0.0, 0.02, 0.0], [0.02, 0.0, 0.0, 0.0])],
             // Both pairs are low, and the lower one is the triggers.
             vec![([-0.95, 0.0, -0.6, 0.0], [-0.6, 0.0, 0.025, 0.0])],
+            // A stick in its corner is no pair of triggers at rest.
+            vec![
+                ([0.0, 0.0, 0.1, 0.0], [0.1, 0.0, 0.0, 0.0]),
+                ([0.0, 0.0, -1.0, -1.0], [-1.0, -1.0, 0.0, 0.0]),
+                ([0.0, 0.0, 0.01, 0.01], [0.01, 0.01, 0.0, 0.0]),
+                ([0.0, -1.0, -1.0, -1.0], [-1.0, -1.0, 0.0, 0.0]),
+                ([0.0, -1.0, 0.01, 0.01], [0.01, 0.01, 0.0, 0.0]),
+            ],
             // A stick thrown to its end is taken for a trigger, until both of
-            // those are at rest.
+            // those are at rest and it is back.
             vec![
                 ([0.0, 0.0, -0.8, 0.0], [0.0, 0.0, 0.1, 0.0]),
                 ([-1.0, 0.0, -0.8, 0.0], [-1.0, 0.0, 0.1, 0.0]),
-                ([-1.0, -1.0, -0.8, 0.0], [-0.8, 0.0, 0.0, 0.0]),
+                ([-1.0, -1.0, -0.8, 0.0], [-1.0, -1.0, 0.1, 0.0]),
+                ([-1.0, -1.0, 0.1, 0.0], [0.1, 0.0, 0.0, 0.0]),
                 ([-1.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
             ],
         ];
