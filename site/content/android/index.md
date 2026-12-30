@@ -5,17 +5,21 @@ description: Build and install an Android app written in Agentica, and write its
 ---
 
 An Android app written in Agentica is one APK with the VM inside it and one
-compiled program. The program draws with Android's own widgets, or on a canvas
-for drawings and games, and reads touches and the keyboard. The build is for
-arm64 (`aarch64-linux-android`), and the app runs on Android 8.0 (API 26) or
+compiled program. The program draws with Android's own widgets (`Ui`), or on a
+canvas for drawings and games (`Canvas`), and may choose for each screen. The
+app is for arm64 (`aarch64-linux-android`) and runs on Android 8.0 (API 26) or
 later.
 
-The repository has a demo that uses the canvas: a menu with a 3D cube,
-fireworks, bouncing balls and finger paint
+This page goes in this order: build a first app, write one with widgets, draw
+with `Canvas`, use the rest of the phone, and publish the app. For a game, the
+packages, a sample and the recipes of
+[game-kit](https://github.com/agentica-lang/game-kit) are a good start.
+
+The repository has a demo: a menu with a 3D cube, fireworks, bouncing balls,
+finger paint and the widgets
 ([`fixtures/android/hub.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/hub.agc)).
-The Rust side and the way Java reads a
-frame are tested in CI. The views of the widgets have no
-automated test: they are tried by hand on a phone, with the list in
+CI tests the Rust side and the way Java reads a frame. The views of the widgets
+have no automated test: they are tried by hand on a phone, with the list in
 [targets.md](https://github.com/agentica-lang/agentica-micro/blob/main/.agents/skills/micro-development/references/targets.md).
 
 ## What you need
@@ -101,6 +105,9 @@ just android-run counter.agcb
 compiles the VM for the phone. `just android counter.agcb` is only for the
 file: it builds `target/android/agentica-micro.apk`, signed with the debug key
 of the Android tools (it makes one if there is none), and installs nothing.
+`just android counter.agcb x86_64` builds it for an emulator.
+
+## Name, icon and files
 
 The app is `com.agenticalang.micro`, named "Agentica Micro", so an install
 replaces the program that was there before. Another id makes another app, which
@@ -110,13 +117,14 @@ is on the phone beside it and has its own `Store`:
 MICRO_APP_ID=com.example.counter MICRO_APP_LABEL="Counter" just android-run counter.agcb
 ```
 
-`just android` and `just profile-android` take the two variables too. An id is
-two or more parts joined by dots, each a letter and then letters, digits or `_`.
+An id is two or more parts joined by dots, each a letter and then letters,
+digits or `_`. `just android`, `android-run`, `android-bundle` and
+`profile-android` take all the variables `MICRO_APP_*`: the rest are in
+[An app for a store](#an-app-for-a-store).
 
-`MICRO_APP_RES`, for the same three commands, is a `res` folder of Android with
-the icon of the app, `drawable/icon.xml` or `drawable/icon.png`. A resource
-takes the place of the one of the VM with the same name, whatever its file is
-called. A style is merged: it keeps the items of the VM that it does not set.
+`MICRO_APP_RES` is a `res` folder of Android with the icon of the app,
+`drawable/icon.xml` or `drawable/icon.png`. A resource takes the place of the
+one of the VM with the same name, whatever its file is called. A style is merged: it keeps the items of the VM that it does not set.
 The folder can have more, such as the two layers of an adaptive icon:
 
 ```sh
@@ -127,46 +135,9 @@ A relative `MICRO_APP_RES` starts at the folder where you run `just`, but the
 program at the root of the repository. From another folder, give the program
 with its full path.
 
-## An app for a store
-
-Google Play takes a new app as an app bundle, signed with a key of yours.
-`just android-bundle` builds the app and then
-`target/android/agentica-micro.aab` from it. Its first run downloads
-[bundletool](https://github.com/google/bundletool). The bundle also has the
-names of the functions of the VM, which Google Play shows in its crash reports
-and does not send to phones.
-
-Make the key once, and keep it and its password out of the repository:
-
-```sh
-mkdir -p ~/keys
-keytool -genkeypair -keystore ~/keys/upload.p12 -alias upload \
-  -keyalg RSA -keysize 4096 -validity 10000
-```
-
-Then, for each upload, with a higher version code:
-
-```sh
-read -rs MICRO_APP_KEY_PASS && export MICRO_APP_KEY_PASS
-export MICRO_APP_KEY=~/keys/upload.p12 MICRO_APP_KEY_ALIAS=upload
-export MICRO_APP_ID=com.example.counter MICRO_APP_LABEL="Counter" MICRO_APP_RES=res
-MICRO_APP_VERSION_CODE=2 MICRO_APP_VERSION=1.1.0 just android-bundle counter.agcb
-```
-
-| Setting | Without it | What it is |
-| --- | --- | --- |
-| `MICRO_APP_VERSION_CODE` | 1 | A number up to 2100000000, higher in each upload |
-| `MICRO_APP_VERSION` | the version of the VM | The version that people see |
-| `MICRO_APP_KEY` | the debug key, which a store refuses | The key store; a relative path starts as that of `MICRO_APP_RES` |
-| `MICRO_APP_KEY_ALIAS` | | The name of the key in it |
-| `MICRO_APP_KEY_PASS` | | The password of the key store, and of the key |
-| `MICRO_APP_INTERNET` | `yes` | `no` leaves out the permission: `TCP` and web pages then fail with an error |
-| `MICRO_APP_ORIENTATION` | `any` | `landscape` or `portrait` keeps the app that way, either side up; a tablet with Android 16 can ignore it, but not for a game |
-| `MICRO_APP_CATEGORY` | | `game` marks the app as a game |
-
-`just android`, `android-run` and `profile-android` take them too. A phone
-refuses an app over one with the same id and another key: remove that one first,
-and its `Store` goes with it.
+The files of the app, such as pictures and sounds, go in a folder `assets`
+beside the program (the `.agcb`), and the build takes them all. `Canvas.load`,
+`Sound.load` and `Store.asset` read them by their path in that folder.
 
 ## How the loop works
 
@@ -184,8 +155,8 @@ and the screen shows `view` again.
 - `Ui.Step(model: m, cmds: [...])` can also give commands: `Ui.Cmd.Run(fn)`
   calls `fn` in a task and gives its result to `update` as a message, and
   `Ui.Cmd.Quit` ends the app.
-- A `subscriptions` function of the model can ask for a message every so many
-  milliseconds (see [Ticks](#ticks)).
+- A `subscriptions` function of the model can ask for messages of the clock or
+  of the sensors (see [Ticks](#ticks)).
 - The back button ends the app, except that with a field's keyboard open the
   first press closes the keyboard. To get a message of it, give
   `back: some(msg)` to `Ui.App`.
@@ -280,6 +251,7 @@ Compile and run it as `counter.agc` above.
 | Slider | `Ui.slider(value, low, high, change, enabled)` | A number from `low` to `high` in 1,000 steps. In a row it fills. |
 | Progress | `Ui.progress(done)` | How much is done, from 0.0 to 1.0. In a row it fills. |
 | Text field | `Ui.field(key, text, change, hint, password, enabled)` | One line to type in. In a row it fills. |
+| Web page | `Ui.web(key, url, on_event, javascript)` | A page of the network, with JavaScript off unless the last one is true. In a row or a column it fills. |
 
 `look` is `Ui.Look.Body`, `Title` or `Note`. `align` is `Ui.Align.Start`,
 `Middle` or `End`. `tone` is `Ui.Tone.Strong` or `Quiet`. A widget with
@@ -397,9 +369,10 @@ end
 ## Ticks
 
 `subscriptions` of `Ui.App` is a function of the model that lists what the app
-listens to. The one kind is `Ui.Sub.Tick(ms, msg)`: `msg` comes to `update`
-every `ms` milliseconds (10 or more) while the list has it. The list is asked
-again after each draw, so a tick can start and stop with the model.
+listens to, and is asked again after each draw, so each one can start and stop
+with the model. With `Ui.Sub.Tick(ms, msg)`, `msg` comes to `update` every `ms`
+milliseconds (10 or more). With `Ui.Sub.Sensors(change)`, `change` makes a
+message of each reading of the accelerometer and the gyroscope.
 
 A tick says "now", not how much time went by: it may come late, and none come
 while the app is hidden, nor are they made up later. To measure time, read
@@ -470,6 +443,24 @@ def main() -> Void
 end
 ```
 
+## The phone
+
+These commands of the kit go in the `cmds` of a step, and give a message back
+when they have run:
+
+| Command | What it does |
+| --- | --- |
+| `Ui.open_url(url, done)` | Opens a link, in the browser or in the app that takes it |
+| `Ui.share_text(text, done)` | Lets the user share a text with another app |
+| `Ui.set_clipboard(text, done)` | Puts a text on the clipboard |
+| `Ui.clipboard(change)` | Gives the text of the clipboard, or `none` |
+| `Ui.vibrate(ms, done)` | Vibrates |
+
+A program that draws with `Canvas` calls the module `Phone`, which has their
+limits too
+([`boards/android/phone.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/phone.agc)).
+There the sensors come as `Event.Sensor`.
+
 ## Canvas
 
 For a drawing or a game, skip the kit and use `Canvas`. A frame starts empty:
@@ -511,7 +502,7 @@ map = Canvas.keep()
 Canvas.layer(map, -camera_x, -camera_y, 1.0)
 ```
 
-### Pixel art
+### Images
 
 `Canvas.image(columns, pixels, palette)` makes an image from `Bytes`, in rows
 of `columns` pixels from the top left one. Each pixel is the place of its color
@@ -541,6 +532,11 @@ def main() -> Void
   end
 end
 ```
+
+`Canvas.load(name)` makes one from a PNG in the folder
+[`assets`](#name-icon-and-files). The package
+[`tilemap`](https://github.com/agentica-lang/game-kit/tree/main/packages/tilemap) has
+helpers for a map of tiles over such an image.
 
 Make a sprite once and keep it. For a picture whose pixels change, such as a
 fire or a small screen, make the image again for each frame: an image goes away
@@ -663,64 +659,36 @@ those of Android alone in
 and a longer typing program is
 [`fixtures/android/typing.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/typing.agc).
 
-## One app, one surface
+## Vulkan and 3D
 
-One program can use the whole surface at once, in one APK. A screen
-is a frame drawn with `Canvas`, or a tree of widgets drawn with
-`Ui`; the same program may do both, and it chooses per screen, not
-per build. The web page widget `Ui.web` sits in a tree like the
-other widgets. Beside the screen, for the first VM only, the same
-app carries:
+`AndroidCanvas.vulkan(true)` asks for the GPU at run time, and answers whether
+this phone can draw the frames that way. Without Vulkan, the painter in Java
+draws them as before, so the same program runs on both. The painter also draws,
+whole, a frame that Vulkan does not take, such as a tree of widgets, and Vulkan
+draws the next one again.
 
-- `Store` (`boards/android/store.agc`): values kept between runs,
-  private files of the app, and bundled assets read as bytes.
-- `Sound` (`boards/android/sound.agc`): short effects loaded from
-  bundled assets and mixed together, and one track of music, once or
+`Scene` draws simple 3D with Vulkan, under what `Canvas` draws in the same
+frame. A program makes meshes from bytes, sets a camera and a light, and draws
+the meshes, also joined to one another. `Scene.available()` says whether a frame
+shows them. The calls and the bytes of a mesh are in
+[`boards/android/scene.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/scene.agc),
+and a program that uses them is
+[`fixtures/android/scene.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/scene.agc).
+
+## Storage and sound
+
+- `Store`
+  ([`boards/android/store.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/store.agc)):
+  values kept between runs, private files of the app, and the files of `assets`
+  as bytes.
+- `Sound`
+  ([`boards/android/sound.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/sound.agc)):
+  short effects from `assets`, mixed together, and one track of music, once or
   repeated. Both pause with the app.
 
-A Canvas image can also come from a bundled PNG, with
-`Canvas.load(name)`. The helpers for a tile map over such an image
-live in the packages, not in this repo: import
-`pkg/tilemap/tilemap` for the grid and atlas helpers.
+## Network
 
-Drawing a Canvas frame on the GPU is a choice the program makes at
-run time, not a build choice. `AndroidCanvas.vulkan(true)` asks for the
-Vulkan backend and answers whether this device can present the
-frame's shapes, sprites and texts that way. When a device has no
-Vulkan, the Java painter draws the frames as before. It also draws,
-whole, a frame that holds something the backend refuses, such as a
-widget tree, and Vulkan draws the next one again. The same program
-runs either way.
-
-## Limits
-
-- One program per app, for arm64 only.
-- A tree has at most 2,000 widgets, 256 KiB of text and 14 levels; past that
-  the program ends with `RUNTIME-HOST`.
-- A press says nothing when no button is in that place any more, or after 64
-  new trees while the finger was down. A slider held still for so long says
-  nothing more until the finger is down again.
-- The VM is the same as on the other targets: the `core` profile, with no
-  files, network or processes (see [Compatibility](../compatibility.md)), and a
-  heap of 256 MiB at most, then `RUNTIME-HEAP-LIMIT`.
-- One task draws, and one task waits in `Canvas.wait`; another one gets
-  `RUNTIME-HOST`.
-- A frame holds about 37,000 lines, 52,000 circles or about 18,000 sprites.
-- Draw many sprites from few images: on a phone of 2018, a frame with 2,000
-  different small images takes some 0.12 seconds, and one with 2,000 sprites of
-  3 images 0.05.
-- An image has 1 to 2,048 pixels a side and at most 256 colors, and the images
-  take 17 MiB at most at a time (4 bytes for a pixel and 256 for an image);
-  past that the call gets `RUNTIME-HOST`. An image made again for each frame
-  needs room next to the one on the screen and the one of the frame that waits
-  for it. Android 8 smooths the pixels of an image.
-- At most 256 input events wait to be read; the oldest `Move` goes first.
-
-`puts`, errors and `IO.warn` go to the Android log. Read them with
-`adb logcat -s agentica`. A program that fails shows its diagnostic on the
-screen.
-
-## TCP
+### TCP
 
 An Android program can open TCP connections and listen for them with the
 Agentica `TCP` module. This program connects to a web server, sends a
@@ -735,7 +703,7 @@ def main() -> Void
 end
 ```
 
-## TLS
+### TLS
 
 An Android program can connect over TLS with `TLS.client_context`,
 `TLS.connect` and `TLS.alpn`, using the system trust store (`ca_file`,
@@ -804,10 +772,85 @@ end
 - Up to 16 VMs can run at once (including retained ended peers). Each VM has
   its own 256 MiB heap budget, so N VMs can use up to N x 256 MiB plus pipe
   buffers.
-- Only the first VM has `Canvas`, `Ui`, `TCP` and `TLS`. A child VM has `Link`,
-  the clock, the log and its own heap; calling `Canvas` in a child fails with a
-  runtime error, and `TCP` or `TLS` fails with `RUNTIME-UNSUPPORTED-BUILTIN`.
+- Only the first VM has the screen, `Store`, `Sound`, `Phone`, `TCP` and `TLS`.
+  A child VM has `Link`, the clock, the log and its own heap. There a call of
+  `Canvas` fails with `RUNTIME-HOST`, and one of `TCP` or `TLS` with
+  `RUNTIME-UNSUPPORTED-BUILTIN`.
 - When the app is hidden, children pause at their next turn; when the first VM
   ends or fails, children are stopped and joined before the next run starts.
 - A child failure goes to the Android log and gives `link.crashed` to its
   parent without showing on the screen.
+
+## Logs and profiles
+
+`puts`, errors and `IO.warn` go to the Android log. Read them with
+`adb logcat -s agentica`. A program that fails shows its diagnostic on the
+screen.
+
+`just profile-android counter.agcb` builds the app, opens it on the phone and
+prints what each of its VMs did in 10 seconds: the functions, opcodes and
+builtins where the time goes. The files stay in `target/android/profile`.
+
+## An app for a store
+
+Google Play takes a new app as an app bundle, signed with a key of yours.
+`just android-bundle` builds the app and then
+`target/android/agentica-micro.aab` from it. Its first run downloads
+[bundletool](https://github.com/google/bundletool). The bundle also has the
+names of the functions of the VM, which Google Play shows in its crash reports
+and does not send to phones.
+
+Make the key once, and keep it and its password out of the repository:
+
+```sh
+mkdir -p ~/keys
+keytool -genkeypair -keystore ~/keys/upload.p12 -alias upload \
+  -keyalg RSA -keysize 4096 -validity 10000
+```
+
+Then, for each upload, with a higher version code:
+
+```sh
+read -rs MICRO_APP_KEY_PASS && export MICRO_APP_KEY_PASS
+export MICRO_APP_KEY=~/keys/upload.p12 MICRO_APP_KEY_ALIAS=upload
+export MICRO_APP_ID=com.example.counter MICRO_APP_LABEL="Counter" MICRO_APP_RES=res
+MICRO_APP_VERSION_CODE=2 MICRO_APP_VERSION=1.1.0 just android-bundle counter.agcb
+```
+
+| Setting | Without it | What it is |
+| --- | --- | --- |
+| `MICRO_APP_VERSION_CODE` | 1 | A number up to 2100000000, higher in each upload |
+| `MICRO_APP_VERSION` | the version of the VM | The version that people see |
+| `MICRO_APP_KEY` | the debug key, which a store refuses | The key store; a relative path starts as that of `MICRO_APP_RES` |
+| `MICRO_APP_KEY_ALIAS` | | The name of the key in it |
+| `MICRO_APP_KEY_PASS` | | The password of the key store, and of the key |
+| `MICRO_APP_INTERNET` | `yes` | `no` leaves out the permission: `TCP` and web pages then fail with an error |
+| `MICRO_APP_ORIENTATION` | `any` | `landscape` or `portrait` keeps the app that way, either side up; a tablet with Android 16 can ignore it, but not for a game |
+| `MICRO_APP_CATEGORY` | | `game` marks the app as a game |
+
+A phone refuses an app over one with the same id and another key: remove that one first,
+and its `Store` goes with it.
+
+## Limits
+
+- One program per app.
+- A tree has at most 2,000 widgets, 256 KiB of text and 14 levels; past that
+  the program ends with `RUNTIME-HOST`.
+- A press says nothing when no button is in that place any more, or after 64
+  new trees while the finger was down. A slider held still for so long says
+  nothing more until the finger is down again.
+- The VM is the same as on the other targets: the `core` profile, with no
+  files or processes (see [Compatibility](../compatibility.md)), and a
+  heap of 256 MiB at most, then `RUNTIME-HEAP-LIMIT`.
+- One task draws, and one task waits in `Canvas.wait`; another one gets
+  `RUNTIME-HOST`.
+- A frame holds about 37,000 lines, 52,000 circles or about 18,000 sprites.
+- Draw many sprites from few images: on a phone of 2018, a frame with 2,000
+  different small images takes some 0.12 seconds, and one with 2,000 sprites of
+  3 images 0.05.
+- An image has 1 to 2,048 pixels a side, and one of `Canvas.image` at most 256
+  colors. The images take 17 MiB at most at a time (4 bytes for a pixel and 256 for an image);
+  past that the call gets `RUNTIME-HOST`. An image made again for each frame
+  needs room next to the one on the screen and the one of the frame that waits
+  for it. Android 8 smooths the pixels of an image.
+- At most 256 input events wait to be read; the oldest `Move` goes first.

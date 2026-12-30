@@ -4,23 +4,23 @@ weight: 1
 description: Download a release or build agentica-micro and run an Agentica program.
 ---
 
+This page runs a program on Linux and on WASI. For the other targets, see
+[Android](android/index.md), [The browser](browser.md) and
+[Microcontrollers](microcontrollers/_index.md).
+
 ## Install
 
-Download a release from [GitHub Releases](https://github.com/agentica-lang/agentica-micro/releases) when one is available.
+Each release on [GitHub Releases](https://github.com/agentica-lang/agentica-micro/releases) has a Linux x86_64 archive, a `wasm32-wasip1` module and `SHA256SUMS`. In the download folder, check the files and unpack the archive:
 
-Each release on [GitHub Releases](https://github.com/agentica-lang/agentica-micro/releases) includes a Linux x86_64 tarball and a `wasm32-wasip1` module; `SHA256SUMS` provides checksums for both.
-
-## Build from source
-
-Install Rust with rustup and install [just](https://just.systems); the pinned Rust toolchain includes the WASI and Cortex-M targets.
-
-Run `just verify` to check formatting, clippy, tests, target builds, and Rust documentation.
-
-Build the Linux runner with `cargo build --locked -p micro-native`.
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf agentica-micro-*-linux-x86_64.tar.gz
+./agentica-micro --version
+```
 
 ## Compile and run a program
 
-The official `agentica` compiler turns an Agentica source file into `.agcb` bytecode.
+The official [`agentica`](https://www.agentica-lang.com/agentica/) compiler, 0.49.0 or newer, turns an Agentica source file into `.agcb` bytecode. Save this as `hello.agc`:
 
 ```agentica
 def main() -> Void
@@ -28,24 +28,52 @@ def main() -> Void
 end
 ```
 
-Run `agentica compile hello.agc -o hello.agcb`, then `target/debug/agentica-micro run -- hello.agcb`.
+```sh
+agentica compile hello.agc -o hello.agcb
+./agentica-micro run -- hello.agcb
+```
+
+## Options and exit codes
+
+The arguments after the file go to the program as `System.args`. The options go before the `--`:
+
+- `--max-heap SIZE` caps the heap. SIZE is a positive byte count with an optional K, M or G (binary, upper or lower case), up to 1024G on Linux and 4294967295 bytes on WASI. Without it there is no cap.
+- `--max-steps N` limits the steps that the program may run. N is a positive integer.
+- `--json` prints the diagnostic of a failure as JSON on standard error.
+
+| Exit code | What it means |
+| --- | --- |
+| 0 | The program ended normally. |
+| 1 | It failed. |
+| 1 to 255 | The code that the program gave to `System.exit`. |
+| 2 | The file cannot be read or is refused, or the command line is wrong. |
+| 70 | The run used up the `--max-heap` budget (`RUNTIME-HEAP-LIMIT`). |
+| 141 | The reader of standard output has gone. |
 
 ## Run with WASI
 
-Build the WASI runner with `cargo build --locked --release --target wasm32-wasip1 -p micro-wasi`.
+The WASI module has the same command line. Its runtime, such as Wasmtime, must give it the folder with the bytecode:
 
-Run it with Wasmtime using `wasmtime run --dir=. -- target/wasm32-wasip1/release/agentica-micro-wasi.wasm run -- hello.agcb`.
+```sh
+wasmtime run --dir=. -- agentica-micro-*-wasm32-wasip1.wasm run -- hello.agcb
+```
 
-## Run the QEMU samples
+## Build from source
 
-For details on embedding a program in a microcontroller image, see [Microcontrollers](microcontrollers/_index.md).
+Install Rust with rustup and [just](https://just.systems). `rust-toolchain.toml` pins the version of Rust and the targets, and rustup installs them for you.
 
-Run `just qemu` to build and run the Cortex-M samples in QEMU.
+```sh
+cargo build --locked -p micro-native
+target/debug/agentica-micro run -- hello.agcb
+```
 
-## Run on Android
+For WASI, the module is `target/wasm32-wasip1/release/agentica-micro-wasi.wasm`:
 
-To run a program in an Android app, with Android's own widgets, see [Android](android/index.md).
+```sh
+cargo build --locked --release --target wasm32-wasip1 -p micro-wasi
+```
 
+`just verify` checks the format, clippy, the tests, the builds for each target and the Rust docs.
 
 ## Using several cores
 

@@ -1,6 +1,6 @@
 ---
 title: Compatibility
-weight: 4
+weight: 5
 description: How agentica-micro compares with the pinned Agentica C VM release.
 ---
 
@@ -45,16 +45,14 @@ C VM, with these differences:
 - Input that the adapter has read ahead counts as read by the program. A close with such input left ends the connection normally, where the C VM may reset it.
 
 The Linux CLI and Android support [Link](getting-started.md#using-several-cores).
-On Android, only the first VM has `Canvas`, `Ui`, `TCP` and `TLS`; a `Canvas`
-call in a child VM fails with `RUNTIME-HOST`, and `TCP` and `TLS` calls in a
-child fail with `RUNTIME-UNSUPPORTED-BUILTIN`.
+On Android a child VM has fewer modules ([Android](android/index.md#link)).
 WASI refuses programs that call Link because it has no VM threads.
 
-The conformance manifest records 510 golden programs and their expected results.
+The conformance manifest records 513 golden programs and their expected results.
 
-The `core` class has 249 programs supported by the core profile. Seventeen of them are covered by other goldens and are not run.
+The `core` class has 250 programs supported by the core profile. Seventeen of them are covered by other goldens and are not run.
 
-The `outside` class has 250 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, TLS and UDP, processes, and FFI.
+The `outside` class has 252 programs that depend on builtins or host features outside that profile, including file and other I/O beyond stdin, stdout, and stderr, TLS and UDP, processes, and FFI.
 
 The `refused` class has 11 programs whose bytecode the loader rejects, including unsupported 32-bit floats and lazy values.
 

@@ -11,7 +11,7 @@ enableGitInfo = true
   min = "0.167.0"
 
 [params]
-  description = "A small Rust VM for Agentica bytecode on WASI and microcontrollers."
+  description = "A small Rust VM for Agentica bytecode, for Android, the browser, microcontrollers, Linux and WASI."
   tagline = "a small Rust VM for Agentica bytecode"
   repo = "https://github.com/agentica-lang/agentica-micro"
   repoPublic = true

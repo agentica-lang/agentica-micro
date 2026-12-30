@@ -1,162 +1,159 @@
 # agentica-micro
 
-agentica-micro is a small virtual machine (VM) for Agentica bytecode. Agentica
-is a programming language. Its compiler turns a program into a `.agcb` file,
-which is bytecode: a compact form that a VM runs. The official `agentica` VM is
-written in C. This project is a second VM, written in Rust, that runs the same
-bytecode. It is experimental.
+Write an app or a game in [Agentica][agentica], a small typed language, and run
+it on a phone, in a web page or on a microcontroller. agentica-micro is the
+virtual machine (VM) that makes it possible: small, written in Rust, and with
+the same core on each target. It is experimental.
 
-Read the [documentation](https://www.agentica-lang.com/agentica-micro/)
-and the [changelog](CHANGELOG.md).
+| Where it runs | State |
+| --- | --- |
+| [Android][android] | The most complete target: apps with Android's own widgets, 2D and 3D drawing with Vulkan, sound, storage, TCP and HTTPS. For arm64, Android 8.0 or later |
+| [The browser](site/content/browser.md) | 2D drawing with WebGL2, touches, mouse and keyboard. No network, and the keyboard of a phone does not open |
+| [ESP32-S3][esp32s3] | One board, the AVM badge: its screen and its keys. No network |
+| [Cortex-M][qemu] | In the QEMU emulator only, with a serial port and two LEDs |
+| [Linux x86_64][start] | A command in each release: tasks, TCP and plain HTTP. No files and no TLS |
+| [WASI preview 1][start] | A module in each release: tasks, timers, standard input and output. No network |
 
-## Demo
+Read the [documentation][docs] and the [changelog](CHANGELOG.md).
 
-The hub program ([`fixtures/esp32s3/hub.agc`](fixtures/esp32s3/hub.agc)) on
-the ESP32-S3 badge: the menu, the badge info, the echo test, the spin demo and
-the GIF, all driven from Agentica. Click the preview for the full video
-([`demo/esp32s3-hub.mp4`](demo/esp32s3-hub.mp4)).
+## Case study: FuseWard TD
+
+| The start, in 3D | A match, in 2D |
+| --- | --- |
+| <a href="https://www.youtube.com/watch?v=64NpLa-ongw"><img src="demo/fuseward-home.webp" width="480" alt="The start screen of FuseWard TD: a large orange salamander with a tail of fire on a rock, a castle and a cannon tower behind it at sunset, and buttons for a quick match of 15 waves and a long one of 50."></a> | <a href="https://www.youtube.com/watch?v=64NpLa-ongw"><img src="demo/fuseward-fight.webp" width="480" alt="A match of FuseWard TD seen from above: stone monsters walk along a dirt road between some thirty towers of fire, ice, light, plants and cannons, at wave 46 of 50."></a> |
+
+[Watch the trailer](https://www.youtube.com/watch?v=64NpLa-ongw).
+
+FuseWard TD is a tower defense game for Android, in testing on Google Play. It
+is about 9,000 lines of Agentica that run on this VM:
+
+- Two VMs run at once. One draws, and the other keeps the rules of the match.
+  They share nothing and talk by messages, with `Link`.
+- The start is a 3D scene (`Scene`) and the match is 2D (`Canvas`). Vulkan
+  draws both on a phone that has it.
+- The whole app is about 8 MB, with its art, music and sounds.
+- It has no permission for the internet.
+
+The packages and tools it is made with are public:
+[game-kit](https://github.com/agentica-lang/game-kit).
+
+The game, its name and its art are not under the license of this repository, and
+neither are the two pictures above: all rights reserved.
+
+## Demo: an ESP32-S3 badge
+
+The hub program ([`fixtures/esp32s3/hub.agc`](fixtures/esp32s3/hub.agc)) on the
+badge: a menu, the badge info, an echo test, a spin demo and a GIF, all driven
+from Agentica. Click the preview for the
+[full video](demo/esp32s3-hub.mp4).
 
 <a href="demo/esp32s3-hub.mp4"><img src="demo/esp32s3-hub.webp" width="270" alt="The agentica-micro hub program running on an ESP32-S3 badge: a menu, an info page, a spinning shape and a GIF on its screen, driven from its keyboard."></a>
 
-## Install
+## Get started
 
-Download the Linux x86_64 archive or the WASI module and `SHA256SUMS`
-from the [releases page][releases].
-In the download folder, check that each file you downloaded prints `OK`:
+The official [`agentica`][agentica] compiler, 0.49.0 or newer, turns a program
+(`.agc`) into bytecode (`.agcb`). This VM loads and runs that file.
+
+### An Android app
+
+You need Linux x86_64, Rust, [just](https://just.systems), `agentica`, a JDK and
+the Android tools: the [Android page][android] has the versions and the commands
+to install them. Then clone this repository and save this in its root as
+`counter.agc`:
+
+```agentica
+import Ui from "boards/android/ui"
+import {Node} from "boards/android/ui"
+
+enum Msg
+  Add
+end
+
+def update(count: Int, _msg: Msg) -> Ui.Step[Int, Msg] = Ui.Step(model: count + 1)
+
+def view(count: Int) -> Node[Msg]
+  Node.Box(Node.Col([Ui.text("#{count} taps"), Ui.button("Add one", Msg.Add)]))
+end
+
+def main() -> Void
+  _ = Ui.run(Ui.App(model: 0, update: &update, view: &view)).unwrap!
+end
+```
+
+With a phone connected and USB debugging on, build the app and open it:
+
+```sh
+agentica install
+agentica compile counter.agc -o counter.agcb
+just android-run counter.agcb
+```
+
+`just android counter.agcb` only builds `target/android/agentica-micro.apk`. For
+a demo of widgets and drawings, run `just android-run` with no program.
+
+### A game
+
+Start from [game-kit](https://github.com/agentica-lang/game-kit): packages for
+the loop, camera, collisions, particles and sprites, a sample in 3D, and the
+recipes that build the app of a game with this VM.
+
+### Linux and WASI
+
+Download the Linux archive or the WASI module, and `SHA256SUMS`, from the
+[releases page][releases]. In that folder:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
-```
-
-On Linux x86_64, unpack the archive and run the binary:
-
-```sh
-tar -xzf agentica-micro-0.9.0-linux-x86_64.tar.gz
-./agentica-micro --version
+tar -xzf agentica-micro-*-linux-x86_64.tar.gz
 ./agentica-micro run -- prog.agcb
 ```
 
-For WASI preview 1, use a runtime such as Wasmtime. Give it access to the
+The WASI module runs in a runtime such as Wasmtime, which must give it the
 folder with the bytecode:
 
 ```sh
-wasmtime run --dir=. -- agentica-micro-0.9.0-wasm32-wasip1.wasm run -- prog.agcb
+wasmtime run --dir=. -- agentica-micro-*-wasm32-wasip1.wasm run -- prog.agcb
 ```
+
+The options and exit codes are in
+[Getting started](site/content/getting-started.md#options-and-exit-codes).
 
 ## Why it exists
 
-- **Small.** The VM has no JIT (a compiler that makes machine code while the
-  program runs) and no tracing garbage collector. Values are reference counted,
-  so each one is freed when its last owner lets go.
-- **Bounded.** The `--max-heap` flag caps the memory a run may use.
+The official Agentica VM is written in C, for computers and servers. This one
+runs the same bytecode where that one does not fit:
+
+- **Small.** It has no JIT (a compiler that makes machine code while the program
+  runs) and no tracing garbage collector. Values are reference counted, so each
+  one is freed when its last owner lets go.
+- **Bounded.** A run can have a limit of memory and of steps.
 - **Portable.** The core is `no_std` Rust (no standard library), so it can run
-  on targets with no operating system.
+  with no operating system.
 
-It does not compile. The official `agentica` compiler makes the `.agcb` files,
-and this VM loads and runs them. It trusts that bytecode from the pinned
-compiler: a bad file is the problem of whoever made it. The loader checks only
-what keeps the VM from panicking ([AGENTS.md](AGENTS.md), Rules).
+It does not have all that the C VM has: see
+[Compatibility](https://www.agentica-lang.com/agentica-micro/compatibility/).
+The roadmap is [#1], and the plan with its decisions [#6].
 
-Pinned upstream release: `0.49.0`. Files from 0.49.0 or newer, with the same
-format, are accepted; older ones are refused
-(`crates/core/format/src/version.rs`).
+## Work on the VM
 
-## Status
+Install Rust with rustup, which takes the version and the targets from
+`rust-toolchain.toml`, and [just](https://just.systems). Then `just verify` runs
+the format check, clippy, the tests, the builds for each target and the docs.
 
-The Linux CLI and WASI module run programs with tasks, channels and timers.
-Run `just qemu` to try the Cortex-M samples in QEMU. To embed one compiled
-program instead, run `just qemu-run fixtures/qemu/hello.agcb`. An optional
-second argument sets the static heap in bytes (default 524288). The program
-writes through semihosting, reads EOF on stdin and sets QEMU's exit status.
-`just qemu-check` checks output, exit status and the heap limit; CI runs it
-too. It needs the pinned Agentica release as `agentica` (or in `AGENTICA`).
-
-`just browser prog.agcb` serves a page that runs the program, to this machine
-and to the local network: what it prints and draws is in the page. The pictures
-of `Canvas.load` are in the folder `assets` beside the program. Touches, the
-mouse and a keyboard work, and Escape is `Event.Back`; the keyboard of a phone
-does not open yet ([#237]).
-
-The roadmap is [#1]. The plan and the owner's decisions are in [#6].
-
-## Build and check
-
-Install Rust with rustup. `rust-toolchain.toml` pins the Rust version and the
-targets that the build needs (`wasm32-wasip1`, `wasm32-unknown-unknown` and
-`thumbv6m-none-eabi`), so rustup installs them for you. Install
-[just](https://just.systems) too.
-
-```sh
-just verify
-```
-
-`just verify` runs the format check, clippy, the tests, the builds for those
-targets (`thumbv6m-none-eabi` has no std, so it proves the core is `no_std`),
-and the docs. Clippy and the docs treat warnings as
-errors. `just fmt` formats the code.
-
-The pre-commit hook runs `just verify`. Enable it once per clone:
-
-```sh
-git config core.hooksPath .githooks
-```
-
-## Run a program
-
-Compile the program with the official compiler, then run the bytecode with this
-VM:
-
-```sh
-agentica compile prog.agc -o prog.agcb
-cargo build --locked -p micro-native
-target/debug/agentica-micro run -- prog.agcb
-```
-
-The arguments after the file go to the program as `System.args`. The `run`
-command takes these options before the `--`:
-
-- `--max-heap SIZE` caps the heap. SIZE is a positive byte count with an
-  optional binary K, M or G suffix (case-insensitive), up to 1024G when the
-  target can represent it. Without the flag there is no cap.
-- `--max-steps N` limits the steps the program may run. N is a positive
-  integer.
-- `--json` prints a failure's diagnostic as JSON on standard error.
-
-Exit codes:
-
-- `0`: the program ended normally.
-- `1`: a failure. A `System.exit` code from 1 to 255 exits with that code.
-- `2`: the file cannot be read or is refused, or the command line is wrong.
-- `70`: the run used up the `--max-heap` budget (`RUNTIME-HEAP-LIMIT`).
-- `141`: the reader of standard output has gone.
-
-## Layout
-
-- `crates/core/`: the `no_std` core: diagnostics, the bytecode format, the
-  host ports and the VM.
-- `crates/adapters/`: one crate per target. `native` is the Linux CLI.
-- `crates/testkit/`: test helpers only: fixture tables and a fake host.
-- `crates/tests/`: tests across crates: the dependency rule and the
-  conformance goldens.
-- `fixtures/`: test data: hand-built `.hex` rows, CLI files and the
-  conformance manifest. The `task-cancel` golden covers shutdown with live tasks.
-  The `cancel_explicit` fixture exercises `Task.cancel` directly.
-- [docs/design.md](docs/design.md): the design, with the folder tree and the
-  memory rules.
-- [docs/esp32s3.md](docs/esp32s3.md): the ESP32-S3 badge guide: build and
-  flash, with a pointer to the full reference on the site.
-- `.agents/skills/micro-development/`: recipes for the usual changes.
-
-## Contribute
-
-Read [AGENTS.md](AGENTS.md) first. Work from an issue and build only what it
-asks. A PR is about 200 to 900 changed lines, with fixtures counted.
+[AGENTS.md](AGENTS.md) has the map of the folders, the commands, the rules and
+what a PR needs: read it first, and work from an issue. The design is in
+[docs/design.md](docs/design.md).
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0, but for the pictures of FuseWard TD. See [LICENSE](LICENSE).
 
+[agentica]: https://www.agentica-lang.com/agentica/
+[android]: https://www.agentica-lang.com/agentica-micro/android/
+[docs]: https://www.agentica-lang.com/agentica-micro/
+[esp32s3]: https://www.agentica-lang.com/agentica-micro/microcontrollers/esp32s3/
+[qemu]: https://www.agentica-lang.com/agentica-micro/microcontrollers/qemu/
+[start]: https://www.agentica-lang.com/agentica-micro/getting-started/
 [releases]: https://github.com/agentica-lang/agentica-micro/releases
 [#1]: https://github.com/agentica-lang/agentica-micro/issues/1
 [#6]: https://github.com/agentica-lang/agentica-micro/issues/6
-[#237]: https://github.com/agentica-lang/agentica-micro/issues/237

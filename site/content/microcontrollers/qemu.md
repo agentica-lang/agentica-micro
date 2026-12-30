@@ -16,7 +16,7 @@ def main() -> Void
 end
 ```
 
-Compile it with Agentica 0.49.0, then build and run the firmware
+Compile it with Agentica 0.49.0 or newer, then build and run the firmware
 with the bytecode embedded.
 
 ```sh
@@ -24,7 +24,7 @@ agentica compile hello.agc -o hello.agcb
 just qemu-run hello.agcb
 ```
 
-The program prints `hello` followed by a newline, and QEMU exits with status 0. The optional second argument sets the static heap size in bytes; the default is 524288:
+The program prints `hello` followed by a newline, through semihosting, and QEMU exits with status 0. Standard input is at its end. The optional second argument sets the static heap size in bytes; the default is 524288:
 
 ```sh
 just qemu-run hello.agcb 262144

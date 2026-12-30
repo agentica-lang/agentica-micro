@@ -1,6 +1,6 @@
 ---
 title: Design
-weight: 5
+weight: 6
 description: The core, host ports, adapters, scheduler, and memory model.
 ---
 
@@ -8,7 +8,7 @@ The core is `no_std` Rust with `alloc`; it runs the VM without direct access to 
 
 The `micro-ports` crate defines host ports such as `Clock`, `Console`, and non-blocking stdin; adapters provide those services.
 
-The native, WASI, and QEMU adapters connect the core to their hosts, while `FakeHost` supplies a test host without real I/O.
+One adapter for each target connects the core to its host, while `FakeHost` supplies a test host without real I/O.
 
 The scheduler gives each task a turn in one FIFO queue; tasks cooperate by yielding, waiting on channels, or waiting for timers.
 
