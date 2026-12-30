@@ -677,6 +677,8 @@ app carries:
 - `Sound` (`boards/android/sound.agc`): short effects loaded from
   bundled assets and mixed together, and one track of music, once or
   repeated. Both pause with the app.
+- `Phone.language()` (`boards/android/phone.agc`): the language that the user
+  wants, as a tag such as `pt-BR`. Call it again to see a change.
 
 A Canvas image can also come from a bundled PNG, with
 `Canvas.load(name)`. The helpers for a tile map over such an image

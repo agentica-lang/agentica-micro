@@ -1,6 +1,6 @@
 # Cheap things the phone already does, with no permission to ask for: open
-# a page or another app, share text, the clipboard, a short vibration and
-# the motion sensors. First VM only, like Canvas. The UI kit
+# a page or another app, share text, the clipboard, the language, a short
+# vibration and the motion sensors. First VM only, like Canvas. The UI kit
 # (`boards/android/ui.agc`) wraps these as commands and a subscription;
 # this module is for programs that draw with Canvas.
 #
@@ -39,6 +39,15 @@ host module Phone
   # normalized): `some("")` for a clipboard holding an empty text, or
   # none when the phone gives no text.
   def clipboard_get() -> Optional[String]
+
+  # The language that the user wants, as a BCP 47 tag: "pt-BR", "tr-TR",
+  # "zh-Hans-CN", or "tr" with no region. It is the first language of the
+  # phone, or the one set for this app alone (Android 13 and newer). It is
+  # never empty: "und" means that the phone gives none.
+  # Compare the parts between the "-", not the whole tag: more may follow,
+  # such as the digits in "ar-EG-u-nu-latn". The user may change it while
+  # the program runs, and no event says so: call it again to know.
+  def language() -> String
 
   # Vibrates for `ms` milliseconds; 0 does nothing.
   def vibrate(ms: Int) -> Void

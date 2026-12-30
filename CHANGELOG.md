@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Phone.language()` on Android gives the language that the user wants, as a
+  tag such as `pt-BR` (`boards/android/phone.agc`).
+
 ## [0.9.0] - 2026-12-30
 
 ### Added
