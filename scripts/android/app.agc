@@ -1,6 +1,7 @@
 # The app of `just android`: app.agc FROM PROGRAM ARCH FEATURES, with the
 # password of the key, or nothing, as its input (`</dev/null` by hand). The
-# paths of the variables MICRO_APP_* start at the folder FROM.
+# paths of the variables MICRO_APP_* start at the folder FROM. It needs the
+# environment of the recipe: what `tools.sh` and the justfile export.
 
 import Commands from "commands"
 import Library from "library"
@@ -34,7 +35,8 @@ def build(args: List[String]) -> Result[Void]
   arch = args[2]
   return Commands.failed("Unsupported Android architecture: #{arch}") if !ABIS.key?(arch)
 
-  sdk = Sdk.sdk()
+  sdk = try Sdk.sdk()
+  try Signing.check_home()
   app = try read_app(args[0], pass)
   try compile_shaders(sdk)
   library = try compile_library(sdk, "#{arch}-linux-android", args[3])

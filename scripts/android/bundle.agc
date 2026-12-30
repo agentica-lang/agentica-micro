@@ -1,5 +1,5 @@
 # The bundle of `just android-bundle`, from what app.agc built: bundle.agc FROM,
-# with the FROM and the input of app.agc.
+# with the FROM, the input and the environment of app.agc.
 
 import Commands from "commands"
 import Library from "library"
@@ -24,9 +24,12 @@ def build(args: List[String]) -> Result[Void]
   return Commands.failed("usage: bundle.agc FROM", 2) if args.size != 1
 
   pass = try Signing.read_pass()
-  sdk = Sdk.sdk()
+  sdk = try Sdk.sdk()
+  version = try Commands.required("bundletool")
+  checksum = try Commands.required("bundletool_sha256")
+  try Signing.check_home()
   bundle = "#{sdk.out}/agentica-micro.aab"
-  tool = try bundletool(sdk)
+  tool = try bundletool(sdk, version, checksum)
   try Path.remove(bundle)
   base = try make_module(sdk)
   symbols = try make_symbols(sdk)
@@ -36,24 +39,19 @@ def build(args: List[String]) -> Result[Void]
 end
 
 # The path of the pinned bundletool, downloaded if it is not there.
-def bundletool(sdk: Sdk.Sdk) -> Result[String]
-  version = Commands.env("bundletool")
+def bundletool(sdk: Sdk.Sdk, version: String, checksum: String) -> Result[String]
   tool = "#{sdk.out}/bundletool-#{version}.jar"
-  return ok(tool) if pinned?(tool)
+  # A file that is not there, or that cannot be read, is downloaded.
+  return ok(tool) if sha256(tool).unwrap_or("") == checksum
 
   site = "https://github.com/google/bundletool/releases/download"
   try Commands.run("curl", ["-fsSL", "-o", tool, "#{site}/#{version}/bundletool-all-#{version}.jar"])
-  return error("#{tool} does not have the pinned checksum") if !pinned?(tool)
+  return error("#{tool} does not have the pinned checksum") if try sha256(tool) != checksum
 
   ok(tool)
 end
 
-def pinned?(tool: String) -> Bool
-  case File.sha256(tool)
-    ok(digest) -> OpenSSL.Digest.hexencode(digest) == Commands.env("bundletool_sha256")
-    error(_) -> false
-  end
-end
+def sha256(path: String) -> Result[String] = ok(OpenSSL.Digest.hexencode(try File.sha256(path)))
 
 # The app in the layout of a module of a bundle.
 def make_module(sdk: Sdk.Sdk) -> Result[String]

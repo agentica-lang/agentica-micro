@@ -28,16 +28,27 @@ def check_opens(owner: Optional[Settings.Key]) -> Result[Void]
     none -> ok()
     some(key) ->
       args = ["-list", "-keystore", key.path, "-alias", key.alias, "-storepass:env", PASS]
-      return ok() if with_pass(key, "keytool", args).ok?
-
-      Settings.refused("MICRO_APP_KEY does not open, or has no such alias: #{key.path}")
+      case with_pass(key, "keytool", args)
+        ok(_) -> ok()
+        error(e) ->
+          IO.warn(e.message)
+          Settings.refused("MICRO_APP_KEY does not open, or has no such alias: #{key.path}")
+      end
   end
+end
+
+# Fails before the build starts when the debug key will have no HOME.
+def check_home() -> Result[Void]
+  return ok() if Commands.env("MICRO_APP_KEY") != ""
+
+  _ = try Commands.required("HOME")
+  ok()
 end
 
 # The debug key of the Android tools, made if there is none. Its password is
 # the one that everybody knows.
 def debug_key() -> Result[Settings.Key]
-  folder = "#{Commands.env("HOME")}/.android"
+  folder = "#{try Commands.required("HOME")}/.android"
   key = Settings.Key(path: "#{folder}/debug.keystore", alias: "androiddebugkey", pass: "android")
   return ok(key) if File.stat(key.path).ok?
 

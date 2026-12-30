@@ -1,6 +1,7 @@
 # The rules of the build of the Android app that need no Android tools: run by
 # `just android-build-test`.
 
+import Commands from "commands"
 import Library from "library"
 import Manifest from "manifest"
 import Settings from "settings"
@@ -91,7 +92,29 @@ def test_reads_the_build_id() -> Result[Void]
   Test.eq(Library.build_id(["no notes"]), "")
 end
 
+def test_keeps_the_exit_code_of_a_program() -> Result[Void]
+  try Test.eq(code_of(Commands.run("sh", ["-c", "exit 3"])), 3)
+  try Test.eq(code_of(Commands.run_quietly("sh", ["-c", "exit 4"], {"BUILD_TEST": "x"})), 4)
+  try Test.eq(code_of(Commands.run("no-such-program", [])), 127)
+  Test.eq(code_of(Commands.required("BUILD_TEST")), 1)
+end
+
+def test_gives_a_secret_as_it_is_to_one_program_only() -> Result[Void]
+  secret = " a  b'c\"d$HOME\\n%s`x` \n"
+  same = "test \"$BUILD_TEST\" = \"$1\""
+  try Commands.run_quietly("sh", ["-c", same, "sh", secret], {"BUILD_TEST": secret})
+  Commands.run("sh", ["-c", "test -z \"${BUILD_TEST+set}\""])
+end
+
 private
+
+# 0 for one that worked.
+def code_of[T](result: Result[T]) -> Int
+  case result
+    ok(_) -> 0
+    error(e) -> e.code.unwrap_or(-1)
+  end
+end
 
 def headers(align: String) -> List[String]
   row = "  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x01e6f8 0x01e6f8 R   "

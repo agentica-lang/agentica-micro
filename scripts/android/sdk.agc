@@ -12,16 +12,20 @@ struct Sdk
   glslc: String
 end
 
-def sdk() -> Sdk
-  root = Commands.env("sdk")
-  ndk = "#{root}/ndk/#{Commands.env("android_ndk")}"
-  Sdk(
-    app: Commands.env("app"),
-    out: Commands.env("out"),
-    platform: Commands.env("platform"),
-    tools: "#{root}/build-tools/#{Commands.env("android_build_tools")}",
-    ndk: "#{ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin",
-    glslc: "#{ndk}/shader-tools/linux-x86_64/glslc",
+def sdk() -> Result[Sdk]
+  root = try Commands.required("sdk")
+  ndk = "#{root}/ndk/#{try Commands.required("android_ndk")}"
+  # `platform` has it in its path.
+  _ = try Commands.required("android_platform")
+  ok(
+    Sdk(
+      app: try Commands.required("app"),
+      out: try Commands.required("out"),
+      platform: try Commands.required("platform"),
+      tools: "#{root}/build-tools/#{try Commands.required("android_build_tools")}",
+      ndk: "#{ndk}/toolchains/llvm/prebuilt/linux-x86_64/bin",
+      glslc: "#{ndk}/shader-tools/linux-x86_64/glslc",
+    ),
   )
 end
 

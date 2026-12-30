@@ -7,6 +7,14 @@ def failed[T](message: String, code: Int = 1) -> Result[T] = error(message, kind
 # The variable, or "" when it is not set.
 def env(name: String) -> String = System.env(name).unwrap_or("")
 
+# A variable that the build cannot do without: the recipes set all but HOME.
+def required(name: String) -> Result[String]
+  value = env(name)
+  return failed("the variable #{name} is not set") if value == ""
+
+  ok(value)
+end
+
 # Runs it on the terminal of the build. It gets no input.
 def run(command: String, args: List[String], dir: String = ".") -> Result[Void]
   IO.flush()
