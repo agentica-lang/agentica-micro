@@ -122,6 +122,10 @@ final class Widgets extends FrameLayout {
         setVisibility(VISIBLE);
     }
 
+    boolean shown() {
+        return getVisibility() == VISIBLE;
+    }
+
     /** Shapes take their place. */
     void clear() {
         if (getVisibility() == INVISIBLE) {

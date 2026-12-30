@@ -38,6 +38,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             ByteBuffer.allocateDirect(Native.FRAME_BYTES).order(ByteOrder.nativeOrder());
     private Screen screen;
     private Widgets widgets;
+    private Gamepads gamepads;
 
     /** The refresh of the last frame that Vulkan waits for. */
     private long awaited;
@@ -75,6 +76,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         both.addView(screen);
         both.addView(widgets);
         setContentView(both);
+        gamepads = new Gamepads(this, screen, widgets);
         // The decor view (made by setContentView) has no insets controller until it is
         // attached, so the bars are hidden from a post, which runs once it is.
         getWindow().getDecorView().post(() -> immersive());
@@ -101,6 +103,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
     protected void onResume() {
         super.onResume();
         widgets.resume();
+        gamepads.resume();
         Native.soundPaused(false);
         Native.extrasPaused(false);
         Native.pause(false);
@@ -117,6 +120,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
         Native.soundPaused(true);
         Native.extrasPaused(true);
         widgets.pause();
+        gamepads.pause();
         super.onPause();
     }
 
@@ -127,6 +131,7 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
             immersive();
         } else {
             screen.keyboard.unfocused();
+            Native.padsLetGo();
         }
     }
 
@@ -213,6 +218,17 @@ public final class MainActivity extends Activity implements Choreographer.FrameC
                 getWindow().removeOnFrameMetricsAvailableListener(told);
             }
         }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return gamepads.key(event) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        gamepads.moved(event);
+        return super.dispatchGenericMotionEvent(event);
     }
 
     @Override

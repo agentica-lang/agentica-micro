@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Gamepad` on Android reads up to four game controllers: which are connected,
+  their buttons and their axes (`boards/android/gamepad.agc`).
+
+### Changed
+
+- On Android a button of a game controller no longer arrives as `Event.Back`
+  while a program draws with `Canvas`. On a screen of the UI kit it still does.
+
 ## [0.10.0] - 2026-12-30
 
 ### Added
