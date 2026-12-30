@@ -19,6 +19,7 @@ boards/           host module declarations (.agc) a target ships, incl. the
                   Android side of the UI kit (`android/ui.agc`) and `link/`.
                   The GameKit libraries are packages of agentica-lang/packages
                   (`pkg/game-loop/*` and friends), not boards.
+scripts/android/  the build of the Android app and of its bundle, for `just`
 checks/           the QEMU checks as Agentica tests, run by the pinned agentica
 crates/testkit/   dev only: fixture tables, FakeHost; crates/tests/: cross-crate
                   tests (architecture rule, conformance)
