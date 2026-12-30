@@ -145,6 +145,12 @@ jobs:
               "build-tools;$tools" "platforms;$platform" "ndk;$ndk" > /dev/null
           fi
 
+      # The build is an Agentica program.
+      - uses: ./.github/actions/agentica
+
+      - name: Test the rules of the build
+        run: just android-build-test
+
       - name: Check the Java of the app and the frame round trip
         run: just android-java-check
 
@@ -282,46 +288,13 @@ jobs:
           key: ${{ runner.os }}-qemu-${{ hashFiles('crates/adapters/qemu/Cargo.lock', 'rust-toolchain.toml') }}
 
       # The checks are Agentica tests, run by the release this VM is pinned to.
-      - id: pin
-        run: |
-          version=$(sed -n 's/^pub const AGENTICA_VERSION: &str = "\(.*\)";$/\1/p' crates/core/format/src/version.rs)
-          test -n "$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - id: agentica
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/agentica
-          key: ${{ runner.os }}-agentica-${{ steps.pin.outputs.version }}-linux-x86_64
-
-      - name: Install the pinned Agentica release
-        if: steps.agentica.outputs.cache-hit != 'true'
-        env:
-          VERSION: ${{ steps.pin.outputs.version }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          name="agentica-$VERSION-linux-x86_64.tar.gz"
-          base="https://github.com/agentica-lang/agentica/releases/download/$VERSION"
-          cd "$RUNNER_TEMP"
-          curl -fsSLO "$base/$name"
-          curl -fsSLO "$base/SHA256SUMS"
-          grep " $name\$" SHA256SUMS | sha256sum -c -
-          mkdir -p ~/agentica
-          tar -xzf "$name" -C ~/agentica --strip-components=1
+      - uses: ./.github/actions/agentica
 
       - name: QEMU checks
-        env:
-          VERSION: ${{ steps.pin.outputs.version }}
-        run: |
-          export PATH="$HOME/agentica/bin:$PATH"
-          test "$(agentica --version)" = "$VERSION"
-          just qemu-check
+        run: just qemu-check
 
       - name: Check the Android modules and programs
-        run: |
-          export PATH="$HOME/agentica/bin:$PATH"
-          just android-check
+        run: just android-check
 
   slow:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

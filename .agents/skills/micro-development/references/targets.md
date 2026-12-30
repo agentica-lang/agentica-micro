@@ -122,7 +122,9 @@ its output is in `adb logcat -s agentica`. The tests of
 `cargo test -p micro-android -p micro-canvas` cover all but the Java and JNI
 sides. After a change of the Java or of the words of a frame, run
 `just android-java-check`: `just android` only builds, and `just verify` has
-neither, as they need the Android SDK and a JDK. CI runs both.
+neither, as they need the Android SDK and a JDK. CI runs both. The build is an
+Agentica program, `scripts/android/`; `just android-build-test` tests its rules
+(the settings, the manifest, the checks of the library) without those tools.
 
 Where an app spends its work: `just profile-android PROGRAM.agcb` builds it
 with the feature `profile`, opens it and prints what each VM did in 10 seconds.

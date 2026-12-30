@@ -12,6 +12,8 @@
 - The app bundle of `just android-bundle` has the names of the functions of the
   VM, so the crash reports of Google Play show them. The app on a phone does not
   grow.
+- `just android` and `just android-bundle` need `agentica` on the `PATH`, or its
+  path in `AGENTICA`: 0.49.0 or newer.
 
 ## [0.8.1] - 2026-12-28
 

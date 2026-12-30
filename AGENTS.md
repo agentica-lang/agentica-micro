@@ -52,6 +52,10 @@ run a small program (CI runs it; no gate).
 calls, opcodes and builtins (`docs/design.md`, "The profile"); `fixtures/bench/`
 has programs for it. `just profile FILE folded` gives stacks for a flame graph.
 
+`just android-build-test` tests the rules of the build of the Android app, an
+Agentica program in `scripts/android/`. It needs the pinned `agentica`, but no
+Android tools; CI runs it, and it is not part of `just verify`.
+
 `just` is needed for `just verify` and for the pre-commit hook, which runs it.
 Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
