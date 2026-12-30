@@ -324,15 +324,22 @@ android-check: _agentica-pin
         {{agentica}} check "$file"
     done
 
+# Tests the rules of the build of the Android app, with no Android tools.
+android-build-test: _agentica-pin
+    {{agentica}} test scripts/android/build_test.agc
+
 # Builds the Android app around PROGRAM as target/android/agentica-micro.apk,
 # signed with the debug key of the Android tools, made if there is none. Needs
-# a JDK and, under ANDROID_HOME (default ~/android/sdk), the versions above.
+# `agentica`, the pinned release or a newer one (or its path in AGENTICA), a JDK
+# and, under ANDROID_HOME (default ~/android/sdk), the versions above.
 # FEATURES are Cargo features of micro-android. The variables MICRO_APP_* give
 # the app its id, name, icon, version and key: site/content/android/index.md
 # has them all. The checks of its Java are `android-java-check`.
 android PROGRAM="fixtures/android/hub.agcb" ARCH="aarch64" FEATURES="":
     #!/usr/bin/env bash
-    exec bash scripts/android/app.sh {{quote(invocation_directory())}} "$@"
+    set -euo pipefail
+    . scripts/android/tools.sh
+    printf %s "$pass" | {{agentica}} scripts/android/app.agc {{quote(invocation_directory())}} "$@"
 
 # Checks the Java of the Android app on this machine: it compiles the sources of
 # `android` and runs the programs of app/test, one of them with the VM. Run it
@@ -376,7 +383,9 @@ android-java-check:
 # target/android/agentica-micro.aab. The first run downloads bundletool.
 android-bundle PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     #!/usr/bin/env bash
-    exec bash scripts/android/bundle.sh {{quote(invocation_directory())}}
+    set -euo pipefail
+    . scripts/android/tools.sh
+    printf %s "$pass" | {{agentica}} scripts/android/bundle.agc {{quote(invocation_directory())}}
 
 # Opens PROGRAM (.agcb) on the connected phone and prints what each of its VMs
 # did in SECONDS, or their stacks with the FORMAT `folded` or `folded:STEPS`.
