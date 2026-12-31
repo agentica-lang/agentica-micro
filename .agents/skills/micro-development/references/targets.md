@@ -92,9 +92,10 @@ has the calls between the two, and is the only file with `unsafe`. It has
 draws. So a text or a polygon that it cannot draw is left out of the frame, as in
 the browser, with one line in the log for each kind. A frame that it refuses for
 another reason, such as an image it does not hold, is dropped, with one line and
-the reason in the next one. The app is upright, with one size, and it does not
-handle the background yet. Built with the SDK of iOS 27, it does not start
-without the scene manifest of `Info.plist`.
+the reason in the next one. A clear with an alpha is drawn over what the frame
+has, which starts black; Java draws it over the frame before. The app is upright,
+with one size, and it does not handle the background yet. Built with the SDK of
+iOS 27, it does not start without the scene manifest of `Info.plist`.
 
 Core Text writes each new text for the image of `letters.rs`, with the font of
 the system in its regular weight, as on Android. There that is Roboto and here

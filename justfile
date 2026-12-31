@@ -547,8 +547,8 @@ ios-simulator-check:
         grep -qx 'ios: the program ended with code 3' "$log"
     }
     check shapes
-    left_out shapes Text Polygon
+    left_out shapes Texts Text Polygon
     check letters
-    left_out letters Texts Text
+    left_out letters
     check scene
     if grep '^ios: ' "$out/scene.stderr"; then exit 1; fi

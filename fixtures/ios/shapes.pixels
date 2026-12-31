@@ -19,3 +19,5 @@
 270 1810 0000ff the cell, turned
 270 1910 ffffff its other half
 180 2280 203040 the polygon that crosses itself
+700 2340 f0c030 a box after a text that is left out
+150 2500 203040 the stem of that text

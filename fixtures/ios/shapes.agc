@@ -1,11 +1,12 @@
-# Each kind of shape, for the check in the simulator. A text that is larger than
-# the image of the texts and a polygon that crosses itself are left out, and the
-# last frame stays when the program is over.
+# Each kind of shape, for the check in the simulator. The texts of the first
+# frame have no room together in their image, so some are left out. So are, in the
+# last one, a text that is larger than the image and a polygon that crosses
+# itself. That frame stays when the program is over.
 import {Canvas} from "../../boards/android/canvas"
 
 def main() -> Void
   Canvas.clear(0xFFFF00FF)
-  Canvas.text(40.0, 200.0, 500.0, 0.0, 0xFFFFFFFF, "Text")
+  ["B", "D", "H", "M", "W"].each(->(letter) { Canvas.text(20.0, 400.0, 300.0, 0.0, 0xFFFFFFFF, letter) })
   Canvas.present()
   image = tile()
   sheet = Canvas.sheet(image, 2, 8, 0, 64.0, 0.5)
@@ -14,6 +15,8 @@ def main() -> Void
   Canvas.circle(30.0, 10.0, 8.0, 0xFFFF00FF)
   layer = Canvas.keep()
   Canvas.clear(0xFF203040)
+  Canvas.text(201.0, 870.0, 600.0, 0.5, 0xFFFFFFFF, "H")
+  Canvas.rect(200.0, 760.0, 100.0, 40.0, 0.0, 0xFFF0C030)
   Canvas.rect(20.0, 80.0, 360.0, 90.0, 20.0, 0xFFE05040)
   Canvas.rect(40.0, 130.0, 320.0, 90.0, 0.0, 0x8040C0FF)
   Canvas.circle(90.0, 310.0, 55.0, 0xFFF0C030)
