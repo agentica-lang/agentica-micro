@@ -365,8 +365,12 @@ mod tests {
 
     type Host<'a> = &'a dyn Fn(&str, Vec<HostValue>) -> Call;
 
+    /// Keeps the last frame, as a screen that shows it.
     #[derive(Default)]
-    struct Glass(RefCell<Option<Frame>>);
+    struct Glass {
+        next: RefCell<Option<Arc<Frame>>>,
+        last: RefCell<Option<Arc<Frame>>>,
+    }
 
     impl Screen for Glass {
         type Scene = Drawn;
@@ -380,16 +384,18 @@ mod tests {
         }
 
         fn present(&self, frame: Frame) -> Option<Frame> {
-            let mut next = self.0.borrow_mut();
+            let mut next = self.next.borrow_mut();
             if next.is_some() {
                 return Some(frame);
             }
+            let frame = Arc::new(frame);
+            self.last.replace(Some(Arc::clone(&frame)));
             *next = Some(frame);
             None
         }
 
         fn frame_taken(&self) -> bool {
-            self.0.borrow().is_none()
+            self.next.borrow().is_none()
         }
 
         fn has_event(&self) -> bool {
@@ -404,7 +410,7 @@ mod tests {
     fn offered(
         ready: &dyn Fn() -> bool,
         was_ready: &dyn Fn() -> bool,
-        body: impl FnOnce(&dyn Fn() -> Frame, &Scene<'_, Glass>, Host<'_>),
+        body: impl FnOnce(&dyn Fn() -> Arc<Frame>, &Scene<'_, Glass>, Host<'_>),
     ) {
         let glass = Glass::default();
         let clock = micro_hosted::StdClock::new();
@@ -418,7 +424,7 @@ mod tests {
                 };
                 let present = || {
                     call("Canvas.present", vec![]).unwrap();
-                    let frame = glass.0.take().unwrap();
+                    let frame = glass.next.take().unwrap();
                     assert!(canvas.over().is_some());
                     frame
                 };

@@ -541,7 +541,7 @@ impl JavaLetters {
 }
 
 /// `Letters.java` on this thread, which leaves Java when it drops.
-pub(crate) struct Pen {
+struct Pen {
     env: Env,
     java: &'static JavaLetters,
 }
@@ -787,10 +787,7 @@ pub fn property(name: &std::ffi::CStr) -> String {
     }
 }
 
-#[cfg(all(
-    any(feature = "profile", feature = "faults"),
-    not(target_os = "android")
-))]
+#[cfg(all(feature = "profile", not(target_os = "android")))]
 pub fn property(_: &std::ffi::CStr) -> String {
     String::new()
 }

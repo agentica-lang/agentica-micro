@@ -62,8 +62,10 @@ pub trait Frames: Sync {
     fn ended(&self) -> bool;
     /// The renderer has presented a frame.
     fn presented(&self);
-    /// Blocks until the user saw the last frame of the painter of the app, if
-    /// the next one of the renderer could hide it; about `limit` at most.
+    /// Blocks until the user saw the frame before the next one, if one of the
+    /// two is of the painter of the app. `limit` is for a frame that is painted
+    /// and not seen yet: a painter still at work may take longer, by a limit of
+    /// its own. It has to end once the window leaves.
     fn wait_front(&self, limit: Duration);
     /// Whether the last frames on the screen were all of the renderer.
     fn only_vulkan(&self) -> bool;
@@ -295,7 +297,8 @@ pub(crate) use renderer::Window;
 
 /// A surface window arrived in pixels; ownership moves to the renderer.
 /// `false` means it was never queued (the handle is then released at
-/// once, unused).
+/// once, unused). While the render thread runs, the `surface` and the `app`
+/// of its first window stay.
 #[cfg(target_os = "android")]
 pub(crate) fn gpu_window(
     window: Box<dyn Window>,
