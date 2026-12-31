@@ -33,6 +33,11 @@ targets:
     cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board -p micro-link
     cargo check --locked --target thumbv6m-none-eabi -p micro-vm --features profile
 
+# Checks the types of the renderer for iOS on any machine: no Apple SDK, no link.
+ios-check:
+    rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+    cargo clippy --locked -p micro-vulkan --target aarch64-apple-ios --target aarch64-apple-ios-sim -- -D warnings
+
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
 

@@ -88,14 +88,12 @@ pub(crate) struct Instance {
 
 /// The instances of one mesh, drawn by one call.
 #[derive(Debug, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) struct Run {
     pub(crate) mesh: u32,
     pub(crate) first: u32,
     pub(crate) count: u32,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Drawn {
     /// The parts by their mesh. The depth buffer makes the order free.
     pub(crate) fn runs(&self) -> (Vec<Instance>, Vec<Run>) {
