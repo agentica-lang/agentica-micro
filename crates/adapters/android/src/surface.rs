@@ -9,12 +9,12 @@ use micro_canvas::canvas::{Screen, Wish};
 use micro_canvas::event::Events;
 pub use micro_canvas::event::{Event, Widget};
 use micro_hosted::threads::Wake;
+use micro_vulkan::Frames;
+use micro_vulkan::scene::Drawn;
+pub use micro_vulkan::scene::Frame;
 
 use crate::gamepad::Pads;
 use crate::image::Image;
-use crate::scene::Drawn;
-pub use crate::scene::Frame;
-use crate::vulkan::Frames;
 
 #[derive(Debug, PartialEq)]
 pub enum Taken {

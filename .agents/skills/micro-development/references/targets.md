@@ -3,7 +3,7 @@
 An adapter implements the ports and owns the entry point, the wait and the
 memory region. It uses `micro-vm` and `micro-ports` only (load through
 `Vm::load`), plus `micro-board` for a board with its host modules (`qemu`), and
-may dev-depend on `micro-testkit` (`android` also on `ash`, see below). A
+may dev-depend on `micro-testkit`. A
 platform crate (a HAL, `wasm-bindgen`) belongs to the adapter. If logic is
 copied between adapters, it belongs in the core or a port.
 
@@ -113,13 +113,13 @@ on the screen. `Canvas.cell` writes the words of `sprite_atlas`, so the painters
 know nothing of sheets, nor of layers: `layer.rs`, beside `frame.rs`, copies the
 words of one into the frame. A new shape needs its length, its place and its
 bounds there.
-`unsafe` is allowed in `src/jni.rs` and, for the Vulkan backend,
-`src/vulkan.rs` and `src/vulkan/` only. `just android PROGRAM.agcb` builds
+`unsafe` is allowed in `src/jni.rs` and, for the Vulkan backend, in the module
+`renderer` of `crates/adapters/vulkan/` only. `just android PROGRAM.agcb` builds
 the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
 `fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
 its output is in `adb logcat -s agentica`. The tests of
-`cargo test -p micro-android -p micro-canvas` cover all but the Java and JNI
+`cargo test -p micro-android -p micro-vulkan -p micro-canvas` cover all but the Java and JNI
 sides. After a change of the Java or of the words of a frame, run
 `just android-java-check`: `just android` only builds, and `just verify` has
 neither, as they need the Android SDK and a JDK. CI runs both. The build is an
@@ -205,13 +205,13 @@ back.
 
 The Vulkan backend (spike card #1946, Canvas backend card #1947)
 presents `Canvas` frames from a SurfaceView under the screen, over
-a swapchain the Rust render thread owns. Hand FFI to the NDK
-`libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
-approval and size for one swapchain); `unsafe` is allowed there and
-in `jni.rs` only. The renderer, `scene.rs`, `mesh.rs` and `space.rs` know
-nothing of Java nor of `surface.rs`: `jni.rs` gives `gpu_window` the `Window`,
-the `Frames` (which `Surface` is) and `App`, with the log and the pen of the
-texts. A test on the PC compares the structs, functions and
+a swapchain the Rust render thread owns. It is a crate of its own,
+`crates/adapters/vulkan/`, and the files below with no other folder are in its
+`src/`. Hand FFI to the NDK `libvulkan.so` (`lib.rs`), no new dependency (`ash`
+rejected: approval and size for one swapchain, so only the tests have it). It
+knows nothing of Java: `jni.rs` of the Android adapter gives `gpu_window` the
+`Window`, the `Frames` (which `Surface` is) and `App`, with the log and the pen
+of the texts. A test on the PC compares the structs, functions and
 numbers with those of `ash` (`renderer/declarations.rs`): a new one needs
 its row there. It does not see numbers in the arguments of a call or in
 locals: give them a constant.
@@ -254,7 +254,7 @@ and `dumpsys SurfaceFlinger` says `DEVICE` for the surface when the GPU does
 not compose it.
 
 A program whose frames take almost a refresh gets a second frame in flight
-(`Pace` in `src/vulkan.rs`, `renderer/flight.rs`): the next one is made while
+(`Pace` in `lib.rs`, `renderer/flight.rs`): the next one is made while
 the GPU ends the last. It is not for all, as a light frame would then show 13
 ms later, and the choice has to last: made for each frame, the program goes in
 steps of 3 and 31 ms at a steady 60 frames a second, which no count of frames
@@ -283,7 +283,7 @@ Vulkan, no usable format) turns the mode off until the program asks again
 or a new run begins, so unsupported devices always run.
 
 Some failures get one more try first, with the last frame shown again
-(`src/vulkan/recovery.rs` decides, `recover` does it): a lost surface or a late
+(`recovery.rs` decides, `recover` does it): a lost surface or a late
 frame gets a new surface and swapchain, a lack of memory also frees the images,
 texts and meshes, and a lost device gets a new `Renderer`, which takes only the
 window from the old one. The second failure in a row turns the mode off: with no
@@ -324,8 +324,8 @@ that: it comes before the GPU ends, and so do the metrics before Android 12.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
 of a mesh and the axes) travel in the frame beside its words, so the Java
-painter never sees them. `src/scene.rs` is the host module, `src/mesh.rs` checks
-the bytes, `src/space.rs` has the matrices, and `src/vulkan/renderer/scene.rs`
+painter never sees them. `scene.rs` is the host module, `mesh.rs` checks
+the bytes, `space.rs` has the matrices, and `renderer/scene.rs`
 draws. The first frame with a mesh makes a second render pass, with a depth
 buffer, for the images of the swapchain; it goes away with them, so it follows
 their size and turn. In that pass the meshes come first and the shapes of

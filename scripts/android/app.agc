@@ -88,7 +88,7 @@ end
 # The shaders are rebuilt with the pinned NDK glslc (the checked-in SPIR-V is
 # what a plain cargo build of the android target includes).
 def compile_shaders(sdk: Sdk.Sdk) -> Result[Void]
-  shaders = "#{sdk.app}/../shaders"
+  shaders = "#{sdk.app}/../../vulkan/shaders"
   for name in ["canvas", "scene"]
     for stage in ["vert", "frag"]
       try Commands.run(

@@ -2,9 +2,8 @@
 //! program on its own thread, `surface` is what it shares with the UI
 //! thread and the screen of `Canvas` (`micro-canvas`), `android_canvas` the
 //! `AndroidCanvas` host module, `store` the `Store` one,
-//! `sound` the `Sound` one, `gamepad` the `Gamepad` one, `scene` the `Scene` one with its `mesh` format and
-//! the arithmetic of `space`, `vulkan` the renderer, and `jni` the calls from
-//! Java.
+//! `sound` the `Sound` one, `gamepad` the `Gamepad` one, and `jni` the calls
+//! from Java. The renderer and the `Scene` module are of `micro-vulkan`.
 
 #![deny(unsafe_code)]
 
@@ -13,22 +12,18 @@ mod extras;
 mod gamepad;
 #[allow(unsafe_code)]
 mod jni;
-mod mesh;
 mod net;
 #[cfg(feature = "profile")]
 mod profile;
 mod run;
-mod scene;
 mod sound;
-mod space;
 mod store;
 mod surface;
 mod tree;
 #[cfg(test)]
 mod ui_tests;
-mod vulkan;
 
-use micro_canvas::{canvas, frame, gpu, image, letters};
+use micro_canvas::{canvas, frame, image, letters};
 
 #[global_allocator]
 static ALLOCATOR: micro_hosted::heap::ThreadCounting = micro_hosted::heap::ThreadCounting;

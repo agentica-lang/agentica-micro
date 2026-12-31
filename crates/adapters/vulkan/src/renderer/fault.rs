@@ -109,7 +109,7 @@ pub(super) fn explained(what: &str) -> String {
 /// Makes the call, but where a test build has a failure in its place.
 macro_rules! called {
     ($name:expr, $call:expr) => {
-        match $crate::vulkan::renderer::fault::planned($name) {
+        match $crate::renderer::fault::planned($name) {
             Some(result) => {
                 // What comes after it relies on the wait.
                 if $name == "vkDeviceWaitIdle" {
@@ -126,12 +126,12 @@ pub(super) use called;
 /// `failed!(vkName(..))`, or with the name of a loaded function before.
 macro_rules! failed {
     ($call:ident($($given:expr),* $(,)?)) => {
-        $crate::vulkan::renderer::fault::failed!(stringify!($call), $call($($given),*))
+        $crate::renderer::fault::failed!(stringify!($call), $call($($given),*))
     };
     ($name:expr, $call:expr) => {
-        $crate::vulkan::renderer::fault::noted(
+        $crate::renderer::fault::noted(
             $name,
-            $crate::vulkan::renderer::fault::called!($name, $call),
+            $crate::renderer::fault::called!($name, $call),
         )
     };
 }
@@ -155,7 +155,7 @@ mod plan {
     use std::cell::RefCell;
     use std::time::Duration;
 
-    use crate::vulkan::App;
+    use crate::App;
 
     struct Plan {
         call: String,

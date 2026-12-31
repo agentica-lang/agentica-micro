@@ -163,7 +163,7 @@ impl<'a> AndroidCanvas<'a> {
     }
 
     fn turn_vulkan(&self, on: bool) -> HostValue {
-        let on = crate::vulkan::set_enabled(on);
+        let on = micro_vulkan::set_enabled(on);
         self.had_vulkan.set(self.had_vulkan.get() || on);
         HostValue::Bool(on)
     }

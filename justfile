@@ -14,6 +14,7 @@ lint:
     cargo clippy --locked --workspace --all-targets -- -D warnings
     cargo clippy --locked -p micro-native --features profile --test profile -- -D warnings
     cargo clippy --locked -p micro-android --features profile,faults --all-targets -- -D warnings
+    cargo clippy --locked -p micro-vulkan --features faults --all-targets -- -D warnings
     cargo clippy --locked -p micro-browser -p micro-canvas --target wasm32-unknown-unknown -- -D warnings
 
 # The architecture test reads the excluded crates offline: fetch their sources.

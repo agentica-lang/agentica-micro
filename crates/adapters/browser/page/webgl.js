@@ -1,5 +1,5 @@
 // Draws the quads of a frame with WebGL2. The shaders are those of
-// `crates/adapters/android/shaders/`, which say what they do, with the places
+// `crates/adapters/vulkan/shaders/`, which say what they do, with the places
 // upside down: the first row of a picture is the last one of WebGL.
 
 const QUAD_BYTES = 52;

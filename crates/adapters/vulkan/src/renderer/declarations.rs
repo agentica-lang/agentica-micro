@@ -15,7 +15,7 @@ use super::*;
 use crate::gpu::Turn;
 
 const SOURCES: [(&str, &str); 5] = [
-    ("vulkan.rs", include_str!("../../vulkan.rs")),
+    ("lib.rs", include_str!("../lib.rs")),
     ("fault.rs", include_str!("fault.rs")),
     ("flight.rs", include_str!("flight.rs")),
     ("letters.rs", include_str!("letters.rs")),
@@ -738,7 +738,7 @@ fn numbers_are_as_in_the_registry() {
 
 #[test]
 fn all_the_sources_are_read() {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/vulkan/renderer");
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src/renderer");
     let files = std::fs::read_dir(folder).expect("the folder of the renderer");
     let mut files: BTreeSet<_> = files
         .map(|file| {
@@ -749,7 +749,7 @@ fn all_the_sources_are_read() {
         })
         .collect();
     assert!(files.remove("declarations.rs"));
-    files.insert("vulkan.rs".into());
+    files.insert("lib.rs".into());
     assert_eq!(files, SOURCES.map(|source| source.0.to_owned()).into());
 }
 

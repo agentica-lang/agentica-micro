@@ -525,8 +525,8 @@ impl Renderer {
 
     // SAFETY: as `prepare_scene`.
     unsafe fn make_mesh_pipeline(&self, pass: Handle) -> Option<(Handle, Handle)> {
-        const VERTEX: Spv<3064> = Spv(*include_bytes!("../../../shaders/scene_vert.spv"));
-        const FRAGMENT: Spv<564> = Spv(*include_bytes!("../../../shaders/scene_frag.spv"));
+        const VERTEX: Spv<3064> = Spv(*include_bytes!("../../shaders/scene_vert.spv"));
+        const FRAGMENT: Spv<564> = Spv(*include_bytes!("../../shaders/scene_frag.spv"));
         let attribute = |location, binding, format, offset| VertexAttribute {
             location,
             binding,
