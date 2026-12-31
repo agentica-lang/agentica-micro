@@ -3,6 +3,7 @@
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use micro_canvas::fingers::Touch;
 use micro_hosted::{HostedHost, StdinReader};
@@ -85,15 +86,16 @@ unsafe extern "C" fn micro_ios_start(
         let end = catch_unwind(AssertUnwindSafe(running))
             .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
         window.end();
-        // One that draws ends after the last frame. One that gave up goes on
-        // looking for a window until its run is over.
-        if !micro_vulkan::wanted() {
-            micro_vulkan::reset();
-        }
         match end {
             Ok(code) => log(&format!("ios: the program ended with code {code}")),
             Err(text) => log(&format!("ios: the program failed: {text}")),
         }
+        // The renderer ends after the last frame. One that gives up, on that
+        // frame too, looks for a window until its run is over.
+        while micro_vulkan::wanted() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        micro_vulkan::reset();
     });
 }
 

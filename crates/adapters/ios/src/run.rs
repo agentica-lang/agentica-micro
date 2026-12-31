@@ -13,7 +13,7 @@ use crate::window::Window;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
 
-/// How long a frame waits before the program looks whether the renderer is
+/// How long a parked program waits before it looks whether the renderer is
 /// still there.
 const LOOK: Duration = Duration::from_secs(1);
 
@@ -118,6 +118,7 @@ fn with_functions<R>(
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     use micro_canvas::canvas::Screen;
     use micro_canvas::fingers::Touch;
@@ -168,15 +169,19 @@ mod tests {
 
     #[test]
     fn a_program_draws_frames_and_hears_the_touches() {
+        let touched = AtomicBool::new(false);
         let (result, output) = play(CANVAS, |window, _| {
-            // Before the frame is taken, which lets the program read them.
-            window.touch(Touch::Down, 1 << 40, 1.5, 2.0);
-            window.touch(Touch::Taken, 1 << 40, 0.0, 0.0);
+            // Before the first frame is taken: the second one waits for that,
+            // and the program reads the events after it.
+            if !touched.swap(true, Relaxed) {
+                window.touch(Touch::Down, 1 << 40, 1.5, 2.0);
+                window.touch(Touch::Taken, 1 << 40, 0.0, 0.0);
+            }
             true
         });
         assert_eq!(result, Ok(0));
-        let once = "Event.Down(0, 1.5, 2.0)\nEvent.Up(0, -1.0, -1.0)\n";
-        assert_eq!(output, format!("{}Event.Idle\n", once.repeat(2)));
+        let touches = "Event.Down(0, 1.5, 2.0)\nEvent.Up(0, -1.0, -1.0)\nEvent.Idle\n";
+        assert_eq!(output, touches);
     }
 
     #[test]

@@ -91,7 +91,8 @@ has the calls between the two, and is the only file with `unsafe`. It has
 `AndroidCanvas`, does not load. Vulkan is on from the start, and nothing else
 draws. So a frame that it refuses is dropped, with one line in the log and the
 reason in the next one: every frame with a text, until there is a pen. The app
-is upright, with one size, and it does not handle the background yet.
+is upright, with one size, and it does not handle the background yet. Built with
+the SDK of iOS 27, it does not start without the scene manifest of `Info.plist`.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
