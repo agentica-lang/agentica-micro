@@ -58,9 +58,11 @@ has programs for it. `just profile FILE folded` gives stacks for a flame graph.
 Agentica program in `scripts/android/`. It needs the pinned `agentica`, but no
 Android tools; CI runs it, and it is not part of `just verify`.
 
-`just ios-check` checks the types of `micro-vulkan` for iOS and its simulator.
-It needs no Apple SDK, as it links nothing; CI runs it, and it is not part of
-`just verify`.
+`just ios-check` checks the types of `micro-ios` and `micro-vulkan` for iOS and
+its simulator. It needs no Apple SDK, as it links nothing; CI runs it, and it is
+not part of `just verify`. On a Mac, `just ios PROGRAM` builds the app and
+`just ios-simulator-check` compares what it shows in the simulator; the workflow
+`ios.yml` runs both by hand and weekly, not on PRs.
 
 `just` is needed for `just verify` and for the pre-commit hook, which runs it.
 Enable the hook once per clone: `git config core.hooksPath .githooks`.
@@ -73,11 +75,11 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
   or sleeps (`#![no_std]`, `#![forbid(unsafe_code)]`). The machine comes in
   through `micro-ports` traits. The core never waits: it returns a status.
 - Dependencies point inward: adapters use `vm` and `ports` (`qemu` and `hosted`
-  also `micro-board`, `android` and `browser` also `micro-canvas`, which uses
-  `hosted` and `ports`, and `android` also `micro-vulkan`, which uses those
-  three and no `vm`); `vm` the other core crates; `diag` and `ports` nothing;
-  dev: `micro-testkit`, and `ash` in `vulkan` (`DEV_EXTERNAL`). The architecture
-  test enforces it; a new crate or edge changes it and the design.
+  also `micro-board`, `android`, `ios` and `browser` also `micro-canvas`, which
+  uses `hosted` and `ports`, and `android` and `ios` also `micro-vulkan`, which
+  uses those three and no `vm`); `vm` the other core crates; `diag` and `ports`
+  nothing; dev: `micro-testkit`, and `ash` in `vulkan` (`DEV_EXTERNAL`). The
+  architecture test enforces it; a new crate or edge changes it and the design.
 - The loader trusts bytecode from the pinned compiler: a malformed or hostile
   `.agcb` is the problem of whoever made it. It checks only what keeps the VM
   from panicking or misbehaving, and returns a `LOAD-` error for it; any
@@ -98,7 +100,8 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
   version, a `[workspace.dependencies]` entry and an `EXTERNAL` row in the
   architecture test. The core takes no external crate except the approved
   `libm` in `micro-builtins`, and no build script or proc macro. An adapter may
-  take its platform's crate. `Cargo.lock` is committed. Ask first.
+  take its platform's crate; the app of `ios`, and nothing else, links MoltenVK,
+  pinned in the justfile. `Cargo.lock` is committed. Ask first.
 
 ## Tests
 

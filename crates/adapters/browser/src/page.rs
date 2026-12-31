@@ -7,6 +7,7 @@ use std::num::NonZeroUsize;
 
 use micro_canvas::canvas::{Canvas, Pictures};
 use micro_canvas::event::Event;
+use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Quad;
 use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::heap::{self, RunLimit};
