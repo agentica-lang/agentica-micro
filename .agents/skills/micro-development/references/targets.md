@@ -90,9 +90,18 @@ has the calls between the two, and is the only file with `unsafe`. It has
 `Canvas` and `Scene` and no other host module: a program that calls one, such as
 `AndroidCanvas`, does not load. Vulkan is on from the start, and nothing else
 draws. So a frame that it refuses is dropped, with one line in the log and the
-reason in the next one: every frame with a text, until there is a pen. The app
-is upright, with one size, and it does not handle the background yet. Built with
-the SDK of iOS 27, it does not start without the scene manifest of `Info.plist`.
+reason in the next one. The app is upright, with one size, and it does not
+handle the background yet. Built with the SDK of iOS 27, it does not start
+without the scene manifest of `Info.plist`.
+
+Core Text writes each new text for the image of `letters.rs`, with the font of
+the system in its regular weight, as on Android. There that is Roboto and here
+San Francisco, so a text has another width: place it by its `anchor`. A frame
+with a text that is larger than the image, or whose texts have no room there
+together, is not shown. The two functions are in `main.m`, where the headers of
+Apple check the calls, and they keep no text: the thread of the renderer makes
+each line, draws it and lets it go. The font has its size in points and Core
+Graphics scales it, as the letters of a small text have other shapes.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
@@ -105,12 +114,12 @@ libraries inside MoltenVK are still to be checked.
 The Metal of the simulator stops an app that writes a texture in an argument
 buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
-`just ios-simulator-check` runs `shapes` and `scene` of `fixtures/ios/` in a
-simulator that it makes and deletes, and compares pixels of the pictures;
-`ios.yml` does it by hand and weekly. Nothing there touches the screen: the
-tests on the PC start at `Window::touch`. For a new picture look at it first,
-then write its `.pixels`. The place of a pixel is that of an iPhone 17, with 3
-in each point.
+`just ios-simulator-check` runs `shapes`, `letters` and `scene` of
+`fixtures/ios/` in a simulator that it makes and deletes, and compares pixels of
+the pictures; `ios.yml` does it by hand and weekly. Nothing there touches the
+screen: the tests on the PC start at `Window::touch`. For a new picture look at
+it first, then write its `.pixels`, for a text inside its thick strokes. The
+place of a pixel is that of an iPhone 17, with 3 in each point.
 
 ## ESP32-S3
 

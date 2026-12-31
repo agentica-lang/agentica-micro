@@ -1,0 +1,26 @@
+161 261 60e080 the accent
+93 407 60e080 the letter under it
+60 407 203040 before its start
+629 387 e05040 two letters from their place on
+911 387 e05040 the end of the second one
+687 387 203040 the hole of the first one
+585 387 203040 before their start
+629 506 e05040 down to the baseline
+629 514 203040 and no more
+462 631 e05040 two letters around their place
+743 631 e05040 the end of the second one
+770 631 203040 past their end
+293 870 e05040 two letters up to their place
+575 870 e05040 the end of the second one
+611 870 203040 past their end
+100 870 203040 a text of spaces
+87 1221 9098a0 a clear letter
+226 1262 203040 before the digit
+295 1262 9098a0 the digit, which is apart
+858 1236 40c0ff a letter before an emoji
+1013 1323 d42111 the emoji, with a color of its own
+1145 1323 203040 past its end
+188 1618 124799 the clear emoji
+509 1820 586470 the large letter
+602 2035 586470 its stem
+509 1934 203040 beside it

@@ -1,10 +1,75 @@
 // The app: a screen for the program of the bundle (`program.agcb`).
+#import <CoreText/CoreText.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
 
 // `src/app.rs` has the other side.
 void micro_ios_start(const uint8_t *program, size_t length, void *layer, float width, float height, float density);
 void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
+
+// `Bounds` in `src/letters.rs`.
+struct Bounds {
+    double left, bottom, width, height, advance;
+};
+
+// The pixels in a point, set once before the program starts.
+static CGFloat density;
+
+// The letters of the system, in points and in the color of the context, for a
+// size in pixels: small letters have wider shapes than large ones. The caller
+// releases it. No other thread has it, as Core Text asks.
+static CTLineRef CF_RETURNS_RETAINED line(const uint8_t *text, size_t length, float size) {
+    NSString *letters = [[NSString alloc] initWithBytes:text length:length encoding:NSUTF8StringEncoding];
+    CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size / density, NULL);
+    if (!letters || !font) {
+        if (font) CFRelease(font);
+        return NULL;
+    }
+    NSDictionary *look = @{
+        (__bridge NSString *)kCTFontAttributeName : (__bridge id)font,
+        (__bridge NSString *)kCTForegroundColorFromContextAttributeName : @YES,
+    };
+    CFRelease(font);
+    NSAttributedString *string = [[NSAttributedString alloc] initWithString:letters attributes:look];
+    return CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)string);
+}
+
+bool micro_ios_measure(const uint8_t *text, size_t length, float size, struct Bounds *bounds) {
+    @autoreleasepool {
+        CTLineRef letters = line(text, length, size);
+        if (!letters) return false;
+        CGRect box = CTLineGetBoundsWithOptions(letters, kCTLineBoundsUseGlyphPathBounds);
+        double advance = CTLineGetTypographicBounds(letters, NULL, NULL, NULL);
+        CFRelease(letters);
+        box = CGRectApplyAffineTransform(box, CGAffineTransformMakeScale(density, density));
+        *bounds = (struct Bounds){box.origin.x, box.origin.y, box.size.width, box.size.height, advance * density};
+        return true;
+    }
+}
+
+bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t color, int32_t left, int32_t top,
+                     size_t width, size_t height, uint32_t *pixels) {
+    @autoreleasepool {
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        // Words of 0xAARRGGBB, with the alpha in the colors.
+        CGContextRef context = CGBitmapContextCreate(pixels, width, height, 8, width * 4, space,
+                                                     kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        CTLineRef letters = context ? line(text, length, size) : NULL;
+        if (letters) {
+            CGFloat channels[] = {(color >> 16 & 0xFF) / 255.0, (color >> 8 & 0xFF) / 255.0, (color & 0xFF) / 255.0, 1};
+            CGContextSetFillColorSpace(context, space);
+            CGContextSetFillColor(context, channels);
+            CGContextSetShouldSmoothFonts(context, false);
+            CGContextScaleCTM(context, density, density);
+            CGContextSetTextPosition(context, -left / density, ((CGFloat)height + top) / density);
+            CTLineDraw(letters, context);
+            CFRelease(letters);
+        }
+        CGContextRelease(context);
+        CGColorSpaceRelease(space);
+        return letters != NULL;
+    }
+}
 
 @interface Screen : UIView
 @end
@@ -29,7 +94,7 @@ void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
         fprintf(stderr, "ios: the app has no program.agcb, or an empty one\n");
         return;
     }
-    CGFloat density = self.traitCollection.displayScale;
+    density = self.traitCollection.displayScale;
     CAMetalLayer *layer = (CAMetalLayer *)self.layer;
     layer.contentsScale = density;
     layer.drawableSize = CGSizeMake(size.width * density, size.height * density);
