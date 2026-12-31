@@ -490,7 +490,7 @@ ios PROGRAM SDK="iphonesimulator":
         target/$target/release/libmicro_ios.a \
         "$vulkan/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a" \
         -lc++ -framework UIKit -framework QuartzCore -framework Metal -framework Foundation \
-        -framework CoreGraphics -framework IOSurface -Wl,-dead_strip -o "$app/AgenticaMicro"
+        -framework CoreGraphics -framework CoreText -framework IOSurface -Wl,-dead_strip -o "$app/AgenticaMicro"
     xcrun strip -x "$app/AgenticaMicro"
     cp crates/adapters/ios/app/Info.plist "$app/"
     cp "$program" "$app/program.agcb"
@@ -499,8 +499,8 @@ ios PROGRAM SDK="iphonesimulator":
     echo "$app: $(stat -f %z "$app/AgenticaMicro") bytes of code"
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
-# pixels of `shapes` and `scene` of fixtures/ios. The pictures and the logs stay in
-# target/ios/check. Needs a Mac with Xcode; CI runs it by hand and weekly.
+# pixels of `shapes`, `letters` and `scene` of fixtures/ios. The pictures and
+# the logs stay in target/ios/check. Needs a Mac with Xcode; CI runs it by hand and weekly.
 ios-simulator-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -534,8 +534,12 @@ ios-simulator-check:
         xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
         grep -E "^[0-9]+[[:space:]].*$id" "$out/$1.apps"
     }
-    check shapes
-    test "$(grep -c '^ios: a frame is not shown' "$out/shapes.stderr")" = 1
-    grep -qx 'ios: the program ended with code 3' "$out/shapes.stderr"
+    # Each has one frame with a text that is larger than the image of the texts.
+    for name in shapes letters; do
+        check $name
+        test "$(grep -c '^ios: a frame is not shown' "$out/$name.stderr")" = 1
+        grep -qxF 'vulkan: Canvas draws a frame (Text)' "$out/$name.stderr"
+        grep -qx 'ios: the program ended with code 3' "$out/$name.stderr"
+    done
     check scene
     if grep '^ios: ' "$out/scene.stderr"; then exit 1; fi

@@ -1,10 +1,11 @@
-# Each kind of shape, for the check in the simulator. The frame with a text is
-# not shown, and the last one stays when the program is over.
+# Each kind of shape, for the check in the simulator. The frame with a text that
+# is larger than the image of the texts is not shown, and the last one stays when
+# the program is over.
 import {Canvas} from "../../boards/android/canvas"
 
 def main() -> Void
   Canvas.clear(0xFFFF00FF)
-  Canvas.text(40.0, 200.0, 40.0, 0.0, 0xFFFFFFFF, "Text")
+  Canvas.text(40.0, 200.0, 500.0, 0.0, 0xFFFFFFFF, "Text")
   Canvas.present()
   image = tile()
   sheet = Canvas.sheet(image, 2, 8, 0, 64.0, 0.5)

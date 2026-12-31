@@ -1,14 +1,18 @@
-//! The calls from the app (`app/main.m`), all on the main thread.
+//! The calls between the app (`app/main.m`) and this library: those from it are
+//! all on the main thread, and those for the letters on that of the renderer.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use micro_canvas::fingers::Touch;
+use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::{HostedHost, StdinReader};
 use micro_ports::StdinRead;
 
+use crate::letters::{Bounds, divide_by_alpha};
 use crate::run::{NO_RENDERER, run};
 use crate::window::Window;
 
@@ -42,6 +46,77 @@ impl StdinReader for NoStdin {
     }
 }
 
+unsafe extern "C" {
+    /// Fills `bounds`, or answers false.
+    fn micro_ios_measure(text: *const u8, length: usize, size: f32, bounds: *mut Bounds) -> bool;
+
+    /// Writes a text of an opaque color over `width * height` clear pixels,
+    /// whose first one is at `left` and `top` from its start on the baseline.
+    fn micro_ios_write(
+        text: *const u8,
+        length: usize,
+        size: f32,
+        color: u32,
+        left: i32,
+        top: i32,
+        width: usize,
+        height: usize,
+        pixels: *mut u32,
+    ) -> bool;
+}
+
+/// Core Text. The app keeps nothing between two calls, so the text measured
+/// last is here.
+#[derive(Default)]
+struct Letters {
+    last: RefCell<Option<(String, f32, u32, Measure)>>,
+}
+
+impl Pen for Letters {
+    fn measure(&self, text: &str, size: f32, color: u32) -> Option<Measure> {
+        let mut bounds = Bounds::default();
+        // SAFETY: the text and `bounds` live longer than the call.
+        let measured =
+            unsafe { micro_ios_measure(text.as_ptr(), text.len(), size, &raw mut bounds) };
+        let measure = if measured {
+            bounds.measure()?
+        } else {
+            return None;
+        };
+        *self.last.borrow_mut() = Some((text.to_owned(), size, color, measure));
+        Some(measure)
+    }
+
+    fn pixels(&self, out: &mut [u32]) -> bool {
+        let last = self.last.borrow();
+        let Some((text, size, color, measure)) = last.as_ref() else {
+            return false;
+        };
+        let (width, height) = (measure.width, measure.height);
+        if width.checked_mul(height) != Some(out.len()) {
+            return false;
+        }
+        out.fill(0);
+        // SAFETY: the text lives longer than the call, and `out` has that many
+        // pixels and is not used meanwhile.
+        let written = unsafe {
+            micro_ios_write(
+                text.as_ptr(),
+                text.len(),
+                *size,
+                *color,
+                measure.left,
+                measure.top,
+                width,
+                height,
+                out.as_mut_ptr(),
+            )
+        };
+        divide_by_alpha(out);
+        written
+    }
+}
+
 fn log(line: &str) {
     eprintln!("{line}");
 }
@@ -71,7 +146,10 @@ unsafe extern "C" fn micro_ios_start(
     let Some(window) = WINDOW.get() else { return };
     // SAFETY: as the contract says.
     let program = unsafe { std::slice::from_raw_parts(program, length) }.to_vec();
-    let app = micro_vulkan::App { log, pen: || None };
+    let app = micro_vulkan::App {
+        log,
+        pen: || Some(Box::<Letters>::default()),
+    };
     let pixels = |points: f32| (points * density).round() as u32;
     let layer = Box::new(Layer(layer));
     micro_vulkan::gpu_window(layer, pixels(width), pixels(height), window, app);

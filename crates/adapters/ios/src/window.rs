@@ -10,8 +10,7 @@ use micro_canvas::fingers::{Fingers, Touch};
 use micro_vulkan::Frames;
 use micro_vulkan::scene::{Drawn, Frame};
 
-const REFUSED: &str = "ios: a frame is not shown, as Vulkan refused it: a text does that, \
-     which this app does not write yet";
+const REFUSED: &str = "ios: a frame is not shown, as Vulkan refused it";
 
 pub struct Window {
     size: (f32, f32),
