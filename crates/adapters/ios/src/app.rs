@@ -12,17 +12,41 @@ use micro_canvas::gpu::Refused;
 use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::{HostedHost, StdinReader};
 use micro_ports::StdinRead;
+use micro_vulkan::Frames;
 
 use crate::letters::{Bounds, divide_by_alpha};
 use crate::run::{NO_RENDERER, run};
 use crate::window::Window;
 
-static WINDOW: OnceLock<Window> = OnceLock::new();
+static SHOWN: OnceLock<Shown> = OnceLock::new();
+
+/// What the app shows, from its start until iOS ends it.
+struct Shown {
+    window: Window,
+    layer: Layer,
+    /// The sides in pixels.
+    size: (u32, u32),
+}
+
+impl Shown {
+    /// The renderer starts with the first layer and then draws, and with each
+    /// other one it draws the last frame again.
+    fn give_layer(&'static self) {
+        let app = micro_vulkan::App {
+            log,
+            pen: || Some(Box::<Letters>::default()),
+            refused: Refused::IsLeftOut,
+        };
+        let (width, height) = self.size;
+        micro_vulkan::gpu_window(Box::new(self.layer), width, height, &self.window, app);
+    }
+}
 
 /// Each request waits 3 seconds at most, and the first start of Metal may take
 /// longer.
 const REQUESTS: u32 = 10;
 
+#[derive(Clone, Copy)]
 struct Layer(*mut c_void);
 
 // SAFETY: the layer is never let go (`micro_ios_start`), and the count of an
@@ -31,6 +55,9 @@ struct Layer(*mut c_void);
 // when several threads call them (`CATransaction.lock`). `main.m` sets the size
 // and the scale before this, and does not touch them again.
 unsafe impl Send for Layer {}
+
+// SAFETY: as above, and a shared one is only copied.
+unsafe impl Sync for Layer {}
 
 // SAFETY: it is the same `CAMetalLayer` each time, and it is never let go.
 unsafe impl micro_vulkan::Window for Layer {
@@ -140,24 +167,25 @@ unsafe extern "C" fn micro_ios_start(
     if program.is_null() || length == 0 {
         return log("ios: the program is empty");
     }
-    let window = Window::new((width, height), log);
-    if WINDOW.set(window).is_err() {
+    let pixels = |points: f32| (points * density).round() as u32;
+    let shown = Shown {
+        window: Window::new((width, height), log),
+        layer: Layer(layer),
+        size: (pixels(width), pixels(height)),
+    };
+    if SHOWN.set(shown).is_err() {
         return log("ios: a program runs already");
     }
-    let Some(window) = WINDOW.get() else { return };
+    let Some(shown) = SHOWN.get() else { return };
+    let window = &shown.window;
     // SAFETY: as the contract says.
     let program = unsafe { std::slice::from_raw_parts(program, length) }.to_vec();
-    let app = micro_vulkan::App {
-        log,
-        pen: || Some(Box::<Letters>::default()),
-        refused: Refused::IsLeftOut,
-    };
-    let pixels = |points: f32| (points * density).round() as u32;
-    let layer = Box::new(Layer(layer));
-    micro_vulkan::gpu_window(layer, pixels(width), pixels(height), window, app);
+    shown.give_layer();
     std::thread::spawn(move || {
         let running = || {
-            if !(0..REQUESTS).any(|_| micro_vulkan::set_enabled(true)) {
+            // A hidden app has no layer to turn it on with.
+            let mut asks = (0..REQUESTS).inspect(|_| window.wait_visible());
+            if !asks.any(|_| micro_vulkan::set_enabled(true)) {
                 return Err(NO_RENDERER.into());
             }
             let mut host = HostedHost::new(NoStdin);
@@ -179,12 +207,42 @@ unsafe extern "C" fn micro_ios_start(
     });
 }
 
+/// The app goes to the background, or comes back. There iOS refuses the work of
+/// the GPU, and MoltenVK then loses its device, so the renderer has no layer
+/// meanwhile. This waits until the GPU is done, 2 seconds at most.
+#[unsafe(no_mangle)]
+extern "C" fn micro_ios_hide(hidden: bool) {
+    let Some(shown) = SHOWN.get() else { return };
+    let window = &shown.window;
+    // iOS says that the app is visible as it starts, too.
+    if window.hidden() == hidden {
+        return;
+    }
+    if hidden {
+        window.hide(true);
+        let done = micro_vulkan::gpu_gone();
+        let still = if done {
+            ""
+        } else {
+            ", and the GPU is not done"
+        };
+        return log(&format!("ios: hidden{still}"));
+    }
+    // One that is over left its picture in the layer, and has no renderer.
+    if micro_vulkan::wanted() || !window.ended() {
+        shown.give_layer();
+    }
+    // Its program goes on after that, or it may ask for the renderer too soon.
+    window.hide(false);
+    log("ios: visible again");
+}
+
 /// `kind` is the place in `Touch`, and `pointer` a number that is of one
 /// finger while it is down.
 #[unsafe(no_mangle)]
 extern "C" fn micro_ios_touch(kind: usize, pointer: i64, x: f32, y: f32) {
     const KINDS: [Touch; 4] = [Touch::Down, Touch::Move, Touch::Up, Touch::Taken];
-    if let Some(window) = WINDOW.get() {
-        window.touch(KINDS[kind], pointer, x, y);
+    if let Some(shown) = SHOWN.get() {
+        shown.window.touch(KINDS[kind], pointer, x, y);
     }
 }

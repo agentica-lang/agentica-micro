@@ -94,8 +94,20 @@ the browser, with one line in the log for each kind. A frame that it refuses for
 another reason, such as an image it does not hold, is dropped, with one line and
 the reason in the next one. A clear with an alpha is drawn over what the frame
 has, which starts black; Java draws it over the frame before. The app is upright,
-with one size, and it does not handle the background yet. Built with the SDK of
-iOS 27, it does not start without the scene manifest of `Info.plist`.
+with one size. Built with the SDK of iOS 27, it does not start without the scene
+manifest of `Info.plist`.
+
+In the background iOS refuses the work of the GPU, MoltenVK then loses its
+device, and a second loss in a row ends the program. So `sceneDidEnterBackground`
+does what Android does when the app is hidden (`micro_ios_hide`): all fingers
+end with `Up(id, -1.0, -1.0)`, the program stands still from its next turn on,
+and the renderer finishes its frame and gives the layer back. This blocks the
+main thread for 2 seconds at most; a frame that takes longer costs one new
+device on the way back. Then the renderer gets the layer again, draws the last
+frame, and the program goes on. It has no event for this. Its clock ran
+meanwhile, but not while the phone slept, as on Android: a timer that is due
+fires at once. When the program is over there is no renderer, and its picture
+stays in the layer.
 
 Core Text writes each new text for the image of `letters.rs`, with the font of
 the system in its regular weight, as on Android. There that is Roboto and here
@@ -117,9 +129,11 @@ libraries inside MoltenVK are still to be checked.
 The Metal of the simulator stops an app that writes a texture in an argument
 buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
-`just ios-simulator-check` runs `shapes`, `letters` and `scene` of
+`just ios-simulator-check` runs `shapes`, `letters`, `still` and `scene` of
 `fixtures/ios/` in a simulator that it makes and deletes, and compares pixels of
-the pictures; `ios.yml` does it by hand and weekly. Nothing there touches the
+the pictures; `ios.yml` does it by hand and weekly. It hides all but `letters`
+twice behind another app. The simulator takes the work of the GPU from a hidden
+app, so to see it refused needs `App::faults`. Nothing there touches the
 screen: the tests on the PC start at `Window::touch`. For a new picture look at
 it first, then write its `.pixels`, for a text inside its thick strokes. The
 place of a pixel is that of an iPhone 17, with 3 in each point.

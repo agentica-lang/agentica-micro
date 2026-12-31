@@ -499,9 +499,9 @@ ios PROGRAM SDK="iphonesimulator":
     echo "$app: $(stat -f %z "$app/AgenticaMicro") bytes of code"
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
-# pixels of `shapes`, `letters` and `scene` of fixtures/ios. The pictures and
-# the logs stay in target/ios/check. Needs a Mac with Xcode; CI runs it by hand
-# and weekly.
+# pixels of `shapes`, `letters`, `still` and `scene` of fixtures/ios, and that
+# they go on after the background. The pictures and the logs stay in
+# target/ios/check. Needs a Mac with Xcode; CI runs it by hand and weekly.
 ios-simulator-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -518,22 +518,65 @@ ios-simulator-check:
         just ios "fixtures/ios/$1.agcb"
         xcrun simctl bootstatus "$device"
         xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
-        xcrun simctl launch --terminate-running-process \
-            --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id
+        # The number of the process.
+        app=$(xcrun simctl launch --terminate-running-process \
+            --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id)
         for _ in $(seq 60); do
             ! grep -qx shown "$out/$1.stdout" || break
             sleep 1
         done
         sleep 2
-        xcrun simctl io "$device" screenshot "$out/$1.png"
+        picture "$1"
         cat "$out/$1.stdout"
         grep -v '^[[:space:]]' "$out/$1.stderr"
         grep -qx shown "$out/$1.stdout"
         grep -qxF 'vulkan: presenting Canvas (FIFO)' "$out/$1.stderr"
-        python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$1.pixels"
         # One that crashed has no number of a process.
         xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
         grep -E "^[0-9]+[[:space:]].*$id" "$out/$1.apps"
+    }
+    # picture NAME [WHEN]: takes one and compares its pixels.
+    picture() {
+        xcrun simctl io "$device" screenshot "$out/$1${2-}.png"
+        python3 -I fixtures/browser/pixels.py "$out/$1${2-}.png" "fixtures/ios/$1.pixels"
+    }
+    # lines TEXT FILE
+    lines() {
+        grep -cxF "$1" "$2" || true
+    }
+    # says TEXT FILE COUNT: waits until it has the line so many times.
+    says() {
+        for _ in $(seq 30); do
+            ! test "$(lines "$1" "$2")" -ge "$3" || return 0
+            sleep 1
+        done
+        echo "$2 does not have '$1' $3 times" >&2
+        return 1
+    }
+    # away NAME goes_on|over: twice, another app comes to the front and then this
+    # one, the same process. While it is hidden it draws nothing and says nothing.
+    away() {
+        local log=$out/$1.stderr said=$out/$1.stdout drawn=1 before
+        for time in 1 2; do
+            xcrun simctl launch "$device" com.apple.Preferences
+            says 'ios: hidden' "$log" $time
+            # The turn that was on its way may end.
+            sleep 1
+            before=$(lines shown "$said")
+            sleep 4
+            test "$(lines shown "$said")" = "$before"
+            test "$(lines 'vulkan: presenting Canvas (FIFO)' "$log")" = $drawn
+            test "$(xcrun simctl launch "$device" $id)" = "$app"
+            says 'ios: visible again' "$log" $time
+            if [ $2 = goes_on ]; then
+                drawn=$((drawn + 1))
+                says 'vulkan: presenting Canvas (FIFO)' "$log" $drawn
+                says shown "$said" $((before + 2))
+            fi
+            sleep 2
+            picture "$1" "-back-$time"
+        done
+        if grep -E '^vulkan: (Canvas fallback|[A-Z][a-z]+ again)' "$log"; then exit 1; fi
     }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
@@ -548,7 +591,11 @@ ios-simulator-check:
     }
     check shapes
     left_out shapes Texts Text Polygon
+    away shapes over
     check letters
     left_out letters
-    check scene
-    if grep '^ios: ' "$out/scene.stderr"; then exit 1; fi
+    for name in still scene; do
+        check $name
+        if grep '^ios: ' "$out/$name.stderr"; then exit 1; fi
+        away $name goes_on
+    done

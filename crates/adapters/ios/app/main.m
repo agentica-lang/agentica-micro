@@ -6,6 +6,7 @@
 // `src/app.rs` has the other side.
 void micro_ios_start(const uint8_t *program, size_t length, void *layer, float width, float height, float density);
 void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
+void micro_ios_hide(bool hidden);
 
 // `Bounds` in `src/letters.rs`.
 struct Bounds {
@@ -149,6 +150,15 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     only.windowScene = (UIWindowScene *)scene;
     self.window = only;
     [only makeKeyAndVisible];
+}
+
+// Before it returns, as then iOS takes the GPU away.
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+    micro_ios_hide(true);
+}
+
+- (void)sceneWillEnterForeground:(UIScene *)scene {
+    micro_ios_hide(false);
 }
 
 @end

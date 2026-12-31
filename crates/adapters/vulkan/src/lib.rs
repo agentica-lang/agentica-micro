@@ -364,7 +364,7 @@ mod renderer {
     use std::collections::BTreeMap;
     use std::ffi::{CString, c_void};
     use std::sync::atomic::Ordering;
-    use std::sync::mpsc::Receiver;
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -4005,17 +4005,17 @@ mod renderer {
     }
 
     /// The surface window went away. Bounded wait for the teardown ack. On a
-    /// timeout nothing is released here: the window belongs to the renderer,
-    /// which releases it when its teardown finishes.
-    pub fn gone() {
+    /// timeout, which gives `false`, nothing is released here: the window
+    /// belongs to the renderer, which releases it when its teardown finishes.
+    pub fn gone() -> bool {
         ACTIVE.store(false, Ordering::SeqCst);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        if send(Command::Gone {
+        let sent = send(Command::Gone {
             session: session_now(),
             ack: tx,
-        }) {
-            let _ = rx.recv_timeout(Duration::from_secs(2));
-        }
+        });
+        // A renderer that ends meanwhile drops `ack` after its teardown.
+        !sent || rx.recv_timeout(Duration::from_secs(2)) != Err(RecvTimeoutError::Timeout)
     }
 
     /// Turns the renderer off, once its swapchain is gone.
