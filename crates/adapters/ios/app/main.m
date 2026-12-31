@@ -6,6 +6,7 @@
 // `src/app.rs` has the other side.
 void micro_ios_start(const uint8_t *program, size_t length, void *layer, float width, float height, float density);
 void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
+void micro_ios_resize(float width, float height);
 void micro_ios_hide(bool hidden);
 
 // `Bounds` in `src/letters.rs`.
@@ -86,7 +87,15 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize size = self.bounds.size;
-    if (started || size.width == 0 || !self.window) return;
+    if (size.width == 0 || !self.window) return;
+    if (started) {
+        // MoltenVK sets another one with each swapchain, which stretches. Until
+        // there is a new picture, and for good once the program is over, the
+        // old one stays whole, with black around.
+        self.layer.contentsGravity = kCAGravityResizeAspect;
+        micro_ios_resize(size.width, size.height);
+        return;
+    }
     started = YES;
     self.multipleTouchEnabled = YES;
     NSString *path = [NSBundle.mainBundle pathForResource:@"program" ofType:@"agcb"];
@@ -98,7 +107,6 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     density = self.traitCollection.displayScale;
     CAMetalLayer *layer = (CAMetalLayer *)self.layer;
     layer.contentsScale = density;
-    layer.drawableSize = CGSizeMake(size.width * density, size.height * density);
     // Retained and never let go, as the renderer may use it until the end.
     micro_ios_start(program.bytes, program.length, (void *)CFBridgingRetain(layer),
                     size.width, size.height, density);
@@ -132,6 +140,28 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
 
 @end
 
+// The screen is all of the program, also under the camera, as on Android 15 and
+// later.
+@interface ScreenController : UIViewController
+@end
+
+@implementation ScreenController
+
+- (void)loadView {
+    self.view = [Screen new];
+    self.view.backgroundColor = UIColor.blackColor;
+}
+
+- (BOOL)prefersStatusBarHidden {
+    return YES;
+}
+
+- (BOOL)prefersHomeIndicatorAutoHidden {
+    return YES;
+}
+
+@end
+
 @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -143,11 +173,8 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     // goes there, with the program that runs in it.
     static UIWindow *only;
     if (!only) {
-        UIViewController *controller = [UIViewController new];
-        controller.view = [Screen new];
-        controller.view.backgroundColor = UIColor.blackColor;
         only = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-        only.rootViewController = controller;
+        only.rootViewController = [ScreenController new];
     }
     only.windowScene = (UIWindowScene *)scene;
     self.window = only;

@@ -13,7 +13,6 @@ use micro_vulkan::scene::{Drawn, Frame};
 const REFUSED: &str = "ios: a frame is not shown, as Vulkan refused it";
 
 pub struct Window {
-    size: (f32, f32),
     log: fn(&str),
     state: Mutex<State>,
     changed: Condvar,
@@ -21,6 +20,7 @@ pub struct Window {
 
 #[derive(Default)]
 struct State {
+    size: (f32, f32),
     events: Events,
     fingers: Fingers,
     /// Presented and not taken yet.
@@ -44,9 +44,11 @@ impl Window {
     /// The sides are in points.
     pub fn new(size: (f32, f32), log: fn(&str)) -> Self {
         Self {
-            size,
             log,
-            state: Mutex::default(),
+            state: Mutex::new(State {
+                size,
+                ..State::default()
+            }),
             changed: Condvar::new(),
         }
     }
@@ -61,6 +63,19 @@ impl Window {
             state.events.push(event);
         }
         self.changed.notify_all();
+    }
+
+    /// The view has another size, which the program hears of once, however often
+    /// it changed. Fingers stay down. `false` when it is the same.
+    pub fn resize(&self, size: (f32, f32)) -> bool {
+        let state = &mut *self.lock();
+        if state.size == size {
+            return false;
+        }
+        state.size = size;
+        state.events.resize();
+        self.changed.notify_all();
+        true
     }
 
     /// The app goes to the background, where iOS ends all touches, or comes
@@ -119,11 +134,11 @@ impl Screen for Window {
     type Scene = Drawn;
 
     fn size(&self) -> (f32, f32) {
-        self.size
+        self.lock().size
     }
 
     fn full_size(&self) -> (f32, f32) {
-        self.size
+        self.lock().size
     }
 
     fn present(&self, frame: Frame) -> Option<Frame> {
@@ -150,7 +165,7 @@ impl Screen for Window {
 
 impl Frames for Window {
     fn size(&self) -> (f32, f32) {
-        self.size
+        self.lock().size
     }
 
     fn peek(&self) -> Option<Arc<Frame>> {
@@ -208,6 +223,31 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
     use super::*;
+
+    #[test]
+    fn a_new_size_is_told_once_and_a_finger_stays_down() {
+        use Event::{Down, Resize, Up};
+        let window = Window::new((390.0, 844.0), |_| {});
+        window.touch(Touch::Down, 1, 1.0, 2.0);
+        assert!(!window.resize((390.0, 844.0)));
+        assert_eq!(window.pop(), Some(Down(0, 1.0, 2.0)));
+        assert_eq!(window.pop(), None);
+        // While it is hidden, iOS turns it for its pictures of the app.
+        window.hide(true);
+        for size in [(844.0, 390.0), (390.0, 844.0), (844.0, 390.0)] {
+            assert!(window.resize(size));
+            assert_eq!((Screen::size(&window), window.full_size()), (size, size));
+        }
+        window.hide(false);
+        assert_eq!(window.pop(), Some(Resize));
+        assert_eq!(window.pop(), Some(Up(0, -1.0, -1.0)));
+        window.touch(Touch::Down, 1, 800.0, 2.0);
+        window.resize((390.0, 844.0));
+        window.touch(Touch::Up, 1, 1.0, 800.0);
+        let told = [Resize, Down(0, 800.0, 2.0), Up(0, 1.0, 800.0)];
+        assert_eq!(told.map(Some), [window.pop(), window.pop(), window.pop()]);
+        assert_eq!(window.pop(), None);
+    }
 
     #[test]
     fn a_refused_frame_is_dropped_and_the_log_has_it_once() {

@@ -460,6 +460,14 @@ ios PROGRAM SDK="iphonesimulator":
     set -euo pipefail
     program=$(cd {{quote(invocation_directory())}} && realpath {{quote(PROGRAM)}})
     test -f "$program"
+    # As `scripts/android/settings.agc` has it.
+    way=${MICRO_APP_ORIENTATION:-any}
+    case $way in
+        any) sides='Portrait LandscapeLeft LandscapeRight' ;;
+        landscape) sides='LandscapeLeft LandscapeRight' ;;
+        portrait) sides=Portrait ;;
+        *) echo "MICRO_APP_ORIENTATION is not any, landscape or portrait: $way" >&2; exit 2 ;;
+    esac
     sdk={{quote(SDK)}}
     case $sdk in
         iphonesimulator) target=aarch64-apple-ios-sim suffix=-simulator slice=ios-arm64_x86_64-simulator ;;
@@ -493,6 +501,8 @@ ios PROGRAM SDK="iphonesimulator":
         -framework CoreGraphics -framework CoreText -framework IOSurface -Wl,-dead_strip -o "$app/AgenticaMicro"
     xcrun strip -x "$app/AgenticaMicro"
     cp crates/adapters/ios/app/Info.plist "$app/"
+    plutil -replace UISupportedInterfaceOrientations \
+        -json "[$(printf '"UIInterfaceOrientation%s",' $sides | sed 's/,$//')]" "$app/Info.plist"
     cp "$program" "$app/program.agcb"
     cp "$vulkan/LICENSE" "$app/MoltenVK-LICENSE.txt"
     if [ $sdk = iphonesimulator ]; then codesign --force --sign - "$app"; fi
