@@ -9,10 +9,12 @@ use std::sync::Arc;
 use micro_hosted::heap;
 use micro_ports::{HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue};
 
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, Screen};
 use crate::mesh::{Mesh, Used};
 use crate::space::{Camera, Place, Vector, unit};
-use crate::surface::Surface;
+
+/// What `Canvas` makes, with the meshes under its shapes.
+pub type Frame = crate::frame::Frame<Drawn>;
 
 pub const MESH_RESOURCE: &str = "Mesh";
 
@@ -122,8 +124,8 @@ impl Drawn {
     }
 }
 
-pub struct Scene<'a> {
-    canvas: &'a Canvas<'a, Surface>,
+pub struct Scene<'a, S: Screen<Scene = Drawn>> {
+    canvas: &'a Canvas<'a, S>,
     /// Whether the renderer is there to draw meshes.
     ready: &'a dyn Fn() -> bool,
     /// Whether it was in this run, also when nobody asked `available`.
@@ -162,9 +164,9 @@ fn done(value: HostValue) -> Call {
     Ok(HostCall::Done(value))
 }
 
-impl<'a> Scene<'a> {
+impl<'a, S: Screen<Scene = Drawn>> Scene<'a, S> {
     pub fn new(
-        canvas: &'a Canvas<'a, Surface>,
+        canvas: &'a Canvas<'a, S>,
         ready: &'a dyn Fn() -> bool,
         was_ready: &'a dyn Fn() -> bool,
     ) -> Self {
@@ -358,33 +360,66 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use super::*;
-    use crate::android_canvas::AndroidCanvas;
+    use crate::canvas::Other;
     use crate::mesh::tests::bytes;
-    use crate::surface::Frame;
 
     type Host<'a> = &'a dyn Fn(&str, Vec<HostValue>) -> Call;
+
+    #[derive(Default)]
+    struct Glass(RefCell<Option<Frame>>);
+
+    impl Screen for Glass {
+        type Scene = Drawn;
+
+        fn size(&self) -> (f32, f32) {
+            (400.0, 800.0)
+        }
+
+        fn full_size(&self) -> (f32, f32) {
+            self.size()
+        }
+
+        fn present(&self, frame: Frame) -> Option<Frame> {
+            let mut next = self.0.borrow_mut();
+            if next.is_some() {
+                return Some(frame);
+            }
+            *next = Some(frame);
+            None
+        }
+
+        fn frame_taken(&self) -> bool {
+            self.0.borrow().is_none()
+        }
+
+        fn has_event(&self) -> bool {
+            false
+        }
+
+        fn pop(&self) -> Option<micro_canvas::event::Event> {
+            None
+        }
+    }
 
     fn offered(
         ready: &dyn Fn() -> bool,
         was_ready: &dyn Fn() -> bool,
-        body: impl FnOnce(&dyn Fn() -> Arc<Frame>, &Scene<'_>, Host<'_>),
+        body: impl FnOnce(&dyn Fn() -> Frame, &Scene<'_, Glass>, Host<'_>),
     ) {
-        let surface = Surface::new();
+        let glass = Glass::default();
         let clock = micro_hosted::StdClock::new();
-        let canvas = AndroidCanvas::new(&surface, &clock, None);
-        let scene = Scene::new(&canvas.canvas, ready, was_ready);
-        let canvas_of = &canvas;
-        canvas.with_functions(|canvas| {
+        let canvas = Canvas::new(&glass, &clock, None);
+        let scene = Scene::new(&canvas, ready, was_ready);
+        canvas.with_functions(|shapes| {
             scene.with_functions(|functions| {
                 let call = |key: &str, args| {
-                    let mut all = canvas.functions().iter().chain(functions.functions());
+                    let mut all = shapes.functions().iter().chain(functions.functions());
                     (all.find(|function| function.key == key).unwrap().call)(args)
                 };
                 let present = || {
                     call("Canvas.present", vec![]).unwrap();
-                    let frame = surface.peek().unwrap();
-                    surface.take_matching(&frame).unwrap();
-                    assert!(canvas_of.over().is_some());
+                    let frame = glass.0.take().unwrap();
+                    assert!(canvas.over().is_some());
                     frame
                 };
                 body(&present, &scene, &call);
@@ -594,10 +629,14 @@ mod tests {
 
     #[test]
     fn a_tree_takes_no_mesh() {
-        offered(&|| true, &|| true, |_, _, call| {
+        offered(&|| true, &|| true, |_, scene, call| {
             let mesh = mesh(call);
-            call("AndroidCanvas.tree", vec![Int(0)]).unwrap();
-            assert!(call("Scene.draw", at(mesh, 0.0, 0.0, 1.0)).is_err());
+            let tree = Other {
+                shape: "a tree",
+                present: None,
+            };
+            scene.canvas.start_other(tree, &[]).unwrap();
+            assert_eq!(call("Scene.draw", at(mesh, 0.0, 0.0, 1.0)), Err("a tree"));
         });
     }
 

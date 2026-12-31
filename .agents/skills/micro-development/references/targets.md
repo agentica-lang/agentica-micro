@@ -208,7 +208,10 @@ presents `Canvas` frames from a SurfaceView under the screen, over
 a swapchain the Rust render thread owns. Hand FFI to the NDK
 `libvulkan.so` (`src/vulkan.rs`), no new dependency (`ash` rejected:
 approval and size for one swapchain); `unsafe` is allowed there and
-in `jni.rs` only. A test on the PC compares the structs, functions and
+in `jni.rs` only. The renderer, `scene.rs`, `mesh.rs` and `space.rs` know
+nothing of Java nor of `surface.rs`: `jni.rs` gives `gpu_window` the `Window`,
+the `Frames` (which `Surface` is) and `App`, with the log and the pen of the
+texts. A test on the PC compares the structs, functions and
 numbers with those of `ash` (`renderer/declarations.rs`): a new one needs
 its row there. It does not see numbers in the arguments of a call or in
 locals: give them a constant.
