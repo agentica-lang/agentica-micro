@@ -1,5 +1,5 @@
 //! The `Scene` host module (`boards/android/scene.agc`). Its meshes go into
-//! the frame that `Canvas` makes, and `vulkan.rs` draws them under the
+//! the frame that `Canvas` makes, and the renderer draws them under the
 //! shapes: the Java painter does not know them.
 
 use std::cell::{Cell, RefCell};

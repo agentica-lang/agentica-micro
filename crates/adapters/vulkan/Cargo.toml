@@ -1,0 +1,20 @@
+[package]
+name = "micro-vulkan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# For a test build: a call fails when `App::faults` says so.
+faults = []
+
+[dependencies]
+micro-canvas.workspace = true
+micro-hosted.workspace = true
+micro-ports.workspace = true
+
+# The Vulkan declarations are compared with those of `ash`.
+[dev-dependencies]
+ash.workspace = true

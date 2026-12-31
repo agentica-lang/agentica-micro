@@ -14,6 +14,7 @@ members = [
     "crates/adapters/hosted",
     "crates/adapters/link",
     "crates/adapters/native",
+    "crates/adapters/vulkan",
     "crates/adapters/wasi",
     "crates/testkit",
     "crates/tests",
@@ -71,4 +72,5 @@ micro-link = { path = "crates/adapters/link" }
 micro-ports = { path = "crates/core/ports" }
 micro-value = { path = "crates/core/value" }
 micro-vm = { path = "crates/core/vm" }
+micro-vulkan = { path = "crates/adapters/vulkan" }
 micro-testkit = { path = "crates/testkit" }

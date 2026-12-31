@@ -66,7 +66,7 @@ final class Native {
 
     static native void pause(boolean paused);
 
-    // The Vulkan renderer (src/vulkan.rs, batching in gpu.rs of
+    // The Vulkan renderer (micro-vulkan, batching in gpu.rs of
     // micro-canvas). gpuGone blocks until the renderer
     // destroyed its swapchain. The intent extra "vulkan" (default true) is
     // read by MainActivity: with it false, no surface is ever handed over
@@ -107,7 +107,7 @@ final class Native {
     static native void event(int kind, int pointer, float x, float y);
 
     // The GPU surface lifecycle above is implemented by the renderer
-    // (src/vulkan.rs); src/jni.rs has the same contract.
+    // (micro-vulkan); src/jni.rs has the same contract.
 
     /**
      * The use of a widget, by its number in the tree of that version. `serial` is the number of the value it sends, 0

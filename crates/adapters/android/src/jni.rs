@@ -858,7 +858,7 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_begin(
     // A program that goes on in a new activity keeps its renderer, which gets
     // the new window.
     if new {
-        crate::vulkan::reset();
+        micro_vulkan::reset();
     }
     new.into()
 }
@@ -914,11 +914,11 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_frame(
     _: Object,
     out: Object,
 ) -> i32 {
-    if crate::vulkan::active() && !crate::vulkan::alive() {
+    if micro_vulkan::active() && !micro_vulkan::alive() {
         // The render thread is gone; hand the screen back to Java.
-        crate::vulkan::set_enabled(false);
+        micro_vulkan::set_enabled(false);
     }
-    let frame = match SURFACE.take_for_java(|| (crate::vulkan::active(), crate::vulkan::wanted())) {
+    let frame = match SURFACE.take_for_java(|| (micro_vulkan::active(), micro_vulkan::wanted())) {
         Taken::Frame(frame) => frame,
         Taken::Nothing => return 0,
         Taken::Ended => return -1,
@@ -1005,14 +1005,14 @@ unsafe impl Send for NativeWindow {}
 
 // SAFETY: this holds the window until it drops.
 #[cfg(target_os = "android")]
-unsafe impl crate::vulkan::Window for NativeWindow {
+unsafe impl micro_vulkan::Window for NativeWindow {
     fn handle(&self) -> *mut c_void {
         self.0
     }
 }
 
 #[cfg(target_os = "android")]
-const APP: crate::vulkan::App = crate::vulkan::App {
+const APP: micro_vulkan::App = micro_vulkan::App {
     log,
     pen,
     #[cfg(feature = "faults")]
@@ -1022,8 +1022,8 @@ const APP: crate::vulkan::App = crate::vulkan::App {
 /// The program goes on with Java, from its last frame.
 #[cfg(target_os = "android")]
 fn no_window() {
-    if crate::vulkan::wanted() {
-        crate::vulkan::set_enabled(false);
+    if micro_vulkan::wanted() {
+        micro_vulkan::set_enabled(false);
         SURFACE.show_again();
     }
 }
@@ -1054,7 +1054,7 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
             no_window();
             return;
         }
-        let queued = crate::vulkan::gpu_window(
+        let queued = micro_vulkan::gpu_window(
             Box::new(NativeWindow(window)),
             width.max(0) as u32,
             height.max(0) as u32,
@@ -1079,7 +1079,7 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_gpuSize(
     height: i32,
 ) {
     #[cfg(target_os = "android")]
-    crate::vulkan::gpu_resize(width.max(0) as u32, height.max(0) as u32);
+    micro_vulkan::gpu_resize(width.max(0) as u32, height.max(0) as u32);
     #[cfg(not(target_os = "android"))]
     {
         let _ = (width, height);
@@ -1093,7 +1093,7 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_gpuGone(_: Env, _: Obj
         // The renderer owns the window and releases it after teardown,
         // even if the bounded ack wait here times out.
         SURFACE.vulkan_leaves();
-        crate::vulkan::gpu_gone();
+        micro_vulkan::gpu_gone();
         SURFACE.vulkan_gone();
     }
 }
@@ -1135,7 +1135,7 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_event(
     });
 }
 
-// GPU surface lifecycle (the Vulkan renderer, `src/vulkan.rs`; `Native.java`
+// GPU surface lifecycle (the Vulkan renderer, `micro-vulkan`; `Native.java`
 // has the same signatures). A SurfaceView under the shapes screen and the
 // widgets gives its surface:
 //   gpuSurface(surface, w, h, letters)  ANativeWindow_fromSurface; ownership

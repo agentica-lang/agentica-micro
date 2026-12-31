@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 [features]
 profile = ["micro-vm/profile"]
 # For a test build: Vulkan fails when `debug.agentica.fault` says so.
-faults = []
+faults = ["micro-vulkan/faults"]
 
 [dependencies]
 micro-canvas.workspace = true
@@ -20,7 +20,4 @@ micro-hosted.workspace = true
 micro-link.workspace = true
 micro-ports.workspace = true
 micro-vm = { workspace = true, features = ["http"] }
-
-# The Vulkan declarations are compared with those of `ash`.
-[dev-dependencies]
-ash.workspace = true
+micro-vulkan.workspace = true

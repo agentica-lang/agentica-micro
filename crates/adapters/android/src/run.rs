@@ -18,6 +18,7 @@ use micro_ports::{
     WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
+use micro_vulkan::scene::{self, Scene};
 
 use crate::android_canvas::{self, AndroidCanvas};
 use crate::canvas::{self, Pictures as PicturesOps};
@@ -26,7 +27,6 @@ use crate::frame;
 use crate::gamepad::with_gamepad;
 #[cfg(feature = "profile")]
 use crate::profile::{self, Profiler};
-use crate::scene::{self, Scene};
 use crate::sound::{Ops as SoundOps, Sound};
 use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
@@ -368,7 +368,7 @@ fn run_first(
     let clock = StdClock::new();
     let screen = AndroidCanvas::new(surface, &clock, pictures);
     let had_vulkan = || screen.had_vulkan();
-    let scene = Scene::new(&screen.canvas, &crate::vulkan::wanted, &had_vulkan);
+    let scene = Scene::new(&screen.canvas, &micro_vulkan::wanted, &had_vulkan);
     let sound = sound.map(Sound::new);
     let phone = phone.map(Phone::new);
     let result = screen.with_functions(|canvas_registry| {

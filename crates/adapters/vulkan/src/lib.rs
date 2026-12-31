@@ -1,9 +1,11 @@
 //! Vulkan Canvas backend: the program's `Canvas` words on a
-//! `SurfaceView`, behind the `AndroidCanvas.vulkan(true)` opt-in.
+//! `SurfaceView`, behind the `AndroidCanvas.vulkan(true)` opt-in, and the
+//! host module `Scene` (`scene`), with its `mesh` format and the arithmetic of
+//! `space`.
 //!
 //! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`,
 //! no new dependency (`ash` was rejected for one swapchain).
-//! `unsafe` lives only here, in `vulkan/renderer/` and in `jni.rs`.
+//! `unsafe` lives only in `renderer`, here and in its folder.
 //!
 //! What is of the app around it comes with the window (`gpu_window`): the
 //! `Window` itself, the `Frames` to draw, and the calls of `App`.
@@ -31,12 +33,19 @@
 //! it fills the one place of the surface, so a program that draws
 //! faster waits in its next `present`.
 
+#![deny(unsafe_code)]
+
+mod mesh;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod recovery;
+pub mod scene;
+mod space;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
+
+use micro_canvas::{canvas, frame, gpu, letters};
 
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]
 pub(crate) use crate::gpu::{Batch, Quad};
@@ -83,6 +92,11 @@ pub struct App {
     #[cfg(feature = "faults")]
     pub faults: fn() -> String,
 }
+
+/// The tests of `scene` count the heap of a program.
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: micro_hosted::heap::ThreadCounting = micro_hosted::heap::ThreadCounting;
 
 /// The run the frames belong to: bumped by `reset` before the program
 /// of a new run starts, so a renderer of an old run can never take its
@@ -293,14 +307,14 @@ fn current_session() -> u64 {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use renderer::Window;
+pub use renderer::Window;
 
 /// A surface window arrived in pixels; ownership moves to the renderer.
 /// `false` means it was never queued (the handle is then released at
 /// once, unused). While the render thread runs, the `surface` and the `app`
 /// of its first window stay.
 #[cfg(target_os = "android")]
-pub(crate) fn gpu_window(
+pub fn gpu_window(
     window: Box<dyn Window>,
     width: u32,
     height: u32,
@@ -313,7 +327,7 @@ pub(crate) fn gpu_window(
 /// The surface window changed size in pixels. Never blocks the caller;
 /// the renderer coalesces a burst to the latest size.
 #[cfg(target_os = "android")]
-pub(crate) fn gpu_resize(width: u32, height: u32) {
+pub fn gpu_resize(width: u32, height: u32) {
     renderer::resize(width, height);
 }
 
@@ -321,7 +335,7 @@ pub(crate) fn gpu_resize(width: u32, height: u32) {
 /// window stays the renderer's either way and is released there after
 /// teardown, never here on a timeout.
 #[cfg(target_os = "android")]
-pub(crate) fn gpu_gone() {
+pub fn gpu_gone() {
     renderer::gone();
 }
 
@@ -330,14 +344,14 @@ pub(crate) fn gpu_gone() {
 /// run can be taken by the old renderer. The old renderer
 /// exits and releases its window; the next run presents only when a
 /// fresh `Gpu` surface is handed over again (a new activity does).
-pub(crate) fn reset() {
+pub fn reset() {
     SESSION.fetch_add(1, Ordering::SeqCst);
     ACTIVE.store(false, Ordering::SeqCst);
     WANTED.store(false, Ordering::SeqCst);
 }
 
 /// Whether the render thread is alive to take frames.
-pub(crate) fn alive() -> bool {
+pub fn alive() -> bool {
     #[cfg(target_os = "android")]
     {
         renderer::RUNNING.load(Ordering::Relaxed)
@@ -367,11 +381,11 @@ mod renderer {
     use crate::gpu::{
         Area, MAX_TEXTURES, Part, Refused, TextureCache, TextureKey, Turn, Unsupported,
     };
-    use crate::image::Image;
     use crate::letters::{Letters, Unwritten};
     use crate::scene::{Drawn, Frame};
     use fault::{Fault, called, explained, failed, missing};
     use flight::Flight;
+    use micro_canvas::image::Image;
     use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::ffi::c_void;
@@ -413,7 +427,7 @@ mod renderer {
     ///
     /// # Safety
     /// `handle` is the same `ANativeWindow` each time, alive until the drop.
-    pub(crate) unsafe trait Window: Send {
+    pub unsafe trait Window: Send {
         fn handle(&self) -> *mut c_void;
     }
 

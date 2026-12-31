@@ -24,7 +24,8 @@ const RULES: &[(&str, &str, &[&str])] = &[
     ("micro-hosted", "adapters/hosted", &["micro-board", "micro-vm", "micro-ports", "micro-link"]),
     ("micro-native", "adapters/native", &["micro-hosted", "micro-vm", "micro-ports"]),
     ("micro-wasi", "adapters/wasi", &["micro-hosted", "micro-vm", "micro-ports"]),
-    ("micro-android", "adapters/android", &["micro-canvas", "micro-hosted", "micro-link", "micro-vm", "micro-ports"]),
+    ("micro-vulkan", "adapters/vulkan", &["micro-canvas", "micro-hosted", "micro-ports"]),
+    ("micro-android", "adapters/android", &["micro-canvas", "micro-hosted", "micro-link", "micro-vm", "micro-ports", "micro-vulkan"]),
     ("micro-browser", "adapters/browser", &["micro-canvas", "micro-hosted", "micro-vm", "micro-ports"]),
     ("micro-esp32s3", "adapters/esp32s3", &["micro-board", "micro-vm", "micro-ports"]),
     ("micro-pico", "adapters/pico", &["micro-vm", "micro-ports"]),
@@ -52,7 +53,7 @@ const EXTERNAL: &[(&str, &str)] = &[
 ];
 
 /// The external crates that only the tests of a crate may use.
-const DEV_EXTERNAL: &[(&str, &str)] = &[("micro-android", "ash")];
+const DEV_EXTERNAL: &[(&str, &str)] = &[("micro-vulkan", "ash")];
 
 /// The crates with a workspace of their own, which the root excludes.
 const EXCLUDED: &[&str] = &["crates/adapters/esp32s3", "crates/adapters/qemu"];
