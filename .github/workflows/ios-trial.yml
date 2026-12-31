@@ -27,7 +27,7 @@ jobs:
       - name: Toolchain
         run: |
           rustup toolchain install --no-self-update
-          rustup target add aarch64-apple-ios-sim
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
           rustc --version
           xcodebuild -version
           xcrun simctl list devices available
@@ -45,11 +45,25 @@ jobs:
           mkdir -p "$OUT/moltenvk"
           curl -sSfL -o "$OUT/moltenvk.tar" "https://github.com/KhronosGroup/MoltenVK/releases/download/v$MOLTENVK/MoltenVK-all.tar"
           echo "$MOLTENVK_SHA256  $OUT/moltenvk.tar" | shasum -a 256 -c
-          tar xf "$OUT/moltenvk.tar" -C "$OUT/moltenvk" MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64_x86_64-simulator
+          tar xf "$OUT/moltenvk.tar" -C "$OUT/moltenvk" MoltenVK/MoltenVK/static/MoltenVK.xcframework
           lipo -thin arm64 -output "$OUT/libMoltenVK.a" "$OUT"/moltenvk/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64_x86_64-simulator/libMoltenVK.a
 
       - name: Build
         run: trial/ios/build.sh
+
+      # Not signed, so no phone takes it: it only shows that it links.
+      - name: Link for a phone
+        run: |
+          cargo rustc --release -p micro-android --target aarch64-apple-ios --crate-type staticlib
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -fobjc-arc -O2 trial/ios/main.m \
+            target/aarch64-apple-ios/release/libmicro_android.a \
+            "$OUT"/moltenvk/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64/libMoltenVK.a \
+            -lc++ -framework UIKit -framework QuartzCore -framework Metal -framework Foundation \
+            -framework CoreGraphics -framework IOSurface -Wl,-dead_strip -Wl,-map,"$OUT/phone.map" -o "$OUT/phone"
+          strip -x "$OUT/phone"
+          echo "phone binary, stripped: $(stat -f %z "$OUT/phone") bytes"
+          file "$OUT/phone"
+          mkdir -p "$OUT/proof" && gzip -c "$OUT/phone.map" > "$OUT/proof/phone.map.gz"
 
       - name: Run
         run: |

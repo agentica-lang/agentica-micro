@@ -32,6 +32,14 @@ void micro_touch(int kind, int id, float x, float y);
     fflush(stdout);
     micro_start(program.bytes, program.length, (__bridge void *)layer, size.width, size.height, density);
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+    if (NSProcessInfo.processInfo.environment[@"TOUCH"]) {
+        // No tool of the simulator touches the screen, so this is only the way from here to the program.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            micro_touch(0, 1, 300, 600);
+            micro_touch(1, 1, 300, 760);
+            micro_touch(2, 1, 300, 760);
+        });
+    }
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 

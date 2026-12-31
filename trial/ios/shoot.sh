@@ -9,7 +9,7 @@ shift
 mkdir -p "$out"
 log=$PWD/$out/$program.log
 : > "$log"
-SIMCTL_CHILD_PROGRAM=$program xcrun simctl launch --terminate-running-process \
+SIMCTL_CHILD_TOUCH=1 SIMCTL_CHILD_PROGRAM=$program xcrun simctl launch --terminate-running-process \
     --stdout="$log" --stderr="$log" booted $id
 number=0
 for wait in "$@"; do
