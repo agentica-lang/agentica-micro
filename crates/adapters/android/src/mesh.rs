@@ -105,7 +105,7 @@ impl Mesh {
 }
 
 /// What the renderer reads.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 impl Mesh {
     /// The vertices, and the indexes after them.
     pub fn data(&self) -> &[u8] {

@@ -11,6 +11,9 @@
 mod android_canvas;
 mod extras;
 mod gamepad;
+#[cfg(target_os = "ios")]
+#[allow(unsafe_code)]
+mod ios;
 #[allow(unsafe_code)]
 mod jni;
 mod mesh;

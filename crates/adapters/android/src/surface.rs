@@ -350,7 +350,7 @@ impl Surface {
     }
 
     /// Leaves the last frame to be taken once more, unless another one waits.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn show_again(&self) {
         self.lock().show_again();
     }
@@ -363,14 +363,14 @@ impl Surface {
     /// The frame waiting to be taken by Vulkan, without taking it. The
     /// renderer looks before it takes: a frame it cannot draw is left to
     /// Java (`refuse`), and then there is none here until Java has it.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn peek(&self) -> Option<Arc<Frame>> {
         let state = self.lock();
         state.next.clone().filter(|_| state.refused.is_none())
     }
 
     /// Leaves the frame that `peek` showed to Java, this one alone.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn refuse(&self, frame: &Arc<Frame>) {
         let mut state = self.lock();
         let is_it = |next: &Arc<Frame>| Arc::ptr_eq(next, frame);
@@ -380,7 +380,7 @@ impl Surface {
     }
 
     /// Vulkan has presented a frame.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn presented(&self) {
         let mut state = self.lock();
         if matches!(state.front, Front::Painting | Front::Java(_)) {
@@ -402,7 +402,7 @@ impl Surface {
     }
 
     /// Whether the last frames were of Vulkan, and no view of Java is over them.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn only_vulkan(&self) -> bool {
         self.lock().front == Front::Vulkan
     }
@@ -434,7 +434,7 @@ impl Surface {
     /// where one of the two is next to a frame of Java. A hidden app does not
     /// look, so `limit` ends it too. A frame that Java still paints has a limit
     /// of its own, as it would come after the one of Vulkan.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn wait_front(&self, limit: Duration) {
         let waited = self
             .changed
@@ -448,14 +448,14 @@ impl Surface {
 
     /// The surface of Vulkan goes away: ends the waits for the view of Java, as
     /// the thread that paints it then waits for Vulkan.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn vulkan_leaves(&self) {
         self.lock().front = Front::Java(LOOKS);
         self.changed.notify_all();
     }
 
     /// The surface of Vulkan went away.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn vulkan_gone(&self) {
         self.lock().front = Front::Java(0);
     }
@@ -464,7 +464,7 @@ impl Surface {
     /// `None` when another one replaced it (the run restarted
     /// or failed): the caller looks again instead of drawing a
     /// frame it did not decode.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn take_matching(&self, frame: &Arc<Frame>) -> Option<Arc<Frame>> {
         let mut state = self.lock();
         let waiting = state.next.as_ref()?;
@@ -479,7 +479,7 @@ impl Surface {
     /// Whether the program is over and its last frame was taken. Unlike
     /// `take_for_java`, it leaves alone a frame that came since the
     /// caller looked.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub fn ended(&self) -> bool {
         let state = self.lock();
         state.phase == Phase::Ended && state.next.is_none()

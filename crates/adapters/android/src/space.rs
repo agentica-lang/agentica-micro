@@ -2,22 +2,25 @@
 //! world is on the screen. The axes and the order of the turns are in
 //! `boards/android/scene.agc`.
 
-#[cfg_attr(not(target_os = "android"), allow(unused_imports))]
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios")),
+    allow(unused_imports)
+)]
 use crate::gpu::Turn;
 
 pub(crate) type Vector = [f32; 3];
 
 /// What a camera sees; `scene.agc` has the same numbers.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 const NEAR: f32 = 0.1;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 const FAR: f32 = 1000.0;
 
 fn dot(a: Vector, b: Vector) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 fn cross(a: Vector, b: Vector) -> Vector {
     [
         a[1] * b[2] - a[2] * b[1],
@@ -74,7 +77,7 @@ impl Place {
         }))
     }
 
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
     pub(crate) fn is_finite(&self) -> bool {
         self.0
             .as_flattened()
@@ -91,7 +94,7 @@ pub(crate) struct Camera {
     pub(crate) degrees: f32,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 impl Camera {
     /// The matrix, by columns, from the world to the clip space of Vulkan (y
     /// goes down, z from 0 to 1) in an image of `sides` that is drawn turned.

@@ -493,7 +493,7 @@ fn delete(env: Env, buffer: Object) {
 }
 
 /// `Letters.java`, for the render thread, which Java did not start.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 struct JavaLetters {
     machine: Env,
     object: Object,
@@ -509,7 +509,7 @@ unsafe impl Sync for JavaLetters {}
 
 static LETTERS: OnceLock<Option<JavaLetters>> = OnceLock::new();
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 impl JavaLetters {
     // SAFETY: `object` is a `Letters` of the calling Java thread.
     unsafe fn new(env: Env, object: Object) -> Option<Self> {
@@ -547,7 +547,7 @@ pub(crate) struct Pen {
 }
 
 /// `None` when Java gave no `Letters`, or takes no other thread.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 pub(crate) fn pen() -> Option<Pen> {
     #[repr(C)]
     struct Thread {
@@ -818,7 +818,7 @@ fn log(line: &str) {
 }
 
 /// `log`, for the Vulkan renderer thread.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn log_line(line: &str) {
     log(line);
 }

@@ -1,0 +1,73 @@
+name: iOS trial
+
+on:
+  push:
+    branches: [ios-trial]
+
+concurrency:
+  group: ios-trial
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  OUT: target/ios-trial
+  MOLTENVK: "1.4.2"
+  MOLTENVK_SHA256: 562a15a29bc358446a56a4091c5f7e08f604184187c1d34f712148b61ef17276
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-apple-ios-sim
+          rustc --version
+          xcodebuild -version
+          xcrun simctl list devices available
+
+      # In the background, as it takes minutes.
+      - name: Boot the simulator
+        run: |
+          device=$(xcrun simctl list devices available | grep -Eo 'iPhone 1[0-9] \([0-9A-F-]{36}\)' | tail -1 | grep -Eo '[0-9A-F-]{36}')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+
+      # The archive for iOS alone has no simulator.
+      - name: MoltenVK
+        run: |
+          mkdir -p "$OUT/moltenvk"
+          curl -sSfL -o "$OUT/moltenvk.tar" "https://github.com/KhronosGroup/MoltenVK/releases/download/v$MOLTENVK/MoltenVK-all.tar"
+          echo "$MOLTENVK_SHA256  $OUT/moltenvk.tar" | shasum -a 256 -c
+          tar xf "$OUT/moltenvk.tar" -C "$OUT/moltenvk" MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64_x86_64-simulator
+          lipo -thin arm64 -output "$OUT/libMoltenVK.a" "$OUT"/moltenvk/MoltenVK/MoltenVK/static/MoltenVK.xcframework/ios-arm64_x86_64-simulator/libMoltenVK.a
+
+      - name: Build
+        run: trial/ios/build.sh
+
+      - name: Run
+        run: |
+          xcrun simctl bootstatus "$DEVICE"
+          xcrun simctl install booted "$OUT/Trial.app"
+          trial/ios/shoot.sh shapes 2 5 3 10
+          trial/ios/shoot.sh scene 6 2
+
+      - name: Crash reports
+        if: always()
+        run: |
+          mkdir -p "$OUT/proof"
+          find ~/Library/Logs/DiagnosticReports -name 'Trial*' -exec cp {} "$OUT/proof/" \; || true
+          xcrun simctl spawn booted log show --last 5m --predicate 'process == "Trial"' > "$OUT/proof/system.log" || true
+          tail -40 "$OUT/proof/system.log"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: proof
+          path: target/ios-trial/proof
