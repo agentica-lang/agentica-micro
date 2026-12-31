@@ -119,8 +119,8 @@ the app around one program, with no Gradle, and `just android-run` opens it on
 the connected phone; without a program both take the demo hub,
 `fixtures/android/hub.agcb`. A failed program shows its diagnostic on the screen;
 its output is in `adb logcat -s agentica`. The tests of
-`cargo test -p micro-android -p micro-vulkan -p micro-canvas` cover all but the Java and JNI
-sides. After a change of the Java or of the words of a frame, run
+`cargo test -p micro-android -p micro-vulkan -p micro-canvas` cover all but the
+Java and JNI sides. After a change of the Java or of the words of a frame, run
 `just android-java-check`: `just android` only builds, and `just verify` has
 neither, as they need the Android SDK and a JDK. CI runs both. The build is an
 Agentica program, `scripts/android/`; `just android-build-test` tests its rules
