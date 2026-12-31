@@ -710,7 +710,11 @@ fn extensions_are_as_in_the_registry() {
     assert_eq!(android::DEVICE_EXTENSIONS, [vk::KHR_SWAPCHAIN_NAME]);
     assert_eq!(
         metal::INSTANCE_EXTENSIONS,
-        [vk::KHR_SURFACE_NAME, vk::EXT_METAL_SURFACE_NAME]
+        [
+            vk::KHR_SURFACE_NAME,
+            vk::EXT_METAL_SURFACE_NAME,
+            vk::KHR_GET_PHYSICAL_DEVICE_PROPERTIES2_NAME
+        ]
     );
     assert_eq!(
         metal::DEVICE_EXTENSIONS,

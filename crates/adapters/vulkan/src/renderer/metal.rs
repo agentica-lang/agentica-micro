@@ -6,7 +6,12 @@ use std::ffi::{CStr, c_void};
 
 use super::{Handle, Result};
 
-pub(super) const INSTANCE_EXTENSIONS: [&CStr; 2] = [c"VK_KHR_surface", c"VK_EXT_metal_surface"];
+/// `VK_KHR_portability_subset` needs the last one in Vulkan 1.0.
+pub(super) const INSTANCE_EXTENSIONS: [&CStr; 3] = [
+    c"VK_KHR_surface",
+    c"VK_EXT_metal_surface",
+    c"VK_KHR_get_physical_device_properties2",
+];
 /// A device that has the second one must be made with it.
 pub(super) const DEVICE_EXTENSIONS: [&CStr; 2] =
     [c"VK_KHR_swapchain", c"VK_KHR_portability_subset"];

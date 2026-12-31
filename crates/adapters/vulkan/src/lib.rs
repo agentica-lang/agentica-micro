@@ -37,10 +37,7 @@
 
 #![deny(unsafe_code)]
 // Elsewhere only the tests use the renderer.
-#![cfg_attr(
-    not(any(target_os = "android", target_os = "ios")),
-    allow(dead_code, unused_imports)
-)]
+#![cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 
 mod mesh;
 mod recovery;
@@ -53,6 +50,10 @@ use std::time::Duration;
 
 use micro_canvas::{canvas, frame, gpu, letters};
 
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios")),
+    allow(unused_imports)
+)]
 pub(crate) use crate::gpu::{Batch, Quad};
 use crate::letters::Pen;
 use crate::scene::Frame;

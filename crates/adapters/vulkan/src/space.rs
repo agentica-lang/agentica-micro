@@ -2,6 +2,10 @@
 //! world is on the screen. The axes and the order of the turns are in
 //! `boards/android/scene.agc`.
 
+#[cfg_attr(
+    not(any(target_os = "android", target_os = "ios")),
+    allow(unused_imports)
+)]
 use crate::gpu::Turn;
 
 pub(crate) type Vector = [f32; 3];
