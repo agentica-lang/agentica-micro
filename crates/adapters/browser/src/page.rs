@@ -13,7 +13,6 @@ use micro_hosted::heap::{self, RunLimit};
 use micro_ports::{Clock, Console, HostRegistry, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
 
-use crate::fingers::Touch;
 use crate::painter::{Gpu, Painter, Run};
 use crate::turns::{self, Next};
 use crate::window::Window;

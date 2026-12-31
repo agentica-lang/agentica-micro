@@ -33,10 +33,11 @@ targets:
     cargo build --locked --target thumbv6m-none-eabi -p micro-vm -p micro-value -p micro-board -p micro-link
     cargo check --locked --target thumbv6m-none-eabi -p micro-vm --features profile
 
-# Checks the types of the renderer for iOS on any machine: no Apple SDK, no link.
+# Checks the types of the iOS adapter and of its renderer on any machine: no Apple
+# SDK, no link.
 ios-check:
     rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-    cargo clippy --locked -p micro-vulkan --target aarch64-apple-ios --target aarch64-apple-ios-sim -- -D warnings
+    cargo clippy --locked -p micro-ios -p micro-vulkan --target aarch64-apple-ios --target aarch64-apple-ios-sim -- -D warnings
 
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
@@ -320,13 +321,13 @@ export android_ndk := "27.2.12479018"
 export bundletool := "1.18.3"
 export bundletool_sha256 := "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 
-# Type-checks the modules and programs of the Android app. Installs the packages
+# Type-checks the modules and programs of the apps. Installs the packages
 # of agentica.toml, as the UI kit uses `ui` and `elm-loop`. CI runs it.
 android-check: _agentica-pin
     #!/usr/bin/env bash
     set -euo pipefail
     {{agentica}} install
-    for file in canvas*/src/*.agc boards/android/*.agc fixtures/android/*.agc; do
+    for file in canvas*/src/*.agc boards/android/*.agc fixtures/{android,ios}/*.agc; do
         {{agentica}} check "$file"
     done
 
@@ -445,3 +446,96 @@ android-run PROGRAM="fixtures/android/hub.agcb": (android PROGRAM)
     . scripts/android/tools.sh
     "$adb" install --no-incremental -r target/android/agentica-micro.apk
     "$adb" shell am start -S -n "${MICRO_APP_ID:-com.agenticalang.micro}/com.agenticalang.micro.MainActivity"
+
+# Vulkan for the iOS app, which is the only one that has it. A new version
+# changes both.
+moltenvk := "1.4.2"
+moltenvk_sha256 := "562a15a29bc358446a56a4091c5f7e08f604184187c1d34f712148b61ef17276"
+
+# Builds the iOS app around PROGRAM as target/ios/SDK/AgenticaMicro.app, for the
+# simulator, or with the SDK `iphoneos` for a phone: that one is not signed, so
+# no phone takes it. Needs a Mac with Xcode. The first run downloads MoltenVK.
+ios PROGRAM SDK="iphonesimulator":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    program=$(cd {{quote(invocation_directory())}} && realpath {{quote(PROGRAM)}})
+    test -f "$program"
+    sdk={{quote(SDK)}}
+    case $sdk in
+        iphonesimulator) target=aarch64-apple-ios-sim suffix=-simulator slice=ios-arm64_x86_64-simulator ;;
+        iphoneos) target=aarch64-apple-ios suffix= slice=ios-arm64 ;;
+        *) echo "unknown SDK $sdk: iphonesimulator or iphoneos" >&2; exit 2 ;;
+    esac
+    # The oldest one that MoltenVK runs on; Info.plist has it too.
+    export IPHONEOS_DEPLOYMENT_TARGET=15.0
+    vulkan=target/ios/moltenvk-{{moltenvk}}
+    if [ ! -d "$vulkan" ]; then
+        rm -rf target/ios/download
+        mkdir -p target/ios/download
+        curl -fsSL -o target/ios/download/all.tar \
+            https://github.com/KhronosGroup/MoltenVK/releases/download/v{{moltenvk}}/MoltenVK-all.tar
+        echo "{{moltenvk_sha256}}  target/ios/download/all.tar" | shasum -a 256 -c -
+        tar -xf target/ios/download/all.tar -C target/ios/download \
+            MoltenVK/LICENSE MoltenVK/MoltenVK/static/MoltenVK.xcframework
+        mv target/ios/download/MoltenVK "$vulkan"
+        rm -rf target/ios/download
+    fi
+    rustup target add $target
+    cargo build --locked --release -p micro-ios --target $target
+    app=target/ios/$sdk/AgenticaMicro.app
+    rm -rf "$app"
+    mkdir -p "$app"
+    xcrun --sdk $sdk clang -target arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET$suffix \
+        -fobjc-arc -O2 -Wall -Werror crates/adapters/ios/app/main.m \
+        target/$target/release/libmicro_ios.a \
+        "$vulkan/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a" \
+        -lc++ -framework UIKit -framework QuartzCore -framework Metal -framework Foundation \
+        -framework CoreGraphics -framework IOSurface -Wl,-dead_strip -o "$app/AgenticaMicro"
+    xcrun strip -x "$app/AgenticaMicro"
+    cp crates/adapters/ios/app/Info.plist "$app/"
+    cp "$program" "$app/program.agcb"
+    cp "$vulkan/LICENSE" "$app/MoltenVK-LICENSE.txt"
+    if [ $sdk = iphonesimulator ]; then codesign --force --sign - "$app"; fi
+    echo "$app: $(stat -f %z "$app/AgenticaMicro") bytes of code"
+
+# What the iOS app shows in a simulator of its own, which goes at the end: the
+# pixels of each program of fixtures/ios. The pictures and the logs stay in
+# target/ios/check. Needs a Mac with Xcode; CI runs it by hand and weekly.
+ios-simulator-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    id=org.agentica.micro.sample
+    out=$PWD/target/ios/check
+    rm -rf "$out"
+    mkdir -p "$out"
+    device=$(xcrun simctl create agentica-micro-check "iPhone 17")
+    trap 'xcrun simctl delete "$device"' EXIT
+    # It starts while the app builds.
+    xcrun simctl boot "$device"
+    # check NAME: runs the program until it says `shown` and compares a picture.
+    check() {
+        just ios "fixtures/ios/$1.agcb"
+        xcrun simctl bootstatus "$device"
+        xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
+        xcrun simctl launch --terminate-running-process \
+            --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id
+        for _ in $(seq 60); do
+            ! grep -qx shown "$out/$1.stdout" || break
+            sleep 1
+        done
+        sleep 2
+        xcrun simctl io "$device" screenshot "$out/$1.png"
+        cat "$out/$1.stdout"
+        grep -v '^[[:space:]]' "$out/$1.stderr"
+        grep -qx shown "$out/$1.stdout"
+        grep -qxF 'vulkan: presenting Canvas (FIFO)' "$out/$1.stderr"
+        python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$1.pixels"
+        # An app that crashed is not there.
+        xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
+        grep -F "$id" "$out/$1.apps"
+    }
+    check shapes
+    test "$(grep -c '^ios: a frame is not shown' "$out/shapes.stderr")" = 1
+    grep -qx 'ios: the program ended with code 3' "$out/shapes.stderr"
+    check scene
+    if grep '^ios: ' "$out/scene.stderr"; then exit 1; fi

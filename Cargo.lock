@@ -89,6 +89,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "micro-ios"
+version = "0.11.0"
+dependencies = [
+ "micro-canvas",
+ "micro-hosted",
+ "micro-ports",
+ "micro-testkit",
+ "micro-vm",
+ "micro-vulkan",
+]
+
+[[package]]
 name = "micro-link"
 version = "0.11.0"
 dependencies = [

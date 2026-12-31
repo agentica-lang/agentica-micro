@@ -3,9 +3,9 @@
 
 use std::cell::RefCell;
 
-use crate::fingers::{Fingers, Touch};
 use micro_canvas::canvas::Screen;
 use micro_canvas::event::{Event, Events};
+use micro_canvas::fingers::{Fingers, Touch};
 use micro_canvas::frame::Frame;
 use micro_canvas::gpu::{Area, Turn};
 
@@ -44,7 +44,7 @@ impl Window {
     /// Whether the program hears of it.
     pub fn touch(&self, touch: Touch, pointer: i32, x: f32, y: f32) -> bool {
         let state = &mut *self.0.borrow_mut();
-        let told = state.fingers.told(touch, pointer, x, y);
+        let told = state.fingers.told(touch, pointer.into(), x, y);
         let heard = !told.is_empty();
         for event in told {
             state.events.push(event);

@@ -12,6 +12,7 @@ members = [
     "crates/adapters/browser",
     "crates/adapters/canvas",
     "crates/adapters/hosted",
+    "crates/adapters/ios",
     "crates/adapters/link",
     "crates/adapters/native",
     "crates/adapters/vulkan",
