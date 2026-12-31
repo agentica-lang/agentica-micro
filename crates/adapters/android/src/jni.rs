@@ -541,14 +541,14 @@ impl JavaLetters {
 }
 
 /// `Letters.java` on this thread, which leaves Java when it drops.
-pub(crate) struct Pen {
+struct Pen {
     env: Env,
     java: &'static JavaLetters,
 }
 
 /// `None` when Java gave no `Letters`, or takes no other thread.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(crate) fn pen() -> Option<Pen> {
+fn pen() -> Option<Box<dyn crate::letters::Pen>> {
     #[repr(C)]
     struct Thread {
         version: i32,
@@ -566,7 +566,7 @@ pub(crate) fn pen() -> Option<Pen> {
     let mut env = ptr::null();
     // SAFETY: the machine lives as long as the process.
     let attached = unsafe { jni!(java.machine, 4, Attach)(java.machine, &mut env, &thread) };
-    (attached == 0).then_some(Pen { env, java })
+    (attached == 0).then(|| Box::new(Pen { env, java }) as _)
 }
 
 impl Drop for Pen {
@@ -768,7 +768,7 @@ unsafe fn copied(env: Env, buffer: Object, length: i32) -> Vec<u8> {
 }
 
 /// What `adb shell setprop` asks of a test build: `debug.agentica.profile`
-/// (`profile.rs`) and `debug.agentica.fault` (`renderer/fault.rs`).
+/// (`profile.rs`) and `debug.agentica.fault` (`App::faults`).
 #[cfg(all(any(feature = "profile", feature = "faults"), target_os = "android"))]
 pub fn property(name: &std::ffi::CStr) -> String {
     use std::ffi::{CStr, c_int};
@@ -787,10 +787,7 @@ pub fn property(name: &std::ffi::CStr) -> String {
     }
 }
 
-#[cfg(all(
-    any(feature = "profile", feature = "faults"),
-    not(target_os = "android")
-))]
+#[cfg(all(feature = "profile", not(target_os = "android")))]
 pub fn property(_: &std::ffi::CStr) -> String {
     String::new()
 }
@@ -815,12 +812,6 @@ fn log(line: &str) {
 #[cfg(not(target_os = "android"))]
 fn log(line: &str) {
     println!("{line}");
-}
-
-/// `log`, for the Vulkan renderer thread.
-#[cfg(any(target_os = "android", test))]
-pub(crate) fn log_line(line: &str) {
-    log(line);
 }
 
 fn play(
@@ -992,7 +983,41 @@ pub extern "system" fn Java_com_agenticalang_micro_Native_pause(_: Env, _: Objec
 #[link(name = "android")]
 unsafe extern "C" {
     fn ANativeWindow_fromSurface(env: Env, surface: Object) -> *mut c_void;
+    fn ANativeWindow_release(window: *mut c_void);
 }
+
+/// The surface of a `SurfaceView`, owned.
+#[cfg(target_os = "android")]
+struct NativeWindow(*mut c_void);
+
+#[cfg(target_os = "android")]
+impl Drop for NativeWindow {
+    fn drop(&mut self) {
+        // SAFETY: the pointer is of `ANativeWindow_fromSurface`, not null, and
+        // it is released once, here.
+        unsafe { ANativeWindow_release(self.0) };
+    }
+}
+
+// SAFETY: an `ANativeWindow` is a reference that any thread may use.
+#[cfg(target_os = "android")]
+unsafe impl Send for NativeWindow {}
+
+// SAFETY: this holds the window until it drops.
+#[cfg(target_os = "android")]
+unsafe impl crate::vulkan::Window for NativeWindow {
+    fn handle(&self) -> *mut c_void {
+        self.0
+    }
+}
+
+#[cfg(target_os = "android")]
+const APP: crate::vulkan::App = crate::vulkan::App {
+    log,
+    pen,
+    #[cfg(feature = "faults")]
+    faults: || property(c"debug.agentica.fault"),
+};
 
 /// The program goes on with Java, from its last frame.
 #[cfg(target_os = "android")]
@@ -1030,10 +1055,11 @@ pub unsafe extern "system" fn Java_com_agenticalang_micro_Native_gpuSurface(
             return;
         }
         let queued = crate::vulkan::gpu_window(
-            crate::vulkan::NativeWindow(window),
+            Box::new(NativeWindow(window)),
             width.max(0) as u32,
             height.max(0) as u32,
             &SURFACE,
+            APP,
         );
         if !queued {
             no_window();

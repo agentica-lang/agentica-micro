@@ -245,6 +245,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_tree_takes_no_shapes() {
+        let (surface, clock) = (Surface::new(), micro_hosted::StdClock::new());
+        let canvas = AndroidCanvas::new(&surface, &clock, None);
+        canvas.with_functions(|registry| {
+            let mut all = registry.functions().iter();
+            let tree = all.find(|function| function.key == "AndroidCanvas.tree");
+            (tree.unwrap().call)(vec![HostValue::Int(0)]).unwrap();
+        });
+        assert_eq!(canvas.canvas.can_draw(), Err(ONLY_WIDGETS));
+    }
+
     /// The committed fixture (`fixtures/android/tiles.agc` over
     /// `assets/tiles.png`, 64x48) runs over the bridge: the atlas is
     /// loaded once and its ten filled cells draw as sprites.

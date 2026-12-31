@@ -5,6 +5,9 @@
 //! no new dependency (`ash` was rejected for one swapchain).
 //! `unsafe` lives only here, in `vulkan/renderer/` and in `jni.rs`.
 //!
+//! What is of the app around it comes with the window (`gpu_window`): the
+//! `Window` itself, the `Frames` to draw, and the calls of `App`.
+//!
 //! `gpu.rs` decodes a frame's words into one batch of quads, one for
 //! each shape, sprite and text. Java writes the letters (`letters.rs`),
 //! each new text once. A frame this backend refuses (a tree, an
@@ -31,10 +34,55 @@
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod recovery;
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 #[cfg_attr(not(target_os = "android"), allow(unused_imports))]
 pub(crate) use crate::gpu::{Batch, Quad};
+use crate::letters::Pen;
+use crate::scene::Frame;
+
+/// Where the frames of the program are, and what the renderer says of them.
+/// One waits at a time, and the painter of the app draws those that the
+/// renderer refuses.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub trait Frames: Sync {
+    /// The sides that the program sees.
+    fn size(&self) -> (f32, f32);
+    /// The frame that waits, which stays there. None after `refuse`.
+    fn peek(&self) -> Option<Arc<Frame>>;
+    /// Takes the frame of `peek`, unless another one is in its place.
+    fn take_matching(&self, frame: &Arc<Frame>) -> Option<Arc<Frame>>;
+    /// Leaves the frame of `peek` to the painter of the app, that one alone.
+    fn refuse(&self, frame: &Arc<Frame>);
+    /// Leaves the last frame to be taken once more, unless another one waits.
+    fn show_again(&self);
+    /// Whether the program is over and its last frame was taken.
+    fn ended(&self) -> bool;
+    /// The renderer has presented a frame.
+    fn presented(&self);
+    /// Blocks until the user saw the frame before the next one, if one of the
+    /// two is of the painter of the app. `limit` is for a frame that is painted
+    /// and not seen yet: a painter still at work may take longer, by a limit of
+    /// its own. It has to end once the window leaves.
+    fn wait_front(&self, limit: Duration);
+    /// Whether the last frames on the screen were all of the renderer.
+    fn only_vulkan(&self) -> bool;
+}
+
+/// What the renderer asks of the app, on its own thread.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub struct App {
+    pub log: fn(&str),
+    /// Asked for once, when the thread starts, and dropped as it ends. With
+    /// none, a frame with a text is refused.
+    pub pen: fn() -> Option<Box<dyn Pen>>,
+    /// The calls that fail in a test build, in the form of `renderer/fault.rs`.
+    #[cfg(feature = "faults")]
+    pub faults: fn() -> String,
+}
 
 /// The run the frames belong to: bumped by `reset` before the program
 /// of a new run starts, so a renderer of an old run can never take its
@@ -208,7 +256,7 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 /// `true` is answered only once a renderer runs and its probe passed; a
 /// failure later is silent and the Java painter resumes by itself. This
 /// never spawns the renderer: the window that arrives from JNI does
-/// (the only `&'static Surface` lives there), so with no window yet the
+/// (the `Frames` come with it), so with no window yet the
 /// answer is `false` and the caller keeps the Java painter.
 pub fn set_enabled(on: bool) -> bool {
     if !on {
@@ -245,19 +293,21 @@ fn current_session() -> u64 {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) use renderer::NativeWindow;
+pub(crate) use renderer::Window;
 
 /// A surface window arrived in pixels; ownership moves to the renderer.
 /// `false` means it was never queued (the handle is then released at
-/// once, unused).
+/// once, unused). While the render thread runs, the `surface` and the `app`
+/// of its first window stay.
 #[cfg(target_os = "android")]
 pub(crate) fn gpu_window(
-    window: NativeWindow,
+    window: Box<dyn Window>,
     width: u32,
     height: u32,
-    surface: &'static crate::surface::Surface,
+    surface: &'static dyn Frames,
+    app: App,
 ) -> bool {
-    renderer::set_window(window, width, height, surface)
+    renderer::set_window(window, width, height, surface, app)
 }
 
 /// The surface window changed size in pixels. Never blocks the caller;
@@ -311,7 +361,7 @@ mod renderer {
 
     use super::recovery::{Cause, Recovery, Step};
     use super::{
-        ACTIVE, Batch, DrawOutcome, Pace, Quad, SESSION, WANTED, classify_acquire,
+        ACTIVE, App, Batch, DrawOutcome, Frames, Pace, Quad, SESSION, WANTED, classify_acquire,
         classify_present, ticks,
     };
     use crate::gpu::{
@@ -319,8 +369,7 @@ mod renderer {
     };
     use crate::image::Image;
     use crate::letters::{Letters, Unwritten};
-    use crate::scene::Drawn;
-    use crate::surface::{Frame, Surface};
+    use crate::scene::{Drawn, Frame};
     use fault::{Fault, called, explained, failed, missing};
     use flight::Flight;
     use std::cell::Cell;
@@ -357,33 +406,16 @@ mod renderer {
     #[repr(align(4))]
     struct Spv<const N: usize>([u8; N]);
 
-    /// An owned `ANativeWindow`, released only by the renderer that holds
-    /// it, after its swapchain is destroyed. Dropping a queued command
-    /// drops the handle with it, so a window is released exactly once and
-    /// never by a caller that merely timed out waiting.
-    pub(crate) struct NativeWindow(pub(crate) *mut std::ffi::c_void);
-
-    impl Drop for NativeWindow {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: this handle came from ANativeWindow_fromSurface and
-                // is dropped once, here, on the thread that owns it.
-                unsafe {
-                    #[cfg_attr(target_os = "android", link(name = "android"))]
-                    unsafe extern "C" {
-                        fn ANativeWindow_release(window: *mut std::ffi::c_void);
-                    }
-                    ANativeWindow_release(self.0);
-                }
-                self.0 = std::ptr::null_mut();
-            }
-        }
+    /// A window of the app, which the renderer drops on its thread after its
+    /// swapchain is destroyed. Dropping a queued command drops the window
+    /// with it, so it is let go exactly once and never by a caller that
+    /// merely timed out waiting.
+    ///
+    /// # Safety
+    /// `handle` is the same `ANativeWindow` each time, alive until the drop.
+    pub(crate) unsafe trait Window: Send {
+        fn handle(&self) -> *mut c_void;
     }
-
-    // SAFETY: ownership of the window moves exactly once, through the
-    // command channel, to the renderer thread that releases it;
-    // ANativeWindow itself is a thread-safe reference.
-    unsafe impl Send for NativeWindow {}
 
     #[repr(C)]
     struct ApplicationInfo {
@@ -1594,6 +1626,7 @@ mod renderer {
     }
 
     struct Renderer {
+        app: App,
         instance: Handle,
         device: Handle,
         physical: Handle,
@@ -1604,7 +1637,7 @@ mod renderer {
         /// compiler.
         pipelines: Handle,
         extensions: Extensions,
-        window: Option<NativeWindow>,
+        window: Option<Box<dyn Window>>,
         extent: Extent2d,
         wanted: bool,
         announced: bool,
@@ -1648,11 +1681,11 @@ mod renderer {
     }
 
     impl Renderer {
-        fn new() -> Option<Self> {
+        fn new(app: App) -> Option<Self> {
             // SAFETY: every call below is checked; a failed step drops
             // what was made and the probe answers `false`.
             unsafe {
-                let app = ApplicationInfo {
+                let program = ApplicationInfo {
                     s_type: 0,
                     next: std::ptr::null(),
                     name: c"agentica-canvas".as_ptr().cast::<i8>(),
@@ -1669,7 +1702,7 @@ mod renderer {
                     s_type: 1,
                     next: std::ptr::null(),
                     flags: 0,
-                    application_info: &app,
+                    application_info: &program,
                     enabled_layer_count: 0,
                     layers: std::ptr::null(),
                     enabled_extension_count: ext_names.len() as u32,
@@ -1681,7 +1714,7 @@ mod renderer {
                 {
                     return None;
                 }
-                let mut found = match Renderer::probe(instance) {
+                let mut found = match Renderer::probe(instance, app) {
                     Some(found) => found,
                     None => {
                         vkDestroyInstance(instance, std::ptr::null());
@@ -1694,7 +1727,7 @@ mod renderer {
         }
 
         // SAFETY: `instance` is live; on `None` the caller keeps owning it.
-        unsafe fn probe(instance: Handle) -> Option<Self> {
+        unsafe fn probe(instance: Handle, app: App) -> Option<Self> {
             // SAFETY: the probe only reads what the loader enumerates.
             unsafe {
                 let ext_device = c"VK_KHR_swapchain";
@@ -1777,7 +1810,7 @@ mod renderer {
                 };
                 let mut limits: DeviceProperties = std::mem::zeroed();
                 vkGetPhysicalDeviceProperties(physical, &mut limits);
-                crate::jni::log_line(&fault::gpu(&limits));
+                (app.log)(&fault::gpu(&limits));
                 let mut device: Handle = NULL;
                 let priority = 1.0f32;
                 let queue_info = DeviceQueueCreateInfo {
@@ -1868,10 +1901,11 @@ mod renderer {
                     none,
                     &mut pipelines
                 )) {
-                    crate::jni::log_line(&explained("vulkan: no pipeline cache"));
+                    (app.log)(&explained("vulkan: no pipeline cache"));
                     pipelines = NULL;
                 }
                 Some(Self {
+                    app,
                     instance: NULL,
                     device,
                     physical,
@@ -1944,7 +1978,7 @@ mod renderer {
         }
 
         fn log(&self, line: &str) {
-            crate::jni::log_line(line);
+            (self.app.log)(line);
         }
 
         fn log_once(&mut self, line: String) {
@@ -1973,7 +2007,7 @@ mod renderer {
         unsafe fn make_swapchain(&mut self) -> bool {
             // SAFETY: the window and device are checked live on this thread.
             unsafe {
-                let Some(window) = self.window.as_ref().map(|w| w.0) else {
+                let Some(window) = self.window.as_ref().map(|window| window.handle()) else {
                     return false;
                 };
                 if self.extent.width == 0 || self.extent.height == 0 {
@@ -3771,7 +3805,7 @@ mod renderer {
         unsafe fn renew(&mut self) -> bool {
             // SAFETY: as this function.
             unsafe { self.drop_caches() };
-            let Some(new) = Self::new() else {
+            let Some(new) = Self::new(self.app) else {
                 return false;
             };
             let old = std::mem::replace(self, new);
@@ -3840,7 +3874,7 @@ mod renderer {
             reply: std::sync::mpsc::SyncSender<bool>,
         },
         Window {
-            window: NativeWindow,
+            window: Box<dyn Window>,
             width: u32,
             height: u32,
             session: u64,
@@ -3880,7 +3914,7 @@ mod renderer {
     /// Starts the render thread if none runs. Serialized with shutdown
     /// by the slot lock: at most one spawn, and a dying thread clears
     /// the slot only if it is still its own generation.
-    fn ensure(surface: &'static Surface) -> Option<SharedSender> {
+    fn ensure(surface: &'static dyn Frames, app: App) -> Option<SharedSender> {
         let mut slot = slot()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3891,7 +3925,7 @@ mod renderer {
         let (tx, rx) = std::sync::mpsc::channel();
         match std::thread::Builder::new()
             .name("agentica-vulkan".into())
-            .spawn(move || run(surface, rx, generation))
+            .spawn(move || run(surface, app, rx, generation))
         {
             Ok(_) => {
                 *slot = Some((generation, tx.clone()));
@@ -3970,12 +4004,13 @@ mod renderer {
     /// channel is unbounded and ordered, so this neither blocks the UI
     /// thread nor needs an ack; resize and gone commands queue after it.
     pub(crate) fn set_window(
-        window: NativeWindow,
+        window: Box<dyn Window>,
         width: u32,
         height: u32,
-        surface: &'static Surface,
+        surface: &'static dyn Frames,
+        app: App,
     ) -> bool {
-        let Some(tx) = ensure(surface) else {
+        let Some(tx) = ensure(surface, app) else {
             return false;
         };
         tx.send(Command::Window {
@@ -4010,7 +4045,7 @@ mod renderer {
     }
 
     /// Turns the renderer off, once its swapchain is gone.
-    fn give_up(surface: &Surface, renderer: &mut Renderer, broken: Broken, waits: bool) {
+    fn give_up(surface: &dyn Frames, renderer: &mut Renderer, broken: Broken, waits: bool) {
         let line = format!("vulkan: Canvas fallback: {}", broken.reason);
         let was_on = renderer.wanted;
         if was_on {
@@ -4042,7 +4077,7 @@ mod renderer {
     }
 
     /// One try to make good what `broken` says, on a window.
-    fn recover(surface: &Surface, renderer: &mut Renderer, recovery: &mut Recovery) -> Tried {
+    fn recover(surface: &dyn Frames, renderer: &mut Renderer, recovery: &mut Recovery) -> Tried {
         let Some(mut broken) = renderer.broken.take() else {
             return Tried::Ready;
         };
@@ -4081,7 +4116,7 @@ mod renderer {
     }
 
     /// For a request of the program: whether there are images to draw in.
-    fn turn_on(surface: &Surface, renderer: &mut Renderer, recovery: &mut Recovery) -> bool {
+    fn turn_on(surface: &dyn Frames, renderer: &mut Renderer, recovery: &mut Recovery) -> bool {
         if renderer.window.is_none() {
             // Not a failure: the Java painter goes on until there is one.
             renderer.log_once("vulkan: not on: no window yet".into());
@@ -4104,7 +4139,7 @@ mod renderer {
     }
 
     /// Leaves `frame` to the Java painter, and says why once.
-    fn refuse(surface: &Surface, renderer: &mut Renderer, frame: &Arc<Frame>, reason: String) {
+    fn refuse(surface: &dyn Frames, renderer: &mut Renderer, frame: &Arc<Frame>, reason: String) {
         // The frames before it end first.
         // SAFETY: the render thread owns these handles.
         if !unsafe { renderer.settle_both() } {
@@ -4139,7 +4174,12 @@ mod renderer {
         }
     }
 
-    fn apply_resize(surface: &Surface, renderer: &mut Option<Renderer>, width: u32, height: u32) {
+    fn apply_resize(
+        surface: &dyn Frames,
+        renderer: &mut Option<Renderer>,
+        width: u32,
+        height: u32,
+    ) {
         let Some(renderer) = renderer.as_mut() else {
             return;
         };
@@ -4158,7 +4198,7 @@ mod renderer {
     }
 
     fn handle(
-        surface: &Surface,
+        surface: &dyn Frames,
         renderer: &mut Option<Renderer>,
         recovery: &mut Recovery,
         command: Command,
@@ -4284,22 +4324,22 @@ mod renderer {
         }
     }
 
-    fn run(surface: &'static Surface, commands: Receiver<Command>, generation: u64) {
+    fn run(surface: &'static dyn Frames, app: App, commands: Receiver<Command>, generation: u64) {
         RUNNING.store(true, Ordering::SeqCst);
         let mut session = session_now();
-        let pen = crate::jni::pen();
+        let pen = (app.pen)();
         let mut recovery = Recovery::default();
-        let mut renderer = Renderer::new();
+        let mut renderer = Renderer::new(app);
         if renderer.is_none() {
             let reason = explained("vulkan: Canvas fallback: no instance or device");
-            crate::jni::log_line(&reason);
+            (app.log)(&reason);
         }
         'outer: loop {
             if session_now() != session {
                 break 'outer;
             }
             #[cfg(feature = "faults")]
-            fault::read_plan();
+            fault::read_plan(app);
             let ready = renderer.as_ref().is_some_and(Renderer::is_ready);
             let mut resize: Option<(u32, u32)> = None;
             let mut batch = 0usize;
@@ -4384,7 +4424,7 @@ mod renderer {
                 };
                 let decode = |letters: &mut Letters| {
                     crate::gpu::decode(&frame, screen, Refused::EndsFrame, |text, size, color| {
-                        let pen = pen.as_ref().ok_or(Unwritten::Never)?;
+                        let pen = pen.as_deref().ok_or(Unwritten::Never)?;
                         letters.write(pen, text, size, color)
                     })
                 };

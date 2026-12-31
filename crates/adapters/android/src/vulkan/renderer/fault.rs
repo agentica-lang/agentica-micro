@@ -145,8 +145,8 @@ pub(super) fn planned(_: &str) -> Option<i32> {
 #[cfg(feature = "faults")]
 pub(super) use plan::{planned, read as read_plan};
 
-/// The failures of a test build: `vkQueueSubmit,-4,2;7` in the property
-/// `debug.agentica.fault` has the next 2 calls fail with -4, and
+/// The failures of a test build: `vkQueueSubmit,-4,2;7` in the text of
+/// `App::faults` has the next 2 calls fail with -4, and
 /// `vkQueuePresentKHR,hold,1;8` makes one after 8 seconds, to lose a window
 /// meanwhile. There may be several before the last number, which is any other
 /// one, to have the same again.
@@ -155,19 +155,22 @@ mod plan {
     use std::cell::RefCell;
     use std::time::Duration;
 
+    use crate::vulkan::App;
+
     struct Plan {
         call: String,
         /// `None` holds it.
         result: Option<i32>,
         left: u32,
+        log: fn(&str),
     }
 
     thread_local! {
         static PLANS: RefCell<(String, Vec<Plan>)> = RefCell::default();
     }
 
-    pub(in super::super) fn read() {
-        let text = crate::jni::property(c"debug.agentica.fault");
+    pub(in super::super) fn read(app: App) {
+        let text = (app.faults)();
         PLANS.with_borrow_mut(|(last, plans)| {
             if *last == text {
                 return;
@@ -178,6 +181,7 @@ mod plan {
                     call: words.next()?.to_owned(),
                     result: words.next()?.parse().ok(),
                     left: words.next()?.parse().ok()?,
+                    log: app.log,
                 })
             };
             *plans = text.split(';').filter_map(plan).collect();
@@ -186,14 +190,14 @@ mod plan {
     }
 
     pub(in super::super) fn planned(call: &str) -> Option<i32> {
-        let result = PLANS.with_borrow_mut(|(_, plans)| {
+        let (result, log) = PLANS.with_borrow_mut(|(_, plans)| {
             let mut plans = plans.iter_mut();
             let plan = plans.find(|plan| plan.left > 0 && plan.call == call)?;
             plan.left -= 1;
-            Some(plan.result)
+            Some((plan.result, plan.log))
         })?;
         if result.is_none() {
-            crate::jni::log_line(&format!("vulkan: holds {call}"));
+            log(&format!("vulkan: holds {call}"));
             std::thread::sleep(Duration::from_secs(8));
         }
         result
