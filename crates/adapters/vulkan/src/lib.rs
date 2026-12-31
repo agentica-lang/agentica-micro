@@ -17,7 +17,8 @@
 //! (`letters.rs`), each new text once. A frame this backend refuses (a tree, an
 //! unknown or truncated word, a crossed polygon, a sprite whose
 //! image is not held) is never taken: it is left to the Java painter,
-//! that one alone, and the next one is drawn here again.
+//! that one alone, and the next one is drawn here again. An app with no
+//! other painter has the polygon or the text left out instead (`App::refused`).
 //! Anything failing at runtime — no Vulkan, no graphics+present
 //! queue family, no usable format — turns the mode off, so the Java
 //! painter is always the fallback. A lost surface or device, a late
@@ -50,6 +51,7 @@ use std::time::Duration;
 
 use micro_canvas::{canvas, frame, gpu, letters};
 
+use crate::gpu::Refused;
 #[cfg_attr(
     not(any(target_os = "android", target_os = "ios")),
     allow(unused_imports)
@@ -90,8 +92,12 @@ pub trait Frames: Sync {
 pub struct App {
     pub log: fn(&str),
     /// Asked for once, when the thread starts, and dropped as it ends. With
-    /// none, a frame with a text is refused.
+    /// none, no text can be drawn.
     pub pen: fn() -> Option<Box<dyn Pen>>,
+    /// Whether the app has a painter for a frame with a shape or a text that
+    /// the renderer cannot draw. `Frames::only_vulkan` says less: what is on
+    /// the screen now.
+    pub refused: Refused,
     /// The calls that fail in a test build, in the form of `renderer/fault.rs`.
     #[cfg(feature = "faults")]
     pub faults: fn() -> String,
@@ -349,10 +355,7 @@ mod renderer {
         ACTIVE, App, Batch, DrawOutcome, Frames, Pace, Quad, SESSION, WANTED, classify_acquire,
         classify_present, ticks,
     };
-    use crate::gpu::{
-        Area, MAX_TEXTURES, Part, Refused, TextureCache, TextureKey, Turn, Unsupported,
-    };
-    use crate::letters::{Letters, Unwritten};
+    use crate::gpu::{Area, MAX_TEXTURES, Part, TextureCache, TextureKey, Turn};
     use crate::scene::{Drawn, Frame};
     use fault::{Fault, called, explained, failed, missing};
     use flight::Flight;
@@ -4393,24 +4396,20 @@ mod renderer {
                     density,
                     turn,
                 };
-                let decode = |letters: &mut Letters| {
-                    crate::gpu::decode(&frame, screen, Refused::EndsFrame, |text, size, color| {
-                        let pen = pen.as_deref().ok_or(Unwritten::Never)?;
-                        letters.write(pen, text, size, color)
-                    })
-                };
                 let began = Instant::now();
-                let mut batch = decode(&mut renderer.texts.letters);
-                if batch.unsupported == Some(Unsupported::Texts) {
-                    // The image is full: with the texts of this frame alone.
-                    renderer.texts.letters.clear();
-                    batch = decode(&mut renderer.texts.letters);
-                }
+                let letters = &mut renderer.texts.letters;
+                let batch =
+                    crate::gpu::decode_with(letters, pen.as_deref(), &frame, screen, app.refused);
                 if let Some(refused) = batch.unsupported {
                     refuse(surface, renderer, &frame, format!("{refused:?}"));
                     continue 'outer;
                 }
                 renderer.decoded = began.elapsed();
+                for why in &batch.left_out {
+                    renderer.log_once(format!(
+                        "vulkan: Canvas leaves out what it cannot draw ({why:?})"
+                    ));
+                }
                 fault::forget();
                 // SAFETY: the render thread owns the handles.
                 if !unsafe { renderer.settle() } {

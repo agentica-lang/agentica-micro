@@ -1015,6 +1015,7 @@ unsafe impl micro_vulkan::Window for NativeWindow {
 const APP: micro_vulkan::App = micro_vulkan::App {
     log,
     pen,
+    refused: micro_canvas::gpu::Refused::EndsFrame,
     #[cfg(feature = "faults")]
     faults: || property(c"debug.agentica.fault"),
 };

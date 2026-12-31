@@ -1,6 +1,6 @@
-# Each kind of shape, for the check in the simulator. The frame with a text that
-# is larger than the image of the texts is not shown, and the last one stays when
-# the program is over.
+# Each kind of shape, for the check in the simulator. A text that is larger than
+# the image of the texts and a polygon that crosses itself are left out, and the
+# last frame stays when the program is over.
 import {Canvas} from "../../boards/android/canvas"
 
 def main() -> Void
@@ -21,6 +21,7 @@ def main() -> Void
   Canvas.line(200.0, 260.0, 370.0, 380.0, 8.0, 0xFFFFFFFF)
   Canvas.line(200.0, 380.0, 370.0, 260.0, 2.0, 0xFFFF80FF)
   Canvas.polygon([40.0, 520.0, 110.0, 420.0, 180.0, 520.0], 0xFF60A0FF)
+  Canvas.polygon([40.0, 720.0, 140.0, 800.0, 140.0, 720.0, 40.0, 800.0], 0xFF60A0FF)
   Canvas.sprite(image, 210.0, 420.0, 128.0, 128.0)
   Canvas.cell(sheet, 1, 90.0, 620.0, 1.0, 90.0, 0xFFFFFFFF)
   Canvas.layer(layer, 200.0, 580.0, 3.0)

@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use micro_canvas::fingers::Touch;
+use micro_canvas::gpu::Refused;
 use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::{HostedHost, StdinReader};
 use micro_ports::StdinRead;
@@ -149,6 +150,7 @@ unsafe extern "C" fn micro_ios_start(
     let app = micro_vulkan::App {
         log,
         pen: || Some(Box::<Letters>::default()),
+        refused: Refused::IsLeftOut,
     };
     let pixels = |points: f32| (points * density).round() as u32;
     let layer = Box::new(Layer(layer));
