@@ -4,9 +4,9 @@
 300 450 9088a0 the clear box on it
 300 600 3078a0 the clear box alone
 180 900 f0c030 the circle
-330 960 88c848 the clear circle on it
+330 960 88d048 the clear circle on it
 480 1050 208850 the clear circle alone
-700 830 ffffff the line
+700 851 ffffff the line
 330 1450 60a0ff the polygon
 150 1300 203040 past its side
 640 1270 203040 the clear corner of the sprite
