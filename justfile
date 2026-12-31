@@ -553,13 +553,21 @@ ios-simulator-check:
         echo "$2 does not have '$1' $3 times" >&2
         return 1
     }
+    # launch ARGUMENT...: tries again twice, as `simctl` fails now and then with
+    # "No such process" (NSPOSIXErrorDomain 3).
+    launch() {
+        for _ in 1 2; do
+            ! xcrun simctl launch "$@" || return 0
+            sleep 2
+        done
+        xcrun simctl launch "$@"
+    }
     # away NAME goes_on|over: twice, another app comes to the front and then this
     # one, the same process. While it is hidden it draws nothing and says nothing.
     away() {
         local log=$out/$1.stderr said=$out/$1.stdout drawn=1 before
         for time in 1 2; do
-            # Its own failure is no matter: the log says whether ours is hidden.
-            xcrun simctl launch "$device" com.apple.Preferences || true
+            launch "$device" com.apple.Preferences
             says 'ios: hidden' "$log" $time
             # The turn that was on its way may end.
             sleep 1
@@ -567,7 +575,7 @@ ios-simulator-check:
             sleep 4
             test "$(lines shown "$said")" = "$before"
             test "$(lines 'vulkan: presenting Canvas (FIFO)' "$log")" = $drawn
-            test "$(xcrun simctl launch "$device" $id)" = "$app"
+            test "$(launch "$device" $id)" = "$app"
             says 'ios: visible again' "$log" $time
             if [ $2 = goes_on ]; then
                 drawn=$((drawn + 1))

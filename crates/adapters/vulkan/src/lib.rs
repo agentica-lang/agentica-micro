@@ -4228,9 +4228,13 @@ mod renderer {
                         }
                         if !ready {
                             // SAFETY: the render thread owns the handles, and
-                            // no frame uses them after the wait.
+                            // no frame uses them after the wait. With no
+                            // swapchain none was sent since `drop_swapchain`
+                            // waited, and a hidden app may not ask for one more.
                             unsafe {
-                                renderer.idle();
+                                if renderer.swapchain.is_some() {
+                                    renderer.idle();
+                                }
                                 renderer.drop_scene_buffers();
                             }
                         }

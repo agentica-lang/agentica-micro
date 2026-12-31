@@ -1,6 +1,6 @@
 # Lit cubes that hide each other, a part joined to one, and a shape of Canvas
-# over them, for the check in the simulator. It draws until the app is closed, and
-# says so about each second.
+# over them, for the check in the simulator. It draws until the app is closed,
+# and says so about each second.
 import {Canvas} from "../../boards/android/canvas"
 import {Scene} from "../../boards/android/scene"
 
@@ -35,15 +35,15 @@ def cube() -> Bytes
     [0, 1, 0, 1, 0, 0, 0, 0, -1],
     [0, -1, 0, 1, 0, 0, 0, 0, 1],
   ]
-
   vertices = sides.flat_map do |side|
     [[-1, -1], [1, -1], [1, 1], [-1, 1]].flat_map do |corner|
       at = [0, 1, 2].map(->(axis) { side[axis] + side[axis + 3] * corner[0] + side[axis + 6] * corner[1] })
       at.concat(side.take(3)).flat_map(&float).concat([255, 255, 255, 255])
     end
   end
-
-  indexes = (0..5).to_a.flat_map do |side| [0, 1, 2, 0, 2, 3].flat_map(->(corner) { [side * 4 + corner, 0] }) end
+  indexes = (0..5).to_a.flat_map do |side|
+    [0, 1, 2, 0, 2, 3].flat_map(->(corner) { [side * 4 + corner, 0] })
+  end
   Bytes.from_list([24, 0, 0, 0, 36, 0, 0, 0].concat(vertices).concat(indexes)).unwrap!
 end
 

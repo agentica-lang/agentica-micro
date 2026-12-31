@@ -12,7 +12,6 @@ use micro_canvas::gpu::Refused;
 use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::{HostedHost, StdinReader};
 use micro_ports::StdinRead;
-use micro_vulkan::Frames;
 
 use crate::letters::{Bounds, divide_by_alpha};
 use crate::run::{NO_RENDERER, run};
@@ -228,8 +227,9 @@ extern "C" fn micro_ios_hide(hidden: bool) {
         };
         return log(&format!("ios: hidden{still}"));
     }
-    // One that is over left its picture in the layer, and has no renderer.
-    if micro_vulkan::wanted() || !window.ended() {
+    // A program that is over left its picture in the layer, and its renderer
+    // has ended or gave up.
+    if micro_vulkan::wanted() || !window.over() {
         shown.give_layer();
     }
     // Its program goes on after that, or it may ask for the renderer too soon.

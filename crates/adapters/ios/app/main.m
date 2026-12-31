@@ -102,6 +102,8 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     // Retained and never let go, as the renderer may use it until the end.
     micro_ios_start(program.bytes, program.length, (void *)CFBridgingRetain(layer),
                     size.width, size.height, density);
+    // Its scene said so before there was a program.
+    if (self.window.windowScene.activationState == UISceneActivationStateBackground) micro_ios_hide(true);
 }
 
 - (void)send:(NSSet<UITouch *> *)touches kind:(size_t)kind {
