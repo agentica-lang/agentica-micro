@@ -97,9 +97,11 @@ without the scene manifest of `Info.plist`.
 Core Text writes each new text for the image of `letters.rs`, with the font of
 the system in its regular weight, as on Android. There that is Roboto and here
 San Francisco, so a text has another width: place it by its `anchor`. A frame
-with a text that is larger than the image is not shown. The two functions are in
-`main.m`, where the headers of Apple check the calls, and they keep nothing: the
-thread of the renderer makes each line, draws it and lets it go.
+with a text that is larger than the image, or whose texts have no room there
+together, is not shown. The two functions are in `main.m`, where the headers of
+Apple check the calls, and they keep no text: the thread of the renderer makes
+each line, draws it and lets it go. The font has its size in points and Core
+Graphics scales it, as the letters of a small text have other shapes.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the

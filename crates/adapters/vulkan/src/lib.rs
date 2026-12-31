@@ -13,8 +13,8 @@
 //! `Window` itself, the `Frames` to draw, and the calls of `App`.
 //!
 //! `gpu.rs` decodes a frame's words into one batch of quads, one for
-//! each shape, sprite and text. Java writes the letters (`letters.rs`),
-//! each new text once. A frame this backend refuses (a tree, an
+//! each shape, sprite and text. The pen of the app writes the letters
+//! (`letters.rs`), each new text once. A frame this backend refuses (a tree, an
 //! unknown or truncated word, a crossed polygon, a sprite whose
 //! image is not held) is never taken: it is left to the Java painter,
 //! that one alone, and the next one is drawn here again.

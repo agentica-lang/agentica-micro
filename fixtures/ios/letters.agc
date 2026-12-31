@@ -5,6 +5,7 @@
 import {Canvas} from "../../boards/android/canvas"
 
 def main() -> Void
+  Canvas.present_waits(true)
   Canvas.clear(0xFFFF00FF)
   Canvas.text(20.0, 200.0, 20.0, 0.0, 0xFFFFFFFF, (1..2000).to_a.map(->(_) { "long" }).join(" "))
   Canvas.present()

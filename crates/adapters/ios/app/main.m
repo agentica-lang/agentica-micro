@@ -12,11 +12,15 @@ struct Bounds {
     double left, bottom, width, height, advance;
 };
 
-// The letters of the system, of a size in pixels and in the color of the
-// context. The caller releases it. No other thread has it, as Core Text asks.
+// The pixels in a point, set once before the program starts.
+static CGFloat density;
+
+// The letters of the system, in points and in the color of the context, for a
+// size in pixels: small letters have wider shapes than large ones. The caller
+// releases it. No other thread has it, as Core Text asks.
 static CTLineRef CF_RETURNS_RETAINED line(const uint8_t *text, size_t length, float size) {
     NSString *letters = [[NSString alloc] initWithBytes:text length:length encoding:NSUTF8StringEncoding];
-    CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, NULL);
+    CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size / density, NULL);
     if (!letters || !font) {
         if (font) CFRelease(font);
         return NULL;
@@ -37,7 +41,8 @@ bool micro_ios_measure(const uint8_t *text, size_t length, float size, struct Bo
         CGRect box = CTLineGetBoundsWithOptions(letters, kCTLineBoundsUseGlyphPathBounds);
         double advance = CTLineGetTypographicBounds(letters, NULL, NULL, NULL);
         CFRelease(letters);
-        *bounds = (struct Bounds){box.origin.x, box.origin.y, box.size.width, box.size.height, advance};
+        box = CGRectApplyAffineTransform(box, CGAffineTransformMakeScale(density, density));
+        *bounds = (struct Bounds){box.origin.x, box.origin.y, box.size.width, box.size.height, advance * density};
         return true;
     }
 }
@@ -55,7 +60,8 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
             CGContextSetFillColorSpace(context, space);
             CGContextSetFillColor(context, channels);
             CGContextSetShouldSmoothFonts(context, false);
-            CGContextSetTextPosition(context, -(CGFloat)left, (CGFloat)height + top);
+            CGContextScaleCTM(context, density, density);
+            CGContextSetTextPosition(context, -left / density, ((CGFloat)height + top) / density);
             CTLineDraw(letters, context);
             CFRelease(letters);
         }
@@ -88,7 +94,7 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
         fprintf(stderr, "ios: the app has no program.agcb, or an empty one\n");
         return;
     }
-    CGFloat density = self.traitCollection.displayScale;
+    density = self.traitCollection.displayScale;
     CAMetalLayer *layer = (CAMetalLayer *)self.layer;
     layer.contentsScale = density;
     layer.drawableSize = CGSizeMake(size.width * density, size.height * density);
