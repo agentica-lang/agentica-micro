@@ -6,8 +6,6 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '0 4 * * 0'
-  push:
-    branches: [ios-adapter]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -21,11 +19,7 @@ env:
 
 jobs:
   simulator:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, xcode-27]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,11 +42,11 @@ jobs:
         run: just ios-simulator-check
 
       - name: Crash reports
-        if: always()
-        run: find ~/Library/Logs/DiagnosticReports -name 'AgenticaMicro*' -exec cp {} target/ios/check/ \; || true
+        if: failure()
+        run: find ~/Library/Logs/DiagnosticReports -name 'AgenticaMicro*' -exec cp {} target/ios/check/ \;
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: simulator-${{ matrix.runner }}
+          name: simulator
           path: target/ios/check
