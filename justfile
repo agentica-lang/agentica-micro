@@ -511,8 +511,9 @@ ios PROGRAM SDK="iphonesimulator":
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters`, `still` and `scene` of fixtures/ios, and that
 # they go on after the background and a turn. The pictures and the logs stay in
-# target/ios/check. Needs a Mac with Xcode, whose Simulator the terminal may
-# control (System Settings, Accessibility); CI runs it by hand and weekly.
+# target/ios/check. Needs a Mac with Xcode; before Xcode 27 the terminal must be
+# allowed to control the Simulator (System Settings, Accessibility). CI runs it
+# by hand and weekly.
 ios-simulator-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -524,12 +525,19 @@ ios-simulator-check:
     trap 'xcrun simctl delete "$device"' EXIT
     # It starts while the app builds.
     xcrun simctl boot "$device"
-    # turn Left|Right: no command turns it, but the menu does.
+    # turn Left|Right: no `simctl` turns it. Xcode 27 has a command that does, and
+    # before it the menu of the Simulator.
     turn() {
-        open -a Simulator --args -CurrentDeviceUDID "$device"
-        osascript -e 'tell application "Simulator" to activate' -e 'delay 2' \
-            -e 'tell application "System Events" to tell process "Simulator"' \
-            -e "click menu item \"Rotate $1\" of menu \"Device\" of menu bar 1" -e 'end tell'
+        if [ -d "$(xcode-select -p)/Applications/Simulator.app" ]; then
+            open -a Simulator --args -CurrentDeviceUDID "$device"
+            osascript -e 'tell application "Simulator" to activate' -e 'delay 2' \
+                -e 'tell application "System Events" to tell process "Simulator"' \
+                -e "click menu item \"Rotate $1\" of menu \"Device\" of menu bar 1" -e 'end tell'
+        elif [ $1 = Left ]; then
+            xcrun devicectl device orientation rotate --device "$device" left
+        else
+            xcrun devicectl device orientation rotate --device "$device" right
+        fi
         sleep 3
     }
     # check NAME [SIDE]: runs the program until it says `shown` and compares a
@@ -559,6 +567,10 @@ ios-simulator-check:
     # picture FILE PIXELS
     picture() {
         xcrun simctl io "$device" screenshot "$out/$1.png"
+        # Before Xcode 27 the picture of a phone on its side is on its side too.
+        if [[ $2 = *-side ]] && sips -g pixelHeight "$out/$1.png" | grep -q ': 2622$'; then
+            sips --rotate 270 "$out/$1.png"
+        fi
         python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$2.pixels"
     }
     # lines TEXT FILE

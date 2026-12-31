@@ -1,17 +1,17 @@
-1198 7 f05050 the corner of the red mark
-970 235 f05050 its end
-958 247 203040 the ground past it
-1198 2614 50f050 the corner of the green one
-970 2389 50f050 its end
-958 2377 203040 the ground past it
-7 7 5050f0 the corner of the blue one
-232 235 5050f0 its end
-244 247 203040 the ground past it
-7 2614 f0f0f0 the corner of the white one
-232 2389 f0f0f0 its end
-244 2377 203040 the ground past it
-601 1027 f0c030 the left end of the circle
-601 997 203040 the ground past it
-886 1312 f0c030 the top of the circle
-916 1312 203040 the ground past it
-511 1312 e05040 the stem of the T
+7 7 f05050 the corner of the red mark
+235 235 f05050 its end
+247 247 203040 the ground past it
+2614 7 50f050 the corner of the green one
+2389 235 50f050 its end
+2377 247 203040 the ground past it
+7 1198 5050f0 the corner of the blue one
+235 973 5050f0 its end
+247 961 203040 the ground past it
+2614 1198 f0f0f0 the corner of the white one
+2389 973 f0f0f0 its end
+2377 961 203040 the ground past it
+1027 604 f0c030 the left end of the circle
+997 604 203040 the ground past it
+1312 319 f0c030 the top of the circle
+1312 289 203040 the ground past it
+1312 694 e05040 the stem of the T
