@@ -12,7 +12,7 @@ xcrun --sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -fobjc-a
     trial/ios/main.m target/$target/release/libmicro_android.a "$out/libMoltenVK.a" \
     -lc++ -framework UIKit -framework QuartzCore -framework Metal -framework Foundation \
     -framework CoreGraphics -framework IOSurface -Wl,-dead_strip -o "$app/Trial"
-cp trial/ios/Info.plist trial/ios/shapes.agcb fixtures/android/scene.agcb "$app/"
+cp trial/ios/Info.plist trial/ios/shapes.agcb trial/ios/scene.agcb "$app/"
 codesign --force --sign - "$app"
 size=$(stat -f %z "$app/Trial")
 echo "app binary: $size bytes"

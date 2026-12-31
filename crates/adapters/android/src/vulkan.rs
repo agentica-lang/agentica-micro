@@ -3639,8 +3639,6 @@ mod renderer {
                 if let Some((scene, target)) = target {
                     self.draw_scene(scene, target, swapchain);
                 }
-                let offset = 0u64;
-                vkCmdBindVertexBuffers(self.now.commands, 0, 1, &quads.handle, &offset);
                 // A change of either has its cost in each tile of the GPU.
                 let (mut pipeline, mut set) = (NULL, NULL);
                 for (run, own) in batch.runs.iter().zip(run_sets.iter()) {
@@ -3655,7 +3653,10 @@ mod renderer {
                         vkCmdBindDescriptorSets(self.now.commands, 0, layout, 0, 1, &set, 0, none);
                     }
                     let (first, vertices) = run.part.vertices();
-                    vkCmdDraw(self.now.commands, vertices, run.count, first, run.first);
+                    // The simulator of iOS has no first instance (GPU family Apple 2).
+                    let offset = u64::from(run.first) * Quad::SIZE as u64;
+                    vkCmdBindVertexBuffers(self.now.commands, 0, 1, &quads.handle, &offset);
+                    vkCmdDraw(self.now.commands, vertices, run.count, first, 0);
                 }
                 vkCmdEndRenderPass(self.now.commands);
                 if timed {
