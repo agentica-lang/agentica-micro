@@ -18,5 +18,5 @@ for wait in "$@"; do
     echo "picture $number" >> "$log"
     xcrun simctl io booted screenshot "$out/$program-$number.png"
 done
-xcrun simctl spawn booted launchctl list | grep "$id" || echo "NOT RUNNING"
 cat "$log"
+xcrun simctl spawn booted launchctl list | grep "$id" || { echo "NOT RUNNING"; exit 1; }

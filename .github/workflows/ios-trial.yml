@@ -55,8 +55,8 @@ jobs:
         run: |
           xcrun simctl bootstatus "$DEVICE"
           xcrun simctl install booted "$OUT/Trial.app"
-          trial/ios/shoot.sh shapes 2 5 3 10
-          trial/ios/shoot.sh scene 6 2
+          trial/ios/shoot.sh shapes 2 5 3 10 && one=0 || one=1
+          trial/ios/shoot.sh scene 6 2 && exit $one
 
       - name: Crash reports
         if: always()

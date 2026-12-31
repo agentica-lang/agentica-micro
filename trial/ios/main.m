@@ -78,6 +78,10 @@ void micro_touch(int kind, int id, float x, float y);
 @end
 
 int main(int argc, char **argv) {
+#if TARGET_OS_SIMULATOR
+    // The Metal of the simulator dies when MoltenVK writes a texture in one.
+    setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 1);
+#endif
     @autoreleasepool {
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(App.class));
     }
