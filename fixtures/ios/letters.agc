@@ -1,6 +1,7 @@
 # Texts, for the check in the simulator: the three ways to align one, an
-# accent, emoji, and letters almost as large as their image. The frame with a
-# text that is wider than the image is not shown.
+# accent, emoji, other scripts and a large letter. The frame with a text that is
+# wider than the image of the texts is not shown; those of the other one fill
+# most of it.
 import {Canvas} from "../../boards/android/canvas"
 
 def main() -> Void
@@ -20,7 +21,7 @@ def main() -> Void
   Canvas.text(20.0, 540.0, 80.0, 0.0, 0x80FFFFFF, "🟦")
   Canvas.text(382.0, 490.0, 24.0, 1.0, 0xFFFFFFFF, "Año 2026, 你好, مرحبا")
   Canvas.text(382.0, 530.0, 16.0, 1.0, 0xFFFFFFFF, "Small letters 👋🏽 👩‍👩‍👧 ❤️ fly")
-  Canvas.text(201.0, 850.0, 400.0, 0.5, 0x40FFFFFF, "T")
+  Canvas.text(201.0, 720.0, 170.0, 0.5, 0x40FFFFFF, "T")
   Canvas.present()
   Canvas.wait(100)
   puts("shown")
