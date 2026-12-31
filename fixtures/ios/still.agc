@@ -25,5 +25,5 @@ def draw() -> Void
   Canvas.circle(width / 2.0, height / 2.0, 100.0, 0xFFF0C030)
   Canvas.text(width / 2.0, height / 2.0 + 60.0, 170.0, 0.5, 0xFFE05040, "T")
   Canvas.present()
-  puts("#{width.to_i} x #{height.to_i}")
+  puts("#{width} x #{height}")
 end

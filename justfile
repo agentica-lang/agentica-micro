@@ -510,8 +510,9 @@ ios PROGRAM SDK="iphonesimulator":
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters`, `still` and `scene` of fixtures/ios, and that
-# they go on after the background. The pictures and the logs stay in
-# target/ios/check. Needs a Mac with Xcode; CI runs it by hand and weekly.
+# they go on after the background and a turn. The pictures and the logs stay in
+# target/ios/check. Needs a Mac with Xcode, whose Simulator the terminal may
+# control (System Settings, Accessibility); CI runs it by hand and weekly.
 ios-simulator-check:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -523,9 +524,19 @@ ios-simulator-check:
     trap 'xcrun simctl delete "$device"' EXIT
     # It starts while the app builds.
     xcrun simctl boot "$device"
-    # check NAME: runs the program until it says `shown` and compares a picture.
+    # turn Left|Right: no command turns it, but the menu does.
+    turn() {
+        open -a Simulator --args -CurrentDeviceUDID "$device"
+        osascript -e 'tell application "Simulator" to activate' -e 'delay 2' \
+            -e 'tell application "System Events" to tell process "Simulator"' \
+            -e "click menu item \"Rotate $1\" of menu \"Device\" of menu bar 1" -e 'end tell'
+        sleep 3
+    }
+    # check NAME [SIDE]: runs the program until it says `shown` and compares a
+    # picture. The files have the SIDE in their name.
     check() {
         just ios "fixtures/ios/$1.agcb"
+        set -- "$1${2-}"
         xcrun simctl bootstatus "$device"
         xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
         # The number of the process.
@@ -536,7 +547,7 @@ ios-simulator-check:
             sleep 1
         done
         sleep 2
-        picture "$1"
+        picture "$1" "$1"
         cat "$out/$1.stdout"
         grep -v '^[[:space:]]' "$out/$1.stderr"
         grep -qx shown "$out/$1.stdout"
@@ -545,10 +556,10 @@ ios-simulator-check:
         xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
         grep -E "^[0-9]+[[:space:]].*$id" "$out/$1.apps"
     }
-    # picture NAME [WHEN]: takes one and compares its pixels.
+    # picture FILE PIXELS
     picture() {
-        xcrun simctl io "$device" screenshot "$out/$1${2-}.png"
-        python3 -I fixtures/browser/pixels.py "$out/$1${2-}.png" "fixtures/ios/$1.pixels"
+        xcrun simctl io "$device" screenshot "$out/$1.png"
+        python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$2.pixels"
     }
     # lines TEXT FILE
     lines() {
@@ -572,30 +583,42 @@ ios-simulator-check:
         done
         xcrun simctl launch "$@"
     }
-    # away NAME goes_on|over: twice, another app comes to the front and then this
-    # one, the same process. While it is hidden it draws nothing and says nothing.
+    # hide NAME TIME and show NAME TIME: another app comes to the front, and then
+    # this one, the same process.
+    hide() {
+        launch "$device" com.apple.Preferences
+        says 'ios: hidden' "$out/$1.stderr" $2
+    }
+    show() {
+        test "$(launch "$device" $id)" = "$app"
+        says 'ios: visible again' "$out/$1.stderr" $2
+    }
+    # kept NAME: the renderer lost nothing.
+    kept() {
+        if grep -E '^vulkan: (Canvas fallback|[A-Z][a-z]+ again)' "$out/$1.stderr"; then exit 1; fi
+    }
+    # away NAME goes_on|over: twice. While it is hidden it draws nothing and says
+    # nothing.
     away() {
         local log=$out/$1.stderr said=$out/$1.stdout drawn=1 before
         for time in 1 2; do
-            launch "$device" com.apple.Preferences
-            says 'ios: hidden' "$log" $time
+            hide "$1" $time
             # The turn that was on its way may end.
             sleep 1
             before=$(lines shown "$said")
             sleep 4
             test "$(lines shown "$said")" = "$before"
             test "$(lines 'vulkan: presenting Canvas (FIFO)' "$log")" = $drawn
-            test "$(launch "$device" $id)" = "$app"
-            says 'ios: visible again' "$log" $time
+            show "$1" $time
             if [ $2 = goes_on ]; then
                 drawn=$((drawn + 1))
                 says 'vulkan: presenting Canvas (FIFO)' "$log" $drawn
                 says shown "$said" $((before + 2))
             fi
             sleep 2
-            picture "$1" "-back-$time"
+            picture "$1-back-$time" "$1"
         done
-        if grep -E '^vulkan: (Canvas fallback|[A-Z][a-z]+ again)' "$log"; then exit 1; fi
+        kept "$1"
     }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
@@ -611,10 +634,36 @@ ios-simulator-check:
     check shapes
     left_out shapes Texts Text Polygon
     away shapes over
-    check letters
+    # Nobody draws it again: it is whole, with black around.
+    turn Left
+    picture shapes-side shapes-side
+    turn Right
+    picture shapes-upright shapes
+    MICRO_APP_ORIENTATION=portrait check letters
     left_out letters
+    turn Left
+    picture letters-kept letters
+    turn Right
+    MICRO_APP_ORIENTATION=landscape check still -side
+    test "$(head -1 "$out/still-side.stdout")" = '874.0 x 402.0'
     for name in still scene; do
         check $name
         if grep '^ios: ' "$out/$name.stderr"; then exit 1; fi
         away $name goes_on
+        turn Left
+        if [ $name = still ]; then
+            says '874.0 x 402.0' "$out/still.stdout" 1
+            picture still-turned still-side
+            turn Right
+            # And in the background.
+            hide still 3
+            turn Left
+            show still 3
+            says '874.0 x 402.0' "$out/still.stdout" 2
+            sleep 2
+            picture still-turned-hidden still-side
+        fi
+        turn Right
+        picture $name-upright $name
+        kept $name
     done

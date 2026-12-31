@@ -1,3 +1,17 @@
-30 420 203040 the ground
-603 1311 f0c030 the circle
-603 2070 e05040 the stem of the T
+7 7 f05050 the corner of the red mark
+235 235 f05050 its end
+247 247 203040 the ground past it
+1198 7 50f050 the corner of the green one
+973 235 50f050 its end
+961 247 203040 the ground past it
+7 2614 5050f0 the corner of the blue one
+235 2389 5050f0 its end
+247 2377 203040 the ground past it
+1198 2614 f0f0f0 the corner of the white one
+973 2389 f0f0f0 its end
+961 2377 203040 the ground past it
+319 1312 f0c030 the left end of the circle
+289 1312 203040 the ground past it
+604 1027 f0c030 the top of the circle
+604 997 203040 the ground past it
+604 1402 e05040 the stem of the T
