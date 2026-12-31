@@ -111,7 +111,7 @@ jobs:
         run: just wasi
 
       # Here as this is the shortest job.
-      - name: Check the renderer for iOS
+      - name: Check the adapter for iOS and its renderer
         run: just ios-check
 
       - name: Size and start of the native binary and WASI module

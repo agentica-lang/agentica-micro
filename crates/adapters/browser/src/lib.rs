@@ -6,7 +6,6 @@
 
 #![deny(unsafe_code)]
 
-pub mod fingers;
 #[cfg(target_family = "wasm")]
 #[allow(unsafe_code)]
 mod page;

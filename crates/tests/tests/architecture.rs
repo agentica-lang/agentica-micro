@@ -26,6 +26,7 @@ const RULES: &[(&str, &str, &[&str])] = &[
     ("micro-wasi", "adapters/wasi", &["micro-hosted", "micro-vm", "micro-ports"]),
     ("micro-vulkan", "adapters/vulkan", &["micro-canvas", "micro-hosted", "micro-ports"]),
     ("micro-android", "adapters/android", &["micro-canvas", "micro-hosted", "micro-link", "micro-vm", "micro-ports", "micro-vulkan"]),
+    ("micro-ios", "adapters/ios", &["micro-canvas", "micro-hosted", "micro-vm", "micro-ports", "micro-vulkan"]),
     ("micro-browser", "adapters/browser", &["micro-canvas", "micro-hosted", "micro-vm", "micro-ports"]),
     ("micro-esp32s3", "adapters/esp32s3", &["micro-board", "micro-vm", "micro-ports"]),
     ("micro-pico", "adapters/pico", &["micro-vm", "micro-ports"]),

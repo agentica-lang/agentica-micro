@@ -1,0 +1,20 @@
+[package]
+name = "micro-ios"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+micro-canvas.workspace = true
+micro-hosted.workspace = true
+micro-ports.workspace = true
+micro-vm.workspace = true
+micro-vulkan.workspace = true
+
+[dev-dependencies]
+micro-testkit.workspace = true

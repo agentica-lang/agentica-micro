@@ -16,6 +16,7 @@ copied between adapters, it belongs in the core or a port.
 | `pico` | `thumbv6m-none-eabi` (RP2040), `thumbv8m.main-none-eabihf` (RP2350) | `wfe` until the deadline | same |
 | `qemu` (local emulation) | `thumbv6m-none-eabi` on `mps2-an385` (Cortex-M3) | semihosting clock / virtual advance | static array under counting `TlsfHeap` |
 | `android` (an app) | `aarch64-linux-android` | condition variable: the deadline or the next frame | system allocator, counting wrapper |
+| `ios` (an app) | `aarch64-apple-ios`, `aarch64-apple-ios-sim` | as `android` | same |
 
 An adapter: reserves the region and installs the counting allocator that answers
 `Memory::available()` (`unsafe` is allowed there and in one more place, below);
@@ -57,13 +58,13 @@ frame is there. When the browser takes the GPU away and gives another one, the
 images go there again.
 
 `page/input.js` gives the touches and the keys to the queue that Android uses.
-`fingers.rs` numbers the pointers: a touch, a pen while it touches, and the
-mouse while its first button is down. Escape is `Event.Back`. A program that
-draws stands still while its page is not seen, and the fingers that were down
-end first. Not heard: what comes before the first frame, the other buttons of a
-mouse (Android tells them as a finger), the wheel, a mouse with no button down,
-and the accent of a dead key, whose letter comes plain. The button Back of the
-browser leaves the page, and the keyboard of a phone does not open.
+`fingers.rs` of `micro-canvas` numbers the pointers: a touch, a pen while it
+touches, and the mouse while its first button is down. Escape is `Event.Back`. A
+program that draws stands still while its page is not seen, and the fingers that
+were down end first. Not heard: what comes before the first frame, the other
+buttons of a mouse (Android tells them as a finger), the wheel, a mouse with no
+button down, and the accent of a dead key, whose letter comes plain. The button
+Back of the browser leaves the page, and the keyboard of a phone does not open.
 
 A 2D canvas writes each new text (`page/texts.js`) for the image of
 `letters.rs`, 2,048 by 1,024 pixels of the screen. One that is larger is left
@@ -81,6 +82,35 @@ shows the frames a second of more and more shapes. The output is in the page,
 over the lower part of the picture if there is one, its last 1 MiB, and the exit
 code in `data-exit` of `#output`, or `failed` when the page or the module
 stopped. The program has 256 MiB, no stdin and no network.
+
+## iOS
+
+`crates/adapters/ios/` is a static library that `app/main.m` links; `src/app.rs`
+has the calls between the two, and is the only file with `unsafe`. It has
+`Canvas` and `Scene` and no other host module: a program that calls one, such as
+`AndroidCanvas`, does not load. Vulkan is on from the start, and nothing else
+draws. So a frame that it refuses is dropped, with one line in the log and the
+reason in the next one: every frame with a text, until there is a pen. The app
+is upright, with one size, and it does not handle the background yet. Built with
+the SDK of iOS 27, it does not start without the scene manifest of `Info.plist`.
+
+`just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
+a Mac, and with `iphoneos` one for a phone, not signed. The output of the
+program is on stdout and the log on stderr (`xcrun simctl launch --console`).
+The first run downloads MoltenVK, whose version and hash are in the justfile;
+its archive for iOS alone has no simulator, so it is the one for all. The app
+has its license as `MoltenVK-LICENSE.txt`. Before a release the notices of the
+libraries inside MoltenVK are still to be checked.
+
+The Metal of the simulator stops an app that writes a texture in an argument
+buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
+
+`just ios-simulator-check` runs `shapes` and `scene` of `fixtures/ios/` in a
+simulator that it makes and deletes, and compares pixels of the pictures;
+`ios.yml` does it by hand and weekly. Nothing there touches the screen: the
+tests on the PC start at `Window::touch`. For a new picture look at it first,
+then write its `.pixels`. The place of a pixel is that of an iPhone 17, with 3
+in each point.
 
 ## ESP32-S3
 
@@ -218,7 +248,7 @@ not see numbers in the arguments of a call or in locals: give them a constant.
 What the platforms do not share (the surface, its function and the extensions)
 is in `android.rs` and `metal.rs` of `vulkan/src/renderer/`, with the same names
 in both; the tests on the PC compare the two. `metal.rs` is for MoltenVK, which
-nothing here links yet. After a change of the crate run `just ios-check`: it
+the app of iOS links. After a change of the crate run `just ios-check`: it
 checks the types for iOS, and also finds functions that nothing uses, which the
 lint of the PC does not see in this crate. It does not see the tests nor
 `renderer/android.rs`.

@@ -1,0 +1,259 @@
+//! The run of one program over a `Window`.
+
+use std::num::NonZeroUsize;
+use std::time::Duration;
+
+use micro_canvas::canvas::{Canvas, Over};
+use micro_hosted::{StdClock, heap};
+use micro_ports::{Host, HostRegistry, HostValue};
+use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to_end};
+use micro_vulkan::scene::{MESH_RESOURCE, Scene};
+
+use crate::window::Window;
+
+const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
+
+/// How long a parked program waits before it looks whether the renderer is
+/// still there.
+const LOOK: Duration = Duration::from_secs(1);
+
+pub const NO_RENDERER: &str = "Vulkan does not draw, and nothing else does here";
+
+struct Turns<'a, 'b> {
+    vm: Vm<'b>,
+    canvas: &'a Canvas<'a, Window>,
+    scene: &'a Scene<'a, Window>,
+    draws: &'a dyn Fn() -> bool,
+    stopped: bool,
+}
+
+impl<H: Host> Run<H> for Turns<'_, '_> {
+    fn run(&mut self, host: &mut H, budget: u32) -> Status {
+        if !(self.draws)() {
+            self.stopped = true;
+            return Status::Finished(Exit::Code(1));
+        }
+        while let Some(over) = heap::host_io(|| self.canvas.over()) {
+            let (ticket, outcome) = match over {
+                Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
+                Over::Loaded { ticket, outcome } => (ticket, outcome),
+            };
+            if let Err(diagnostic) = self.vm.complete_host(ticket, outcome) {
+                return Status::Finished(Exit::Failed(diagnostic));
+            }
+        }
+        let mut status = self.vm.run(host, budget);
+        for release in self.vm.take_releases() {
+            self.canvas.release(release.name, release.id);
+            if release.name == MESH_RESOURCE {
+                self.scene.release(release.id);
+            }
+        }
+        // The program hears of an output that fails when it writes again.
+        let _ = host.flush_stdout();
+        if let (Status::Waiting(wait), Some(wish)) = (&mut status, self.canvas.wish()) {
+            let left = wish.event.unwrap_or(LOOK).min(LOOK);
+            let due = host.now_ns().saturating_add(left.as_nanos() as u64);
+            wait.until_ns = Some(wait.until_ns.map_or(due, |until| until.min(due)));
+        }
+        status
+    }
+}
+
+/// Runs the program to its end and gives its exit code; `Err` has the text of
+/// its failure. `draws` says whether the renderer is there: the program ends
+/// without it.
+pub fn run<H: Host>(
+    bytes: &[u8],
+    host: &mut H,
+    window: &Window,
+    draws: &dyn Fn() -> bool,
+) -> Result<i32, String> {
+    let clock = StdClock::new();
+    let canvas = Canvas::new(window, &clock, None);
+    let scene = Scene::new(&canvas, draws, &|| true);
+    with_functions(&canvas, &scene, |registry| {
+        let vm = Vm::load_with_registry(bytes, registry)
+            .map_err(|error| format!("invalid bytecode: {error}"))?;
+        let mut turns = Turns {
+            vm,
+            canvas: &canvas,
+            scene: &scene,
+            draws,
+            stopped: false,
+        };
+        let limit = heap::RunLimit::thread(MAX_HEAP);
+        let end = run_to_end(&mut turns, host, TURN_STEPS, |host, wait| {
+            let left = wait.until_ns.unwrap_or(0).saturating_sub(host.now_ns());
+            window.wait(Duration::from_nanos(left), canvas.wish());
+        });
+        drop(limit);
+        if turns.stopped {
+            return Err(NO_RENDERER.into());
+        }
+        match end {
+            Ok(Exit::Failed(diagnostic)) => Err(turns.vm.diagnostic_text(&diagnostic).into()),
+            Ok(exit) => Ok(exit.process_code()),
+            Err(_) => {
+                let stuck = Diagnostic::new(Code::RuntimeInternal).at(Span(0));
+                Err(turns.vm.diagnostic_text(&stuck).into())
+            }
+        }
+    })
+}
+
+fn with_functions<R>(
+    canvas: &Canvas<'_, Window>,
+    scene: &Scene<'_, Window>,
+    body: impl FnOnce(HostRegistry<'_>) -> R,
+) -> R {
+    canvas.with_functions(|canvas| {
+        scene.with_functions(|scene| {
+            let functions = [canvas.functions(), scene.functions()].concat();
+            body(canvas.with_functions(&functions))
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    use micro_canvas::canvas::Screen;
+    use micro_canvas::fingers::Touch;
+    use micro_canvas::frame::TEXT;
+    use micro_ports::Clock;
+    use micro_testkit::FakeHost;
+    use micro_vulkan::Frames;
+
+    use super::*;
+
+    /// Runs `bytes` with a renderer on another thread that takes each frame, or
+    /// refuses it when `takes` says so, until the program ends.
+    fn play(
+        bytes: &[u8],
+        takes: impl Fn(&Window, &[u32]) -> bool + Sync,
+    ) -> (Result<i32, String>, String) {
+        let window = Window::new((400.0, 800.0), |_| {});
+        let mut host = FakeHost::new();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !window.ended() {
+                    let Some(frame) = window.peek() else {
+                        std::thread::yield_now();
+                        continue;
+                    };
+                    if takes(&window, &frame.words) {
+                        window.take_matching(&frame);
+                    } else {
+                        window.refuse(&frame);
+                    }
+                }
+            });
+            struct End<'a>(&'a Window);
+            impl Drop for End<'_> {
+                fn drop(&mut self) {
+                    self.0.end();
+                }
+            }
+            let _end = End(&window);
+            run(bytes, &mut host, &window, &|| true)
+        });
+        (result, String::from_utf8(host.stdout().to_vec()).unwrap())
+    }
+
+    const CANVAS: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
+    const SHAPES: &[u8] = include_bytes!("../../../../fixtures/ios/shapes.agcb");
+    const SCENE: &[u8] = include_bytes!("../../../../fixtures/ios/scene.agcb");
+
+    #[test]
+    fn a_program_draws_frames_and_hears_the_touches() {
+        let touched = AtomicBool::new(false);
+        let (result, output) = play(CANVAS, |window, _| {
+            // Before the first frame is taken: the second one waits for that,
+            // and the program reads the events after it.
+            if !touched.swap(true, Relaxed) {
+                window.touch(Touch::Down, 1 << 40, 1.5, 2.0);
+                window.touch(Touch::Taken, 1 << 40, 0.0, 0.0);
+            }
+            true
+        });
+        assert_eq!(result, Ok(0));
+        let touches = "Event.Down(0, 1.5, 2.0)\nEvent.Up(0, -1.0, -1.0)\nEvent.Idle\n";
+        assert_eq!(output, touches);
+    }
+
+    #[test]
+    fn a_program_goes_on_after_a_frame_that_is_not_shown() {
+        let (result, output) = play(SHAPES, |_, words| words[2] != TEXT);
+        assert_eq!((result, output.as_str()), (Ok(3), "shown\n"));
+    }
+
+    /// The renderer goes away with a frame that it did not take.
+    #[test]
+    fn a_program_ends_without_its_renderer() {
+        let window = Window::new((400.0, 800.0), |_| {});
+        let result = run(SCENE, &mut FakeHost::new(), &window, &|| {
+            window.frame_taken()
+        });
+        assert_eq!(result, Err(NO_RENDERER.to_string()));
+        let frame = window.peek().unwrap();
+        assert!(frame.scene.is_some());
+    }
+
+    /// A parked program looks for the renderer each second, however long its own
+    /// wait is, and with none at all.
+    #[test]
+    fn a_parked_program_hears_that_its_renderer_is_gone() {
+        let parked = include_bytes!("../../../../fixtures/ios/parked.agcb");
+        let (window, clock) = (Window::new((400.0, 800.0), |_| {}), StdClock::new());
+        let canvas = Canvas::new(&window, &clock, None);
+        let draws = Cell::new(true);
+        let there = || draws.get();
+        let scene = Scene::new(&canvas, &there, &|| true);
+        with_functions(&canvas, &scene, |registry| {
+            let mut turns = Turns {
+                vm: Vm::load_with_registry(parked, registry).unwrap(),
+                canvas: &canvas,
+                scene: &scene,
+                draws: &there,
+                stopped: false,
+            };
+            let mut host = FakeHost::new();
+            let mut parks = |event: bool| loop {
+                match turns.run(&mut host, TURN_STEPS) {
+                    Status::Yielded => {}
+                    Status::Waiting(wait) => {
+                        let wish = canvas.wish().unwrap();
+                        // Not the turn that each `present` ends.
+                        if wish.event != Some(Duration::ZERO) {
+                            assert_eq!(wish.event.is_some(), event);
+                            return wait.until_ns.map(|due| due - host.now_ns());
+                        }
+                    }
+                    end => panic!("{end:?}"),
+                }
+            };
+            let look = Some(LOOK.as_nanos() as u64);
+            assert_eq!(parks(true), look);
+            window.touch(Touch::Down, 1, 0.0, 0.0);
+            assert_eq!(parks(false), look);
+            draws.set(false);
+            assert!(matches!(
+                turns.run(&mut host, TURN_STEPS),
+                Status::Finished(_)
+            ));
+            assert!(turns.stopped);
+        });
+    }
+
+    #[test]
+    fn a_failure_has_its_code() {
+        let bytes = include_bytes!("../../../../fixtures/conformance/division-by-zero.agcb");
+        let failure = play(bytes, |_, _| true).0.unwrap_err();
+        assert!(failure.contains("RUNTIME-DIVISION-BY-ZERO"), "{failure}");
+        let failure = play(b"", |_, _| true).0.unwrap_err();
+        assert!(failure.starts_with("invalid bytecode"), "{failure}");
+    }
+}

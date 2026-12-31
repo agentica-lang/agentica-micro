@@ -1,0 +1,20 @@
+30 420 203040 the frame, which has no text
+70 250 203040 past the round corner
+120 300 e05040 the box with round corners
+300 450 9088a0 the clear box on it
+300 600 3078a0 the clear box alone
+180 900 f0c030 the circle
+330 960 88d048 the clear circle on it
+480 1050 208850 the clear circle alone
+700 851 ffffff the line
+330 1450 60a0ff the polygon
+150 1300 203040 past its side
+640 1270 203040 the clear corner of the sprite
+680 1600 ff0000 its red
+780 1600 00ff00 its green
+870 1600 0000ff its blue
+970 1600 ffffff its white
+630 1770 00ffff the layer
+870 1830 ff00ff
+270 1810 0000ff the cell, turned
+270 1910 ffffff its other half

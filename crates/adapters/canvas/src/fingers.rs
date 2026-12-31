@@ -2,7 +2,7 @@
 //! hears of one from its `Down` to its `Up`, with the smallest number that is
 //! free. The mouse is one too, while its button is down.
 
-use micro_canvas::event::Event;
+use crate::event::Event;
 
 /// Where a finger is that the system took away.
 const TAKEN: f32 = -1.0;
@@ -15,15 +15,15 @@ pub enum Touch {
     Taken,
 }
 
-/// The pointers of the browser that are down, each with its number, in the
+/// The pointers of the system that are down, each with its number, in the
 /// order they came down.
 #[derive(Default)]
-pub struct Fingers(Vec<(i32, i32)>);
+pub struct Fingers(Vec<(i64, i32)>);
 
 impl Fingers {
     /// What the program hears of it: nothing of a pointer that is not down. The
     /// system that takes one finger ends all of them, as `Canvas` says.
-    pub fn told(&mut self, touch: Touch, pointer: i32, x: f32, y: f32) -> Vec<Event> {
+    pub fn told(&mut self, touch: Touch, pointer: i64, x: f32, y: f32) -> Vec<Event> {
         let at = self.0.iter().position(|finger| finger.0 == pointer);
         match (touch, at) {
             (Touch::Down, None) => vec![Event::Down(self.take(pointer), x, y)],
@@ -34,7 +34,7 @@ impl Fingers {
         }
     }
 
-    fn take(&mut self, pointer: i32) -> i32 {
+    fn take(&mut self, pointer: i64) -> i32 {
         let taken = |id: &i32| self.0.iter().any(|finger| finger.1 == *id);
         let id = (0..).find(|id| !taken(id)).unwrap_or_default();
         self.0.push((pointer, id));
@@ -56,7 +56,7 @@ mod tests {
     fn a_finger_has_the_smallest_free_number_until_it_is_up() {
         use Event::{Down, Move, Up};
         let mut fingers = Fingers::default();
-        let rows: [(Touch, i32, &[Event]); 14] = [
+        let rows: [(Touch, i64, &[Event]); 14] = [
             (Touch::Move, 70, &[]),
             (Touch::Down, 70, &[Down(0, 1.0, 2.0)]),
             (Touch::Down, 70, &[]),
