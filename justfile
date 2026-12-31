@@ -558,7 +558,8 @@ ios-simulator-check:
     away() {
         local log=$out/$1.stderr said=$out/$1.stdout drawn=1 before
         for time in 1 2; do
-            xcrun simctl launch "$device" com.apple.Preferences
+            # Its own failure is no matter: the log says whether ours is hidden.
+            xcrun simctl launch "$device" com.apple.Preferences || true
             says 'ios: hidden' "$log" $time
             # The turn that was on its way may end.
             sleep 1

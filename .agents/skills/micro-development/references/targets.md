@@ -103,8 +103,8 @@ does what Android does when the app is hidden (`micro_ios_hide`): all fingers
 end with `Up(id, -1.0, -1.0)`, the program stands still from its next turn on,
 and the renderer finishes its frame and gives the layer back. This blocks the
 main thread for 2 seconds at most; a frame that takes longer costs one new
-device on the way back. Then the renderer gets the layer again, draws the last
-frame, and the program goes on. It has no event for this. Its clock ran
+device on the way back. Once the app is active the renderer gets the layer again
+and draws the last frame, and the program goes on. It has no event for this. Its clock ran
 meanwhile, but not while the phone slept, as on Android: a timer that is due
 fires at once. When the program is over there is no renderer, and its picture
 stays in the layer.

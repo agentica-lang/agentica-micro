@@ -157,7 +157,8 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     micro_ios_hide(true);
 }
 
-- (void)sceneWillEnterForeground:(UIScene *)scene {
+// Apple asks to use the GPU again from here on, not before.
+- (void)sceneDidBecomeActive:(UIScene *)scene {
     micro_ios_hide(false);
 }
 

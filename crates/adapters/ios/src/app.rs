@@ -214,7 +214,7 @@ unsafe extern "C" fn micro_ios_start(
 extern "C" fn micro_ios_hide(hidden: bool) {
     let Some(shown) = SHOWN.get() else { return };
     let window = &shown.window;
-    // iOS says that the app is visible as it starts, too.
+    // The app is active also as it starts, and after a look at the notifications.
     if window.hidden() == hidden {
         return;
     }
