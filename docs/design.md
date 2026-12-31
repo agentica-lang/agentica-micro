@@ -26,10 +26,12 @@ The core is `no_std`. It uses Rust without the standard library, and only
 `alloc`, the part that allows heap memory.
 
 ```text
-  adapters    native  wasi  browser  esp32s3  pico  android  board  canvas  link
-  (outside)   one crate per target: a host, an entry point, the wait;
+  adapters    native  wasi  browser  esp32s3  pico  android
+  (outside)   board  canvas  vulkan  link
+              one crate per target: a host, an entry point, the wait;
               board: the host modules that the boards share;
               canvas: the module Canvas, for each screen;
+              vulkan: the renderer of Canvas and Scene;
               link: pipes, the Link host module and its loop
                           | depend inward
                           v

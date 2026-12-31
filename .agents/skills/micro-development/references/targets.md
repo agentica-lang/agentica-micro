@@ -206,23 +206,23 @@ back.
 The Vulkan backend (spike card #1946, Canvas backend card #1947)
 presents `Canvas` frames from a SurfaceView under the screen, over
 a swapchain the Rust render thread owns. It is a crate of its own,
-`crates/adapters/vulkan/`, and the files below with no other folder are in its
-`src/`. Hand FFI to the NDK `libvulkan.so` (`lib.rs`), no new dependency (`ash`
+`crates/adapters/vulkan/`. In this section `vulkan/`, `canvas/src/` and
+`android/src/` are folders of `crates/adapters/`. Hand FFI to the NDK `libvulkan.so` (`vulkan/src/lib.rs`), no new dependency (`ash`
 rejected: approval and size for one swapchain, so only the tests have it). It
-knows nothing of Java: `jni.rs` of the Android adapter gives `gpu_window` the
+knows nothing of Java: `android/src/jni.rs` gives `gpu_window` the
 `Window`, the `Frames` (which `Surface` is) and `App`, with the log and the pen
 of the texts. A test on the PC compares the structs, functions and
-numbers with those of `ash` (`renderer/declarations.rs`): a new one needs
-its row there. It does not see numbers in the arguments of a call or in
+numbers with those of `ash` (`vulkan/src/renderer/declarations.rs`): a new one
+needs its row there. It does not see numbers in the arguments of a call or in
 locals: give them a constant.
-`gpu.rs` of `crates/adapters/canvas/` is the pure
+`canvas/src/gpu.rs` is the pure
 half: it decodes the frame's words into one batch of quads, the
 instances of one buffer: a shape, a sprite (atlas source rect, rotation
 about the destination centre, tint) or a triangle of a polygon (by
 ear-clipping) each. A
 circle, a line and a rounded rect are the same box with round corners:
-`canvas.frag` works out how much of a pixel it covers, so their edges
-are smooth, as those of the Java painter. Those of a plain rect and of
+`canvas.frag` (in `vulkan/shaders/`) works out how much of a pixel it covers,
+so their edges are smooth, as those of the Java painter. Those of a plain rect and of
 a polygon are hard, so two that touch show no seam. The quads are
 grouped into runs by texture, with the texture cache's bookkeeping
 (bounded: 1,024 textures, 24 MiB, least-recently-used eviction that
@@ -233,8 +233,8 @@ shapes: on the Adreno 508 a pixel of `canvas.frag` costs 2.5 times one of
 a color alone, also where a shape covers it whole, and a branch in the
 shader does not change that. So a plain rect or the middle of a box, from
 40,000 pixels of the screen on, is a run of its own (`Part` in
-`gpu.rs`) with `plain.frag`, and the rim of that box another one. Both
-have `large.vert`: with its lines in `canvas.vert` a frame of small shapes lost
+`canvas/src/gpu.rs`) with `plain.frag`, and the rim of that box another one.
+Both have `large.vert`: with its lines in `canvas.vert` a frame of small shapes lost
 4 %. A change of pipeline costs 30 to 50 us of the GPU, as each tile
 repeats it, so smaller parts lose. That GPU lowers its clock when a frame
 leaves it time: compare the times of `vkCmdWriteTimestamp` only between
@@ -246,16 +246,16 @@ frame by each painter in turn. For the cost, `crowd.agcb` logs a line for a
 normal frame, for that one behind a menu and behind a card of buttons, and for
 a heavy frame, with each painter. A resize recreates the swapchain at the
 pixel size; the program still sees dp. On a turned screen the images keep the
-sides of the panel and the vertices are drawn turned (`Turn` in `gpu.rs`),
-so Android has nothing to turn or stretch. To check it, use a scene with
+sides of the panel and the vertices are drawn turned (`Turn` in
+`canvas/src/gpu.rs`), so Android has nothing to turn or stretch. To check it, use a scene with
 another shape in each corner, both landscape sides and upside down: a
 symmetric one hides a turn. The log has the size and the turn of the images,
 and `dumpsys SurfaceFlinger` says `DEVICE` for the surface when the GPU does
 not compose it.
 
 A program whose frames take almost a refresh gets a second frame in flight
-(`Pace` in `lib.rs`, `renderer/flight.rs`): the next one is made while
-the GPU ends the last. It is not for all, as a light frame would then show 13
+(`Pace` in `vulkan/src/lib.rs`, and `vulkan/src/renderer/flight.rs`): the next
+one is made while the GPU ends the last. It is not for all, as a light frame would then show 13
 ms later, and the choice has to last: made for each frame, the program goes in
 steps of 3 and 31 ms at a steady 60 frames a second, which no count of frames
 shows. To see it, give each present an id with `VK_GOOGLE_display_timing`, and
@@ -283,7 +283,7 @@ Vulkan, no usable format) turns the mode off until the program asks again
 or a new run begins, so unsupported devices always run.
 
 Some failures get one more try first, with the last frame shown again
-(`recovery.rs` decides, `recover` does it): a lost surface or a late
+(`vulkan/src/recovery.rs` decides, `recover` does it): a lost surface or a late
 frame gets a new surface and swapchain, a lack of memory also frees the images,
 texts and meshes, and a lost device gets a new `Renderer`, which takes only the
 window from the old one. The second failure in a row turns the mode off: with no
@@ -294,13 +294,13 @@ failure waits in `Renderer::broken` until the commands were read, so a window
 that went away is seldom used; Android then says that the surface is lost or
 that the window is in use. What the swapchain had is destroyed after a wait for
 the device. To try it, build with `just android PROGRAM aarch64 faults` and set
-the property `debug.agentica.fault` (`renderer/fault.rs` has its form):
-`vkQueueSubmit,-4,2;1` is two lost devices in a row. In that build the 10
+the property `debug.agentica.fault` (`vulkan/src/renderer/fault.rs` has its
+form): `vkQueueSubmit,-4,2;1` is two lost devices in a row. In that build the 10
 seconds are 1.
 
 The log has the GPU, its driver and its Vulkan when the renderer starts, and the
 reason of each failure with the call and its `VkResult` by name
-(`renderer/fault.rs`): a new call goes through `failed!`.
+(`vulkan/src/renderer/fault.rs`): a new call goes through `failed!`.
 
 Polygon work is bounded too: past 2,048 points a polygon is refused,
 and the segment-crossing check that catches crossed polygons runs only
@@ -310,7 +310,7 @@ outline).
 
 The view of Java lies over the surface of Vulkan, so a change of
 painter is a matter of when that view is clear: `Front` in
-`src/surface.rs` counts its looks, one a refresh. Java takes a refused
+`android/src/surface.rs` counts its looks, one a refresh. Java takes a refused
 frame one look after the last one of Vulkan. Vulkan then waits until the
 metrics of the window (`MainActivity.told`) say that the frame is on the screen,
 or for a second, and one look more. The view clears once there is a new frame
@@ -324,8 +324,8 @@ that: it comes before the GPU ends, and so do the metrics before Android 12.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
 of a mesh and the axes) travel in the frame beside its words, so the Java
-painter never sees them. `scene.rs` is the host module, `mesh.rs` checks
-the bytes, `space.rs` has the matrices, and `renderer/scene.rs`
+painter never sees them. In `vulkan/src/`, `scene.rs` is the host module,
+`mesh.rs` checks the bytes, `space.rs` has the matrices, and `renderer/scene.rs`
 draws. The first frame with a mesh makes a second render pass, with a depth
 buffer, for the images of the swapchain; it goes away with them, so it follows
 their size and turn. In that pass the meshes come first and the shapes of
@@ -359,7 +359,7 @@ and set `debug.vulkan.layers` to `VK_LAYER_KHRONOS_validation`.
 
 The texts are quads too, in the order of the calls. `Letters.java` writes each
 new one, white, with the same `Paint` settings as the Java painter, and
-`letters.rs`, beside `gpu.rs`, keeps it by its bytes and size in one image of
+`canvas/src/letters.rs` keeps it by its bytes and size in one image of
 2048 by 1024, which the quads sample with the color as the tint. One with an
 emoji, which has colors of its own, is written again for each color. Each digit
 is apart, so a
