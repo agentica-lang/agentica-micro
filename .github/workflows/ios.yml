@@ -47,10 +47,6 @@ jobs:
       - name: Run the programs in the simulator
         run: just ios-simulator-check
 
-      - name: Trials
-        if: always()
-        run: bash try.sh
-
       - name: Crash reports
         if: always()
         run: find ~/Library/Logs/DiagnosticReports -name 'AgenticaMicro*' -exec cp {} target/ios/check/ \; || true

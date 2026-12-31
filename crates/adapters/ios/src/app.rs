@@ -79,16 +79,6 @@ unsafe extern "C" fn micro_ios_start(
             if !(0..REQUESTS).any(|_| micro_vulkan::set_enabled(true)) {
                 return Err(NO_RENDERER.into());
             }
-            let trial = std::env::var("MICRO_TRY").unwrap_or_default();
-            if trial == "panic" {
-                panic!("trial");
-            }
-            if trial.starts_with("gone") {
-                std::thread::spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_secs(3));
-                    micro_vulkan::set_enabled(false);
-                });
-            }
             let mut host = HostedHost::new(NoStdin);
             run(&program, &mut host, window, &micro_vulkan::wanted)
         };
@@ -97,7 +87,7 @@ unsafe extern "C" fn micro_ios_start(
         window.end();
         // One that draws ends after the last frame. One that gave up goes on
         // looking for a window until its run is over.
-        if !micro_vulkan::wanted() && std::env::var("MICRO_TRY").as_deref() != Ok("gone-no-reset") {
+        if !micro_vulkan::wanted() {
             micro_vulkan::reset();
         }
         match end {

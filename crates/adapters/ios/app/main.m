@@ -84,19 +84,6 @@ void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
     only.windowScene = (UIWindowScene *)scene;
     self.window = only;
     [only makeKeyAndVisible];
-    static BOOL again;
-    if (!again && getenv("MICRO_TRY") && !strcmp(getenv("MICRO_TRY"), "again")) {
-        again = YES;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            fprintf(stderr, "trial: no scene\n");
-            self.window.windowScene = nil;
-            self.window = nil;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                fprintf(stderr, "trial: another scene\n");
-                [[SceneDelegate new] scene:scene willConnectToSession:session options:options];
-            });
-        });
-    }
 }
 
 @end
