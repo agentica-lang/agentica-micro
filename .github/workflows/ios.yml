@@ -6,9 +6,6 @@ on:
   workflow_dispatch:
   schedule:
     - cron: '0 4 * * 0'
-  # TEMPORARY
-  push:
-    branches: [ios-adapter]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
