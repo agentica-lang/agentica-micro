@@ -6,6 +6,7 @@
 // `src/app.rs` has the other side.
 void micro_ios_start(const uint8_t *program, size_t length, void *layer, float width, float height, float density);
 void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
+void micro_ios_hide(bool hidden);
 
 // `Bounds` in `src/letters.rs`.
 struct Bounds {
@@ -101,6 +102,8 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     // Retained and never let go, as the renderer may use it until the end.
     micro_ios_start(program.bytes, program.length, (void *)CFBridgingRetain(layer),
                     size.width, size.height, density);
+    // Its scene said so before there was a program.
+    if (self.window.windowScene.activationState == UISceneActivationStateBackground) micro_ios_hide(true);
 }
 
 - (void)send:(NSSet<UITouch *> *)touches kind:(size_t)kind {
@@ -149,6 +152,16 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     only.windowScene = (UIWindowScene *)scene;
     self.window = only;
     [only makeKeyAndVisible];
+}
+
+// Before it returns, as then iOS takes the GPU away.
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+    micro_ios_hide(true);
+}
+
+// Apple asks to use the GPU again from here on, not before.
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    micro_ios_hide(false);
 }
 
 @end

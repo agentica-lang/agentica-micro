@@ -28,6 +28,7 @@ struct State {
     /// The one that the renderer took last.
     last: Option<Arc<Frame>>,
     refused: bool,
+    hidden: bool,
     ended: bool,
 }
 
@@ -62,9 +63,40 @@ impl Window {
         self.changed.notify_all();
     }
 
+    /// The app goes to the background, where iOS ends all touches, or comes
+    /// back.
+    pub fn hide(&self, hidden: bool) {
+        let state = &mut *self.lock();
+        state.hidden = hidden;
+        if hidden {
+            for event in state.fingers.taken() {
+                state.events.push(event);
+            }
+        }
+        self.changed.notify_all();
+    }
+
+    pub fn hidden(&self) -> bool {
+        self.lock().hidden
+    }
+
+    /// Blocks while the app is hidden.
+    pub fn wait_visible(&self) {
+        drop(
+            self.changed
+                .wait_while(self.lock(), |state| state.hidden)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+
     /// The program is over: its last frame stays.
     pub fn end(&self) {
         self.lock().ended = true;
+    }
+
+    /// As `ended`, also when its last frame waits for a renderer.
+    pub fn over(&self) -> bool {
+        self.lock().ended
     }
 
     /// Blocks until `limit` is up or the wish comes true.
@@ -203,6 +235,10 @@ mod tests {
         assert!(!window.ended());
         window.take_matching(&shown).unwrap();
         assert!(window.ended());
+        // As a renderer that gives up does.
+        window.show_again();
+        assert!(window.over() && !window.ended());
+        window.take_matching(&shown).unwrap();
         let next = present(4);
         window.show_again();
         window.refuse(&shown);

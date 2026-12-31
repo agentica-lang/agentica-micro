@@ -21,6 +21,7 @@ pub const NO_RENDERER: &str = "Vulkan does not draw, and nothing else does here"
 
 struct Turns<'a, 'b> {
     vm: Vm<'b>,
+    window: &'a Window,
     canvas: &'a Canvas<'a, Window>,
     scene: &'a Scene<'a, Window>,
     draws: &'a dyn Fn() -> bool,
@@ -29,6 +30,7 @@ struct Turns<'a, 'b> {
 
 impl<H: Host> Run<H> for Turns<'_, '_> {
     fn run(&mut self, host: &mut H, budget: u32) -> Status {
+        self.window.wait_visible();
         if !(self.draws)() {
             self.stopped = true;
             return Status::Finished(Exit::Code(1));
@@ -77,6 +79,7 @@ pub fn run<H: Host>(
             .map_err(|error| format!("invalid bytecode: {error}"))?;
         let mut turns = Turns {
             vm,
+            window,
             canvas: &canvas,
             scene: &scene,
             draws,
@@ -129,6 +132,15 @@ mod tests {
 
     use super::*;
 
+    /// The window ends with the run, also when it panics.
+    struct End<'a>(&'a Window);
+
+    impl Drop for End<'_> {
+        fn drop(&mut self) {
+            self.0.end();
+        }
+    }
+
     /// Runs `bytes` with a renderer on another thread that takes each frame, or
     /// refuses it when `takes` says so, until the program ends.
     fn play(
@@ -151,12 +163,6 @@ mod tests {
                     }
                 }
             });
-            struct End<'a>(&'a Window);
-            impl Drop for End<'_> {
-                fn drop(&mut self) {
-                    self.0.end();
-                }
-            }
             let _end = End(&window);
             run(bytes, &mut host, &window, &|| true)
         });
@@ -164,6 +170,7 @@ mod tests {
     }
 
     const CANVAS: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
+    const TOUCHES: &str = "Event.Down(0, 1.5, 2.0)\nEvent.Up(0, -1.0, -1.0)\nEvent.Idle\n";
     const SHAPES: &[u8] = include_bytes!("../../../../fixtures/ios/shapes.agcb");
     const SCENE: &[u8] = include_bytes!("../../../../fixtures/ios/scene.agcb");
 
@@ -180,8 +187,44 @@ mod tests {
             true
         });
         assert_eq!(result, Ok(0));
-        let touches = "Event.Down(0, 1.5, 2.0)\nEvent.Up(0, -1.0, -1.0)\nEvent.Idle\n";
-        assert_eq!(output, touches);
+        assert_eq!(output, TOUCHES);
+    }
+
+    /// The app goes to the background in the first turn, with a finger down, and
+    /// comes back once its frame is taken: no other turn starts before that.
+    #[test]
+    fn a_hidden_program_stands_still_and_its_touches_end() {
+        let window = Window::new((400.0, 800.0), |_| {});
+        let (first, ran_hidden) = (Cell::new(true), Cell::new(false));
+        let draws = || {
+            ran_hidden.set(ran_hidden.get() || window.hidden());
+            if first.replace(false) {
+                window.touch(Touch::Down, 1, 1.5, 2.0);
+                window.hide(true);
+            }
+            true
+        };
+        let mut host = FakeHost::new();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut frames = 0;
+                while !window.ended() {
+                    std::thread::yield_now();
+                    let Some(frame) = window.peek() else { continue };
+                    window.take_matching(&frame);
+                    frames += 1;
+                    if frames == 1 {
+                        (0..10_000).for_each(|_| std::thread::yield_now());
+                        window.hide(false);
+                    }
+                }
+            });
+            let _end = End(&window);
+            run(CANVAS, &mut host, &window, &draws)
+        });
+        assert!(!ran_hidden.into_inner());
+        assert_eq!(result, Ok(0));
+        assert_eq!(host.stdout(), TOUCHES.as_bytes());
     }
 
     #[test]
@@ -215,6 +258,7 @@ mod tests {
         with_functions(&canvas, &scene, |registry| {
             let mut turns = Turns {
                 vm: Vm::load_with_registry(parked, registry).unwrap(),
+                window: &window,
                 canvas: &canvas,
                 scene: &scene,
                 draws: &there,

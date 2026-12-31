@@ -195,8 +195,8 @@ host module Canvas
   ##   `present_waits(true)`.
   ## - Two frames may come close together: advance time by the clock, not by
   ##   counting frames.
-  ## - On Android, while the app is hidden the program stands still, and the
-  ##   waiting frame shows when it is back.
+  ## - On Android and iOS, while the app is hidden the program stands still,
+  ##   and the waiting frame shows when it is back.
   ## - The last frame of a program that ends is shown. These are not: one whose
   ##   `present` is cancelled, or cut by the end of the program, while the one
   ##   before still waits; and one that waits when the program fails, as the

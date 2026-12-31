@@ -1,5 +1,6 @@
 # Lit cubes that hide each other, a part joined to one, and a shape of Canvas
-# over them, for the check in the simulator. It draws until the app is closed.
+# over them, for the check in the simulator. It draws until the app is closed,
+# and says so about each second.
 import {Canvas} from "../../boards/android/canvas"
 import {Scene} from "../../boards/android/scene"
 
@@ -18,7 +19,7 @@ def main() -> Void
     Canvas.rect(40.0, 100.0, 120.0, 60.0, 12.0, 0x80FFFFFF)
     Canvas.present()
     frames = frames + 1
-    if frames == 60
+    if frames % 60 == 0
       puts("shown")
     end
   end
