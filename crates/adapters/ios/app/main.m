@@ -20,16 +20,16 @@ void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize size = self.bounds.size;
-    if (started || size.width == 0) return;
+    if (started || size.width == 0 || !self.window) return;
     started = YES;
     self.multipleTouchEnabled = YES;
     NSString *path = [NSBundle.mainBundle pathForResource:@"program" ofType:@"agcb"];
     NSData *program = [NSData dataWithContentsOfFile:path];
-    if (!program) {
-        fprintf(stderr, "ios: the app has no program.agcb\n");
+    if (program.length == 0) {
+        fprintf(stderr, "ios: the app has no program.agcb, or an empty one\n");
         return;
     }
-    CGFloat density = UIScreen.mainScreen.scale;
+    CGFloat density = self.traitCollection.displayScale;
     CAMetalLayer *layer = (CAMetalLayer *)self.layer;
     layer.contentsScale = density;
     layer.drawableSize = CGSizeMake(size.width * density, size.height * density);
@@ -64,22 +64,32 @@ void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
 
 @end
 
-@interface App : UIResponder <UIApplicationDelegate>
+@interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
 
-@implementation App
+@implementation SceneDelegate
 
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    UIViewController *controller = [UIViewController new];
-    controller.view = [Screen new];
-    controller.view.backgroundColor = UIColor.blackColor;
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    // iOS may drop a hidden scene and connect another one later: that one shows
+    // the same view, with the program that runs in it.
+    static UIViewController *controller;
+    if (!controller) {
+        controller = [UIViewController new];
+        controller.view = [Screen new];
+        controller.view.backgroundColor = UIColor.blackColor;
+    }
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = controller;
     [self.window makeKeyAndVisible];
-    return YES;
 }
 
+@end
+
+@interface App : UIResponder <UIApplicationDelegate>
+@end
+
+@implementation App
 @end
 
 int main(int argc, char **argv) {

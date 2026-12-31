@@ -1,6 +1,7 @@
 //! The calls from the app (`app/main.m`), all on the main thread.
 
 use std::ffi::c_void;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 
 use micro_canvas::fingers::Touch;
@@ -18,11 +19,14 @@ const REQUESTS: u32 = 10;
 
 struct Layer(*mut c_void);
 
-// SAFETY: the layer is never let go (`micro_ios_start`), and only the renderer
-// uses it from here on.
+// SAFETY: the layer is never let go (`micro_ios_start`), and the count of an
+// object of Objective-C is atomic. The renderer draws in it on its own thread
+// while UIKit places it on the main one: Core Animation keeps its layers sound
+// when several threads call them (`CATransaction.lock`). `main.m` sets the size
+// and the scale before this, and does not touch them again.
 unsafe impl Send for Layer {}
 
-// SAFETY: as above.
+// SAFETY: it is the same `CAMetalLayer` each time, and it is never let go.
 unsafe impl micro_vulkan::Window for Layer {
     fn handle(&self) -> *mut c_void {
         self.0
@@ -56,6 +60,9 @@ unsafe extern "C" fn micro_ios_start(
     height: f32,
     density: f32,
 ) {
+    if program.is_null() || length == 0 {
+        return log("ios: the program is empty");
+    }
     let window = Window::new((width, height), log);
     if WINDOW.set(window).is_err() {
         return log("ios: a program runs already");
@@ -68,13 +75,21 @@ unsafe extern "C" fn micro_ios_start(
     let layer = Box::new(Layer(layer));
     micro_vulkan::gpu_window(layer, pixels(width), pixels(height), window, app);
     std::thread::spawn(move || {
-        let end = if (0..REQUESTS).any(|_| micro_vulkan::set_enabled(true)) {
+        let running = || {
+            if !(0..REQUESTS).any(|_| micro_vulkan::set_enabled(true)) {
+                return Err(NO_RENDERER.into());
+            }
             let mut host = HostedHost::new(NoStdin);
             run(&program, &mut host, window, &micro_vulkan::wanted)
-        } else {
-            Err(NO_RENDERER.into())
         };
+        let end = catch_unwind(AssertUnwindSafe(running))
+            .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
         window.end();
+        // One that draws ends after the last frame. One that gave up goes on
+        // looking for a window until its run is over.
+        if !micro_vulkan::wanted() {
+            micro_vulkan::reset();
+        }
         match end {
             Ok(code) => log(&format!("ios: the program ended with code {code}")),
             Err(text) => log(&format!("ios: the program failed: {text}")),

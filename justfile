@@ -499,7 +499,7 @@ ios PROGRAM SDK="iphonesimulator":
     echo "$app: $(stat -f %z "$app/AgenticaMicro") bytes of code"
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
-# pixels of each program of fixtures/ios. The pictures and the logs stay in
+# pixels of `shapes` and `scene` of fixtures/ios. The pictures and the logs stay in
 # target/ios/check. Needs a Mac with Xcode; CI runs it by hand and weekly.
 ios-simulator-check:
     #!/usr/bin/env bash
@@ -530,9 +530,9 @@ ios-simulator-check:
         grep -qx shown "$out/$1.stdout"
         grep -qxF 'vulkan: presenting Canvas (FIFO)' "$out/$1.stderr"
         python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$1.pixels"
-        # An app that crashed is not there.
+        # One that crashed has no number of a process.
         xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
-        grep -F "$id" "$out/$1.apps"
+        grep -E "^[0-9]+[[:space:]].*$id" "$out/$1.apps"
     }
     check shapes
     test "$(grep -c '^ios: a frame is not shown' "$out/shapes.stderr")" = 1

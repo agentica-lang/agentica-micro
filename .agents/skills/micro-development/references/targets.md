@@ -104,11 +104,12 @@ libraries inside MoltenVK are still to be checked.
 The Metal of the simulator stops an app that writes a texture in an argument
 buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
-`just ios-simulator-check` runs each program of `fixtures/ios/` in a simulator
-that it makes and deletes, and compares pixels of the pictures; `ios.yml` does it
-by hand and weekly. Nothing there touches the screen: the tests on the PC start
-at `Window::touch`. For a new picture look at it first, then write its
-`.pixels`. The place of a pixel is that of an iPhone 17, with 3 in each point.
+`just ios-simulator-check` runs `shapes` and `scene` of `fixtures/ios/` in a
+simulator that it makes and deletes, and compares pixels of the pictures;
+`ios.yml` does it by hand and weekly. Nothing there touches the screen: the
+tests on the PC start at `Window::touch`. For a new picture look at it first,
+then write its `.pixels`. The place of a pixel is that of an iPhone 17, with 3
+in each point.
 
 ## ESP32-S3
 

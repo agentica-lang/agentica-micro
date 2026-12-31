@@ -117,9 +117,12 @@ fn with_functions<R>(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use micro_canvas::canvas::Screen;
     use micro_canvas::fingers::Touch;
     use micro_canvas::frame::TEXT;
+    use micro_ports::Clock;
     use micro_testkit::FakeHost;
     use micro_vulkan::Frames;
 
@@ -192,6 +195,52 @@ mod tests {
         assert_eq!(result, Err(NO_RENDERER.to_string()));
         let frame = window.peek().unwrap();
         assert!(frame.scene.is_some());
+    }
+
+    /// A parked program looks for the renderer each second, however long its own
+    /// wait is, and with none at all.
+    #[test]
+    fn a_parked_program_hears_that_its_renderer_is_gone() {
+        let parked = include_bytes!("../../../../fixtures/ios/parked.agcb");
+        let (window, clock) = (Window::new((400.0, 800.0), |_| {}), StdClock::new());
+        let canvas = Canvas::new(&window, &clock, None);
+        let draws = Cell::new(true);
+        let there = || draws.get();
+        let scene = Scene::new(&canvas, &there, &|| true);
+        with_functions(&canvas, &scene, |registry| {
+            let mut turns = Turns {
+                vm: Vm::load_with_registry(parked, registry).unwrap(),
+                canvas: &canvas,
+                scene: &scene,
+                draws: &there,
+                stopped: false,
+            };
+            let mut host = FakeHost::new();
+            let mut parks = |event: bool| loop {
+                match turns.run(&mut host, TURN_STEPS) {
+                    Status::Yielded => {}
+                    Status::Waiting(wait) => {
+                        let wish = canvas.wish().unwrap();
+                        // Not the turn that each `present` ends.
+                        if wish.event != Some(Duration::ZERO) {
+                            assert_eq!(wish.event.is_some(), event);
+                            return wait.until_ns.map(|due| due - host.now_ns());
+                        }
+                    }
+                    end => panic!("{end:?}"),
+                }
+            };
+            let look = Some(LOOK.as_nanos() as u64);
+            assert_eq!(parks(true), look);
+            window.touch(Touch::Down, 1, 0.0, 0.0);
+            assert_eq!(parks(false), look);
+            draws.set(false);
+            assert!(matches!(
+                turns.run(&mut host, TURN_STEPS),
+                Status::Finished(_)
+            ));
+            assert!(turns.stopped);
+        });
     }
 
     #[test]
