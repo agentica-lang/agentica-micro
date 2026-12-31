@@ -629,11 +629,13 @@ impl Renderer {
                     continue;
                 };
                 let buffers = [made.buffer.handle, instances.handle];
-                vkCmdBindVertexBuffers(self.now.commands, 0, 2, buffers.as_ptr(), [0, 0].as_ptr());
+                // Not a first instance, as in the draw of the shapes.
+                let offsets = [0, u64::from(run.first) * size_of::<Instance>() as u64];
+                vkCmdBindVertexBuffers(self.now.commands, 0, 2, buffers.as_ptr(), offsets.as_ptr());
                 let start = mesh.index_start() as u64;
                 vkCmdBindIndexBuffer(self.now.commands, made.buffer.handle, start, INDEX_16);
                 let indexes = mesh.indexes() as u32;
-                vkCmdDrawIndexed(self.now.commands, indexes, run.count, 0, 0, run.first);
+                vkCmdDrawIndexed(self.now.commands, indexes, run.count, 0, 0, 0);
             }
         }
     }
