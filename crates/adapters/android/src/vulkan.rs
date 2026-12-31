@@ -3630,10 +3630,9 @@ mod renderer {
                 if let Some((scene, target)) = target {
                     self.draw_scene(scene, target, swapchain);
                 }
-                let offset = 0u64;
-                vkCmdBindVertexBuffers(self.now.commands, 0, 1, &quads.handle, &offset);
                 // A change of either has its cost in each tile of the GPU.
                 let (mut pipeline, mut set) = (NULL, NULL);
+                let mut bound = None;
                 for (run, own) in batch.runs.iter().zip(run_sets.iter()) {
                     let (wanted, layout) = canvas.of(run.part);
                     if pipeline != wanted {
@@ -3645,8 +3644,14 @@ mod renderer {
                         let none = std::ptr::null();
                         vkCmdBindDescriptorSets(self.now.commands, 0, layout, 0, 1, &set, 0, none);
                     }
+                    // Not a first instance: some Metal devices have none.
+                    if bound != Some(run.first) {
+                        bound = Some(run.first);
+                        let offset = u64::from(run.first) * Quad::SIZE as u64;
+                        vkCmdBindVertexBuffers(self.now.commands, 0, 1, &quads.handle, &offset);
+                    }
                     let (first, vertices) = run.part.vertices();
-                    vkCmdDraw(self.now.commands, vertices, run.count, first, run.first);
+                    vkCmdDraw(self.now.commands, vertices, run.count, first, 0);
                 }
                 vkCmdEndRenderPass(self.now.commands);
                 if timed {
