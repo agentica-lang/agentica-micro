@@ -215,6 +215,12 @@ nothing of Java: `android/src/jni.rs` gives `gpu_window` the `Window`, the
 A test on the PC compares the structs, functions and numbers with those of `ash`
 (`vulkan/src/renderer/declarations.rs`): a new one needs its row there. It does
 not see numbers in the arguments of a call or in locals: give them a constant.
+What the platforms do not share (the surface, its function and the extensions)
+is in `android.rs` and `metal.rs` of `vulkan/src/renderer/`, with the same names
+in both; the tests on the PC compare the two. `metal.rs` is for MoltenVK, which
+nothing here links yet. After a change of the crate run `just ios-check`: it
+checks the types for iOS, and also finds code that nothing uses, which the lint
+of the PC does not see in this crate.
 `canvas/src/gpu.rs` is the pure
 half: it decodes the frame's words into one batch of quads, the
 instances of one buffer: a shape, a sprite (atlas source rect, rotation

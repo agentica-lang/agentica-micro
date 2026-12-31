@@ -3,9 +3,11 @@
 //! host module `Scene` (`scene`), with its `mesh` format and the arithmetic of
 //! `space`.
 //!
-//! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`,
-//! no new dependency (`ash` was rejected for one swapchain).
-//! `unsafe` lives only in `renderer`, here and in its folder.
+//! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`, or on iOS
+//! to a library that the app links, with no new dependency (`ash` was
+//! rejected for one swapchain).
+//! `unsafe` lives only in `renderer`, here and in its folder. What is of one
+//! platform is in `renderer/android.rs` and `renderer/metal.rs`.
 //!
 //! What is of the app around it comes with the window (`gpu_window`): the
 //! `Window` itself, the `Frames` to draw, and the calls of `App`.
@@ -34,9 +36,13 @@
 //! faster waits in its next `present`.
 
 #![deny(unsafe_code)]
+// Elsewhere only the tests use the renderer.
+#![cfg_attr(
+    not(any(target_os = "android", target_os = "ios")),
+    allow(dead_code, unused_imports)
+)]
 
 mod mesh;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod recovery;
 pub mod scene;
 mod space;
@@ -47,7 +53,6 @@ use std::time::Duration;
 
 use micro_canvas::{canvas, frame, gpu, letters};
 
-#[cfg_attr(not(target_os = "android"), allow(unused_imports))]
 pub(crate) use crate::gpu::{Batch, Quad};
 use crate::letters::Pen;
 use crate::scene::Frame;
@@ -55,7 +60,6 @@ use crate::scene::Frame;
 /// Where the frames of the program are, and what the renderer says of them.
 /// One waits at a time, and the painter of the app draws those that the
 /// renderer refuses.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub trait Frames: Sync {
     /// The sides that the program sees.
     fn size(&self) -> (f32, f32);
@@ -82,7 +86,6 @@ pub trait Frames: Sync {
 
 /// What the renderer asks of the app, on its own thread.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct App {
     pub log: fn(&str),
     /// Asked for once, when the thread starts, and dropped as it ends. With
@@ -114,23 +117,19 @@ fn next_set_token() -> u64 {
     SET_TOKEN.fetch_add(1, Ordering::SeqCst) + 1
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 fn set_token_current(token: u64) -> bool {
     token == SET_TOKEN.load(Ordering::SeqCst)
 }
 
 /// Swapchain usage and vertex-buffer usage (pinned NDK values).
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const USAGE_COLOR_ATTACHMENT: u32 = 0x10;
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const USAGE_VERTEX_BUFFER: u32 = 0x80;
 
 /// Component mapping for texture image views: `IDENTITY` (0) for
 /// every channel. The swizzle enum is IDENTITY=0, ZERO=1, ONE=2,
 /// R=3, G=4, B=5, A=6 — writing [0, 1, 2, 3] thinking R, G, B, A
 /// zeroes G and forces B to 1.0 on every sampled texel.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) const TEXTURE_COMPONENTS: [i32; 4] = [0, 0, 0, 0];
 
 /// Picks a surface format as (format, color space). The Canvas words
@@ -138,7 +137,6 @@ pub(crate) const TEXTURE_COMPONENTS: [i32; 4] = [0, 0, 0, 0];
 /// space wins: an SRGB format would convert them a second time. A
 /// lone UNDEFINED format is a wildcard and is answered before any
 /// search can shadow it; `None` means no usable format (fallback).
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn choose_format(formats: &[(i32, i32)]) -> Option<(i32, i32)> {
     const UNDEFINED: i32 = 0;
     const SRGB_NONLINEAR: i32 = 0;
@@ -164,7 +162,6 @@ pub(crate) fn choose_format(formats: &[(i32, i32)]) -> Option<(i32, i32)> {
 /// screen. Each change of mind makes a step of the program too short or too
 /// long, so it takes several frames to go on and many to go back.
 #[derive(Debug)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) struct Pace {
     two: bool,
     /// How many of the last frames in a row spoke for the other way.
@@ -174,7 +171,6 @@ pub(crate) struct Pace {
     share: f32,
 }
 
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 impl Pace {
     /// Over this share a second frame helps, and under the other one is enough.
     const FULL: f32 = 0.88;
@@ -209,7 +205,6 @@ impl Pace {
 
 /// The steps of a clock of so many bits between two times. `None` when the
 /// second one is not after the first.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn ticks([from, to]: [u64; 2], bits: u32) -> Option<u64> {
     let unused = 64 - bits.clamp(1, 64);
     let ticks = (to.wrapping_sub(from) << unused) >> unused;
@@ -220,7 +215,6 @@ pub(crate) fn ticks([from, to]: [u64; 2], bits: u32) -> Option<u64> {
 /// How one draw ended, classified where the result is read so the
 /// policy can be tested without a device.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) enum DrawOutcome {
     /// Presented. The GPU may still draw it.
     Presented,
@@ -236,7 +230,6 @@ pub(crate) enum DrawOutcome {
 
 /// `vkAcquireNextImageKHR` results: 0 ok, 1 not ready, 2 timeout,
 /// 1000001003 suboptimal (still usable), -1000001004 out of date.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn classify_acquire(result: i32) -> DrawOutcome {
     match result {
         0 => DrawOutcome::Presented,
@@ -248,7 +241,6 @@ pub(crate) fn classify_acquire(result: i32) -> DrawOutcome {
 }
 
 /// `vkQueuePresentKHR` results, as `classify_acquire`.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn classify_present(result: i32, suboptimal_acquired: bool) -> DrawOutcome {
     match result {
         0 if suboptimal_acquired => DrawOutcome::PresentedRecreate,
@@ -276,17 +268,7 @@ pub fn set_enabled(on: bool) -> bool {
     if !on {
         WANTED.store(false, Ordering::SeqCst);
     }
-    #[cfg(target_os = "android")]
-    {
-        renderer::set_enabled(on)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = on;
-        next_set_token();
-        ACTIVE.store(false, Ordering::SeqCst);
-        false
-    }
+    thread::set_enabled(on)
 }
 
 /// Whether frames go to Vulkan right now. The UI thread asks before it
@@ -306,37 +288,24 @@ fn current_session() -> u64 {
     SESSION.load(Ordering::SeqCst)
 }
 
-#[cfg(target_os = "android")]
-pub use renderer::Window;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use renderer::{Window, gone as gpu_gone, resize as gpu_resize, set_window as gpu_window};
 
-/// A surface window arrived in pixels; ownership moves to the renderer.
-/// `false` means it was never queued (the handle is then released at
-/// once, unused). While the render thread runs, the `surface` and the `app`
-/// of its first window stay.
-#[cfg(target_os = "android")]
-pub fn gpu_window(
-    window: Box<dyn Window>,
-    width: u32,
-    height: u32,
-    surface: &'static dyn Frames,
-    app: App,
-) -> bool {
-    renderer::set_window(window, width, height, surface, app)
-}
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use renderer as thread;
 
-/// The surface window changed size in pixels. Never blocks the caller;
-/// the renderer coalesces a burst to the latest size.
-#[cfg(target_os = "android")]
-pub fn gpu_resize(width: u32, height: u32) {
-    renderer::resize(width, height);
-}
+/// Where there is no renderer: it never turns on.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod thread {
+    use super::{ACTIVE, AtomicBool, Ordering, next_set_token};
 
-/// The surface window went away. Waits a bounded time for the ack; the
-/// window stays the renderer's either way and is released there after
-/// teardown, never here on a timeout.
-#[cfg(target_os = "android")]
-pub fn gpu_gone() {
-    renderer::gone();
+    pub(super) static RUNNING: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn set_enabled(_: bool) -> bool {
+        next_set_token();
+        ACTIVE.store(false, Ordering::SeqCst);
+        false
+    }
 }
 
 /// A new run in this process starts with the Java painter. Called from
@@ -352,26 +321,27 @@ pub fn reset() {
 
 /// Whether the render thread is alive to take frames.
 pub fn alive() -> bool {
-    #[cfg(target_os = "android")]
-    {
-        renderer::RUNNING.load(Ordering::Relaxed)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        false
-    }
+    thread::RUNNING.load(Ordering::Relaxed)
 }
 
-#[cfg(any(target_os = "android", test))]
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 #[allow(unsafe_code)]
 mod renderer {
+    #[cfg(any(target_os = "android", test))]
+    mod android;
     #[cfg(test)]
     mod declarations;
     mod fault;
     mod flight;
     mod letters;
+    #[cfg(any(target_os = "ios", test))]
+    mod metal;
     mod scene;
+
+    #[cfg(not(target_os = "ios"))]
+    use android as surface;
+    #[cfg(target_os = "ios")]
+    use metal as surface;
 
     use super::recovery::{Cause, Recovery, Step};
     use super::{
@@ -388,7 +358,7 @@ mod renderer {
     use micro_canvas::image::Image;
     use std::cell::Cell;
     use std::collections::BTreeMap;
-    use std::ffi::c_void;
+    use std::ffi::{CString, c_void};
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::Receiver;
     use std::sync::{Arc, Mutex};
@@ -426,7 +396,8 @@ mod renderer {
     /// merely timed out waiting.
     ///
     /// # Safety
-    /// `handle` is the same `ANativeWindow` each time, alive until the drop.
+    /// `handle` is the same each time, alive until the drop: an
+    /// `ANativeWindow`, or on iOS a `CAMetalLayer`.
     pub unsafe trait Window: Send {
         fn handle(&self) -> *mut c_void;
     }
@@ -514,14 +485,6 @@ mod renderer {
         queue_count: u32,
         timestamp_bits: u32,
         granularity: [u32; 3],
-    }
-
-    #[repr(C)]
-    struct AndroidSurfaceCreateInfo {
-        s_type: i32,
-        next: *const c_void,
-        flags: u32,
-        window: *mut c_void,
     }
 
     #[repr(C)]
@@ -1460,12 +1423,6 @@ mod renderer {
         );
     }
 
-    type CreateAndroidSurface = unsafe extern "C" fn(
-        instance: Handle,
-        info: *const AndroidSurfaceCreateInfo,
-        alloc: *const c_void,
-        surface: *mut Handle,
-    ) -> Result;
     type SurfaceSupport = unsafe extern "C" fn(
         device: Handle,
         family: u32,
@@ -1512,7 +1469,7 @@ mod renderer {
     type QueuePresent = unsafe extern "C" fn(queue: Handle, info: *const PresentInfo) -> Result;
 
     struct Extensions {
-        create_surface: CreateAndroidSurface,
+        create_surface: surface::Create,
         surface_support: SurfaceSupport,
         surface_capabilities: SurfaceCapsFn,
         surface_formats: SurfaceFormats,
@@ -1708,10 +1665,7 @@ mod renderer {
                     engine_version: 0x00400000,
                     api_version: VULKAN_1_0,
                 };
-                let ext_names = [
-                    c"VK_KHR_surface".as_ptr().cast::<i8>(),
-                    c"VK_KHR_android_surface".as_ptr().cast::<i8>(),
-                ];
+                let ext_names = surface::INSTANCE_EXTENSIONS.map(|name| name.as_ptr().cast::<i8>());
                 let info = InstanceCreateInfo {
                     s_type: 1,
                     next: std::ptr::null(),
@@ -1744,7 +1698,6 @@ mod renderer {
         unsafe fn probe(instance: Handle, app: App) -> Option<Self> {
             // SAFETY: the probe only reads what the loader enumerates.
             unsafe {
-                let ext_device = c"VK_KHR_swapchain";
                 let mut count = 0u32;
                 if failed!(vkEnumeratePhysicalDevices(
                     instance,
@@ -1835,7 +1788,7 @@ mod renderer {
                     queue_count: 1,
                     priorities: &priority,
                 };
-                let dev_ext = [ext_device.as_ptr().cast::<i8>()];
+                let dev_ext = surface::DEVICE_EXTENSIONS.map(|name| name.as_ptr().cast::<i8>());
                 let device_info = DeviceCreateInfo {
                     s_type: 3,
                     next: std::ptr::null(),
@@ -1844,7 +1797,7 @@ mod renderer {
                     queue_create_infos: &queue_info,
                     enabled_layer_count: 0,
                     layers: std::ptr::null(),
-                    enabled_extension_count: 1,
+                    enabled_extension_count: dev_ext.len() as u32,
                     extensions: dev_ext.as_ptr(),
                     enabled_features: std::ptr::null(),
                 };
@@ -1868,7 +1821,10 @@ mod renderer {
                 // swapchain calls come from the device.
                 let extensions = match (|| {
                     Some(Extensions {
-                        create_surface: instance_proc(instance, b"vkCreateAndroidSurfaceKHR\0")?,
+                        create_surface: instance_proc(
+                            instance,
+                            CString::new(surface::CREATE).ok()?.as_bytes_with_nul(),
+                        )?,
                         surface_support: instance_proc(
                             instance,
                             b"vkGetPhysicalDeviceSurfaceSupportKHR\0",
@@ -2028,15 +1984,10 @@ mod renderer {
                     missing("size of the window");
                     return false;
                 }
-                let surface_info = AndroidSurfaceCreateInfo {
-                    s_type: 1000008000,
-                    next: std::ptr::null(),
-                    flags: 0,
-                    window,
-                };
+                let surface_info = surface::create_info(window);
                 let mut surface: Handle = NULL;
                 if failed!(
-                    "vkCreateAndroidSurfaceKHR",
+                    surface::CREATE,
                     (self.extensions.create_surface)(
                         self.instance,
                         &surface_info,
@@ -4014,10 +3965,13 @@ mod renderer {
         }
     }
 
-    /// Hands the window to the renderer (spawning it if needed). The
+    /// A surface window arrived in pixels; ownership moves to the renderer,
+    /// spawned if needed. `false` means it was never queued (the handle is
+    /// then released at once, unused). While the render thread runs, the
+    /// `surface` and the `app` of its first window stay. The
     /// channel is unbounded and ordered, so this neither blocks the UI
     /// thread nor needs an ack; resize and gone commands queue after it.
-    pub(crate) fn set_window(
+    pub fn set_window(
         window: Box<dyn Window>,
         width: u32,
         height: u32,
@@ -4036,7 +3990,9 @@ mod renderer {
         .is_ok()
     }
 
-    pub(crate) fn resize(width: u32, height: u32) {
+    /// The surface window changed size in pixels. Never blocks the caller;
+    /// the renderer coalesces a burst to the latest size.
+    pub fn resize(width: u32, height: u32) {
         send(Command::Resize {
             width,
             height,
@@ -4044,10 +4000,10 @@ mod renderer {
         });
     }
 
-    /// Bounded wait for the teardown ack. On a timeout nothing is
-    /// released here: the window belongs to the renderer, which
-    /// releases it when its teardown finishes.
-    pub(crate) fn gone() {
+    /// The surface window went away. Bounded wait for the teardown ack. On a
+    /// timeout nothing is released here: the window belongs to the renderer,
+    /// which releases it when its teardown finishes.
+    pub fn gone() {
         ACTIVE.store(false, Ordering::SeqCst);
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         if send(Command::Gone {

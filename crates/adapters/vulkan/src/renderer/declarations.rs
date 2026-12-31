@@ -10,15 +10,19 @@ use std::mem::{align_of, offset_of, size_of};
 
 use ash::vk;
 
+use super::android::AndroidSurfaceCreateInfo;
+use super::metal::MetalSurfaceCreateInfo;
 use super::scene::{DepthState, vkCmdBindIndexBuffer, vkCmdDrawIndexed, vkCmdPushConstants};
 use super::*;
 use crate::gpu::Turn;
 
-const SOURCES: [(&str, &str); 5] = [
+const SOURCES: [(&str, &str); 7] = [
     ("lib.rs", include_str!("../lib.rs")),
+    ("android.rs", include_str!("android.rs")),
     ("fault.rs", include_str!("fault.rs")),
     ("flight.rs", include_str!("flight.rs")),
     ("letters.rs", include_str!("letters.rs")),
+    ("metal.rs", include_str!("metal.rs")),
     ("scene.rs", include_str!("scene.rs")),
 ];
 
@@ -103,6 +107,7 @@ fn all_structs() -> Vec<Struct> {
         QueryPoolCreateInfo = QueryPoolCreateInfo { flags, kind: query_type, count: query_count,
             statistics: pipeline_statistics }
         AndroidSurfaceCreateInfo = AndroidSurfaceCreateInfoKHR { flags, window }
+        MetalSurfaceCreateInfo = MetalSurfaceCreateInfoEXT { flags, layer: p_layer }
         DeviceQueueCreateInfo = DeviceQueueCreateInfo { flags, queue_family_index, queue_count,
             priorities: p_queue_priorities }
         DeviceCreateInfo = DeviceCreateInfo { flags, queue_create_info_count,
@@ -295,9 +300,10 @@ macro_rules! functions {
     };
 }
 
+/// All but `create_surface`, which has a type for each platform.
 macro_rules! extensions {
     ($($p:tt $($ours:ident = $theirs:ident)*;)*) => {{
-        let _ = |it: Extensions| { let Extensions { $($($ours: _),*),* } = it; };
+        let _ = |it: Extensions| { let Extensions { create_surface: _, $($($ours: _),*),* } = it; };
         [$($((
             (stringify!($ours), stringify!($theirs)),
             sizes(|it: Extensions| it.$ours as pointer!("C" $p)),
@@ -378,14 +384,30 @@ fn loaded_functions() -> Vec<Function> {
         (_ _ _) destroy_swapchain=PFN_vkDestroySwapchainKHR destroy_surface=PFN_vkDestroySurfaceKHR
             surface_capabilities=PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
         (_ _) queue_present=PFN_vkQueuePresentKHR;
-        (_ _ _ _) create_surface=PFN_vkCreateAndroidSurfaceKHR
-            surface_support=PFN_vkGetPhysicalDeviceSurfaceSupportKHR
+        (_ _ _ _) surface_support=PFN_vkGetPhysicalDeviceSurfaceSupportKHR
             surface_formats=PFN_vkGetPhysicalDeviceSurfaceFormatsKHR
             surface_present_modes=PFN_vkGetPhysicalDeviceSurfacePresentModesKHR
             create_swapchain=PFN_vkCreateSwapchainKHR
             get_swapchain_images=PFN_vkGetSwapchainImagesKHR;
         (_ _ _ _ _ _) acquire_next_image=PFN_vkAcquireNextImageKHR;
     }.into()
+}
+
+macro_rules! surfaces {
+    ($($platform:ident = $theirs:ident;)*) => {
+        vec![$((
+            ($platform::CREATE, stringify!($theirs)),
+            sizes(|it: $platform::Create| it as pointer!("C" (_ _ _ _))),
+            sizes(|it: vk::$theirs| it as pointer!("system" (_ _ _ _))),
+        )),*]
+    };
+}
+
+fn surface_functions() -> Vec<Function> {
+    surfaces! {
+        android = PFN_vkCreateAndroidSurfaceKHR;
+        metal = PFN_vkCreateMetalSurfaceEXT;
+    }
 }
 
 /// The values that a constant or the field of a struct has in the sources.
@@ -641,14 +663,15 @@ fn structs_are_as_in_the_registry() {
 #[test]
 fn functions_are_as_in_the_registry() {
     let linked = linked_functions();
+    let surfaces = surface_functions();
     let mut wrong = Vec::new();
     let loaded = loaded_functions();
-    for ((name, _), ours, theirs) in linked.iter().chain(&loaded) {
+    for ((name, _), ours, theirs) in linked.iter().chain(&surfaces).chain(&loaded) {
         if ours != theirs {
             wrong.push(format!("{name}: sizes {ours:?}, not {theirs:?}"));
         }
     }
-    for ((ours, theirs), ..) in &linked {
+    for ((ours, theirs), ..) in linked.iter().chain(&surfaces) {
         if theirs.strip_prefix("PFN_") != Some(ours) {
             wrong.push(format!("{ours} is compared with {theirs}"));
         }
@@ -676,6 +699,23 @@ fn functions_are_as_in_the_registry() {
     });
     let known = linked.iter().map(|it| it.0.0.to_owned());
     assert_eq!(declared.collect::<BTreeSet<_>>(), known.collect());
+}
+
+#[test]
+fn extensions_are_as_in_the_registry() {
+    assert_eq!(
+        android::INSTANCE_EXTENSIONS,
+        [vk::KHR_SURFACE_NAME, vk::KHR_ANDROID_SURFACE_NAME]
+    );
+    assert_eq!(android::DEVICE_EXTENSIONS, [vk::KHR_SWAPCHAIN_NAME]);
+    assert_eq!(
+        metal::INSTANCE_EXTENSIONS,
+        [vk::KHR_SURFACE_NAME, vk::EXT_METAL_SURFACE_NAME]
+    );
+    assert_eq!(
+        metal::DEVICE_EXTENSIONS,
+        [vk::KHR_SWAPCHAIN_NAME, vk::KHR_PORTABILITY_SUBSET_NAME]
+    );
 }
 
 /// The fields that hold a count, a size, an index, a place, a version or a yes
