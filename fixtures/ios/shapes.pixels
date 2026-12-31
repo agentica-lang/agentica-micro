@@ -1,4 +1,4 @@
-30 420 203040 the frame after the one with the text
+30 420 203040 the frame after the first
 70 250 203040 past the round corner
 120 300 e05040 the box with round corners
 300 450 9088a0 the clear box on it
@@ -18,3 +18,6 @@
 870 1830 ff00ff
 270 1810 0000ff the cell, turned
 270 1910 ffffff its other half
+180 2280 203040 the polygon that crosses itself
+700 2340 f0c030 a box after a text that is left out
+150 2500 203040 the stem of that text

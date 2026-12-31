@@ -535,12 +535,20 @@ ios-simulator-check:
         xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
         grep -E "^[0-9]+[[:space:]].*$id" "$out/$1.apps"
     }
-    # Each has one frame with a text that is larger than the image of the texts.
-    for name in shapes letters; do
-        check $name
-        test "$(grep -c '^ios: a frame is not shown' "$out/$name.stderr")" = 1
-        grep -qxF 'vulkan: Canvas draws a frame (Text)' "$out/$name.stderr"
-        grep -qx 'ios: the program ended with code 3' "$out/$name.stderr"
-    done
+    # left_out NAME WHY...: the log has one line for each, and no frame is lost.
+    left_out() {
+        local log=$out/$1.stderr
+        shift
+        for why; do
+            test "$(grep -cxF "vulkan: Canvas leaves out what it cannot draw ($why)" "$log")" = 1
+        done
+        test "$(grep -c 'leaves out' "$log")" = $#
+        if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
+        grep -qx 'ios: the program ended with code 3' "$log"
+    }
+    check shapes
+    left_out shapes Texts Text Polygon
+    check letters
+    left_out letters
     check scene
     if grep '^ios: ' "$out/scene.stderr"; then exit 1; fi

@@ -1,10 +1,10 @@
-//! The pure half of the painters with a GPU, Vulkan on Android and WebGL2 in
-//! the browser: a frame's words (`frame.rs`, read as `Frame.java` reads
+//! The pure half of the painters with a GPU, Vulkan on Android and iOS and
+//! WebGL2 in the browser: a frame's words (`frame.rs`, read as `Frame.java` reads
 //! them) become one batch of quads, grouped into runs by the texture they
 //! sample. There is no call of a GPU and no `unsafe` here, so every shape —
 //! and the texture cache's bookkeeping — is tested on the host. On Android a
 //! frame with anything this refuses (`Batch::unsupported`) is left for the
-//! Java painter untouched; a page has no other painter (`Refused`).
+//! Java painter untouched; a page and iOS have no other one (`Refused`).
 //!
 //! A circle, a line and a rounded rect are the same box with round
 //! corners, whose edge `canvas.frag` works out for each pixel. A shape
@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use crate::frame::{CIRCLE, CLEAR, Frame, LINE, POLYGON, RECT, SPRITE, TEXT, TREE};
 use crate::image::Image;
-use crate::letters::{self, Measure, Unwritten, Written};
+use crate::letters::{self, Letters, Measure, Pen, Unwritten, Written};
 
 /// The most points one polygon may take to the ear clip. The clip
 /// scans the remaining points for every candidate ear, so its
@@ -190,7 +190,7 @@ impl TextureKey {
 }
 
 /// What a GPU does not draw. The renderer of Android leaves that one
-/// frame to the Java painter; a page leaves the shape out (`Refused`).
+/// frame to the Java painter; a page and iOS leave the shape out (`Refused`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Unsupported {
     /// A widget tree word.
@@ -1022,6 +1022,29 @@ pub fn decode<S>(
     batch
 }
 
+/// `decode` with the texts in `letters`. When they have no room there, it
+/// starts again with those of this frame alone.
+pub fn decode_with<S>(
+    letters: &mut Letters,
+    pen: Option<&dyn Pen>,
+    frame: &Frame<S>,
+    screen: Area,
+    refused: Refused,
+) -> Batch {
+    let decoded = |letters: &mut Letters| {
+        decode(frame, screen, refused, |text, size, color| {
+            letters.write(pen.ok_or(Unwritten::Never)?, text, size, color)
+        })
+    };
+    let batch = decoded(letters);
+    let full = Unsupported::Texts;
+    if batch.unsupported != Some(full) && !batch.left_out.contains(&full) {
+        return batch;
+    }
+    letters.clear();
+    decoded(letters)
+}
+
 /// The renderer's texture bookkeeping, pure: which keys are held,
 /// what they cost, and which must go before a new one fits. The
 /// handles live in `micro-vulkan`, which destroys what this names and
@@ -1162,7 +1185,7 @@ mod tests {
     };
     use crate::frame::{Frame, MAX_WORDS, text};
     use crate::image::Image;
-    use crate::letters::{Measure, Unwritten, Written};
+    use crate::letters::{Letters, Measure, Pen, Unwritten, Written};
 
     const SCREEN: Area = Area {
         dp: [100.0, 100.0],
@@ -1591,6 +1614,86 @@ mod tests {
         assert_eq!(colors, [0xFF, 0x80, 0xFF]);
         assert_eq!(batch.quads[1].corners[0], [-1.0, -1.0]);
         assert_eq!(batch.clear, [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// Writes each text as a box of its size, twice as wide.
+    struct Boxes;
+
+    impl Pen for Boxes {
+        fn measure(&self, _: &str, size: f32, _: u32) -> Option<Measure> {
+            Some(Measure {
+                width: size as usize * 2,
+                height: size as usize,
+                ..Measure::default()
+            })
+        }
+
+        fn pixels(&self, out: &mut [u32]) -> bool {
+            out.fill(0xFFFF_FFFF);
+            true
+        }
+    }
+
+    /// Sizes of texts are in points of 2 pixels, for an image of 2,048 by 1,024.
+    #[test]
+    fn a_text_with_no_room_is_left_out_after_a_new_start() {
+        let shown = |letters: &mut Letters, sizes: &[f64], refused| {
+            let mut words = vec![1, RED];
+            for (at, size) in sizes.iter().enumerate() {
+                text(&mut words, [0.0, 0.0, *size, 0.0], RED, &"x".repeat(at + 1));
+            }
+            words.extend(rect_words(10.0, 10.0, 20.0, 20.0, 0.0));
+            let batch = super::decode_with(letters, Some(&Boxes), &frame(words), SCREEN, refused);
+            (batch.quads.len(), batch.unsupported, batch.left_out)
+        };
+        let (full, never) = (Unsupported::Texts, Unsupported::Text);
+        let rows = [
+            // The image is full of the frame before.
+            (&[300.0][..], Refused::IsLeftOut, (2, None, vec![])),
+            (&[300.0][..], Refused::EndsFrame, (2, None, vec![])),
+            // Only one of the two has room, and the small one after them.
+            (
+                &[300.0, 300.0, 50.0][..],
+                Refused::IsLeftOut,
+                (3, None, vec![full]),
+            ),
+            (
+                &[300.0, 300.0][..],
+                Refused::EndsFrame,
+                (1, Some(full), vec![]),
+            ),
+            (
+                &[600.0, 50.0][..],
+                Refused::IsLeftOut,
+                (2, None, vec![never]),
+            ),
+            (
+                &[600.0, 50.0][..],
+                Refused::EndsFrame,
+                (0, Some(never), vec![]),
+            ),
+        ];
+        for (sizes, refused, expected) in rows {
+            let mut letters = Letters::default();
+            let before = shown(&mut letters, &[400.0], refused);
+            assert_eq!(before, (2, None, vec![]));
+            let found = shown(&mut letters, sizes, refused);
+            assert_eq!(found, expected, "{sizes:?} {refused:?}");
+        }
+        let words = {
+            let mut words = rect_words(10.0, 10.0, 20.0, 20.0, 0.0);
+            text(&mut words, [0.0, 0.0, 9.0, 0.0], RED, "x");
+            words
+        };
+        let mut letters = Letters::default();
+        let none = super::decode_with(
+            &mut letters,
+            None,
+            &frame(words),
+            SCREEN,
+            Refused::IsLeftOut,
+        );
+        assert_eq!((none.quads.len(), none.left_out), (1, vec![never]));
     }
 
     #[test]

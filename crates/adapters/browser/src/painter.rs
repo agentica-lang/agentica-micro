@@ -3,8 +3,7 @@
 
 use micro_canvas::frame::Frame;
 use micro_canvas::gpu::{
-    Area, Batch, DrawRun, MAX_TEXTURES, Part, Quad, Refused, TextureCache, TextureKey, Unsupported,
-    decode,
+    Area, Batch, DrawRun, MAX_TEXTURES, Part, Quad, Refused, TextureCache, TextureKey, decode_with,
 };
 use micro_canvas::letters::{Letters, Pen};
 
@@ -71,20 +70,15 @@ fn run(run: &DrawRun) -> Run {
     }
 }
 
-fn decode_with(letters: &mut Letters, pen: &impl Pen, frame: &Frame, area: Area) -> Batch {
-    decode(frame, area, Refused::IsLeftOut, |text, size, color| {
-        letters.write(pen, text, size, color)
-    })
-}
-
 impl Painter {
     pub fn paint(&mut self, gpu: &mut impl Gpu, frame: &Frame, area: Area) {
-        let mut batch = decode_with(&mut self.letters, gpu, frame, area);
-        if batch.left_out.contains(&Unsupported::Texts) {
-            // The image is full: with the texts of this frame alone.
-            self.letters.clear();
-            batch = decode_with(&mut self.letters, gpu, frame, area);
-        }
+        let batch = decode_with(
+            &mut self.letters,
+            Some(gpu),
+            frame,
+            area,
+            Refused::IsLeftOut,
+        );
         for why in batch.unsupported.iter().chain(&batch.left_out) {
             self.warn(gpu, format!("not drawn: {why:?}"));
         }

@@ -2,7 +2,8 @@
 //! `run` runs a program on its own thread, `window` is what that thread shares
 //! with the renderer (`micro-vulkan`) and the touches, `letters` has the numbers
 //! of the texts, and `app` has the calls between the app and this. Only Vulkan
-//! draws here: a frame that it refuses is not shown.
+//! draws here: what it cannot draw is left out, and a frame that it refuses is
+//! not shown.
 
 #![deny(unsafe_code)]
 

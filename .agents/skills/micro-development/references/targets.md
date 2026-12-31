@@ -89,16 +89,19 @@ stopped. The program has 256 MiB, no stdin and no network.
 has the calls between the two, and is the only file with `unsafe`. It has
 `Canvas` and `Scene` and no other host module: a program that calls one, such as
 `AndroidCanvas`, does not load. Vulkan is on from the start, and nothing else
-draws. So a frame that it refuses is dropped, with one line in the log and the
-reason in the next one. The app is upright, with one size, and it does not
-handle the background yet. Built with the SDK of iOS 27, it does not start
-without the scene manifest of `Info.plist`.
+draws. So a text or a polygon that it cannot draw is left out of the frame, as in
+the browser, with one line in the log for each kind. A frame that it refuses for
+another reason, such as an image it does not hold, is dropped, with one line and
+the reason in the next one. A clear with an alpha is drawn over what the frame
+has, which starts black; Java draws it over the frame before. The app is upright,
+with one size, and it does not handle the background yet. Built with the SDK of
+iOS 27, it does not start without the scene manifest of `Info.plist`.
 
 Core Text writes each new text for the image of `letters.rs`, with the font of
 the system in its regular weight, as on Android. There that is Roboto and here
-San Francisco, so a text has another width: place it by its `anchor`. A frame
-with a text that is larger than the image, or whose texts have no room there
-together, is not shown. The two functions are in `main.m`, where the headers of
+San Francisco, so a text has another width: place it by its `anchor`. A text
+that is larger than the image is left out, and so are those of a frame that have
+no room there together. The two functions are in `main.m`, where the headers of
 Apple check the calls, and they keep no text: the thread of the renderer makes
 each line, draws it and lets it go. The font has its size in points and Core
 Graphics scales it, as the letters of a small text have other shapes.

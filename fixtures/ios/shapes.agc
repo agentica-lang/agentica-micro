@@ -1,11 +1,12 @@
-# Each kind of shape, for the check in the simulator. The frame with a text that
-# is larger than the image of the texts is not shown, and the last one stays when
-# the program is over.
+# Each kind of shape, for the check in the simulator. The texts of the first
+# frame have no room together in their image, so some are left out. So are, in the
+# last one, a text that is larger than the image and a polygon that crosses
+# itself. That frame stays when the program is over.
 import {Canvas} from "../../boards/android/canvas"
 
 def main() -> Void
   Canvas.clear(0xFFFF00FF)
-  Canvas.text(40.0, 200.0, 500.0, 0.0, 0xFFFFFFFF, "Text")
+  ["B", "D", "H", "M", "W"].each(->(letter) { Canvas.text(20.0, 400.0, 300.0, 0.0, 0xFFFFFFFF, letter) })
   Canvas.present()
   image = tile()
   sheet = Canvas.sheet(image, 2, 8, 0, 64.0, 0.5)
@@ -14,6 +15,8 @@ def main() -> Void
   Canvas.circle(30.0, 10.0, 8.0, 0xFFFF00FF)
   layer = Canvas.keep()
   Canvas.clear(0xFF203040)
+  Canvas.text(201.0, 870.0, 600.0, 0.5, 0xFFFFFFFF, "H")
+  Canvas.rect(200.0, 760.0, 100.0, 40.0, 0.0, 0xFFF0C030)
   Canvas.rect(20.0, 80.0, 360.0, 90.0, 20.0, 0xFFE05040)
   Canvas.rect(40.0, 130.0, 320.0, 90.0, 0.0, 0x8040C0FF)
   Canvas.circle(90.0, 310.0, 55.0, 0xFFF0C030)
@@ -21,6 +24,7 @@ def main() -> Void
   Canvas.line(200.0, 260.0, 370.0, 380.0, 8.0, 0xFFFFFFFF)
   Canvas.line(200.0, 380.0, 370.0, 260.0, 2.0, 0xFFFF80FF)
   Canvas.polygon([40.0, 520.0, 110.0, 420.0, 180.0, 520.0], 0xFF60A0FF)
+  Canvas.polygon([40.0, 720.0, 140.0, 800.0, 140.0, 720.0, 40.0, 800.0], 0xFF60A0FF)
   Canvas.sprite(image, 210.0, 420.0, 128.0, 128.0)
   Canvas.cell(sheet, 1, 90.0, 620.0, 1.0, 90.0, 0xFFFFFFFF)
   Canvas.layer(layer, 200.0, 580.0, 3.0)

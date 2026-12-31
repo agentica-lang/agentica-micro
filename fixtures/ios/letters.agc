@@ -1,20 +1,20 @@
 # Texts, for the check in the simulator: the three ways to align one, an
-# accent, emoji, other scripts and a large letter. The frame with a text that is
-# wider than the image of the texts is not shown; those of the other one fill
-# most of it.
+# accent, emoji, other scripts and a large letter. The letter of the first frame
+# leaves no room for those of the second one, which start the image again. None is
+# left out: `shapes` has those, so that a line in the log is a fault here.
 import {Canvas} from "../../boards/android/canvas"
 
 def main() -> Void
   Canvas.present_waits(true)
   Canvas.clear(0xFFFF00FF)
-  Canvas.text(20.0, 200.0, 20.0, 0.0, 0xFFFFFFFF, (1..2000).to_a.map(->(_) { "long" }).join(" "))
+  Canvas.text(20.0, 400.0, 300.0, 0.0, 0xFFFFFFFF, "W")
   Canvas.present()
   Canvas.clear(0xFF203040)
   Canvas.text(20.0, 170.0, 100.0, 0.0, 0xFF60E080, "É")
   for row in 0..2
     Canvas.text(201.0, 170.0 + 80.0 * row.to_f, 80.0, 0.5 * row.to_f, 0xFFE05040, "HH")
   end
-  # With no letters, they are no reason to refuse the frame.
+  # With no letters, they are not left out: the log says nothing of them.
   Canvas.text(20.0, 300.0, 80.0, 0.0, 0xFFFFFFFF, "")
   Canvas.text(20.0, 300.0, 80.0, 0.0, 0xFFFFFFFF, "   ")
   Canvas.text(20.0, 440.0, 80.0, 0.0, 0x80FFFFFF, "H1")
