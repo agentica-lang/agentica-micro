@@ -500,7 +500,8 @@ ios PROGRAM SDK="iphonesimulator":
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters` and `scene` of fixtures/ios. The pictures and
-# the logs stay in target/ios/check. Needs a Mac with Xcode; CI runs it by hand and weekly.
+# the logs stay in target/ios/check. Needs a Mac with Xcode; CI runs it by hand
+# and weekly.
 ios-simulator-check:
     #!/usr/bin/env bash
     set -euo pipefail
