@@ -713,7 +713,7 @@ draws the next one again.
 `Scene` draws simple 3D with Vulkan, under what `Canvas` draws in the same
 frame. A program makes meshes from bytes, sets a camera and a light, and draws
 the meshes, also joined to one another. `Scene.available()` says whether a frame
-shows them. The calls and the bytes of a mesh are in
+shows them. [A web page](../browser.md) draws them too. The calls and the bytes of a mesh are in
 [`boards/android/scene.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/scene.agc),
 and a program that uses them is
 [`fixtures/android/scene.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/fixtures/android/scene.agc).

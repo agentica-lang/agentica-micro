@@ -89,8 +89,18 @@ and a clip only when it can sound. A browser may refuse with no answer: the
 clips that wait for it are dropped at the next touch, or after a second. There
 is no `AudioWorklet`, as it needs HTTPS.
 
-`Phone` is of `micro-hosted` too, and `page/phone.js` does what a page can. With
-no renderer for it, `Scene` of `micro-canvas` is never `available`.
+`Phone` is of `micro-hosted` too, and `page/phone.js` does what a page can.
+
+`page/meshes.js` draws the meshes of `Scene` before the quads, with the matrix
+and the shaders of Vulkan: only the last line of the vertex shader turns the
+place into that of WebGL. The depth buffer is that of the canvas, and nothing else is
+made before the first mesh. The bytes of a mesh stay in the memory of the module,
+beside the heap of the program, and the GPU has a copy from the first frame that
+shows it: so the limit of 16 MiB is 32 at most. `Painter` frees the copy at the
+first frame after the program and the frames have dropped the mesh, and a new GPU
+gets those of the last frame from the module, also while the page is held.
+`AndroidCanvas.vulkan` is a switch in `window.rs`: a frame that is presented while
+it is off loses its meshes.
 
 `page/workers.js` starts the children of `Link` and `page/child.js` is one: a
 Worker with the same module, where the calls of the screen throw. What they tell
@@ -104,6 +114,8 @@ output, also of `fixtures/browser/link.agc` and its children, and of
 browser, pixels of
 `fixtures/browser/scene.agc`, and what `fixtures/browser/input.agc` hears when
 `input.py` touches and types through the DevTools protocol (`devtools.py`).
+`solid.py` looks at the frames of `solid.agc`, which have meshes, and at
+`fixtures/ios/scene.agc`, whose pixels must be those that Vulkan gives on iOS.
 `sound.py` does the same with `fixtures/browser/sound.agc`, and reads which tones
 go to the speakers from an `AnalyserNode`; the browser is mute. `still.py` hides
 the page of `still.agc` behind another tab, or holds it, and looks that no VM

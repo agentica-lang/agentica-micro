@@ -13,7 +13,8 @@ use micro_canvas::event::Event;
 use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Quad;
 use micro_canvas::letters::{Measure, Pen};
-use micro_canvas::scene::{self, Scene};
+use micro_canvas::mesh::Mesh;
+use micro_canvas::scene::{self, Instance, Scene, Uniforms};
 use micro_hosted::heap::{self, RunLimit};
 use micro_hosted::phone::{self, Phone};
 use micro_hosted::sound::{self, MAX_BYTES, MAX_MS, MAX_MUSIC};
@@ -46,13 +47,17 @@ unsafe extern "C" {
     safe fn keep(texture: u32, width: u32, height: u32);
     fn copy(texture: u32, x: u32, y: u32, width: u32, height: u32, pixels: *const [u8; 4]);
     safe fn forget(texture: u32);
-    fn draw(
-        red: f32,
-        green: f32,
-        blue: f32,
-        quads: *const Quad,
-        quad_count: usize,
-        runs: *const Run,
+    safe fn clear(red: f32, green: f32, blue: f32);
+    fn draw(quads: *const Quad, quad_count: usize, runs: *const Run, run_count: usize);
+    /// The vertices of a mesh, and from `index_start` on its indexes.
+    fn keep_mesh(mesh: u32, data: *const u8, length: usize, index_start: usize);
+    safe fn forget_mesh(mesh: u32);
+    /// `length` is the bytes of the parts.
+    fn draw_meshes(
+        view: *const Uniforms,
+        parts: *const Instance,
+        length: usize,
+        runs: *const scene::Run,
         run_count: usize,
     );
     /// Puts the left, the top, the width and the height of the pixels of a text
@@ -101,6 +106,7 @@ unsafe extern "C" {
     safe fn stop_music();
 }
 
+const ARGUMENTS: &str = "unexpected arguments";
 const NO_WIDGETS: &str = "a page has no widgets of Android: draw with `Canvas`";
 
 fn say(stream: u32, text: &[u8]) {
@@ -276,11 +282,31 @@ impl Gpu for WebGl {
         forget(texture);
     }
 
-    fn draw(&mut self, [red, green, blue, _]: [f32; 4], quads: &[Quad], runs: &[Run]) {
+    fn clear(&mut self, [red, green, blue, _]: [f32; 4]) {
+        clear(red, green, blue);
+    }
+
+    fn draw(&mut self, quads: &[Quad], runs: &[Run]) {
         let (quads, quad_count) = (quads.as_ptr(), quads.len());
         let (runs, run_count) = (runs.as_ptr(), runs.len());
         // SAFETY: the page only reads the two lists, before it returns.
-        unsafe { draw(red, green, blue, quads, quad_count, runs, run_count) }
+        unsafe { draw(quads, quad_count, runs, run_count) }
+    }
+
+    fn keep_mesh(&mut self, number: u32, mesh: &Mesh) {
+        let data = mesh.data();
+        // SAFETY: the page only reads the bytes, before it returns.
+        unsafe { keep_mesh(number, data.as_ptr(), data.len(), mesh.index_start()) }
+    }
+
+    fn drop_mesh(&mut self, number: u32) {
+        forget_mesh(number);
+    }
+
+    fn draw_meshes(&mut self, view: &Uniforms, parts: &[Instance], runs: &[scene::Run]) {
+        let (length, run_count) = (size_of_val(parts), runs.len());
+        // SAFETY: the page only reads the three, before it returns.
+        unsafe { draw_meshes(view, parts.as_ptr(), length, runs.as_ptr(), run_count) }
     }
 
     fn warn(&mut self, what: &str) {
@@ -402,8 +428,9 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
     let links = leak(Links::new(workers, parent));
     let link: &Functions<'_> = leak(links.functions());
     let canvas = leak(canvas);
-    // As on a phone with no Vulkan.
-    let scene = leak(Scene::new(canvas, &|| false, &|| false));
+    let shows = || WINDOW.get().is_some_and(Window::shows_meshes);
+    let showed = || WINDOW.get().is_some_and(Window::showed_meshes);
+    let scene = leak(Scene::new(canvas, leak(shows), leak(showed)));
     let store = leak(Store::new(&ask_store));
     let phone = leak(Phone::new(&Device));
     let sounds = leak(Sounds::new(&Device));
@@ -427,7 +454,16 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
     let calls = leak(calls);
     let widget: Handler<'_> = &|_| Err(NO_WIDGETS);
     let keyboard: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Void));
-    let vulkan: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Bool(false)));
+    // The page draws all with WebGL2, which has the meshes too.
+    let vulkan: Handler<'_> = &|args| {
+        let [HostValue::Bool(on)] = args[..] else {
+            return Err(ARGUMENTS);
+        };
+        if let Some(window) = WINDOW.get() {
+            window.show_meshes(on);
+        }
+        Ok(HostCall::Done(HostValue::Bool(on)))
+    };
     let of_android = android_canvas::functions(if first {
         [widget, widget, widget, keyboard, vulkan]
     } else {

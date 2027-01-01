@@ -1,6 +1,7 @@
 // Loads `program.agcb` and runs it in slices, so the page stays alive.
 // `src/page.rs` has the other side of these calls.
 import { listen } from "./input.js";
+import { MESH_RUN_WORDS, VIEW_FLOATS } from "./meshes.js";
 import { measureText, textPixels } from "./texts.js";
 import { clipboardSet, language, openUrl, shareText, vibrate } from "./phone.js";
 import { pictures } from "./pictures.js";
@@ -70,10 +71,19 @@ const page = {
     gpu.copy(texture, x, y, width, height, bytes(pixels, 4 * width * height));
   },
   forget: (texture) => gpu.forget(texture),
-  draw(red, green, blue, quads, quadCount, runs, runCount) {
+  clear: (red, green, blue) => gpu.clear(red, green, blue),
+  draw(quads, quadCount, runs, runCount) {
     const { draw, QUAD_BYTES, RUN_WORDS } = gpu;
     const words = new Uint32Array(micro.memory.buffer, runs, RUN_WORDS * runCount);
-    draw(red, green, blue, bytes(quads, QUAD_BYTES * quadCount), words);
+    draw(bytes(quads, QUAD_BYTES * quadCount), words);
+  },
+  keep_mesh: (mesh, at, length, start) => gpu.scene().keep(mesh, bytes(at, length), start),
+  forget_mesh: (mesh) => gpu.scene().forget(mesh),
+  draw_meshes(view, parts, length, runs, runCount) {
+    const { buffer } = micro.memory;
+    const seen = new Float32Array(buffer, view, VIEW_FLOATS);
+    const words = new Uint32Array(buffer, runs, MESH_RUN_WORDS * runCount);
+    gpu.scene().draw(seen, bytes(parts, length), words);
   },
   measure_text(at, length, size, color, out) {
     const { sides, advance } = measureText(text(at, length), size, color);

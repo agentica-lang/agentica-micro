@@ -655,8 +655,7 @@ fn structs_are_as_in_the_registry() {
         }
     }
     let known = structs.iter().map(|it| it.name);
-    // The last one is of `scene.vert`.
-    let known = known.chain(["ClearValue", "DeviceProperties", "PushedView"]);
+    let known = known.chain(["ClearValue", "DeviceProperties"]);
     assert_eq!(declared, known.collect());
 }
 

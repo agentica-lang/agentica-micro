@@ -30,6 +30,10 @@ any web server can serve them.
   cannot draw is left out, with a warning in the console. The calls are those of
   [`canvas/src/canvas.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/canvas/src/canvas.agc),
   explained in [Android](android/index.md#canvas).
+- `Scene` draws simple 3D under the shapes of `Canvas`, as
+  [on Android](android/index.md#vulkan-and-3d), with WebGL2 in place of Vulkan. A
+  program asks for it in the same way: `AndroidCanvas.vulkan(true)` answers
+  `true`, and then `Scene.available` is `true`.
 - `Canvas.load` reads the pictures of the folder `assets` beside the program.
 - `Store` keeps values and files between runs, and reads the files of `assets`:
   see [below](#store).
@@ -51,9 +55,6 @@ any web server can serve them.
   no event.
 - A program that draws stands still while its page is hidden, as an app on
   Android: see [below](#a-page-of-your-own).
-- There is no Vulkan and no 3D yet. `AndroidCanvas.vulkan` answers `false`,
-  `Scene.available` is `false`, and the other calls of `Scene` do what they do on
-  a phone with no Vulkan: `draw` and `part` fail with `RUNTIME-HOST`.
 - `AndroidCanvas.keyboard` does nothing.
 - There are no widgets. A program of the UI kit starts, and its first tree fails
   with `RUNTIME-HOST`.

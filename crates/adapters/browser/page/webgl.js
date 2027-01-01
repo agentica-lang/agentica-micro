@@ -1,6 +1,7 @@
 // Draws the quads of a frame with WebGL2. The shaders are those of
 // `crates/adapters/vulkan/shaders/`, which say what they do, with the places
 // upside down: the first row of a picture is the last one of WebGL.
+import { meshes } from "./meshes.js";
 
 const QUAD_BYTES = 52;
 const RUN_WORDS = 6;
@@ -125,7 +126,7 @@ export function webgl(view) {
   ];
   const textures = new Map();
   const texture = (number) => gl.bindTexture(gl.TEXTURE_2D, textures.get(number));
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  const places = gl.createBuffer();
   for (let place = 0; place < 4; place++) {
     gl.enableVertexAttribArray(place);
     gl.vertexAttribDivisor(place, 1);
@@ -159,10 +160,14 @@ export function webgl(view) {
     textures.delete(number);
   }
 
-  function draw(red, green, blue, quads, runs) {
+  function clear(red, green, blue) {
     gl.viewport(0, 0, view.width, view.height);
     gl.clearColor(red, green, blue, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  function draw(quads, runs) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, places);
     gl.bufferData(gl.ARRAY_BUFFER, quads, gl.STREAM_DRAW);
     for (let at = 0; at < runs.length; at += RUN_WORDS) {
       const [first, count, number, program, vertex, vertices] = runs.subarray(at, at + RUN_WORDS);
@@ -177,5 +182,9 @@ export function webgl(view) {
     }
   }
 
-  return { keep, copy, forget, draw, QUAD_BYTES, RUN_WORDS };
+  // From the first mesh on, so a program with none pays nothing.
+  let solid;
+  const scene = () => (solid ??= meshes(gl, program));
+
+  return { keep, copy, forget, clear, draw, scene, QUAD_BYTES, RUN_WORDS };
 }

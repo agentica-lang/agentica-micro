@@ -70,10 +70,9 @@ def draw() -> Void
   Scene.camera(0.0, 2.0, 6.0, 0.0, 0.0, 0.0, 60.0)
   Scene.light(0.0, -1.0, -1.0, WHITE, WHITE)
   puts("a mesh, available: #{Scene.available()}")
+  # No error, as it was available before.
+  puts("drawn: #{Scene.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE)}")
   refused = [
-    Task.spawn do
-      puts(Scene.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE))
-    end,
     Task.spawn do
       puts(Scene.part(1, mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE))
     end,

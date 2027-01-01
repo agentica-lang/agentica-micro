@@ -1,0 +1,16 @@
+40 62 c00000 each side of a cube in its turn: +z
+104 62 00c000 -z
+168 62 0000c0 +x
+232 62 c0c000 -x
+296 62 c000c0 +y
+360 62 00c0c0 -y
+40 150 c00000 the small cube before the large one, drawn first
+65 150 0000c0 the large one
+136 150 c00000 the small cube before the large one, drawn last
+158 150 00c000 the large one
+229 150 60c000 a cube with a tint
+344 150 600000 the part on it, with the tint of its own
+190 237 c0c0c0 the cube that is half under a shape of Canvas
+54 237 c0c0c0 a side alone
+126 237 203040 its back, which is not drawn
+5 5 203040 the sky

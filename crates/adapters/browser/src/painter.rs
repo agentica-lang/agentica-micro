@@ -1,11 +1,16 @@
 //! What the page draws of a frame, and which images it keeps for it: those of
-//! the program, and one with the texts (`letters.rs` of micro-canvas).
+//! the program, and one with the texts (`letters.rs` of micro-canvas). The same
+//! for its meshes.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Weak};
 
 use micro_canvas::gpu::{
     Area, Batch, DrawRun, MAX_TEXTURES, Part, Quad, Refused, TextureCache, TextureKey, decode_with,
 };
 use micro_canvas::letters::{Letters, Pen};
-use micro_canvas::scene::Frame;
+use micro_canvas::mesh::Mesh;
+use micro_canvas::scene::{self, Drawn, Frame, Instance, Uniforms};
 
 /// The quads from `first` on, drawn in one call.
 #[repr(C)]
@@ -30,7 +35,12 @@ pub trait Gpu: Pen {
     /// Puts pixels of red, green, blue and alpha in a part of it.
     fn copy(&mut self, texture: u32, at: [u32; 2], sides: [u32; 2], pixels: &[[u8; 4]]);
     fn drop(&mut self, texture: u32);
-    fn draw(&mut self, clear: [f32; 4], quads: &[Quad], runs: &[Run]);
+    fn clear(&mut self, color: [f32; 4]);
+    fn draw(&mut self, quads: &[Quad], runs: &[Run]);
+    fn keep_mesh(&mut self, number: u32, mesh: &Mesh);
+    fn drop_mesh(&mut self, number: u32);
+    /// Before `draw`, as they are under the shapes.
+    fn draw_meshes(&mut self, view: &Uniforms, parts: &[Instance], runs: &[scene::Run]);
     /// Says that a frame has something which is not drawn.
     fn warn(&mut self, what: &str);
 }
@@ -40,6 +50,8 @@ pub struct Painter {
     cache: TextureCache,
     letters: Letters,
     has_letters: bool,
+    /// Those that the GPU has, until the program and the frames drop them.
+    meshes: BTreeMap<u32, Weak<Mesh>>,
     said: Vec<String>,
 }
 
@@ -89,14 +101,42 @@ impl Painter {
             run.texture.is_none_or(kept)
         });
         let runs: Vec<Run> = shown.map(run).collect();
-        gpu.draw(batch.clear, &batch.quads, &runs);
+        gpu.clear(batch.clear);
+        self.drop_dead_meshes(gpu);
+        if let Some(scene) = &frame.scene {
+            self.draw_meshes(gpu, scene, area);
+        }
+        gpu.draw(&batch.quads, &runs);
     }
 
-    /// The page has a new GPU, with no image yet.
+    fn drop_dead_meshes(&mut self, gpu: &mut impl Gpu) {
+        self.meshes.retain(|number, mesh| {
+            let lives = mesh.strong_count() > 0;
+            if !lives {
+                gpu.drop_mesh(*number);
+            }
+            lives
+        });
+    }
+
+    fn draw_meshes(&mut self, gpu: &mut impl Gpu, scene: &Drawn, area: Area) {
+        for (number, mesh) in &scene.meshes {
+            self.meshes.entry(*number).or_insert_with(|| {
+                gpu.keep_mesh(*number, mesh);
+                Arc::downgrade(mesh)
+            });
+        }
+        let sides = area.dp.map(|side| (side * area.density).round() as u32);
+        let (parts, runs) = scene.runs();
+        gpu.draw_meshes(&scene.view.uniforms(area.turn, sides), &parts, &runs);
+    }
+
+    /// The page has a new GPU, with no image and no mesh yet.
     pub fn start_again(&mut self) {
         self.cache.clear();
         self.letters.clear();
         self.has_letters = false;
+        self.meshes.clear();
     }
 
     fn keep_letters(&mut self, gpu: &mut impl Gpu) {
@@ -173,6 +213,8 @@ mod tests {
         copied: Vec<(u32, [u32; 2], [u8; 4])>,
         dropped: Vec<u32>,
         runs: Vec<Run>,
+        /// How often each mesh came, and went.
+        meshes: BTreeMap<u32, [u32; 2]>,
         said: Vec<String>,
     }
 
@@ -205,9 +247,21 @@ mod tests {
             self.dropped.push(texture);
         }
 
-        fn draw(&mut self, _: [f32; 4], _: &[Quad], runs: &[Run]) {
+        fn clear(&mut self, _: [f32; 4]) {}
+
+        fn draw(&mut self, _: &[Quad], runs: &[Run]) {
             self.runs = runs.to_vec();
         }
+
+        fn keep_mesh(&mut self, number: u32, _: &Mesh) {
+            self.meshes.entry(number).or_default()[0] += 1;
+        }
+
+        fn drop_mesh(&mut self, number: u32) {
+            self.meshes.entry(number).or_default()[1] += 1;
+        }
+
+        fn draw_meshes(&mut self, _: &Uniforms, _: &[Instance], _: &[scene::Run]) {}
 
         fn warn(&mut self, what: &str) {
             self.said.push(what.into());
@@ -287,6 +341,34 @@ mod tests {
         painter.paint(&mut gpu, &text(9.0, "ab"), AREA);
         assert_eq!((&gpu.kept[..], gpu.copied.len()), (&[1, 1][..], 3));
         assert_eq!(gpu.said, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_mesh_is_kept_until_nobody_has_it_or_the_gpu_is_new() {
+        let bytes: Vec<u8> = [3_u32, 3]
+            .into_iter()
+            .chain([0, 0, 0, 0, 0, 1_f32.to_bits(), u32::MAX].repeat(3))
+            .flat_map(u32::to_le_bytes)
+            .chain([0; 6])
+            .collect();
+        let mesh = || Arc::new(Mesh::new(&bytes, &Arc::default()).unwrap());
+        let (mut gpu, mut painter) = (Fake::default(), Painter::default());
+        let shows = |meshes: &[(u32, &Arc<Mesh>)]| {
+            let mut frame = Frame::default();
+            let held = meshes.iter().map(|(id, mesh)| (*id, Arc::clone(mesh)));
+            frame.scene.get_or_insert_default().meshes = held.collect();
+            frame
+        };
+        let (one, two) = (mesh(), mesh());
+        painter.paint(&mut gpu, &shows(&[(1, &one), (2, &two)]), AREA);
+        painter.paint(&mut gpu, &shows(&[(1, &one)]), AREA);
+        assert_eq!(gpu.meshes, [(1, [1, 0]), (2, [1, 0])].into());
+        drop(two);
+        painter.paint(&mut gpu, &Frame::default(), AREA);
+        assert_eq!(gpu.meshes, [(1, [1, 0]), (2, [1, 1])].into());
+        painter.start_again();
+        painter.paint(&mut gpu, &shows(&[(1, &one)]), AREA);
+        assert_eq!(gpu.meshes, [(1, [2, 0]), (2, [1, 1])].into());
     }
 
     #[test]

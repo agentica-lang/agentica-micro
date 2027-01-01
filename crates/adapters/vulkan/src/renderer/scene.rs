@@ -23,7 +23,7 @@ use super::{
     vkDestroyImageView, vkDestroyRenderPass, vkFreeMemory, vkGetBufferMemoryRequirements,
     vkGetImageMemoryRequirements, vkGetPhysicalDeviceFormatProperties, vkMapMemory,
 };
-use crate::scene::{Drawn, Instance, MAX_PARTS};
+use crate::scene::{Drawn, Instance, MAX_PARTS, Uniforms};
 use micro_canvas::mesh::{self, Mesh};
 
 /// 32-bit floats, or 24 bits: every device draws to one of the two (the
@@ -54,7 +54,7 @@ pub(super) struct DepthState {
 const _: () = {
     assert!(std::mem::size_of::<Instance>() == 52);
     // The least that a device has for the push constants is 128 bytes.
-    assert!(std::mem::size_of::<PushedView>() == 112);
+    assert!(std::mem::size_of::<Uniforms>() == 112);
 };
 
 impl DepthState {
@@ -73,15 +73,6 @@ impl DepthState {
             bounds: [0.0, 1.0],
         }
     }
-}
-
-/// What `scene.vert` reads for a whole frame.
-#[repr(C)]
-struct PushedView {
-    view: [[f32; 4]; 4],
-    to_sun: [f32; 4],
-    sun: [f32; 4],
-    ambient: [f32; 4],
 }
 
 #[cfg_attr(target_os = "android", link(name = "vulkan"))]
@@ -149,11 +140,6 @@ struct Uploaded {
 #[derive(Default)]
 pub(super) struct Buffers {
     meshes: Vec<Uploaded>,
-}
-
-fn color(word: u32) -> [f32; 4] {
-    let [blue, green, red, _] = word.to_le_bytes();
-    [red, green, blue, 255].map(|channel| f32::from(channel) / 255.0)
 }
 
 impl Renderer {
@@ -562,7 +548,7 @@ impl Renderer {
             cull_mode: 0x2,
             depth: Some(&DepthState::new(true)),
             sets: &[],
-            push_constant_bytes: size_of::<PushedView>() as u32,
+            push_constant_bytes: size_of::<Uniforms>() as u32,
         };
         // SAFETY: as this function.
         unsafe { self.make_pipeline(pass, &spec) }
@@ -596,15 +582,8 @@ impl Renderer {
             return;
         };
         let (parts, runs) = scene.runs();
-        let view = &scene.view;
-        let [x, y, z] = view.to_sun;
         let sides = [swapchain.extent.width, swapchain.extent.height];
-        let pushed = PushedView {
-            view: view.camera.matrix(swapchain.turn, sides),
-            to_sun: [x, y, z, 0.0],
-            sun: color(view.sun),
-            ambient: color(view.ambient),
-        };
+        let pushed = scene.view.uniforms(swapchain.turn, sides);
         // SAFETY: a frame has `MAX_PARTS` parts at most, for which the buffer
         // was made; a mesh was checked, so its indexes stay in its vertices.
         unsafe {
@@ -617,7 +596,7 @@ impl Renderer {
                 layout,
                 STAGE_VERTEX as u32,
                 0,
-                size_of::<PushedView>() as u32,
+                size_of::<Uniforms>() as u32,
                 std::ptr::from_ref(&pushed).cast(),
             );
             for run in &runs {

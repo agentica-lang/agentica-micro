@@ -10,6 +10,7 @@ use micro_hosted::heap;
 use micro_ports::{HostCall, HostFunction, HostRegistry, HostReturn, HostType, HostValue};
 
 use crate::canvas::{Canvas, Screen};
+use crate::gpu::Turn;
 use crate::mesh::{Mesh, Used};
 use crate::space::{Camera, Place, Vector, unit};
 
@@ -25,7 +26,8 @@ pub const MAX_PARTS: usize = 1 << PART_BITS;
 const PART_BITS: u32 = 12;
 
 const ARGUMENTS: &str = "unexpected arguments";
-const NO_3D: &str = "3D needs Vulkan: draw only when `Scene.available()` is true";
+const NO_3D: &str =
+    "3D starts with `AndroidCanvas.vulkan(true)`: draw only when `Scene.available()` is true";
 const NO_SCENE: &str = "only the first VM has the screen";
 const TOO_MANY: &str = "the frame has more than 4096 meshes";
 const NO_PARENT: &str = "the parent is not a mesh of this frame";
@@ -87,7 +89,36 @@ pub struct Instance {
     pub tint: [u8; 4],
 }
 
+/// What the vertex shader reads for a whole frame: a matrix by columns, a way
+/// and two colors.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Uniforms {
+    pub view: [[f32; 4]; 4],
+    pub to_sun: [f32; 4],
+    pub sun: [f32; 4],
+    pub ambient: [f32; 4],
+}
+
+impl View {
+    /// For an image of `sides` that is drawn turned.
+    pub fn uniforms(&self, turn: Turn, sides: [u32; 2]) -> Uniforms {
+        let color = |argb: u32| {
+            let [blue, green, red, _] = argb.to_le_bytes();
+            [red, green, blue, 255].map(|channel| f32::from(channel) / 255.0)
+        };
+        let [x, y, z] = self.to_sun;
+        Uniforms {
+            view: self.camera.matrix(turn, sides),
+            to_sun: [x, y, z, 0.0],
+            sun: color(self.sun),
+            ambient: color(self.ambient),
+        }
+    }
+}
+
 /// The instances of one mesh, drawn by one call.
+#[repr(C)]
 #[derive(Debug, PartialEq)]
 pub struct Run {
     pub mesh: u32,
