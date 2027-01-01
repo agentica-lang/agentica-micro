@@ -187,7 +187,11 @@ static void build(void) {
     }
     AVAudioEngine *made = [AVAudioEngine new];
     // With no output it has 0 Hz, which AVFAudio takes for a fault of the app.
-    if ([made.outputNode outputFormatForBus:0].sampleRate == 0 || session.sampleRate == 0) {
+    bool none = [made.outputNode outputFormatForBus:0].sampleRate == 0;
+#if TARGET_OS_SIMULATOR
+    none |= getenv("MICRO_SOUND_NONE") != NULL;
+#endif
+    if (none) {
         return say("no sound for now", @"there is no output");
     }
     NSMutableArray<Stream *> *all = [NSMutableArray array];

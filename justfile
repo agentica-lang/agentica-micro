@@ -1020,13 +1020,6 @@ ios-simulator-check *PROGRAMS:
                 with_sounds sound
                 SIMCTL_CHILD_MICRO_SOUND_TAP=$out/sound.f32 start sound
                 says steps "$out/sound.stdout" 1
-                if grep '^ios: no sound for now' "$out/sound.stderr"; then
-                    echo "this machine has no output: sound goes on in silence"
-                    hide sound 1
-                    show sound 1
-                    says 'ios: the program ended with code 0' "$out/sound.stderr" 1
-                    continue
-                fi
                 xcrun simctl spawn "$device" notifyutil -p org.agentica.micro.interruption
                 says 'ios: the sound starts' "$out/sound.stderr" 2
                 hide sound 1
@@ -1047,7 +1040,11 @@ ios-simulator-check *PROGRAMS:
                 grep -vxF shown "$out/clips.stdout" | diff - fixtures/ios/clips.stdout
                 # Each of the 200 has 2 MiB of samples.
                 echo "$before KiB with 20 clips made and dropped, $after KiB with 220"
-                test $((after - before)) -lt 100000 ;;
+                test $((after - before)) -lt 100000
+                # And as if the phone had no output.
+                SIMCTL_CHILD_MICRO_SOUND_NONE=1 start clips-silent
+                says shown "$out/clips-silent.stdout" 1
+                says 'ios: no sound for now: there is no output' "$out/clips-silent.stderr" 1 ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

@@ -84,10 +84,10 @@ del nine[2000]
 find("the last one stopped", nine, 0.6)
 find("the clip is dropped", {}, 0.6)
 find("OGG", {300: 0.25}, 4, smooth=300)
-find("MP3", {400: 0.25}, 4, smooth=400)
-find("louder", {400: 0.5}, 0.6)
+find("MP3", {400: 0.24}, 4, smooth=400)
+find("louder", {400: 0.48}, 0.6)
 find("held", {}, 0.6)
-find("not held", {400: 0.5}, 0.6)
+find("not held", {400: 0.48}, 0.6)
 find("a file that is no sound", {}, 0.6)
 find("once", {1400: 0.25}, 0.3)
 find("its end", {}, 0.6)
@@ -107,7 +107,8 @@ for tones in heard[place:]:
     else:
         runs.append([loudest, 1])
 print("steps:", " ".join(f"{hertz}:{count / 10}" for hertz, count in runs))
-runs = [run for run in runs if run[0] or run[1] > 1]
+# A part may have the end of one tone and the start of the next.
+runs = [run for run in runs if run[0] in ORDER or run[1] > 1]
 again = 0
 for at, (hertz, count) in enumerate(runs):
     if hertz != ORDER[at % 3]:

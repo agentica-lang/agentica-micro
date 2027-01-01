@@ -230,14 +230,15 @@ and, unlike Android, no digits or calendar after the region.
 `Sound` is one `AVAudioEngine` (`app/sound.m`), with 8 players for the clips and
 one for the music, on a queue of its own: neither the program nor the main
 thread waits for it. A clip is decoded on the thread of the program, which waits
-as on Android, and the music a second ahead, in four parts, on that queue.
-`src/sound.rs` makes the samples of both: an OGG with `micro-vorbis`, as iOS
-opens none in the simulator up to 27.2, and a WAV or an MP3 with `AVAudioFile`.
-A track repeats by what its file gives, so nothing is between its end and its
-start. iOS gives an MP3 with the silence of its encoder: it is cut when the file
-has the tag of LAME. An OGG whose decoder needs more than 1 MiB fails (the usual
-encoder takes up to 223 KB for stereo), and a sound of more than two channels is
-none. A clip stays as floats: 3.7 MiB for 10 seconds of stereo at 48 kHz.
+as on Android (the first one also until the engine runs), and the music a second
+ahead, in four parts, on that queue. `src/sound.rs` makes the samples of both:
+an OGG with `micro-vorbis`, as iOS opens none in the simulator up to 27.2, and a
+WAV or an MP3 with `AVAudioFile`. A track repeats by what its file gives, so
+nothing is between its end and its start. iOS gives an MP3 with the silence of
+its encoder: it is cut when the file has the tag of LAME. An OGG whose decoder
+needs more than 1 MiB fails (the usual encoder takes up to 223 KB for stereo),
+and a sound of more than two channels is none. A clip stays as floats: 3.7 MiB
+for 10 seconds of stereo at 48 kHz.
 
 The session is `ambient`, which Apple has for games whose sound is not the main
 thing: it plays over the music of other apps, as on Android, and is silent with
