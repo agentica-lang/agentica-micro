@@ -16,6 +16,8 @@
 # written (never a partial file) and, for the functions that return
 # a Result, the program sees that failure as its Err string; a
 # failure of `get` (no Result in its shape) fails the call itself.
+# In the app a read needs room in the heap of the program for the limit, 64 KiB
+# or 1 MiB, also for a short value: with less it fails.
 # Writes are synced to storage; save on transitions, not per frame.
 
 host module Store

@@ -140,7 +140,11 @@ void micro_ios_open_url(const uint8_t *text, size_t length) {
         NSURL *url = [NSURL URLWithString:words(text, length)];
         if (!url) return;
         dispatch_async(dispatch_get_main_queue(), ^{
-            [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+            [UIApplication.sharedApplication openURL:url
+                                             options:@{}
+                                   completionHandler:^(BOOL opened) {
+                                       fprintf(stderr, opened ? "ios: a link opens\n" : "ios: no app opens the link\n");
+                                   }];
         });
     }
 }
@@ -175,11 +179,11 @@ int32_t micro_ios_clipboard_get(uint8_t *out, size_t length) {
     @autoreleasepool {
         UIPasteboard *clipboard = UIPasteboard.generalPasteboard;
         NSInteger change = clipboard.changeCount;
-        if (change != asked) {
-            text = clipboard.hasStrings ? clipboard.string : nil;
+        if (change != asked && clipboard.hasStrings) {
+            text = clipboard.string;
             asked = change;
         }
-        return text ? give(text, out, length) : -1;
+        return change == asked && text ? give(text, out, length) : -1;
     }
 }
 

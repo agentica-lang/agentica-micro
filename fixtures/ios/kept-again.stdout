@@ -1,4 +1,3 @@
-run 2 in zh-Hans-CN
-text some("漢字 😀\n"), a whole file
-clipboard some("copied ñ")
+é some("漢字 😀\n"), É some("")
+a whole file, a file of 5 letters
 shown

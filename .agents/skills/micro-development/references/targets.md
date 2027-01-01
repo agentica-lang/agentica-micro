@@ -181,12 +181,13 @@ folders of its name, so `a/b` is refused where `a` is a file, as on Android. The
 names of assets are those of the disk.
 
 `Phone` is in `main.m`, and the main thread never waits for it. `open_url` takes
-a scheme in small letters, as in the browser, and not `app-settings:`. iOS asks
-the user before an app reads what another one copied: only the program waits for
-the answer, as in a picture that loads. It is asked once for each text, as a
-program may look in each frame. UIKit has a tap and no longer vibration. The
-sensors give nothing. `language` has the script of Chinese and, unlike Android,
-no digits or calendar after the region.
+a scheme in small letters, as in the browser, and not `app-settings:`; the log
+says whether an app opened it. iOS asks the user before an app reads what
+another one copied: only the program waits for the answer, as in a picture that
+loads. It is asked once for each text, as a program may look in each frame.
+UIKit has a tap and no longer vibration. The sensors give nothing. `language`
+has the script of Chinese and, unlike Android, no digits or calendar after the
+region.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
@@ -200,20 +201,21 @@ The Metal of the simulator stops an app that writes a texture in an argument
 buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
 `just ios-simulator-check` runs `shapes`, `letters`, `still`, `scene`,
-`pictures` and `kept` of `fixtures/ios/` in a simulator that it makes and
-deletes, and compares pixels of the pictures; `ios.yml` does it by hand and
-weekly. It hides all but `letters` and `kept` twice behind another app. It kills
-`kept` while that writes, and starts it again in another language. It turns the
-phone too, with `devicectl`, or before Xcode 27 with the menu of the Simulator.
-A picture is taken again until it matches, for 60 seconds. That shows nothing
-where the picture must not change, so for `letters`, which stays upright, an app
-that may turn opens over it first and must get the size of a phone on its side.
-The simulator does not refuse the work of a hidden app but leaves its frames
-waiting, so to see it refused needs `App::faults`, and a count of the frames
-shows no fault. Nothing there touches the screen: the tests on the PC start at
-`Window::touch`. For a new picture look at it first, then write its `.pixels`,
-for a text inside its thick strokes. The place of a pixel is that of an iPhone
-17, with 3 in each point.
+`pictures`, `kept` and `phone` of `fixtures/ios/` in a simulator that it makes
+and deletes, and compares pixels of the pictures; `ios.yml` does it by hand and
+weekly. It hides all but `letters`, `kept` and `phone` twice behind another app.
+It kills `kept` while that writes, and starts it again. It starts `phone` for
+each of its steps, in two languages. It turns the phone too, with `devicectl`,
+or before Xcode 27 with the menu of the Simulator. A picture is taken again
+until it matches, for 60 seconds. That shows nothing where the picture must not
+change, so for `letters`, which stays upright, an app that may turn opens over
+it first and must get the size of a phone on its side. The simulator does not
+refuse the work of a hidden app but leaves its frames waiting, so to see it
+refused needs `App::faults`, and a count of the frames shows no fault. Nothing
+there touches the screen: the tests on the PC start at `Window::touch`. For a
+new picture look at it first, then write its `.pixels`, for a text inside its
+thick strokes. The place of a pixel is that of an iPhone 17, with 3 in each
+point.
 
 ## ESP32-S3
 

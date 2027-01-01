@@ -23,6 +23,15 @@ const LOOK: Duration = Duration::from_secs(1);
 pub const NO_RENDERER: &str = "Vulkan does not draw, and nothing else does here";
 const NO_WIDGETS: &str = "iOS has no widgets of Android: draw with `Canvas`";
 
+/// What the app does for its program.
+pub struct Device<'a> {
+    pub pictures: &'a dyn Pictures,
+    pub store: &'a dyn store::Ops,
+    pub phone: &'a dyn phone::Ops,
+    /// Whether the renderer is there: the program ends without it.
+    pub draws: &'a dyn Fn() -> bool,
+}
+
 struct Turns<'a, 'b> {
     vm: Vm<'b>,
     window: &'a Window,
@@ -67,21 +76,18 @@ impl<H: Host> Run<H> for Turns<'_, '_> {
 }
 
 /// Runs the program to its end and gives its exit code; `Err` has the text of
-/// its failure. `draws` says whether the renderer is there: the program ends
-/// without it.
+/// its failure.
 pub fn run<H: Host>(
     bytes: &[u8],
     host: &mut H,
     window: &Window,
-    pictures: &dyn Pictures,
-    store: &dyn store::Ops,
-    phone: &dyn phone::Ops,
-    draws: &dyn Fn() -> bool,
+    device: &Device<'_>,
 ) -> Result<i32, String> {
+    let draws = device.draws;
     let clock = StdClock::new();
-    let canvas = Canvas::new(window, &clock, Some(pictures));
+    let canvas = Canvas::new(window, &clock, Some(device.pictures));
     let scene = Scene::new(&canvas, draws, &|| true);
-    let (store, phone) = (Store::new(store), Phone::new(phone));
+    let (store, phone) = (Store::new(device.store), Phone::new(device.phone));
     with_functions(&canvas, &scene, &store, &phone, |registry| {
         let vm = Vm::load_with_registry(bytes, registry)
             .map_err(|error| format!("invalid bytecode: {error}"))?;
@@ -231,18 +237,23 @@ mod tests {
             give(self.language, out)
         }
 
-        fn vibrate(&self, _: i64) {}
+        fn vibrate(&self, ms: i64) {
+            self.asked.borrow_mut().push(format!("vibrate {ms}"));
+        }
 
-        fn sensors(&self, _: bool) {}
+        fn sensors(&self, on: bool) {
+            self.asked.borrow_mut().push(format!("sensors {on}"));
+        }
 
         fn release(&self) {}
     }
 
-    /// For a program that asks nothing of them.
-    fn nothing() -> (Kept, Phone) {
-        let folder = "no folder".into();
-        let assets = "no assets".into();
-        (Kept { folder, assets }, phone("und"))
+    /// For a program that keeps nothing.
+    fn no_store() -> Kept {
+        Kept {
+            folder: "no folder".into(),
+            assets: "no assets".into(),
+        }
     }
 
     /// Runs `bytes` with a renderer on another thread that takes each frame, or
@@ -259,8 +270,7 @@ mod tests {
         takes: impl Fn(&Window, &[u32]) -> bool + Sync,
         draws: &dyn Fn() -> bool,
     ) -> (Result<i32, String>, String) {
-        let (store, phone) = nothing();
-        play_with(bytes, takes, &store, &phone, draws)
+        play_with(bytes, takes, &no_store(), &phone("und"), draws)
     }
 
     fn play_with(
@@ -287,7 +297,13 @@ mod tests {
                 }
             });
             let _end = End(&window);
-            run(bytes, &mut host, &window, &assets(), store, phone, draws)
+            let device = Device {
+                pictures: &assets(),
+                store,
+                phone,
+                draws,
+            };
+            run(bytes, &mut host, &window, &device)
         });
         (result, String::from_utf8(host.stdout().to_vec()).unwrap())
     }
@@ -343,16 +359,13 @@ mod tests {
                 }
             });
             let _end = End(&window);
-            let (store, phone) = nothing();
-            run(
-                CANVAS,
-                &mut host,
-                &window,
-                &assets(),
-                &store,
-                &phone,
-                &draws,
-            )
+            let device = Device {
+                pictures: &assets(),
+                store: &no_store(),
+                phone: &phone("und"),
+                draws: &draws,
+            };
+            run(CANVAS, &mut host, &window, &device)
         });
         assert!(!ran_hidden.into_inner());
         assert_eq!(result, Ok(0));
@@ -381,30 +394,51 @@ mod tests {
         assert_eq!(said, expected.lines().collect::<Vec<_>>());
     }
 
-    /// Each run starts again over the same folder, as in the check of the
+    /// The second run starts over the same folder, as in the check of the
     /// simulator. The first one is in the middle of its writes at its end.
     #[test]
-    fn a_program_finds_what_it_kept_and_asks_the_phone() {
+    fn a_program_finds_what_it_kept() {
         let bytes = include_bytes!("../../../../fixtures/ios/kept.agcb");
         let store = kept("program");
-        for (language, output, asked) in [
-            (
-                "tr-TR",
-                include_str!("../../../../fixtures/ios/kept.stdout"),
-                &[][..],
-            ),
-            (
-                "zh-Hans-CN",
-                include_str!("../../../../fixtures/ios/kept-again.stdout"),
-                &["share shared ñ"],
-            ),
+        for expected in [
+            include_str!("../../../../fixtures/ios/kept.stdout"),
+            include_str!("../../../../fixtures/ios/kept-again.stdout"),
         ] {
-            let (phone, turns) = (phone(language), Cell::new(0));
-            let draws = || turns.replace(turns.get() + 1) < 6 && phone.asked.borrow().is_empty();
-            let (result, said) = play_with(bytes, |_, _| true, &store, &phone, &draws);
-            assert_eq!((result, &*said), (Err(NO_RENDERER.into()), output));
-            assert_eq!(phone.asked.into_inner(), asked);
+            let frames = AtomicUsize::new(0);
+            let takes = |_: &Window, _: &[u32]| {
+                frames.fetch_add(1, Relaxed);
+                true
+            };
+            let draws = || frames.load(Relaxed) < 2;
+            let (result, output) = play_with(bytes, takes, &store, &phone("und"), &draws);
+            assert_eq!((result, &*output), (Err(NO_RENDERER.into()), expected));
         }
+    }
+
+    /// It starts over for its second step, as in the check of the simulator.
+    #[test]
+    fn a_program_asks_the_phone() {
+        let bytes = include_bytes!("../../../../fixtures/ios/phone.agcb");
+        let store = kept("phone");
+        let run = |language, last: &str| {
+            let phone = phone(language);
+            let draws = || {
+                phone
+                    .asked
+                    .borrow()
+                    .last()
+                    .is_none_or(|asked| asked != last)
+            };
+            let output = play_with(bytes, |_, _| true, &store, &phone, &draws).1;
+            (output, phone.asked.into_inner())
+        };
+        let (output, asked) = run("tr-TR", "open //example.com");
+        let expected = include_str!("../../../../fixtures/ios/phone.stdout");
+        assert_eq!(output, format!("{expected}shown\n"));
+        assert_eq!(asked[..3], ["sensors true", "vibrate 0", "vibrate 200"]);
+        let (output, asked) = run("zh-Hans-CN", "share shared again");
+        assert_eq!(output, "step 2 in zh-Hans-CN\nshown\n");
+        assert_eq!(asked, ["share shared ñ", "share shared again"]);
     }
 
     #[test]
@@ -413,7 +447,7 @@ mod tests {
         let clock = StdClock::new();
         let canvas = Canvas::new(&window, &clock, None);
         let scene = Scene::new(&canvas, &|| true, &|| true);
-        let (store, phone) = nothing();
+        let (store, phone) = (no_store(), phone("und"));
         let (store, phone) = (Store::new(&store), phone::Phone::new(&phone));
         with_functions(&canvas, &scene, &store, &phone, |registry| {
             let call = |key, args| {
@@ -441,9 +475,14 @@ mod tests {
     #[test]
     fn a_program_ends_without_its_renderer() {
         let window = Window::new((400.0, 800.0), |_| {});
-        let (mut host, (store, phone)) = (FakeHost::new(), nothing());
-        let draws = || window.frame_taken();
-        let result = run(SCENE, &mut host, &window, &assets(), &store, &phone, &draws);
+        let (mut host, draws) = (FakeHost::new(), || window.frame_taken());
+        let device = Device {
+            pictures: &assets(),
+            store: &no_store(),
+            phone: &phone("und"),
+            draws: &draws,
+        };
+        let result = run(SCENE, &mut host, &window, &device);
         assert_eq!(result, Err(NO_RENDERER.to_string()));
         let frame = window.peek().unwrap();
         assert!(frame.scene.is_some());
@@ -459,7 +498,7 @@ mod tests {
         let draws = Cell::new(true);
         let there = || draws.get();
         let scene = Scene::new(&canvas, &there, &|| true);
-        let (store, phone) = nothing();
+        let (store, phone) = (no_store(), phone("und"));
         let (store, phone) = (Store::new(&store), phone::Phone::new(&phone));
         with_functions(&canvas, &scene, &store, &phone, |registry| {
             let mut turns = Turns {

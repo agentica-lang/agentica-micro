@@ -546,10 +546,10 @@ ios PROGRAM SDK="iphonesimulator":
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters`, `still`, `scene` and `pictures` of fixtures/ios,
 # or of PROGRAMS alone, and that they go on after the background and a turn. And
-# what `kept` finds when it starts again, in another language of the phone. The
-# pictures and the logs stay in target/ios/check. Needs a Mac with Xcode; before
-# Xcode 27 the terminal must be allowed to control the Simulator (System
-# Settings, Accessibility). CI runs it by hand and weekly.
+# what `kept` finds when it starts again after it was killed, and what `phone`
+# asks of iOS. The pictures and the logs stay in target/ios/check. Needs a Mac
+# with Xcode; before Xcode 27 the terminal must be allowed to control the
+# Simulator (System Settings, Accessibility). CI runs it by hand and weekly.
 ios-simulator-check *PROGRAMS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -729,30 +729,42 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
         away $1 goes_on
     }
-    # again NAME LANGUAGE: the program of the app that is there starts over, with
-    # the phone in that language.
-    again() {
-        xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$2"
+    # start NAME: the program of the app that is there starts over.
+    start() {
         app=$(xcrun simctl launch --terminate-running-process \
             --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id)
-        says shown "$out/$1.stdout" 1
-        cat "$out/$1.stdout"
-        if grep '^ios: the ' "$out/$1.stderr"; then exit 1; fi
     }
-    # covered NAME: waits until something stands still over the program `kept`,
-    # for 60 seconds.
+    # again NAME: as `start`, and it says what its file has.
+    again() {
+        start "$1"
+        says shown "$out/$1.stdout" 1
+        diff "$out/$1.stdout" "fixtures/ios/$1.stdout"
+        picture "$1" kept
+        if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
+    }
+    # language TAG: of the phone, for the programs that start after it.
+    language() {
+        xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$1"
+    }
+    # covered NAME: waits until something stands still over the program, for 60
+    # seconds.
     covered() {
         says 'vulkan: presenting Canvas (FIFO)' "$out/$1.stderr" 1
         touch "$out/$1.png"
         for _ in $(seq 60); do
             mv "$out/$1.png" "$out/$1-before.png"
-            if ! matches "$1" kept 2> /dev/null && cmp -s "$out/$1.png" "$out/$1-before.png"; then
+            if ! matches "$1" phone 2> /dev/null && cmp -s "$out/$1.png" "$out/$1-before.png"; then
                 return 0
             fi
             sleep 1
         done
         echo "nothing came over $1" >&2
         return 1
+    }
+    # goes_on_saying NAME: the program is not stuck.
+    goes_on_saying() {
+        says shown "$out/$1.stdout" $(($(lines shown "$out/$1.stdout") + 4))
+        if grep -E '^ios: the ' "$out/$1.stderr"; then exit 1; fi
     }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
@@ -766,7 +778,7 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
     }
     programs={{quote(PROGRAMS)}}
-    for name in ${programs:-shapes letters still scene pictures kept}; do
+    for name in ${programs:-shapes letters still scene pictures kept phone}; do
         case $name in
             shapes)
                 check shapes
@@ -826,18 +838,52 @@ ios-simulator-check *PROGRAMS:
                 just ios fixtures/ios/kept.agcb
                 xcrun simctl bootstatus "$device"
                 xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
-                again kept tr-TR
-                diff "$out/kept.stdout" fixtures/ios/kept.stdout
-                picture kept kept
+                again kept
                 # With no word to the app, which is writing.
                 kill -9 "${app##* }"
-                again kept-again zh-Hans-CN
-                diff "$out/kept-again.stdout" fixtures/ios/kept-again.stdout
-                # That it is the sheet is for the eye.
-                covered kept-again
-                again kept-opens tr-TR
-                # The browser came to the front.
-                says 'ios: hidden' "$out/kept-opens.stderr" 1 ;;
+                again kept-again ;;
+            phone)
+                just ios fixtures/ios/phone.agcb
+                xcrun simctl bootstatus "$device"
+                xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
+                language tr-TR
+                start phone
+                says shown "$out/phone.stdout" 1
+                head -2 "$out/phone.stdout" | diff - fixtures/ios/phone.stdout
+                # No link opens, so it is not hidden meanwhile.
+                goes_on_saying phone
+                if grep '^ios: ' "$out/phone.stderr"; then exit 1; fi
+                language zh-Hans-CN
+                start phone-shares
+                says 'step 2 in zh-Hans-CN' "$out/phone-shares.stdout" 1
+                covered phone-shares
+                goes_on_saying phone-shares
+                start phone-leaves
+                says 'ios: a link opens' "$out/phone-leaves.stderr" 1
+                says 'ios: hidden' "$out/phone-leaves.stderr" 1
+                xcrun simctl io "$device" screenshot "$out/phone-page.png"
+                show phone-leaves 1
+                goes_on_saying phone-leaves
+                printf 'of another app' | xcrun simctl pbcopy "$device"
+                start phone-asks
+                says 'step 4 in zh-Hans-CN' "$out/phone-asks.stdout" 1
+                covered phone-asks || true
+                cat "$out/phone-asks.stdout"
+                hide phone-asks 1
+                show phone-asks 1
+                xcrun simctl io "$device" screenshot "$out/phone-asks-back.png"
+                cat "$out/phone-asks.stdout"
+                for name in market mailto none page; do
+                    start phone-$name
+                    says shown "$out/phone-$name.stdout" 1
+                    for _ in $(seq 20); do
+                        ! grep 'link' "$out/phone-$name.stderr" || break
+                        sleep 1
+                    done
+                    sleep 3
+                    xcrun simctl io "$device" screenshot "$out/phone-$name.png"
+                    echo "$name: $(grep '^ios' "$out/phone-$name.stderr" | tr '\n' ';')"
+                done ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

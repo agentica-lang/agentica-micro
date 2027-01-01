@@ -21,7 +21,7 @@ use micro_ports::StdinRead;
 use crate::letters::{Bounds, divide_by_alpha};
 use crate::phone::is_link;
 use crate::pictures::{Assets, Png};
-use crate::run::{NO_RENDERER, run};
+use crate::run::{Device, NO_RENDERER, run};
 use crate::store::Kept;
 use crate::window::Window;
 
@@ -129,9 +129,9 @@ unsafe extern "C" {
     safe fn micro_ios_vibrate();
 }
 
-struct Device;
+struct UiKit;
 
-impl phone::Ops for Device {
+impl phone::Ops for UiKit {
     fn open_url(&self, url: &str) {
         if is_link(url) {
             // SAFETY: the app copies the text before it returns.
@@ -309,8 +309,13 @@ unsafe extern "C" fn micro_ios_start(
                 return Err(NO_RENDERER.into());
             }
             let mut host = HostedHost::new(NoStdin);
-            let draws = &micro_vulkan::wanted;
-            run(&program, &mut host, window, &assets, &kept, &Device, draws)
+            let device = Device {
+                pictures: &assets,
+                store: &kept,
+                phone: &UiKit,
+                draws: &micro_vulkan::wanted,
+            };
+            run(&program, &mut host, window, &device)
         };
         let end = catch_unwind(AssertUnwindSafe(running))
             .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
