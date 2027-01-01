@@ -3,8 +3,10 @@
 
 mod tests {
     use std::collections::BTreeMap;
+    use std::num::NonZeroUsize;
     use std::sync::Mutex;
 
+    use micro_hosted::heap;
     use micro_hosted::store::{
         BAD_KEY, BAD_PATH, Call, MAX_FILE, MAX_NAME, MAX_VALUE, NO_STORE, NOT_THERE, NUL_VALUE, Op,
         Ops, Store, TOO_BIG, without_store,
@@ -89,6 +91,27 @@ mod tests {
                 (function.call)(args)
             };
             body(&call);
+        });
+    }
+
+    /// The program goes on after it.
+    #[test]
+    fn a_read_with_no_room_is_an_error() {
+        offered(|call| {
+            let written = [
+                call("Store.set", values(&["a", "ok"])),
+                call("Store.write_text", values(&["a", "ok"])),
+            ];
+            assert!(written.iter().all(Result::is_ok), "{written:?}");
+            let read = || {
+                ["Store.get", "Store.read_text", "Store.asset"]
+                    .map(|key| call(key, values(&["a"])).err())
+            };
+            let limit = heap::RunLimit::thread(NonZeroUsize::new(MAX_VALUE / 2));
+            let refused = read();
+            drop(limit);
+            assert_eq!(refused, [Some("no memory for what is kept"); 3]);
+            assert_eq!(read(), [None, None, Some(NOT_THERE)]);
         });
     }
 

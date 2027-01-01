@@ -2,13 +2,15 @@
 //! are read here, and the app decodes them with Image I/O (`app/main.m`).
 
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use micro_canvas::canvas::Pictures;
 use micro_canvas::image::MAX_SIDE;
 
-// The refusals of `Pictures`.
+use crate::store::refusal;
+
+// The refusals of `Pictures`; the first and the third are those of `Store` too.
 const NO_ASSET: i32 = -1;
 const NOT_PNG: i32 = -2;
 const FAILED: i32 = -3;
@@ -36,11 +38,7 @@ pub struct Assets {
 
 impl Assets {
     fn sides(&self, name: &str) -> Result<(usize, usize), i32> {
-        use io::ErrorKind::{NotADirectory, NotFound};
-        let file = File::open(self.folder.join(name)).map_err(|error| match error.kind() {
-            NotFound | NotADirectory => NO_ASSET,
-            _ => FAILED,
-        })?;
+        let file = File::open(self.folder.join(name)).map_err(refusal)?;
         if file.metadata().is_ok_and(|file| file.is_dir()) {
             return Err(NO_ASSET);
         }

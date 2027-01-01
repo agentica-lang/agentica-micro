@@ -1,6 +1,7 @@
 # What the Android app keeps between runs, and what it reads that
 # shipped bundled with it. First VM only, like Canvas. In a web page the
-# browser keeps it: site/content/browser.md has what differs.
+# browser keeps it: site/content/browser.md has what differs. On iOS all of
+# this is the same.
 #
 # Three separate spaces: key-value pairs, private files of the app
 # (gone when the app is uninstalled), and bundled assets (read-only,
@@ -15,6 +16,8 @@
 # written (never a partial file) and, for the functions that return
 # a Result, the program sees that failure as its Err string; a
 # failure of `get` (no Result in its shape) fails the call itself.
+# In the app a read needs room in the heap of the program for the limit, 64 KiB
+# or 1 MiB, also for a short value: with less it fails.
 # Writes are synced to storage; save on transitions, not per frame.
 
 host module Store
