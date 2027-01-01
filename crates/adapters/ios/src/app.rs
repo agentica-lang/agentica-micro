@@ -1,9 +1,12 @@
 //! The calls between the app (`app/main.m`) and this library: those from it are
-//! all on the main thread, and those for the letters on that of the renderer.
+//! all on the main thread, those for the letters on that of the renderer, and
+//! the one for the pictures on that of the program.
 
 use std::cell::RefCell;
-use std::ffi::c_void;
+use std::ffi::{CStr, CString, OsStr, c_char, c_void};
+use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -15,6 +18,7 @@ use micro_hosted::{HostedHost, StdinReader};
 use micro_ports::StdinRead;
 
 use crate::letters::{Bounds, divide_by_alpha};
+use crate::pictures::Assets;
 use crate::run::{NO_RENDERER, run};
 use crate::window::Window;
 
@@ -100,6 +104,27 @@ unsafe extern "C" {
         height: usize,
         pixels: *mut u32,
     ) -> bool;
+
+    /// Puts the PNG of `width * height` pixels in `pixels`, with the alpha in
+    /// the colors, or answers false when it does not decode.
+    fn micro_ios_picture(
+        file: *const c_char,
+        width: usize,
+        height: usize,
+        pixels: *mut u32,
+    ) -> bool;
+}
+
+fn decode(file: &Path, width: usize, height: usize, out: &mut [u32]) -> bool {
+    assert_eq!(width * height, out.len());
+    let Ok(file) = CString::new(file.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: the name lives longer than the call, and `out` has that many
+    // pixels and is not used meanwhile.
+    let decoded = unsafe { micro_ios_picture(file.as_ptr(), width, height, out.as_mut_ptr()) };
+    divide_by_alpha(out);
+    decoded
 }
 
 /// Core Text. The app keeps nothing between two calls, so the text measured
@@ -159,15 +184,17 @@ fn log(line: &str) {
 }
 
 /// Runs the program in a layer of so many points, with `density` pixels in
-/// each. The output goes to stdout, and the log to stderr.
+/// each. Its pictures are in the folder `assets`, which may not be there. The
+/// output goes to stdout, and the log to stderr.
 ///
 /// # Safety
-/// `program` has `length` bytes, and `layer` is a `CAMetalLayer` that lives as
-/// long as the process.
+/// `program` has `length` bytes, `assets` is a string of C, and `layer` is a
+/// `CAMetalLayer` that lives as long as the process.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn micro_ios_start(
     program: *const u8,
     length: usize,
+    assets: *const c_char,
     layer: *mut c_void,
     width: f32,
     height: f32,
@@ -188,6 +215,12 @@ unsafe extern "C" fn micro_ios_start(
     let window = &shown.window;
     // SAFETY: as the contract says.
     let program = unsafe { std::slice::from_raw_parts(program, length) }.to_vec();
+    // SAFETY: as the contract says.
+    let folder = unsafe { CStr::from_ptr(assets) }.to_bytes();
+    let assets = Assets {
+        folder: OsStr::from_bytes(folder).into(),
+        decode,
+    };
     shown.give_layer();
     std::thread::spawn(move || {
         let running = || {
@@ -197,7 +230,7 @@ unsafe extern "C" fn micro_ios_start(
                 return Err(NO_RENDERER.into());
             }
             let mut host = HostedHost::new(NoStdin);
-            run(&program, &mut host, window, &micro_vulkan::wanted)
+            run(&program, &mut host, window, &assets, &micro_vulkan::wanted)
         };
         let end = catch_unwind(AssertUnwindSafe(running))
             .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));

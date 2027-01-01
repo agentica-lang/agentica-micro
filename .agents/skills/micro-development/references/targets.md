@@ -131,6 +131,19 @@ Apple check the calls, and they keep no text: the thread of the renderer makes
 each line, draws it and lets it go. The font has its size in points and Core
 Graphics scales it, as the letters of a small text have other shapes.
 
+`Canvas.load` takes PNGs from the folder `assets` beside the program, which
+`just ios` copies into the app. As on Android it decodes on the thread of the
+program, which waits, so a load is never parked nor canceled half way, and iOS
+may stop the app in the middle of one: nothing else waits for it. Rust reads the
+sides and refuses a file before Image I/O sees it, so a JPEG or a WebP is no
+picture here either. A picture with a color profile comes in sRGB, and the
+numbers of one without a profile stay. Image I/O gives most pictures with the
+alpha in the colors, so a color rounds: by 1 at half its alpha, by up to 4 at an
+eighth. On Android it does not. A file that ends too soon is refused, where
+Android shows the rows that it has: Image I/O gives no pixels for it, and no
+error, so `main.m` asks for them before it draws. The disk of a phone tells
+`a.png` from `A.png`, that of a Mac with the simulator often does not.
+
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
 program is on stdout and the log on stderr (`xcrun simctl launch --console`).
@@ -142,9 +155,9 @@ libraries inside MoltenVK are still to be checked.
 The Metal of the simulator stops an app that writes a texture in an argument
 buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
-`just ios-simulator-check` runs `shapes`, `letters`, `still` and `scene` of
-`fixtures/ios/` in a simulator that it makes and deletes, and compares pixels of
-the pictures; `ios.yml` does it by hand and weekly. It hides all but `letters`
+`just ios-simulator-check` runs `shapes`, `letters`, `still`, `scene` and
+`pictures` of `fixtures/ios/` in a simulator that it makes and deletes, and
+compares pixels of the pictures; `ios.yml` does it by hand and weekly. It hides all but `letters`
 twice behind another app. It turns the phone too, with `devicectl`, or before
 Xcode 27 with the menu of the Simulator. A picture is taken again until it
 matches, for 60 seconds. That shows nothing where the picture must not change,

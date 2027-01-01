@@ -498,19 +498,22 @@ ios PROGRAM SDK="iphonesimulator":
         target/$target/release/libmicro_ios.a \
         "$vulkan/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a" \
         -lc++ -framework UIKit -framework QuartzCore -framework Metal -framework Foundation \
-        -framework CoreGraphics -framework CoreText -framework IOSurface -Wl,-dead_strip -o "$app/AgenticaMicro"
+        -framework CoreGraphics -framework CoreText -framework ImageIO -framework IOSurface \
+        -Wl,-dead_strip -o "$app/AgenticaMicro"
     xcrun strip -x "$app/AgenticaMicro"
     cp crates/adapters/ios/app/Info.plist "$app/"
     plutil -replace UISupportedInterfaceOrientations \
         -json "[$(printf '"UIInterfaceOrientation%s",' $sides | sed 's/,$//')]" "$app/Info.plist"
     cp "$program" "$app/program.agcb"
+    # Without the attributes of the Finder, which `codesign` refuses.
+    if [ -d "$(dirname "$program")/assets" ]; then cp -RX "$(dirname "$program")/assets" "$app/"; fi
     cp "$vulkan/LICENSE" "$app/MoltenVK-LICENSE.txt"
     if [ $sdk = iphonesimulator ]; then codesign --force --sign - "$app"; fi
     echo "$app: $(stat -f %z "$app/AgenticaMicro") bytes of code"
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
-# pixels of `shapes`, `letters`, `still` and `scene` of fixtures/ios, or of
-# PROGRAMS alone, and that they go on after the background and a turn. The
+# pixels of `shapes`, `letters`, `still`, `scene` and `pictures` of fixtures/ios,
+# or of PROGRAMS alone, and that they go on after the background and a turn. The
 # pictures and the logs stay in target/ios/check. Needs a Mac with Xcode; before
 # Xcode 27 the terminal must be allowed to control the Simulator (System
 # Settings, Accessibility). CI runs it by hand and weekly.
@@ -705,7 +708,7 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
     }
     programs={{quote(PROGRAMS)}}
-    for name in ${programs:-shapes letters still scene}; do
+    for name in ${programs:-shapes letters still scene pictures}; do
         case $name in
             shapes)
                 check shapes
@@ -757,6 +760,9 @@ ios-simulator-check *PROGRAMS:
                 turn Right
                 picture scene-upright scene
                 kept scene ;;
+            pictures)
+                goes_on pictures
+                grep -vxF shown "$out/pictures.stdout" | diff - fixtures/ios/pictures.stdout ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done
