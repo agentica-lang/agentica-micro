@@ -1,6 +1,6 @@
 //! The calls between the app (`app/main.m`) and this library: those from it are
 //! all on the main thread, those for the letters on that of the renderer, and
-//! the one for the pictures on that of the program.
+//! those for the pictures and for `Phone` on that of the program.
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, OsStr, c_char, c_void};
@@ -15,12 +15,13 @@ use micro_canvas::canvas::Screen;
 use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Refused;
 use micro_canvas::letters::{Measure, Pen};
-use micro_hosted::{HostedHost, StdinReader};
+use micro_hosted::{HostedHost, StdinReader, phone};
 use micro_ports::StdinRead;
 
 use crate::letters::{Bounds, divide_by_alpha};
+use crate::phone::link;
 use crate::pictures::{Assets, Png};
-use crate::run::{NO_RENDERER, run};
+use crate::run::{Device, NO_RENDERER, run};
 use crate::store::Kept;
 use crate::window::Window;
 
@@ -118,6 +119,55 @@ unsafe extern "C" {
         height: usize,
         pixels: *mut u32,
     ) -> bool;
+
+    /// The calls of `phone::Ops`.
+    fn micro_ios_open_url(url: *const u8, length: usize);
+    fn micro_ios_share_text(text: *const u8, length: usize);
+    fn micro_ios_clipboard_set(text: *const u8, length: usize);
+    fn micro_ios_clipboard_get(out: *mut u8, length: usize) -> i32;
+    fn micro_ios_language(out: *mut u8, length: usize) -> i32;
+    safe fn micro_ios_vibrate();
+}
+
+struct UiKit;
+
+impl phone::Ops for UiKit {
+    fn open_url(&self, url: &str) {
+        if let Some(url) = link(url) {
+            // SAFETY: the app copies the text before it returns.
+            unsafe { micro_ios_open_url(url.as_ptr(), url.len()) }
+        }
+    }
+
+    fn share_text(&self, text: &str) {
+        // SAFETY: as in `open_url`.
+        unsafe { micro_ios_share_text(text.as_ptr(), text.len()) }
+    }
+
+    fn clipboard_set(&self, text: &str) {
+        // SAFETY: as in `open_url`.
+        unsafe { micro_ios_clipboard_set(text.as_ptr(), text.len()) }
+    }
+
+    fn clipboard_get(&self, out: &mut [u8]) -> i32 {
+        // SAFETY: the app writes so many bytes at most, before it returns.
+        unsafe { micro_ios_clipboard_get(out.as_mut_ptr(), out.len()) }
+    }
+
+    fn language(&self, out: &mut [u8]) -> i32 {
+        // SAFETY: as in `clipboard_get`.
+        unsafe { micro_ios_language(out.as_mut_ptr(), out.len()) }
+    }
+
+    fn vibrate(&self, ms: i64) {
+        if ms > 0 {
+            micro_ios_vibrate();
+        }
+    }
+
+    fn sensors(&self, _: bool) {}
+
+    fn release(&self) {}
 }
 
 fn decode(png: Png<'_>, width: usize, height: usize, out: &mut [u32]) -> bool {
@@ -259,8 +309,13 @@ unsafe extern "C" fn micro_ios_start(
                 return Err(NO_RENDERER.into());
             }
             let mut host = HostedHost::new(NoStdin);
-            let draws = &micro_vulkan::wanted;
-            run(&program, &mut host, window, &assets, &kept, draws)
+            let device = Device {
+                pictures: &assets,
+                store: &kept,
+                phone: &UiKit,
+                draws: &micro_vulkan::wanted,
+            };
+            run(&program, &mut host, window, &device)
         };
         let end = catch_unwind(AssertUnwindSafe(running))
             .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));

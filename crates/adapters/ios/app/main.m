@@ -19,11 +19,15 @@ struct Bounds {
 // The pixels in a point, set once before the program starts.
 static CGFloat density;
 
+static NSString *words(const uint8_t *text, size_t length) {
+    return [[NSString alloc] initWithBytes:text length:length encoding:NSUTF8StringEncoding];
+}
+
 // The letters of the system, in points and in the color of the context, for a
 // size in pixels: small letters have wider shapes than large ones. The caller
 // releases it. No other thread has it, as Core Text asks.
 static CTLineRef CF_RETURNS_RETAINED line(const uint8_t *text, size_t length, float size) {
-    NSString *letters = [[NSString alloc] initWithBytes:text length:length encoding:NSUTF8StringEncoding];
+    NSString *letters = words(text, length);
     CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size / density, NULL);
     if (!letters || !font) {
         if (font) CFRelease(font);
@@ -113,6 +117,110 @@ bool micro_ios_picture(const char *file, const uint8_t *png, size_t length, size
         CGImageRelease(image);
         return found;
     }
+}
+
+// The window of the program, which iOS may show in one scene after another.
+static UIWindow *only;
+
+// So many whole characters as fit, and how many bytes they take.
+static int32_t give(NSString *text, uint8_t *out, size_t length) {
+    NSUInteger used = 0;
+    [text getBytes:out
+             maxLength:length
+            usedLength:&used
+              encoding:NSUTF8StringEncoding
+               options:NSStringEncodingConversionAllowLossy
+                 range:NSMakeRange(0, text.length)
+        remainingRange:NULL];
+    return (int32_t)used;
+}
+
+void micro_ios_open_url(const uint8_t *text, size_t length) {
+    @autoreleasepool {
+        NSURL *url = [NSURL URLWithString:words(text, length)];
+        if (!url) {
+            fprintf(stderr, "ios: a link is no URL\n");
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [UIApplication.sharedApplication openURL:url
+                                             options:@{}
+                                   completionHandler:^(BOOL opened) {
+                                       fprintf(stderr, opened ? "ios: a link opens\n" : "ios: no app opens the link\n");
+                                   }];
+        });
+    }
+}
+
+// Nothing when one is open already: UIKit refuses a second one that comes before
+// the first is there, with a line in the log.
+void micro_ios_share_text(const uint8_t *text, size_t length) {
+    @autoreleasepool {
+        NSString *shared = words(text, length);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController *screen = only.rootViewController;
+            if (screen.presentedViewController) return;
+            UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ shared ]
+                                                                                applicationActivities:nil];
+            [screen presentViewController:sheet animated:YES completion:nil];
+        });
+    }
+}
+
+// Left when the app is active for the first time.
+static dispatch_group_t inactive;
+// How often the app came to the front.
+static _Atomic int returns;
+// The change of the clipboard that was read last, on the thread of the program.
+static NSInteger seen = -1;
+
+// The class of the clipboard is of no thread, unlike a view. What the program
+// reads next is this, also while the count of changes is late.
+void micro_ios_clipboard_set(const uint8_t *text, size_t length) {
+    @autoreleasepool {
+        UIPasteboard.generalPasteboard.string = words(text, length);
+        seen = -1;
+    }
+}
+
+// For a text of another app iOS asks the user, and this waits for the answer, so
+// it is not for the main thread. A program may ask in each frame, so a text that
+// iOS did not give is asked for again only once the app was hidden, as nothing
+// tells a "no" from a failure. iOS may not ask before the app is active.
+int32_t micro_ios_clipboard_get(uint8_t *out, size_t length) {
+    static NSString *text;
+    static int asked;
+    @autoreleasepool {
+        if (dispatch_group_wait(inactive, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) return -1;
+        UIPasteboard *clipboard = UIPasteboard.generalPasteboard;
+        if (!clipboard.hasStrings) {
+            text = nil;
+            seen = -1;
+            return -1;
+        }
+        NSInteger change = clipboard.changeCount;
+        if (change != seen || (!text && asked != returns)) {
+            text = clipboard.string;
+            seen = change;
+            asked = returns;
+        }
+        return text ? give(text, out, length) : -1;
+    }
+}
+
+int32_t micro_ios_language(uint8_t *out, size_t length) {
+    @autoreleasepool {
+        NSString *first = NSLocale.preferredLanguages.firstObject;
+        bool fits = first && [first lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= length;
+        return fits ? give(first, out, length) : -1;
+    }
+}
+
+// UIKit has only a tap, of no length.
+void micro_ios_vibrate(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy] impactOccurred];
+    });
 }
 
 // Where `Store` keeps its files: iOS does not delete them by itself. Each takes
@@ -230,7 +338,6 @@ static NSString *kept(void) {
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     // iOS may drop a hidden scene and connect another one later: the window
     // goes there, with the program that runs in it.
-    static UIWindow *only;
     if (!only) {
         only = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
         only.rootViewController = [ScreenController new];
@@ -245,8 +352,16 @@ static NSString *kept(void) {
     micro_ios_hide(true);
 }
 
+- (void)sceneWillEnterForeground:(UIScene *)scene {
+    returns++;
+}
+
 // Apple asks to use the GPU again from here on, not before.
 - (void)sceneDidBecomeActive:(UIScene *)scene {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_group_leave(inactive);
+    });
     micro_ios_hide(false);
 }
 
@@ -263,6 +378,8 @@ int main(int argc, char **argv) {
     // The Metal of the simulator stops the app when MoltenVK uses one.
     setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 1);
 #endif
+    inactive = dispatch_group_create();
+    dispatch_group_enter(inactive);
     @autoreleasepool {
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(App.class));
     }

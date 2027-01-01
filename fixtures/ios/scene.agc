@@ -1,10 +1,11 @@
 # Lit cubes that hide each other, a part joined to one, and a shape of Canvas
-# over them, for the check in the simulator. It draws until the app is closed,
-# and says so about each second.
-import {Canvas} from "../../boards/android/canvas"
+# over them, for the check in the simulator. It asks for Vulkan first, as on
+# Android. It draws until the app is closed, and says so about each second.
+import {AndroidCanvas, Canvas} from "../../boards/android/canvas"
 import {Scene} from "../../boards/android/scene"
 
 def main() -> Void
+  return if not AndroidCanvas.vulkan(true)
   cube = Scene.mesh(cube())
   Scene.camera(0.0, 6.0, 11.0, 0.0, 1.0, 0.0, 60.0)
   Scene.light(-1.0, -2.0, -1.5, 0xFFC0C0B0, 0xFF505060)
