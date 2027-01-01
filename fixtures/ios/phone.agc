@@ -21,9 +21,7 @@ def main() -> Void
     1 -> calls()
     2 -> share()
     3 -> leave()
-    # What another app copied.
-    4 -> puts("clipboard #{Phone.clipboard_get().inspect}")
-    _ -> Phone.open_url(LINKS[step - 5])
+    _ -> open_or_paste(step - 4)
   end
   while true
     puts("shown")
@@ -46,6 +44,25 @@ end
 def share() -> Void
   Phone.share_text("shared ñ")
   Phone.share_text("shared again")
+end
+
+def open_or_paste(link: Int) -> Void
+  if link < LINKS.length
+    Phone.open_url(LINKS[link])
+  else
+    paste()
+  end
+end
+
+# What another app copied, once iOS gives it.
+def paste() -> Void
+  found = Phone.clipboard_get()
+  while found == none
+    puts("none")
+    Canvas.wait(500)
+    found = Phone.clipboard_get()
+  end
+  puts("clipboard #{found.inspect}")
 end
 
 # The app is hidden in the middle of these calls.

@@ -761,6 +761,23 @@ ios-simulator-check *PROGRAMS:
         echo "nothing came over $1" >&2
         return 1
     }
+    answer() {
+        open -a Simulator --args -CurrentDeviceUDID "$device" || return 1
+        osascript -e 'tell application "Simulator" to activate' \
+            -e 'tell application "System Events" to tell process "Simulator"' \
+            -e 'set found to ""' \
+            -e 'repeat with one in (entire contents of window 1)' \
+            -e 'try' \
+            -e 'set found to found & (role of one) & "|" & (description of one) & "|" & (name of one as text) & linefeed' \
+            -e 'if (description of one) is "Allow Paste" or (name of one as text) is "Allow Paste" then' \
+            -e 'perform action "AXPress" of one' \
+            -e 'return "pressed"' \
+            -e 'end if' \
+            -e 'end try' \
+            -e 'end repeat' \
+            -e 'return found' \
+            -e 'end tell'
+    }
     # goes_on_saying NAME: the program is not stuck.
     goes_on_saying() {
         says shown "$out/$1.stdout" $(($(lines shown "$out/$1.stdout") + 4))
@@ -864,26 +881,37 @@ ios-simulator-check *PROGRAMS:
                 xcrun simctl io "$device" screenshot "$out/phone-page.png"
                 show phone-leaves 1
                 goes_on_saying phone-leaves
+                # No app is there for the first two.
+                for link in market-no mail-no none-a page-a; do
+                    start phone-$link
+                    case $link in
+                        *-no) says 'ios: no app opens the link' "$out/phone-$link.stderr" 1
+                            goes_on_saying phone-$link ;;
+                        *-a) says 'ios: a link opens' "$out/phone-$link.stderr" 1
+                            says 'ios: hidden' "$out/phone-$link.stderr" 1 ;;
+                    esac
+                done
                 printf 'of another app' | xcrun simctl pbcopy "$device"
+                xcrun simctl pbpaste "$device" || true
                 start phone-asks
-                says 'step 4 in zh-Hans-CN' "$out/phone-asks.stdout" 1
                 covered phone-asks || true
+                answer || true
+                sleep 5
                 cat "$out/phone-asks.stdout"
-                hide phone-asks 1
-                show phone-asks 1
-                xcrun simctl io "$device" screenshot "$out/phone-asks-back.png"
-                cat "$out/phone-asks.stdout"
-                for name in market mailto none page; do
-                    start phone-$name
-                    says shown "$out/phone-$name.stdout" 1
-                    for _ in $(seq 20); do
-                        ! grep 'link' "$out/phone-$name.stderr" || break
-                        sleep 1
-                    done
-                    sleep 3
-                    xcrun simctl io "$device" screenshot "$out/phone-$name.png"
-                    echo "$name: $(grep '^ios' "$out/phone-$name.stderr" | tr '\n' ';')"
-                done ;;
+                xcrun simctl io "$device" screenshot "$out/phone-asks-answered.png"
+                printf 'another one' | xcrun simctl pbcopy "$device"
+                start phone-asks2
+                covered phone-asks2 || true
+                hide phone-asks2 1 || true
+                launch "$device" $id
+                sleep 10
+                xcrun simctl io "$device" screenshot "$out/phone-asks2-back.png"
+                cat "$out/phone-asks2.stdout"
+                answer || true
+                sleep 10
+                xcrun simctl io "$device" screenshot "$out/phone-asks2-answered.png"
+                cat "$out/phone-asks2.stdout"
+                grep '^ios' "$out/phone-asks2.stderr" ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done
