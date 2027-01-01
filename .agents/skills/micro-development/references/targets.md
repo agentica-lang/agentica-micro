@@ -93,14 +93,14 @@ is no `AudioWorklet`, as it needs HTTPS.
 
 `page/meshes.js` draws the meshes of `Scene` before the quads, with the matrix
 and the shaders of Vulkan: only the last line of the vertex shader turns the
-place into that of WebGL. The depth buffer is that of the canvas, and nothing else is
-made before the first mesh. The bytes of a mesh stay in the memory of the module,
-beside the heap of the program, and the GPU has a copy from the first frame that
-shows it: so the limit of 16 MiB is 32 at most. `Painter` frees the copy at the
-first frame after the program and the frames have dropped the mesh, and a new GPU
-gets those of the last frame from the module, also while the page is held.
-`AndroidCanvas.vulkan` is a switch in `window.rs`: a frame that is presented while
-it is off loses its meshes.
+place into that of WebGL. The depth buffer is that of the canvas, and nothing
+else is made before the first mesh. The bytes of a mesh stay in the memory of
+the module, beside the heap of the program, and the GPU has a copy from the
+first frame that shows it: so the limit of 16 MiB is 32 at most. `Painter` frees
+the copy at the first frame after the program and the frames have dropped the
+mesh, and a new GPU gets those of the last frame from the module, also while the
+page is held. `AndroidCanvas.vulkan` is a switch in `window.rs`: a frame that is
+presented while it is off loses its meshes.
 
 `page/workers.js` starts the children of `Link` and `page/child.js` is one: a
 Worker with the same module, where the calls of the screen throw. What they tell
