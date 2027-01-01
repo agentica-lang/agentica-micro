@@ -724,13 +724,14 @@ Other tasks can run while a call waits. A message taken by a cancelled receive
 goes back to its place if the task had yet to read it. Two VMs that only send
 with no time limit can wait for ever once both rings are full.
 
-`Machine` starts a VM and gives it a pipe. `Line` locks the pipe and wakes
-the other side after releasing the lock. The wait takes back the news flag
-before `drive` serves calls, so news during service ends the next wait.
-`drive` runs each turn without holding the module state, so VM hooks can
-use it. It gives `Links` the time before each turn, and a turn that first waits
-for a hidden app gives it again, or a call would start with its time over. Linux coalesces Link news in the VM's event queue. A poisoned mutex
-still gives access to the pipe: only a complete message is published.
+`Machine` starts a VM and gives it a pipe. `Line` locks the pipe and wakes the
+other side after releasing the lock. The wait takes back the news flag before
+`drive` serves calls, so news during service ends the next wait. `drive` runs
+each turn without holding the module state, so VM hooks can use it. It gives
+`Links` the time before each turn, and a turn that first waits for a hidden app
+gives it again, or a call would start with its time over. Linux coalesces Link
+news in the VM's event queue. A poisoned mutex still gives access to the pipe:
+only a complete message is published.
 
 The first VM supplies the process exit code. On Android, the first VM alone has
 the screen (`Canvas`, `Scene`, `Ui`) and the network (`TCP`, `TLS`), and wakes
