@@ -96,8 +96,8 @@ if not all(1000 in tones for tones in heard[-37:-2]):
     raise SystemExit("the clip does not go on after the app was hidden")
 
 # From here on each tone lasts a second, and after it comes the next one: the
-# music goes on from its place, also after the app was hidden. An interruption
-# gives a part of a quarter of a second again.
+# music goes on from its place, also after an interruption and after the app was
+# hidden.
 ORDER = [200, 350, 600]
 runs: list[list[int]] = []
 for tones in heard[place:]:
@@ -109,13 +109,10 @@ for tones in heard[place:]:
 print("steps:", " ".join(f"{hertz}:{count / 10}" for hertz, count in runs))
 # A part may have the end of one tone and the start of the next.
 runs = [run for run in runs if run[0] in ORDER or run[1] > 1]
-again = 0
 for at, (hertz, count) in enumerate(runs):
     if hertz != ORDER[at % 3]:
         raise SystemExit(f"step {at} is {hertz} Hz")
     if 0 < at < len(runs) - 1 and not 9 <= count <= 11:
-        again += 1
-        if not 9 <= count <= 14:
-            raise SystemExit(f"step {at}, {hertz} Hz, lasts {count / 10} s")
-if again > 1 or len(runs) < 7:
-    raise SystemExit(f"{len(runs)} steps, {again} of them longer")
+        raise SystemExit(f"step {at}, {hertz} Hz, lasts {count / 10} s")
+if len(runs) < 7:
+    raise SystemExit(f"{len(runs)} steps")

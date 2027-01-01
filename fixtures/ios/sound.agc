@@ -5,8 +5,7 @@ import {Canvas} from "../../boards/android/canvas"
 import {Sound} from "../../boards/android/sound"
 
 def main() -> Void
-  Canvas.clear(0xFF203040)
-  Canvas.present()
+  puts("a frame with no sound: #{frames(1000)} ms")
   clips()
   tracks()
   Sound.play_music("sounds/steps.wav", 1.0, true)
@@ -16,8 +15,10 @@ end
 
 def clips() -> Void
   tones = timed("two-tones.ogg")
+  start = Time.monotonic_ms()
   Sound.play(tones, 0.5, 0.5)
-  Task.sleep(1500)
+  puts("the first play: #{Time.monotonic_ms() - start} ms")
+  puts("a frame while the engine starts: #{frames(4000)} ms")
   clip = timed("limit.wav")
   last = 0
   for n in 0...8
@@ -35,13 +36,30 @@ end
 def timed(name: String) -> Sound.Clip
   start = Time.monotonic_ms()
   clip = Sound.load("sounds/#{name}")
-  puts("#{name} in #{Time.monotonic_ms() - start} ms")
+  puts("load #{name}: #{Time.monotonic_ms() - start} ms")
   clip
+end
+
+# Draws for so long, and gives the longest time from one frame to the next.
+def frames(time: Int) -> Int
+  start = Time.monotonic_ms()
+  last = start
+  longest = 0
+  while last - start < time
+    Canvas.clear(0xFF203040)
+    Canvas.present()
+    now = Time.monotonic_ms()
+    if now - last > longest
+      longest = now - last
+    end
+    last = now
+  end
+  longest
 end
 
 def tracks() -> Void
   Sound.play_music("sounds/theme.ogg", 0.5, true)
-  Task.sleep(5000)
+  puts("a frame while music starts: #{frames(5000)} ms")
   Sound.play_music("sounds/theme.mp3", 0.5, true)
   Task.sleep(5000)
   Sound.music_volume(1.0)
