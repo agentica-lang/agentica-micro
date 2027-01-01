@@ -27,8 +27,8 @@ impl Kept {
             Op::KvGet => read(&self.key(name), out),
             Op::ReadFile => read(&self.file(name), out),
             Op::ReadAsset => read(&self.assets.join(name), out),
-            Op::KvSet => self.write(&self.key(name), value),
-            Op::WriteFile => self.write(&self.file(name), value),
+            Op::KvSet => Ok(self.write(&self.key(name), value).unwrap_or(FAILED)),
+            Op::WriteFile => Ok(self.write(&self.file(name), value).unwrap_or(FAILED)),
             Op::KvDelete => {
                 let key = self.key(name);
                 fs::remove_file(&key)?;
@@ -110,7 +110,8 @@ fn sync_folder(file: &Path) {
     let _ = file.parent().map(|folder| File::open(folder)?.sync_all());
 }
 
-/// A file that is not there, or a path through one, is no failure.
+/// Where nothing is written, a file that is not there or a path through one is no
+/// failure.
 pub fn refusal(error: io::Error) -> i32 {
     match error.kind() {
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => NOT_THERE,
@@ -120,26 +121,39 @@ pub fn refusal(error: io::Error) -> i32 {
 
 #[cfg(test)]
 pub mod tests {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::ops::Deref;
+    use std::os::unix::fs::symlink;
 
     use micro_hosted::store::{self, BAD_KEY, BAD_PATH, MAX_FILE, MAX_VALUE, NUL_VALUE, Store};
     use micro_ports::{HostCall, HostNode, HostValue};
 
     use super::*;
 
-    /// A folder for one test, empty at its start.
-    pub fn kept(test: &str) -> Kept {
-        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target");
-        let folder = target.join("ios-store").join(test);
-        match fs::remove_dir_all(&folder) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => panic!("{error}"),
-            _ => {}
+    /// A folder for one test, which goes at its end.
+    pub struct Temporary(Kept);
+
+    impl Deref for Temporary {
+        type Target = Kept;
+
+        fn deref(&self) -> &Kept {
+            &self.0
         }
+    }
+
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    pub fn kept(test: &str) -> Temporary {
+        let name = format!("micro-ios-store-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
         fs::create_dir_all(&folder).unwrap();
-        Kept {
+        Temporary(Kept {
             folder,
             assets: "../../../fixtures/ios/assets".into(),
-        }
+        })
     }
 
     /// A call from a program: what it gives, or "none", or its error.
@@ -289,7 +303,8 @@ pub mod tests {
         for name in ["a", "b/c"] {
             assert_eq!(write(name), done());
         }
-        for name in ["a/b", "b"] {
+        let long = format!("a/{}", "x".repeat(200));
+        for name in ["a/b", "a/b/c", &long, "b"] {
             assert_eq!(write(name), Err(FAILURE.into()), "{name}");
             assert_eq!(read(name), Err(store::NOT_THERE.into()), "{name}");
         }
@@ -310,7 +325,7 @@ pub mod tests {
         }
     }
 
-    /// The disk is full, or takes no write at all: the old value stays.
+    /// The disk is full, or the new file cannot be made: the old value stays.
     #[test]
     fn a_write_that_fails_leaves_the_old_value() {
         let kept = kept("full");
@@ -323,11 +338,9 @@ pub mod tests {
             assert_eq!(set(b"value"), Err(FAILURE.into()));
             assert!(fs::symlink_metadata(&new).is_err());
         }
-        let may = |mode| fs::set_permissions(&kept.folder, fs::Permissions::from_mode(mode));
-        may(0o500).unwrap();
-        let refused = set(b"value");
-        may(0o700).unwrap();
-        assert_eq!(refused, Err(FAILURE.into()));
+        // For any user, also one that may write everywhere.
+        fs::create_dir(&new).unwrap();
+        assert_eq!(set(b"value"), Err(FAILURE.into()));
         assert_eq!(old(), Ok(b"old".to_vec()));
     }
 
