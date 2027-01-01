@@ -2,6 +2,9 @@
 ## `Canvas` of the package `canvas`: Vulkan, the phone's keyboard, and a tree of
 ## Android's own widgets in place of shapes. It is the same screen: a frame is
 ## shown by `Canvas.present`, and the input comes from `Canvas.event`.
+##
+## In a web page `vulkan` answers `false`, `keyboard` does nothing and the calls
+## of a tree fail with RUNTIME-HOST.
 
 ## The calls that only Android has.
 host module AndroidCanvas

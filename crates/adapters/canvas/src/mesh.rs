@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 /// The two counts.
 const HEADER: usize = 8;
 /// Two vectors and a color.
-pub(crate) const VERTEX: usize = 28;
+pub const VERTEX: usize = 28;
 const INDEX: usize = 2;
 
 const MAX_VERTICES: usize = 1 << 16;

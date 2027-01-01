@@ -8,10 +8,10 @@ use std::time::Duration;
 use micro_canvas::canvas::{Screen, Wish};
 use micro_canvas::event::Events;
 pub use micro_canvas::event::{Event, Widget};
+use micro_canvas::scene::Drawn;
+pub use micro_canvas::scene::Frame;
 use micro_hosted::threads::Wake;
 use micro_vulkan::Frames;
-use micro_vulkan::scene::Drawn;
-pub use micro_vulkan::scene::Frame;
 
 use crate::gamepad::Pads;
 use crate::image::Image;

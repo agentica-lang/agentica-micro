@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::{iter, mem};
 
 use micro_canvas::canvas::{Canvas, Over, Screen};
+use micro_canvas::scene::{Drawn, MESH_RESOURCE, Scene};
 use micro_hosted::heap;
 use micro_link::{Halt, Links, Machine, drive};
 use micro_ports::{Host, HostValue};
@@ -24,11 +25,12 @@ pub enum Next {
 
 /// Runs the program until it waits or ends, or for `slice_ns`; one turn at
 /// least. At its end, its peers hear of it.
-pub fn run<M: Machine, H: Host, S: Screen>(
+pub fn run<M: Machine, H: Host, S: Screen<Scene = Drawn>>(
     links: &Links<M>,
     vm: &mut Vm<'_>,
     host: &mut H,
     canvas: &Canvas<'_, S>,
+    scene: &Scene<'_, S>,
     store: &Store<'_>,
     slice_ns: u64,
 ) -> Next {
@@ -61,7 +63,12 @@ pub fn run<M: Machine, H: Host, S: Screen>(
             }
             vm.run(host, TURN_STEPS)
         },
-        |release| canvas.release(release.name, release.id),
+        |release| {
+            canvas.release(release.name, release.id);
+            if release.name == MESH_RESOURCE {
+                scene.release(release.id);
+            }
+        },
         |host, wait| {
             over.replace(next_over());
             if over.borrow().is_some() {
@@ -167,11 +174,12 @@ mod tests {
     fn play(bytes: &[u8], host: &mut FakeHost, slice_ns: u64) -> (i32, u32, u32) {
         let (window, time) = (Window::new([1.0, 1.0], 1.0), Time::default());
         let canvas = Canvas::new(&window, &time, None);
+        let scene = Scene::new(&canvas, &|| false, &|| false);
         let links = Links::new(Alone, None);
         let mut vm = Vm::load(bytes).unwrap();
         let (mut at_once, mut waits) = (0, 0);
         loop {
-            match run(&links, &mut vm, host, &canvas, &idle(), slice_ns) {
+            match run(&links, &mut vm, host, &canvas, &scene, &idle(), slice_ns) {
                 Next::After(0) => at_once += 1,
                 Next::After(left) => {
                     waits += 1;
@@ -214,6 +222,7 @@ mod tests {
         let (window, time) = (Window::new([300.0, 200.0], 2.0), Time::default());
         let picture = Late::default();
         let canvas = Canvas::new(&window, &time, Some(&picture));
+        let scene = Scene::new(&canvas, &|| false, &|| false);
         let words = || {
             let mut words = Vec::new();
             window.show(|frame, area| words = [&[area.dp[0] as u32], &*frame.words].concat());
@@ -225,7 +234,7 @@ mod tests {
             let mut host = FakeHost::new();
             let mut next = || {
                 loop {
-                    match run(&links, &mut vm, &mut host, &canvas, &idle(), 0) {
+                    match run(&links, &mut vm, &mut host, &canvas, &scene, &idle(), 0) {
                         Next::After(0) => {}
                         Next::After(left) if left < u64::MAX => {
                             time.0.set(time.0.get() + left);

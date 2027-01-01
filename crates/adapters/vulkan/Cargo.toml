@@ -12,8 +12,6 @@ faults = []
 
 [dependencies]
 micro-canvas.workspace = true
-micro-hosted.workspace = true
-micro-ports.workspace = true
 
 # The Vulkan declarations are compared with those of `ash`.
 [dev-dependencies]

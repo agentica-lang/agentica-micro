@@ -1,11 +1,11 @@
 //! What the page draws of a frame, and which images it keeps for it: those of
 //! the program, and one with the texts (`letters.rs` of micro-canvas).
 
-use micro_canvas::frame::Frame;
 use micro_canvas::gpu::{
     Area, Batch, DrawRun, MAX_TEXTURES, Part, Quad, Refused, TextureCache, TextureKey, decode_with,
 };
 use micro_canvas::letters::{Letters, Pen};
+use micro_canvas::scene::Frame;
 
 /// The quads from `first` on, drawn in one call.
 #[repr(C)]

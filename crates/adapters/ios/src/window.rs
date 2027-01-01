@@ -7,8 +7,8 @@ use std::time::Duration;
 use micro_canvas::canvas::{Screen, Wish};
 use micro_canvas::event::{Event, Events};
 use micro_canvas::fingers::{Fingers, Touch};
+use micro_canvas::scene::{Drawn, Frame};
 use micro_vulkan::Frames;
-use micro_vulkan::scene::{Drawn, Frame};
 
 const REFUSED: &str = "ios: a frame is not shown, as Vulkan refused it";
 

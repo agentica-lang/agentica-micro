@@ -8,6 +8,9 @@
   the calls that Linux and Android have.
 - `Store` in the browser: values and files stay between runs, with the calls and
   the limits of Android.
+- `Phone`, `AndroidCanvas` and `Scene` in the browser: a program for Android that
+  calls them starts. `Phone` does what a page can, and the other two answer as on
+  a phone with no Vulkan.
 
 ### Changed
 

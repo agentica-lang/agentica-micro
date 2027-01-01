@@ -1,7 +1,6 @@
 //! Vulkan Canvas backend: the program's `Canvas` words on a
-//! `SurfaceView`, behind the `AndroidCanvas.vulkan(true)` opt-in, and the
-//! host module `Scene` (`scene`), with its `mesh` format and the arithmetic of
-//! `space`.
+//! `SurfaceView`, behind the `AndroidCanvas.vulkan(true)` opt-in, with the
+//! meshes of `Scene` under them.
 //!
 //! Decision (card #1946, kept): hand FFI to the NDK `libvulkan.so`, or on iOS
 //! to a library that the app links, with no new dependency (`ash` was
@@ -40,16 +39,13 @@
 // Elsewhere only the tests use the renderer.
 #![cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
 
-mod mesh;
 mod recovery;
-pub mod scene;
-mod space;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use micro_canvas::{canvas, frame, gpu, letters};
+use micro_canvas::{gpu, letters, scene};
 
 use crate::gpu::Refused;
 #[cfg_attr(
@@ -102,11 +98,6 @@ pub struct App {
     #[cfg(feature = "faults")]
     pub faults: fn() -> String,
 }
-
-/// The tests of `scene` count the heap of a program.
-#[cfg(test)]
-#[global_allocator]
-static ALLOCATOR: micro_hosted::heap::ThreadCounting = micro_hosted::heap::ThreadCounting;
 
 /// The run the frames belong to: bumped by `reset` before the program
 /// of a new run starts, so a renderer of an old run can never take its
