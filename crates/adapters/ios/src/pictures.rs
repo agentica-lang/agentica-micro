@@ -20,9 +20,6 @@ const START: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0DIHDR";
 const KIND: usize = 25;
 const PALETTE: u8 = 3;
 
-/// The pixels of the largest palette picture take less.
-const MAX_FILE: u64 = 8 * 1024 * 1024;
-
 pub enum Png<'a> {
     File(&'a Path),
     Bytes(&'a [u8]),
@@ -81,7 +78,7 @@ impl Assets {
 /// alphas as grays. Image I/O puts an alpha twice in the colors of a palette of
 /// less than 8 bits. `None` for any other file.
 fn parted(file: &Path) -> Option<[Vec<u8>; 2]> {
-    let mut file = File::open(file).ok()?.take(MAX_FILE);
+    let mut file = File::open(file).ok()?;
     let mut png = vec![0; KIND + 1];
     file.read_exact(&mut png).ok()?;
     if png[KIND] != PALETTE {
@@ -248,8 +245,42 @@ mod tests {
                     "{bits} {given:?}"
                 );
                 assert!(!grays.windows(4).any(|four| four == b"gAMA"));
+                for mut rest in [&colors[8..], &grays[8..]] {
+                    while let Some((chunk, next)) = first(rest) {
+                        let (body, end) = chunk.split_last_chunk().unwrap();
+                        assert_eq!(crc(&body[4..]), u32::from_be_bytes(*end));
+                        rest = next;
+                    }
+                    assert!(rest.is_empty());
+                }
             }
         }
+    }
+
+    /// The four pixels of `palette.png`, one of each color.
+    fn four(png: Png<'_>, _: usize, _: usize, out: &mut [u32]) -> bool {
+        let Png::Bytes(png) = png else { return false };
+        let at = png.windows(4).position(|four| four == b"PLTE").unwrap() + 4;
+        for (pixel, [red, green, blue]) in out.iter_mut().zip(png[at..].as_chunks().0) {
+            *pixel = u32::from_be_bytes([255, *red, *green, *blue]);
+        }
+        true
+    }
+
+    #[test]
+    fn a_pixel_has_its_color_and_its_alpha() {
+        let load = |decode| {
+            let folder = "../../../fixtures/ios/assets".into();
+            let mut out = [0; 4];
+            let answer = Assets { folder, decode }.pixels("palette.png", &mut out);
+            (answer, out)
+        };
+        let words = [0xFFE0_4020, 0x8040_C080, 0x20C8_6432, 0xFF10_2030];
+        assert_eq!(load(four), (4, words));
+        // The alphas do not decode: the first of them is 255.
+        let no_alphas: Decode =
+            |png, width, height, out| four(png, width, height, out) && out[0] != u32::MAX;
+        assert_eq!(load(no_alphas).0, NOT_PNG);
     }
 
     /// The second row is not there. At any other length there is no panic.
