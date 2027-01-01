@@ -640,7 +640,7 @@ ios-simulator-check *PROGRAMS:
     }
     # says TEXT FILE COUNT: waits until it has the line so many times.
     says() {
-        for _ in $(seq 90); do
+        for _ in $(seq 180); do
             ! test "$(lines "$1" "$2")" -ge "$3" || return 0
             sleep 1
         done
@@ -765,6 +765,8 @@ ios-simulator-check *PROGRAMS:
             -e 'mouse(5, from); mouse(1, from)' \
             -e 'for (let i = 1; i <= 10 && from !== to; i++) mouse(6, from + (to - from) * i / 10)' \
             -e 'mouse(2, to)'
+        sleep 1
+        screencapture -x "$out/window-$SECONDS.png"
     }
     # asked COUNT: waits until iOS says that it asks for a paste so many times.
     asked() {

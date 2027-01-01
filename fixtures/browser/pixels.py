@@ -1,6 +1,6 @@
 """pixels.py PICTURE.png PIXELS: fails if a pixel of a screenshot is not the one
-of its line, `x y rrggbb what`. A color may be off by 2, and `light` is any that
-is bright."""
+of its line, `x y rrggbb what`. A color may be off by 2, and `light`
+and `dark` stand for any that is or is not bright."""
 
 import struct
 import sys
@@ -49,8 +49,8 @@ def main() -> None:
     for line in Path(sys.argv[2]).read_text().splitlines():
         x, y, color, *what = line.split(" ", 3)
         seen = picture[int(y)][int(x) * size :][:3]
-        if color == "light":
-            off = min(seen) < 128
+        if color in ("light", "dark"):
+            off = color != ("light" if min(seen) >= 128 else "dark")
         else:
             off = any(abs(a - b) > 2 for a, b in zip(seen, bytes.fromhex(color)))
         if off:
