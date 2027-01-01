@@ -365,8 +365,9 @@ static NSString *kept(void) {
     dispatch_once(&once, ^{
         dispatch_group_leave(inactive);
     });
-    micro_ios_hide(false);
+    // Before the program goes on, which may play at once.
     micro_ios_sound_hide(false);
+    micro_ios_hide(false);
 }
 
 @end

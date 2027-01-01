@@ -828,9 +828,12 @@ ios-simulator-check *PROGRAMS:
         grep -E '^ios: (a sound is lost|the music came late|many clips)' "$log" > "$out/$name.lost" || true
         for fault; do echo "ios: a sound is lost: $fault, for the check"; done | sort > "$out/$name.faults"
         sort "$out/$name.lost" | diff - "$out/$name.faults"
-        # The engine takes longer than this to start, and nobody waits for it.
-        within 300 '^(load|play) ' "$out/$name.stdout" 3
-        within 500 '^a frame ' "$out/$name.stdout" 3
+        quick "$name"
+    }
+    # quick NAME: the engine takes longer than this to start, and nobody waits for it.
+    quick() {
+        within 300 '^(load|play) ' "$out/$1.stdout" 3
+        within 500 '^a frame ' "$out/$1.stdout" 3
     }
     # silent FILE: nothing comes to it any more.
     silent() {
@@ -1051,14 +1054,25 @@ ios-simulator-check *PROGRAMS:
                 # And as if AVFAudio threw when it makes the engine for the first clip,
                 # ends the one of the interruption, and takes the first music away.
                 SIMCTL_CHILD_MICRO_SOUND_FAULTS=build,stop,detach sounds sound-faults \
-                    build stop detach ;;
+                    build stop detach
+                # And as if the phone had no output: it is tried again now and then, and
+                # the program does not wait for that.
+                SIMCTL_CHILD_MICRO_SOUND_NONE=1 start sound-silent
+                says steps "$out/sound-silent.stdout" 1
+                says 'ios: no sound for now: there is no output' "$out/sound-silent.stderr" 4
+                cat "$out/sound-silent.stdout"
+                quick sound-silent ;;
             clips)
                 with_sounds clips
                 start clips
                 says loaded "$out/clips.stdout" 1
                 before=$(ps -o rss= -p "${app##* }")
-                most=0
+                most=0 from=$SECONDS
                 until [ "$(lines made "$out/clips.stdout")" = 1 ]; do
+                    if [ $((SECONDS - from)) -ge 180 ]; then
+                        echo "200 clips take more than 180 seconds" >&2
+                        exit 1
+                    fi
                     now=$(ps -o rss= -p "${app##* }")
                     most=$((now > most ? now : most))
                 done
@@ -1068,12 +1082,9 @@ ios-simulator-check *PROGRAMS:
                 # Each of the 200 has 2 MiB of samples. 16 of them may wait for the queue
                 # of the sounds, and 8 sound.
                 echo "$before KiB with 20 clips made and dropped, then $most at most, and $after with 220"
+                test "$most" -gt 0
                 test $((most - before)) -lt 64000
-                test $((after - before)) -lt 20000
-                # And as if the phone had no output.
-                SIMCTL_CHILD_MICRO_SOUND_NONE=1 start clips-silent
-                says shown "$out/clips-silent.stdout" 1
-                says 'ios: no sound for now: there is no output' "$out/clips-silent.stderr" 1 ;;
+                test $((after - before)) -lt 20000 ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

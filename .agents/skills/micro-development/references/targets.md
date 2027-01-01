@@ -137,15 +137,16 @@ network.
 `crates/adapters/ios/` is a static library that `app/main.m` links; `src/app.rs`
 has the calls between the two, and is the only file with `unsafe`. It has
 `Canvas`, `AndroidCanvas`, `Scene`, `Store`, `Phone`, `Sound` and `Link`: a
-program that calls another host module, such as `Gamepad`, does not load. Vulkan is on from the
-start, and nothing else draws. So `AndroidCanvas.vulkan` answers what it is
-asked and changes nothing, `keyboard` does nothing, the calls of a tree fail,
-and a text or a polygon that it cannot draw is left out of the frame, as in the
-browser, with one line in the log for each kind. A frame that it refuses for
-another reason, such as an image it does not hold, is dropped, with one line and
-the reason in the next one. A clear with an alpha is drawn over what the frame
-has, which starts black; Java draws it over the frame before. Built with the SDK
-of iOS 27, the app does not start without the scene manifest of `Info.plist`.
+program that calls another host module, such as `Gamepad`, does not load. Vulkan
+is on from the start, and nothing else draws. So `AndroidCanvas.vulkan` answers
+what it is asked and changes nothing, `keyboard` does nothing, the calls of a
+tree fail, and a text or a polygon that it cannot draw is left out of the frame,
+as in the browser, with one line in the log for each kind. A frame that it
+refuses for another reason, such as an image it does not hold, is dropped, with
+one line and the reason in the next one. A clear with an alpha is drawn over
+what the frame has, which starts black; Java draws it over the frame before.
+Built with the SDK of iOS 27, the app does not start without the scene manifest
+of `Info.plist`.
 
 `MICRO_APP_ORIENTATION` says how `just ios` lets the app turn, with the words of
 Android, but it is never upside down: there `portrait` is either way up. The
@@ -233,10 +234,11 @@ seconds the first time, and only the queue waits for that. The program waits for
 the decoding of a clip, as on Android, and while the queue did not take 16 clips
 yet, for 3 seconds at most: one that loads and drops clips in a loop would fill
 the memory. A play that waited in the queue for more than a quarter of a second
-is not heard, but for the newest one when the engine has played no clip yet: so
-a play right after the first load sounds, once the engine runs. When AVFAudio
-throws, the log has `a sound is lost`, and the next load, play or track makes
-the engine again if there is none.
+is not heard, with a line in the log, but for the newest one when the engine has
+played no clip since it started: so a play right after the first load sounds,
+once the engine runs. When AVFAudio throws, the log has `a sound is lost`, and
+without an engine, also for no output, the next load, play or track makes it
+again: at once after the first failure, and then every 2 seconds at most.
 
 The music is an `AVAudioSourceNode`, which reads a ring of 1 to 2 seconds. A
 timer on the queue decodes into it ten times a second, and the block that reads
@@ -286,25 +288,28 @@ buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 `just ios-simulator-check` runs `shapes`, `letters`, `still`, `scene`,
 `pictures`, `kept`, `link`, `phone`, `sound` and `clips` of `fixtures/ios/` in a
 simulator it makes and deletes, and compares pixels of the pictures; `ios.yml`
-does it by hand and weekly. It hides all but `letters`, `kept` and `phone` twice
-behind another app. It kills `kept` while that writes, and starts it again. It
-starts `phone` for each of its steps, in two languages. `link` ends with a turn
-of the phone, while its children run. It turns the phone too, with `devicectl`,
-or before Xcode 27 with the menu of the Simulator. A picture is taken again
-until it matches, for 60 seconds. That shows nothing where the picture must not
-change, so for `letters`, which stays upright, an app that may turn opens over
-it first and must get the size of a phone on its side. The simulator does not
-refuse the work of a hidden app but leaves its frames waiting, so to see it
-refused needs `App::faults`, and a count of the frames shows no fault. Nothing
-there touches the screen: the tests on the PC start at `Window::touch`. Of
-`sound` the app writes what the output got to a file, where `sound.py` finds the
-tones of each step, in their order; nobody hears whether a speaker gives them. A
-slow machine is late for the output now and then, also with one buffer and no
-work of ours: the clock of the output jumps there, which the log has. The music
-loses nothing by that, and a clip leaves out what nobody heard. The check makes
-the end of an interruption itself, as nothing calls there. For a new picture
-look at it first, then write its `.pixels`, for a text inside its thick strokes.
-The place of a pixel is that of an iPhone 17, with 3 in each point.
+does it by hand and weekly. It hides `shapes`, `still`, `scene`, `pictures` and
+`link` twice behind another app, and `sound` once. It kills `kept` while that
+writes, and starts it again. It starts `phone` for each of its steps, in two
+languages. `link` ends with a turn of the phone, while its children run. It
+turns the phone too, with `devicectl`, or before Xcode 27 with the menu of the
+Simulator. A picture is taken again until it matches, for 60 seconds. That shows
+nothing where the picture must not change, so for `letters`, which stays
+upright, an app that may turn opens over it first and must get the size of a
+phone on its side. The simulator does not refuse the work of a hidden app but
+leaves its frames waiting, so to see it refused needs `App::faults`, and a count
+of the frames shows no fault. Nothing there touches the screen: the tests on the
+PC start at `Window::touch`. Of `sound` the app writes what the output got to a
+file, where `sound.py` finds the tones of each step, in their order; nobody
+hears whether a speaker gives them. A slow machine is late for the output now
+and then, also with one buffer and no work of ours: the clock of the output
+jumps there, which the log has. The music loses nothing by that, and a clip
+leaves out what nobody heard. The check makes the end of an interruption itself,
+as nothing calls there. `sound` runs again with three calls of AVFAudio that
+throw once, where all must sound the same, and with no output, where nothing may
+hold the program. For a new picture look at it first, then write its `.pixels`,
+for a text inside its thick strokes. The place of a pixel is that of an iPhone
+17, with 3 in each point.
 
 ## ESP32-S3
 

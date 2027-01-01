@@ -674,7 +674,7 @@ mod tests {
         assert_eq!(asked, ["share shared ñ", "share shared again"]);
     }
 
-    /// It loads 220 clips, and no more than 16 may be there at a time.
+    /// It loads 20 clips, and no more than 16 may be there at a time.
     #[test]
     fn a_program_loads_clips_and_lets_them_go() {
         let bytes = include_bytes!("../../../../fixtures/ios/clips.agcb");

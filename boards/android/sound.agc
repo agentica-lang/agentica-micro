@@ -33,7 +33,9 @@ host module Sound
 
   # A bundled asset as a clip, ready to play. WAV, OGG and MP3 are
   # what the phone's sound pool takes. Loading waits until the clip
-  # is decoded, so a `play` right after it sounds. A clip goes away
+  # is decoded, so a `play` right after it sounds. On iOS only the
+  # newest play is heard of those asked while the audio starts, at the
+  # first sound and after the background. A clip goes away
   # when the program drops it: its streams stop and its sound is
   # unloaded.
   def load(name: String) -> Clip

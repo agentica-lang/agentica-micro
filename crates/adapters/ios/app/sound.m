@@ -83,10 +83,14 @@ static AVAudioEngine *engine;
 static NSArray<Stream *> *streams;
 static AVAudioSourceNode *player;
 static dispatch_source_t feeder;
-// `failed` is an engine that AVFAudio threw for, and the next sound tries again.
-static BOOL used, hidden, failed;
-// Whether the engine played a clip.
+static BOOL used, hidden;
+// Whether the engine played a clip since it started.
 static BOOL sounded;
+// How often there was no engine in the end, and when a sound may try again.
+static int failures;
+static dispatch_time_t again;
+// The number of the newest play.
+static _Atomic int32_t newest;
 
 static void say(const char *what, NSString *why) {
     fprintf(stderr, "ios: %s: %s\n", what, why.UTF8String);
@@ -199,21 +203,21 @@ static void feed(void) {
 }
 
 // Gives the music to the engine, if there are both. There is none when that fails.
-static void seat(void) {
-    if (!engine || !music) return;
+static void seat(AVAudioEngine *to) {
+    if (!to || !music) return;
     Ring *ring = &music->ring;
-    player = [[AVAudioSourceNode alloc]
-        initWithFormat:music->format
-           renderBlock:^OSStatus(BOOL *silent, const AudioTimeStamp *when, AVAudioFrameCount frames,
-                                 AudioBufferList *out) {
-               hear_ring(ring, silent, frames, out);
-               return noErr;
-           }];
-    // The block has no count of it, and the node may outlive it here.
-    objc_setAssociatedObject(player, &feeder, music, OBJC_ASSOCIATION_RETAIN);
     BOOL seated = attempt(^{
-        [engine attachNode:player];
-        [engine connect:player to:engine.mainMixerNode fromBus:0 toBus:STREAMS format:music->format];
+        player = [[AVAudioSourceNode alloc]
+            initWithFormat:music->format
+               renderBlock:^OSStatus(BOOL *silent, const AudioTimeStamp *when, AVAudioFrameCount frames,
+                                     AudioBufferList *out) {
+                   hear_ring(ring, silent, frames, out);
+                   return noErr;
+               }];
+        // The block has no count of it, and the node may outlive it here.
+        objc_setAssociatedObject(player, &feeder, music, OBJC_ASSOCIATION_RETAIN);
+        [to attachNode:player];
+        [to connect:player to:to.mainMixerNode fromBus:0 toBus:STREAMS format:music->format];
         player.volume = music->volume;
     });
     if (!seated) drop_music();
@@ -223,7 +227,7 @@ static void start_music(Music *next) {
     drop_music();
     music = next;
     feed();
-    seat();
+    seat(engine);
     if (!music) return;
     feeder = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, sounds());
     dispatch_source_set_timer(feeder, DISPATCH_TIME_NOW, NSEC_PER_SEC / 10, NSEC_PER_SEC / 20);
@@ -321,11 +325,11 @@ static void make(void) {
 #if TARGET_OS_SIMULATOR
     tap(made);
 #endif
+    // Before the start, or the music would have a silence in it.
+    seat(made);
     if (![made startAndReturnError:&error]) return say("no sound for now", error.localizedDescription);
     engine = made;
     streams = all;
-    sounded = NO;
-    seat();
     fprintf(stderr, "ios: the sound starts\n");
 #if TARGET_OS_SIMULATOR
     // Before it runs, this is another one.
@@ -341,24 +345,30 @@ static void build(void) {
     engine = nil;
     streams = nil;
     player = nil;
+    sounded = NO;
     if (old) {
         attempt(^{
             fault(@"stop");
             [old stop];
         });
     }
-    failed = used && !hidden && !attempt(^{
+    if (!used || hidden) return;
+    attempt(^{
         make();
     });
+    if (!engine) player = nil;
+    failures = engine ? 0 : failures + 1;
+    again = dispatch_time(DISPATCH_TIME_NOW, failures > 1 ? 2 * NSEC_PER_SEC : 0);
 }
 
 static void hear(NSString *name, void (^change)(NSNotification *note)) {
     [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:change];
 }
 
-// A program without `Sound` has no session of audio.
+// Makes the engine if there is none: after a failure at once, and then every 2
+// seconds at most. A program without `Sound` has no session of audio.
 static void use(void) {
-    if (used && !failed) return;
+    if (engine) return;
     used = YES;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -399,7 +409,7 @@ static void use(void) {
         });
 #endif
     });
-    build();
+    if (!hidden && dispatch_time(DISPATCH_TIME_NOW, 0) >= again) build();
 }
 
 // The app went to the background, or is active again: also after a call, when
@@ -421,6 +431,7 @@ void micro_ios_sound_hide(bool hide) {
             runs = [engine startAndReturnError:nil];
         });
         if (!runs) return build();
+        sounded = NO;
         for (Stream *stream in streams) {
             if (stream->number) [stream->node play];
         }
@@ -448,16 +459,21 @@ int32_t micro_ios_clip(const float *samples, size_t frames, size_t channels, dou
     }
 }
 
+// Late is never, but for the newest play while the engine starts.
+static BOOL too_late(int32_t play, dispatch_time_t due) {
+    if (dispatch_time(DISPATCH_TIME_NOW, 0) <= due || (!sounded && play == newest)) return NO;
+    fprintf(stderr, "ios: a play came too late\n");
+    return YES;
+}
+
 int32_t micro_ios_play(int32_t number, float volume, float rate) {
-    static _Atomic int32_t last;
-    int32_t mine = ++last;
+    int32_t mine = ++newest;
     dispatch_time_t due = dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4);
     ask(^{
+        if (too_late(mine, due)) return;
         use();
         AVAudioPCMBuffer *clip = clips[@(number)];
-        if (!clip || !engine.isRunning) return;
-        // Late is never, but for the newest one while the engine started.
-        if (dispatch_time(DISPATCH_TIME_NOW, 0) > due && (sounded || mine != last)) return;
+        if (!clip || !engine.isRunning || too_late(mine, due)) return;
         Stream *stream = streams[0];
         for (Stream *one in streams) {
             if (one->number < stream->number) stream = one;
