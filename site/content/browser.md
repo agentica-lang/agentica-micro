@@ -33,6 +33,7 @@ any web server can serve them.
 - `Canvas.load` reads the pictures of the folder `assets` beside the program.
 - `Store` keeps values and files between runs, and reads the files of `assets`:
   see [below](#store).
+- `Sound` plays clips and music from `assets`: see [below](#sound).
 - `Phone` does what the browser lets a page do: see [below](#phone).
 - Touches, a pen, the mouse and a keyboard give the events of `Canvas`. Escape
   is `Event.Back`.
@@ -56,8 +57,8 @@ any web server can serve them.
 - `AndroidCanvas.keyboard` does nothing.
 - There are no widgets. A program of the UI kit starts, and its first tree fails
   with `RUNTIME-HOST`.
-- A program that calls `Sound`, `Gamepad` or `NetRandom` does not start: the page
-  shows `invalid bytecode: unknown builtin` and the name of the call.
+- A program that calls `Gamepad` or `NetRandom` does not start: the page shows
+  `invalid bytecode: unknown builtin` and the name of the call.
 
 ## Store
 
@@ -82,6 +83,34 @@ The calls, the limits and the errors are those of
 - When the browser keeps nothing, or has no more room, a write gives the error
   `the store could not do that`, and so does a read of a file. `Store.get`, which
   has no `Result`, fails with `RUNTIME-HOST`.
+
+## Sound
+
+The calls, the limits and the errors are those of
+[`sound.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/sound.agc).
+What is different:
+
+- Browsers let nothing sound before the user presses a key or a button of the
+  mouse, or lifts a finger. The calls work before that, and the program need not
+  do anything. The music starts then, from its start, and the clips that were
+  played before are not heard.
+- All goes silent while the page is hidden, also when the program draws nothing,
+  and goes on when it is seen again. A clip that is played meanwhile is not
+  heard.
+- `load` and `play_music` wait for the network, and the other tasks go on. `load`
+  waits until the clip is decoded. `play_music` waits until the web server has
+  said how long the file is, or for the whole file when it does not say it.
+  Until then the music there was goes on.
+- A `load` whose task is cancelled counts as one of the 16 clips until its file
+  has come. A `play_music` that is cancelled still plays.
+- The track is decoded whole, in the memory of the browser: about 22 MB for each
+  minute. Repeated, it has no gap, with OGG, with WAV, and with an MP3 that has
+  the LAME tag. An OGG file of about a second or less may lose its last
+  milliseconds in Chrome.
+- Which files play is up to the browser: Chrome takes WAV, OGG and MP3. Safari
+  and Firefox were not tried.
+- Where the browser gives no audio at all, `load` and `play_music` fail with
+  `RUNTIME-HOST`.
 
 ## Phone
 

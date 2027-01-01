@@ -19,7 +19,10 @@ class Handler(SimpleHTTPRequestHandler):
             over[page].wait()
             del over[page]
         else:
-            return super().do_GET()
+            try:
+                return super().do_GET()
+            except ConnectionError:
+                return  # The page did not want the rest.
         self.send_response(204)
         self.end_headers()
 

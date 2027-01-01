@@ -11,6 +11,9 @@
 - `Phone`, `AndroidCanvas` and `Scene` in the browser: a program for Android that
   calls them starts. `Phone` does what a page can, and the other two answer as on
   a phone with no Vulkan.
+- `Sound` in the browser: clips and music from `assets`, with the calls and the
+  limits of Android. What plays before the first touch or key is not heard, and
+  the music starts with it.
 
 ### Changed
 
