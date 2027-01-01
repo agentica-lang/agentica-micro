@@ -6,6 +6,8 @@
 
 - `Link` in the browser: a program starts other VMs, each in a Web Worker, with
   the calls that Linux and Android have.
+- `Store` in the browser: values and files stay between runs, with the calls and
+  the limits of Android.
 
 ## [0.11.0] - 2026-12-31
 
