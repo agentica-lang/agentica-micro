@@ -1,7 +1,8 @@
 //! The files of `Sound`, from the folder `assets` of the app, as samples. An OGG
 //! is decoded here, and a WAV or an MP3 by iOS, behind `Open`.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use micro_hosted::sound::{MAX_BYTES, MAX_MS, MAX_MUSIC};
@@ -19,6 +20,9 @@ pub const NOT_SOUND: i32 = -5;
 /// The most memory for the decoder of an OGG. Stereo files of the usual encoder
 /// take up to 223 KB.
 const MEMORY: usize = 1 << 20;
+
+/// The bytes of the first frame of an MP3 that may have what LAME writes.
+const MP3_TAG: u64 = 256;
 
 /// The samples of each channel that are read at a time.
 const PART: usize = 4096;
@@ -74,17 +78,15 @@ pub struct Track {
 
 impl Track {
     pub fn open(file: &Path, open: Open) -> Result<(Self, Shape), i32> {
-        let data = fs::read(file).map_err(refusal)?;
+        let mut bytes = File::open(file).map_err(refusal)?;
+        let mut data = part(&mut bytes, 0, 10).map_err(refusal)?;
         let (mut start, mut end) = (0, u64::MAX);
         let reader: Box<dyn Reader> = if data.starts_with(b"OggS") {
-            Box::new(
-                Decoder::open(data, MEMORY).map_err(|refused| match refused {
-                    Refused::NotVorbis => NOT_SOUND,
-                    Refused::Memory => FAILED,
-                })?,
-            )
+            bytes.read_to_end(&mut data).map_err(refusal)?;
+            Box::new(Decoder::open(data, MEMORY).map_err(undecoded)?)
         } else {
-            if let Some(sound) = mp3_sound(&data) {
+            let first = part(&mut bytes, first_frame(&data), MP3_TAG).map_err(refusal)?;
+            if let Some(sound) = mp3_sound(&first) {
                 (start, end) = sound;
             }
             open(file).ok_or(NOT_SOUND)?
@@ -148,20 +150,37 @@ impl Track {
     }
 }
 
+fn undecoded(refused: Refused) -> i32 {
+    match refused {
+        Refused::NotVorbis => NOT_SOUND,
+        Refused::Memory => FAILED,
+    }
+}
+
+fn part(file: &mut File, from: u64, length: u64) -> io::Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(from))?;
+    let mut data = Vec::new();
+    file.take(length).read_to_end(&mut data)?;
+    Ok(data)
+}
+
+/// Where the first frame of an MP3 is, by the start of the file.
+fn first_frame(data: &[u8]) -> u64 {
+    match data {
+        [b'I', b'D', b'3', _, _, _, size @ ..] => size
+            .iter()
+            .fold(0, |size, part| size << 7 | u64::from(part & 0x7F))
+            .saturating_add(10),
+        _ => 0,
+    }
+}
+
 /// Where the sound of an MP3 starts and ends, when its encoder wrote it in the
 /// first frame, after `Xing` or `Info`, as LAME does. iOS already takes away the
 /// 529 samples that each decoder puts before it.
 fn mp3_sound(data: &[u8]) -> Option<(u64, u64)> {
     let word = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
-    let first = match data.get(..10)? {
-        [b'I', b'D', b'3', _, _, _, a, b, c, d] => {
-            10 + [a, b, c, d]
-                .iter()
-                .fold(0, |size, part| size << 7 | usize::from(**part & 0x7F))
-        }
-        _ => 0,
-    };
-    let header = word(first)?;
+    let header = word(0)?;
     if header >> 21 != 0x7FF {
         return None;
     }
@@ -172,7 +191,7 @@ fn mp3_sound(data: &[u8]) -> Option<(u64, u64)> {
         (false, false) => (17, 576),
         (false, true) => (9, 576),
     };
-    let tag = first + 4 + side;
+    let tag = 4 + side;
     let (name, flags) = (data.get(tag..tag + 4)?, word(tag + 4)?);
     if !matches!(name, b"Xing" | b"Info") || flags & 1 == 0 {
         return None;
@@ -221,6 +240,8 @@ impl Sounds {
         Ok(file)
     }
 
+    /// Past a limit it is refused, never shortened. A file that is cut in its sound
+    /// is a shorter clip.
     pub fn clip(&self, name: &str) -> Result<Clip, i32> {
         let (mut track, shape) = Track::open(&self.find(name, MAX_BYTES)?, self.open)?;
         let mut samples = Vec::new();
@@ -256,6 +277,7 @@ mod tests {
 
     /// A sound of iOS: each sample of a channel is its number.
     struct Numbers {
+        rate: f64,
         channels: usize,
         frames: usize,
         place: usize,
@@ -264,7 +286,7 @@ mod tests {
     impl Reader for Numbers {
         fn shape(&self) -> Shape {
             Shape {
-                rate: 48_000.0,
+                rate: self.rate,
                 channels: self.channels,
             }
         }
@@ -288,16 +310,23 @@ mod tests {
 
     /// By its name, as what iOS decodes is not here.
     fn open(file: &Path) -> Option<Box<dyn Reader>> {
-        let (channels, frames) = match file.file_name()?.to_str()? {
+        let (rate, channels, frames) = match file.file_name()?.to_str()? {
             // What iOS gives of it: its 85 blocks.
-            "theme.mp3" => (1, 85 * 1152),
-            "ten seconds" => (2, 480_000),
-            "longer" => (1, 480_048),
-            "empty" => (2, 0),
-            "surround" => (6, 1000),
+            "theme.mp3" => (48_000.0, 1, 85 * 1152),
+            "ten seconds" => (48_000.0, 2, 480_000),
+            "longer" => (48_000.0, 1, 480_048),
+            "empty" => (48_000.0, 2, 0),
+            "surround" => (48_000.0, 6, 1000),
+            "no channel" => (48_000.0, 0, 1000),
+            "no rate" => (0.0, 1, 1000),
+            "too slow" => (3_999.0, 1, 1000),
+            "slowest" => (4_000.0, 1, 1000),
+            "fastest" => (192_000.0, 2, 1000),
+            "too fast" => (192_001.0, 1, 1000),
             _ => return None,
         };
         Some(Box::new(Numbers {
+            rate,
             channels,
             frames,
             place: 0,
@@ -312,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_is_whole_or_refused() {
+    fn a_clip_is_refused_past_a_limit() {
         let found = sounds("browser/assets/sounds");
         for (name, frames) in [("theme.ogg", 96_000), ("theme.mp3", 96_000)] {
             let clip = found
@@ -333,11 +362,19 @@ mod tests {
         let made = kept("sounds");
         fs::create_dir_all(&made.folder).unwrap();
         let stereo = fs::read("../../../fixtures/vorbis/two-tones.ogg").unwrap();
+        let theme = fs::read(found.folder.join("theme.ogg")).unwrap();
         for (name, data) in [
             ("ten seconds", &b"RIFF"[..]),
             ("longer", b"RIFF"),
             ("empty", b"RIFF"),
             ("surround", b"RIFF"),
+            ("no channel", b"RIFF"),
+            ("no rate", b"RIFF"),
+            ("too slow", b"RIFF"),
+            ("slowest", b"RIFF"),
+            ("fastest", b"RIFF"),
+            ("too fast", b"RIFF"),
+            ("shorter.ogg", &theme[..theme.len() / 4 * 3]),
             ("words", b"no sound"),
             ("cut.ogg", &stereo[..2000]),
             ("limit", &vec![0; MAX_BYTES]),
@@ -354,12 +391,86 @@ mod tests {
         assert_eq!(size("ten seconds"), Ok(960_000));
         assert_eq!(size("longer"), Err(TOO_LONG));
         assert_eq!(size("over"), Err(TOO_BIG));
-        for name in ["empty", "surround", "words", "cut.ogg", "limit"] {
+        assert_eq!(size("slowest"), Ok(1000));
+        assert_eq!(size("fastest"), Ok(2000));
+        for name in [
+            "empty",
+            "surround",
+            "no channel",
+            "no rate",
+            "too slow",
+            "too fast",
+            "words",
+            "cut.ogg",
+            "limit",
+        ] {
             assert_eq!(size(name), Err(NOT_SOUND), "{name}");
         }
+        let shorter = size("shorter.ogg").unwrap();
+        assert!(shorter > 0 && shorter < 96_000, "{shorter}");
+        assert_eq!(undecoded(Refused::Memory), FAILED);
         assert!(made.music("over").is_ok());
         assert_eq!(made.music("music").err(), Some(TOO_BIG));
         assert_eq!(made.music("none").err(), Some(NO_ASSET));
+    }
+
+    #[test]
+    fn the_sound_of_an_mp3_is_what_its_encoder_wrote() {
+        const MPEG1: [u8; 4] = [0xFF, 0xFB, 0x90, 0x00];
+        const MPEG2_MONO: [u8; 4] = [0xFF, 0xF3, 0x90, 0xC0];
+        // Ten frames, silence of 576 samples before the sound and 1000 after it.
+        let first = |header: [u8; 4], side: usize, flags: u8, encoder: &[u8]| {
+            let sizes = [(1, 4), (2, 4), (4, 100), (8, 4)];
+            let rest = sizes.iter().filter(|(bit, _)| flags & bit != 0);
+            let mut data = header.to_vec();
+            data.resize(4 + side, 0);
+            data.extend(b"Xing\0\0\0");
+            data.push(flags);
+            data.extend([0, 0, 0, 10]);
+            data.resize(
+                data.len() + rest.map(|(_, size)| size).sum::<usize>() - 4,
+                0,
+            );
+            data.extend(encoder);
+            data.resize(data.len() + 21 - encoder.len(), 0);
+            data.extend([0x24, 0x03, 0xE8, 0]);
+            data
+        };
+        let stereo = first(MPEG1, 32, 15, b"LAME3.100");
+        let mut no_tag = stereo.clone();
+        no_tag[36..40].fill(0);
+        let cut = stereo[..stereo.len() - 2].to_vec();
+        for (name, data, sound) in [
+            ("stereo", stereo, Some((576, 10_520))),
+            (
+                "MPEG-2, mono",
+                first(MPEG2_MONO, 9, 15, b"LAME3.100"),
+                Some((576, 4_760)),
+            ),
+            (
+                "only the frames",
+                first(MPEG1, 32, 1, b"Lavf"),
+                Some((576, 10_520)),
+            ),
+            ("no encoder", first(MPEG1, 32, 15, b"\0"), None),
+            ("no tag", no_tag, None),
+            ("cut", cut, None),
+        ] {
+            assert_eq!(mp3_sound(&data), sound, "{name}");
+        }
+        assert_eq!(first_frame(b"ID3\x04\0\0\0\0\x02\x01"), 10 + 257);
+        assert_eq!(first_frame(&MPEG1), 0);
+
+        // The frame is found after an ID3 that is longer than what is read.
+        let made = kept("tagged");
+        fs::create_dir_all(&made.folder).unwrap();
+        let mut file = b"ID3\x04\0\0\0\0\x08\0".to_vec();
+        file.resize(10 + 1024, 0);
+        file.extend(first(MPEG1, 32, 15, b"LAME3.100"));
+        let file_name = made.folder.join("theme.mp3");
+        fs::write(&file_name, file).unwrap();
+        let (track, _) = Track::open(&file_name, open).ok().unwrap();
+        assert_eq!((track.start, track.end), (576, 10_520));
     }
 
     /// The parts are not those of the file.
