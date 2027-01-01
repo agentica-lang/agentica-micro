@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use micro_hosted::store::{Ops as StoreOps, Store, without_store};
 use micro_hosted::threads::{News, Threads};
 use micro_hosted::{StdClock, heap};
 use micro_link::{Halt, Links};
@@ -28,7 +29,6 @@ use crate::gamepad::with_gamepad;
 #[cfg(feature = "profile")]
 use crate::profile::{self, Profiler};
 use crate::sound::{Ops as SoundOps, Sound};
-use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
@@ -451,7 +451,7 @@ fn run_first(
                     with_merged(merged, HostRegistry::new(random), with_scene)
                 })
             }),
-            None => crate::store::without_store(|store_registry| {
+            None => without_store(|store_registry| {
                 with_merged(canvas_registry, store_registry, |merged| {
                     with_merged(merged, HostRegistry::new(random), with_scene)
                 })
@@ -473,7 +473,7 @@ fn run_child(
     let surface = &*program.surface;
     micro_hosted::random::with_functions(|random| {
         without_screen(|canvas_registry| {
-            crate::store::without_store(|store_registry| {
+            without_store(|store_registry| {
                 with_merged(canvas_registry, store_registry, |merged_registry| {
                     with_merged(
                         merged_registry,

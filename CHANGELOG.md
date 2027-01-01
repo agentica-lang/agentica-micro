@@ -6,6 +6,13 @@
 
 - `Link` in the browser: a program starts other VMs, each in a Web Worker, with
   the calls that Linux and Android have.
+- `Store` in the browser: values and files stay between runs, with the calls and
+  the limits of Android.
+
+### Changed
+
+- In the browser `Canvas.load` of a folder that the web server lists gives
+  `there is no bundled asset under that name`, and not that it is no PNG.
 
 ## [0.11.0] - 2026-12-31
 

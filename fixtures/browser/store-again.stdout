@@ -1,0 +1,34 @@
+runs "1", text "ñ 漢字 😀\n\t", empty ""
+long key 65536 characters, mark "other", both "second"
+long file: 1048576 bytes, 125829010 in all
+empty file: 0 bytes, 0 in all
+text: ok
+empty: ok
+long key: ok
+mark: ok
+long file: ok
+empty file: ok
+[1048576, 1048576, 1048576, 1048576, 1048576, 1048576]
+over the key: a key or name is 1 to 256 bytes
+over the value: past the store limit
+a NUL: a value cannot contain NUL
+over the file: past the store limit
+"": a key or name is 1 to 256 bytes
+"../up": a name is a relative path: no empty, "." or ".." part and no backslash
+"a/../b": a name is a relative path: no empty, "." or ".." part and no backslash
+"/root": a name is a relative path: no empty, "." or ".." part and no backslash
+"a\\b": a name is a relative path: no empty, "." or ".." part and no backslash
+"a//b": a name is a relative path: no empty, "." or ".." part and no backslash
+none: there is nothing under that name
+1048576
+bundled: ñ
+none: there is nothing under that name
+texts: there is nothing under that name
+../program.agcb: a name is a relative path: no empty, "." or ".." part and no backslash
+over: past the store limit
+another VM: only the first VM has the store
+gone: none
+runs "1", text "ñ 漢字 😀\n\t", empty ""
+long key 65536 characters, mark "other", both "second"
+long file: 1048576 bytes, 125829010 in all
+empty file: 0 bytes, 0 in all
