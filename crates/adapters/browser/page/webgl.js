@@ -1,10 +1,8 @@
 // Draws the quads of a frame with WebGL2. The shaders are those of
 // `crates/adapters/vulkan/shaders/`, which say what they do, with the places
 // upside down: the first row of a picture is the last one of WebGL.
+import { QUAD_BYTES, RUN_WORDS } from "./layout.js";
 import { meshes } from "./meshes.js";
-
-const QUAD_BYTES = 52;
-const RUN_WORDS = 6;
 
 const attributes = `#version 300 es
 precision highp float;
@@ -186,5 +184,5 @@ export function webgl(view) {
   let solid;
   const scene = () => (solid ??= meshes(gl, program));
 
-  return { keep, copy, forget, clear, draw, scene, QUAD_BYTES, RUN_WORDS };
+  return { keep, copy, forget, clear, draw, scene };
 }

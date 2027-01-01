@@ -1,5 +1,5 @@
-//! The pure half of the painters with a GPU, Vulkan on Android and iOS and
-//! WebGL2 in the browser: a frame's words (`frame.rs`, read as `Frame.java` reads
+//! The pure half of the painters with a GPU, Vulkan on Android and iOS, and
+//! WebGPU or WebGL2 in the browser: a frame's words (`frame.rs`, read as `Frame.java` reads
 //! them) become one batch of quads, grouped into runs by the texture they
 //! sample. There is no call of a GPU and no `unsafe` here, so every shape —
 //! and the texture cache's bookkeeping — is tested on the host. On Android a
