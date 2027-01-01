@@ -41,7 +41,7 @@ host module AndroidCanvas
   ## ask once, as a call for each frame waits for the screen each time. A
   ## `vulkan(false)` from another task meanwhile makes it answer `false`.
   ##
-  ## A web page has no Vulkan and no Java painter: WebGL2 draws every frame,
+  ## A web page has no Vulkan and no Java painter: its GPU draws each frame,
   ## with no call of this. There `vulkan(true)` answers `true` at once, and from
   ## then on the frames show the meshes of `Scene` too. After `vulkan(false)`
   ## new frames show none, and the rest of them is the same.

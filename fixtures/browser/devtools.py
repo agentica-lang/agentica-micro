@@ -1,8 +1,12 @@
 """A page in Chrome, driven by its DevTools protocol on a pipe."""
 
+import base64
 import json
 import os
 import subprocess
+import time
+
+from pixels import wrong
 
 
 class Page:
@@ -53,6 +57,29 @@ class Page:
         if "exceptionDetails" in told:
             raise SystemExit(f"{code}: {told['exceptionDetails']}")
         return told["result"].get("value")
+
+    def waits(self, what: str, test: str) -> None:
+        end = time.monotonic() + 60
+        while not self.js(test):
+            if time.monotonic() > end:
+                raise SystemExit(f"{what}: not in {self.js('document.body.innerText')!r}")
+            time.sleep(0.02)
+
+    def screen(self, width: int, height: int, density: int = 1) -> None:
+        self.ask("Emulation.setDeviceMetricsOverride", self.session,
+                 width=width, height=height, deviceScaleFactor=density, mobile=False)
+
+    def unlike(self, pixels: str) -> list[str]:
+        picture = self.ask("Page.captureScreenshot", self.session)["data"]
+        return wrong(base64.b64decode(picture), pixels)
+
+    def shows(self, what: str, pixels: str) -> None:
+        """Takes the picture again until it is right, as a frame may still come."""
+        end = time.monotonic() + 15
+        while bad := self.unlike(pixels):
+            if time.monotonic() > end:
+                raise SystemExit("\n".join([f"{what}:", *bad]))
+            time.sleep(0.05)
 
     def hide(self) -> None:
         """Another tab comes in front."""

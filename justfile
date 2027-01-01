@@ -130,8 +130,9 @@ _browser-page PROGRAM:
 # in Workers, four where a VM is lost, one that keeps data, again and in another
 # folder, one that may not, two with the calls of a phone, one with sound, also
 # where the browser has none, and one that draws and fails. Then what one hears of
-# the user, what one draws with meshes, how all VMs stand still in a page that is
-# hidden or held, and what sounds of another. A slice of 0 goes back to the page after each turn.
+# the user, what one draws with meshes, with WebGL2 and with WebGPU, which of the
+# two a page takes, how all VMs stand still in a page that is hidden or held, and
+# what sounds of another. A slice of 0 goes back to the page after each turn.
 browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.agcb")
     #!/usr/bin/env bash
     set -euo pipefail
@@ -230,9 +231,16 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     python3 -I fixtures/browser/input.py "http://127.0.0.1:$port/input/" \
         "${chrome[@]}" --user-data-dir="$work/input" 2>"$work/input.log" \
         || { cat "$work/input.log" >&2; exit 1; }
-    python3 -I fixtures/browser/solid.py "http://127.0.0.1:$port/solid/" \
+    # Its WebGPU is one of software too, and goes to the screen with Vulkan.
+    webgpu=("${chrome[@]}" --enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader
+        --use-webgpu-adapter=swiftshader --user-data-dir="$work/webgpu")
+    python3 -I fixtures/browser/solid.py "http://127.0.0.1:$port/solid/?gpu=webgl" \
         "${chrome[@]}" --user-data-dir="$work/solid" 2>"$work/solid.log" \
         || { cat "$work/solid.log" >&2; exit 1; }
+    python3 -I fixtures/browser/solid.py "http://127.0.0.1:$port/solid/?gpu=webgpu" \
+        "${webgpu[@]}" 2>"$work/webgpu.log" || { cat "$work/webgpu.log" >&2; exit 1; }
+    python3 -I fixtures/browser/chosen.py "http://127.0.0.1:$port/solid/" \
+        "${webgpu[@]}" 2>"$work/chosen.log" || { cat "$work/chosen.log" >&2; exit 1; }
     python3 -I fixtures/browser/still.py "http://127.0.0.1:$port/still/" "http://127.0.0.1:$port/early/" \
         "${chrome[@]}" --user-data-dir="$work/still" 2>"$work/still.log" \
         || { cat "$work/still.log" >&2; exit 1; }

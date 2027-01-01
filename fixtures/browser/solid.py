@@ -1,8 +1,8 @@
 """solid.py URL CHROME...: opens the page of `solid.agcb`, asks it for frames with
 meshes, and looks at them (`solid.pixels`): also in a page that has other sides,
-is hidden or held, or has lost its GPU."""
+is hidden or held, or has lost its GPU. With `?gpu=webgpu` in the URL, WebGPU
+draws it, and then the picture of `scene.agcb` beside it."""
 
-import base64
 import os
 import sys
 import time
@@ -11,9 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from devtools import Page  # noqa: E402
-from pixels import wrong  # noqa: E402
 
 url, *chrome = sys.argv[1:]
+WEBGPU = url.endswith("?gpu=webgpu")
 here = Path(__file__).parent
 MESHES = (here / "solid.pixels").read_text()
 SKY = "".join(f"{x} {y} 203040 no mesh\n" for x, y, *_ in map(str.split, MESHES.splitlines()))
@@ -29,6 +29,49 @@ WIDE = "".join(f"{int(x) + 200} {rest}\n" for x, rest in
 COUNT = """
 globalThis.buffers = new Set();
 globalThis.most = 0;
+"""
+COUNT += """
+globalThis.errors = [];
+globalThis.devices = 0;
+globalThis.asked = 0;
+const { requestAdapter } = GPU.prototype;
+GPU.prototype.requestAdapter = function (...how) {
+  asked++;
+  return requestAdapter.apply(this, how);
+};
+// The page gives WebGPU up when devices are lost one soon after another.
+globalThis.later = 0;
+const { now } = performance;
+performance.now = () => now.call(performance) + later;
+const { requestDevice } = GPUAdapter.prototype;
+GPUAdapter.prototype.requestDevice = async function (...how) {
+  await globalThis.gate;
+  const made = await requestDevice.apply(this, how);
+  made.addEventListener("uncapturederror", ({ error }) => errors.push(error.message));
+  globalThis.device = made;
+  devices++;
+  return made;
+};
+globalThis.refused = 0;
+const { getContext } = HTMLCanvasElement.prototype;
+HTMLCanvasElement.prototype.getContext = function (...how) {
+  const made = getContext.apply(this, how);
+  refused += how[0] === "webgl2" && !made;
+  return made;
+};
+const { createBuffer } = GPUDevice.prototype;
+GPUDevice.prototype.createBuffer = function (how) {
+  const made = createBuffer.call(this, how);
+  buffers.add(made);
+  most = Math.max(most, buffers.size);
+  return made;
+};
+const { destroy } = GPUBuffer.prototype;
+GPUBuffer.prototype.destroy = function () {
+  buffers.delete(this);
+  destroy.call(this);
+};
+""" if WEBGPU else """
 const gl = WebGL2RenderingContext.prototype;
 const { createBuffer, deleteBuffer } = gl;
 gl.createBuffer = function () {
@@ -43,39 +86,17 @@ gl.deleteBuffer = function (gone) {
 };
 """
 GPU = "document.querySelector('#view').getContext('webgl2')"
+ERROR = "device.queue.onSubmittedWorkDone().then(() => errors.join())" if WEBGPU else f"{GPU}.getError()"
 
 page = Page(chrome)
-js = page.js
-
-
-def screen(width: int, height: int, density: int = 1) -> None:
-    page.ask("Emulation.setDeviceMetricsOverride", page.session,
-             width=width, height=height, deviceScaleFactor=density, mobile=False)
-
-
-def unlike(wanted: str) -> list[str]:
-    picture = page.ask("Page.captureScreenshot", page.session)["data"]
-    return wrong(base64.b64decode(picture), wanted)
+js, screen, waits = page.js, page.screen, page.waits
 
 
 def shows(what: str, *wanted: str) -> None:
-    """Takes the picture again until it is right, as a frame may still come."""
-    end = time.monotonic() + 15
-    while bad := unlike("".join(wanted)):
-        if time.monotonic() > end:
-            raise SystemExit("\n".join([f"{what}:", *bad]))
-        time.sleep(0.05)
-    if error := js(f"{GPU}.getError() || document.querySelector('#output').dataset.exit"):
+    page.shows(what, "".join(wanted))
+    if error := js(ERROR) or js("document.querySelector('#output').dataset.exit"):
         raise SystemExit(f"{what}: the error {error}")
     print(f"{what}: as it should be")
-
-
-def waits(what: str, test: str) -> None:
-    end = time.monotonic() + 60
-    while not js(test):
-        if time.monotonic() > end:
-            raise SystemExit(f"{what}: not in {js('document.body.innerText')!r}")
-        time.sleep(0.02)
 
 
 def asks(letter: str, *lines: str) -> None:
@@ -90,8 +111,27 @@ def asks(letter: str, *lines: str) -> None:
             raise SystemExit(f"{letter}: no {line!r} in {said!r}")
 
 
-def loses_gpu(meanwhile: Callable[[], None]) -> None:
-    """Another one comes after `meanwhile` and two refreshes."""
+def destroys() -> None:
+    js("device.destroy(), 0")
+
+
+def crashes() -> None:
+    page.ask("Browser.crashGpuProcess")
+
+
+def loses_gpu(meanwhile: Callable[[], None], lose: Callable[[], None] = destroys) -> None:
+    """Another one comes after `meanwhile`, and two refreshes with WebGL2."""
+    if WEBGPU:
+        js("""globalThis.gate = new Promise((open) => { globalThis.open = open; });
+          later += 6000;
+          globalThis.gone = device.lost.then(() => { buffers.clear(); return devices; });
+          0""")
+        lose()
+        before = js("gone")
+        meanwhile()
+        js("open()")
+        waits("another device", f"devices > {before}")
+        return
     js(f"globalThis.lose = {GPU}.getExtension('WEBGL_lose_context'), 0")
     for call, event in [("loseContext", "lost"), ("restoreContext", "restored")]:
         js(f"""new Promise((go) => {{
@@ -107,9 +147,19 @@ def loses_gpu(meanwhile: Callable[[], None]) -> None:
 
 def picture_is_gone() -> None:
     end = time.monotonic() + 15
-    while len(unlike(WIDE)) < len(WIDE.splitlines()):
+    while len(page.unlike(WIDE)) < len(WIDE.splitlines()):
         if time.monotonic() > end:
             raise SystemExit("the picture is there with no GPU")
+
+
+def widens(width: int, picture: str) -> None:
+    """Chrome keeps the last picture of a lost WebGPU and stretches it, so only
+    another GPU gives this one in a page of other sides."""
+    screen(width, 300)
+    waits("other sides", f"document.querySelector('#view').width === {width}")
+    js("new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go)))")
+    if not page.unlike(picture):
+        raise SystemExit("the picture is there with no GPU")
 
 
 screen(400, 300)
@@ -130,14 +180,31 @@ page.hide()
 page.show()
 asks("f")
 shows("hidden, seen, and a frame with no mesh", SKY, WHITE)
+if WEBGPU:
+    before, asked = js("devices"), js("asked")
+    page.hide()
+    js("later += 6000, device.destroy(), buffers.clear(), new Promise((go) => setTimeout(go, 100))")
+    if js("asked") != asked:
+        raise SystemExit("a hidden page asked for another GPU")
+    js("globalThis.gate = new Promise((open) => { globalThis.open = open; }), 0")
+    page.show()
+    widens(500, SKY + WHITE)
+    js("open()")
+    waits("another device", f"devices > {before}")
+    shows("lost while it was hidden", SKY, WHITE)
+    screen(400, 300)
 asks("m")
 shows("meshes again", MESHES, HALF)
 
 js("hold(true)")
 screen(800, 300)
 shows("held, in a wider page", WIDE)
-loses_gpu(picture_is_gone)
-shows("held, with another GPU", WIDE)
+if WEBGPU:
+    loses_gpu(lambda: widens(400, MESHES + HALF))
+    shows("held, with another GPU", MESHES, HALF)
+else:
+    loses_gpu(picture_is_gone)
+    shows("held, with another GPU", WIDE)
 js("hold(false)")
 screen(400, 300)
 shows("let go", MESHES, HALF)
@@ -164,7 +231,7 @@ asks("l", "meshes 253 fit", f"meshes {refused}", "parts 4096 fit", f"parts {refu
 # Painted twice before it is shown, by an event that makes the page paint. The
 # small cube that hides the large one, from the bottom:
 asks("m")
-seen = js(f"""(() => {{
+seen = "192 0 0 255" if WEBGPU else js(f"""(() => {{
   const again = () => document.querySelector("#view").dispatchEvent(new Event("webglcontextrestored"));
   again();
   again();
@@ -181,4 +248,39 @@ js("dispatchEvent(new KeyboardEvent('keydown', { key: 's' })), 0")
 for side, *sides in [("", 402, 874), ("-side", 874, 402)]:
     screen(*sides, 3)
     shows(f"scene{side} as with Vulkan", (here / f"../ios/scene{side}.pixels").read_text())
+
+if WEBGPU:
+    screen(300, 200)
+    page.ask("Page.navigate", page.session, url=url.replace("/solid/", "/scene/"))
+    waits("the end", "document.querySelector('#output')?.dataset.exit === '1'")
+    js("document.querySelector('#output').style.opacity = 0, 0")
+    shapes = (here / "scene.pixels").read_text()
+    screen(400, 300)
+    for what in ["the shapes, in a larger page", "the shapes, with another GPU"]:
+        if what.endswith("GPU"):
+            loses_gpu(lambda: widens(500, shapes))
+        page.shows(what, shapes)
+        error = js(ERROR) or js("document.querySelector('#output').dataset.exit")
+        if error != "1":
+            raise SystemExit(f"{what}: the error {error}")
+        print(f"{what}: as it should be")
+
+    # The GPU process of Chrome crashes. After the second time it gives the page no
+    # GPU for two minutes, and the program goes on.
+    screen(400, 300)
+    page.ask("Page.navigate", page.session, url=url)
+    waits("the start", "document.querySelector('#output')?.textContent.includes('asked')")
+    js("document.querySelector('#output').style.opacity = 0, 0")
+    shows("before a crash", SKY, WHITE)
+    loses_gpu(lambda: widens(500, SKY + WHITE), crashes)
+    shows("after a crash", SKY, WHITE)
+    for _ in range(2):
+        crashes()
+        js("device.lost.then(() => 0)")
+    waits("no GPU of any kind", "refused > 1")
+    asks("m")
+    asks("f")
+    if error := js("document.querySelector('#output').dataset.exit"):
+        raise SystemExit(f"after three crashes: the error {error}")
+    print("after three crashes: the program goes on")
 page.close()

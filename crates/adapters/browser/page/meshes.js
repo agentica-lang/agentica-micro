@@ -1,12 +1,7 @@
 // Draws the meshes of `Scene` with WebGL2, before the quads of their frame. The
 // shaders are those of `crates/adapters/vulkan/shaders/scene.*`, with the place of
 // WebGL, where y goes up and the depth goes from -1 to 1.
-
-// As `mesh::VERTEX`, `Instance`, `Uniforms` and `Run` of micro-canvas.
-const VERTEX_BYTES = 28;
-const PART_BYTES = 52;
-export const VIEW_FLOATS = 28;
-export const MESH_RUN_WORDS = 3;
+import { MESH_RUN_WORDS, PART_BYTES, VERTEX_BYTES } from "./layout.js";
 
 const vertex = `#version 300 es
 precision highp float;

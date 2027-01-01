@@ -1,10 +1,8 @@
 // Draws the quads of a frame with WebGL2. The shaders are those of
 // `crates/adapters/vulkan/shaders/`, which say what they do, with the places
 // upside down: the first row of a picture is the last one of WebGL.
+import { QUAD_BYTES, RUN_WORDS } from "./layout.js";
 import { meshes } from "./meshes.js";
-
-const QUAD_BYTES = 52;
-const RUN_WORDS = 6;
 
 const attributes = `#version 300 es
 precision highp float;
@@ -90,13 +88,14 @@ void main() {
     o_color = v_color;
 }`;
 
+// Nothing when the browser gives no context.
 export function webgl(view) {
   const gl = view.getContext("webgl2", {
     alpha: false,
     antialias: false,
     powerPreference: "high-performance",
   });
-  if (!gl) throw new Error("this browser has no WebGL2, which Canvas needs");
+  if (!gl) return;
 
   function program(vertex, fragment) {
     const made = gl.createProgram();
@@ -186,5 +185,5 @@ export function webgl(view) {
   let solid;
   const scene = () => (solid ??= meshes(gl, program));
 
-  return { keep, copy, forget, clear, draw, scene, QUAD_BYTES, RUN_WORDS };
+  return { keep, copy, forget, clear, draw, scene };
 }

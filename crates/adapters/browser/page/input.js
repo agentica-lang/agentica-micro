@@ -30,7 +30,7 @@ function command(event) {
   return event.ctrlKey || (event.altKey && !/Mac|iP/.test(navigator.platform));
 }
 
-export function listen(view, micro, put, goOn, deaf) {
+export function listenTouches(view, micro, goOn, deaf) {
   for (const [kind, name] of TOUCHES.entries()) {
     view.addEventListener(name, (event) => {
       if (deaf()) return;
@@ -49,7 +49,9 @@ export function listen(view, micro, put, goOn, deaf) {
   view.addEventListener("contextmenu", (event) => event.preventDefault());
   // Firefox pastes the selection with the middle button.
   view.addEventListener("auxclick", (event) => event.preventDefault());
+}
 
+export function listenKeys(micro, put, goOn, deaf) {
   function type(text) {
     put(new TextEncoder().encode(text.slice(0, MAX_PASTE)));
     micro.typed();
