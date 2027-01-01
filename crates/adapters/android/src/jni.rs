@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use std::{panic, ptr, slice};
 
 use micro_hosted::phone::Ops as PhoneOps;
+use micro_hosted::sound::{Ops as SoundOps, Player};
 use micro_hosted::store::{Op as StoreOp, Ops as StoreOps};
 
 use crate::canvas::Pictures;
@@ -14,7 +15,6 @@ use crate::gamepad::{Has, Pads};
 use crate::letters::Measure;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
-use crate::sound::Ops as SoundOps;
 use crate::surface::{Event, Surface, Taken, Widget};
 
 static SURFACE: Surface = Surface::new();
@@ -302,11 +302,7 @@ impl JavaSound {
     }
 }
 
-impl SoundOps for JavaSound {
-    fn load(&self, name: &str) -> i32 {
-        self.call_named(self.load, name, &[])
-    }
-
+impl Player for JavaSound {
     fn play(&self, sound_id: i32, volume: f32, rate: f32) -> i32 {
         let args = [
             Argument { int: sound_id },
@@ -324,11 +320,6 @@ impl SoundOps for JavaSound {
         self.call_void(self.unload, &[Argument { int: sound_id }]);
     }
 
-    fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32 {
-        let rest = [Argument { float: volume }, Argument { int: repeat.into() }];
-        self.call_named(self.play_music, name, &rest)
-    }
-
     fn music_volume(&self, volume: f32) {
         self.call_void(self.music_volume, &[Argument { float: volume }]);
     }
@@ -343,6 +334,17 @@ impl SoundOps for JavaSound {
 
     fn release(&self) {
         self.call_void(self.release, &[]);
+    }
+}
+
+impl SoundOps for JavaSound {
+    fn load(&self, name: &str) -> i32 {
+        self.call_named(self.load, name, &[])
+    }
+
+    fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32 {
+        let rest = [Argument { float: volume }, Argument { int: repeat.into() }];
+        self.call_named(self.play_music, name, &rest)
     }
 }
 

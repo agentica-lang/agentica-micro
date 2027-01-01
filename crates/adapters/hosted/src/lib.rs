@@ -1,5 +1,6 @@
 //! Shared hosted adapter helpers for `std` targets (`native` and `wasi`).
 
+pub mod asset;
 pub mod cli;
 pub mod heap;
 #[cfg(target_os = "linux")]
@@ -9,6 +10,7 @@ pub mod phone;
 #[cfg(feature = "profile")]
 mod profile;
 pub mod random;
+pub mod sound;
 pub mod store;
 #[cfg(not(target_family = "wasm"))]
 pub mod threads;

@@ -1,6 +1,6 @@
 // What `Store` keeps, in the IndexedDB of the browser, and the files of
 // `assets`. `src/store.rs` has the other side.
-import { asset } from "./pictures.js";
+import { asset, lengthOf } from "./pictures.js";
 
 // The numbers of `Op`.
 const [GET, SET, DELETE, READ, WRITE, ASSET] = [0, 1, 2, 3, 4, 5];
@@ -56,9 +56,7 @@ async function find(op, name, value, most) {
   if (op !== ASSET) return ask(op, name, value);
   const answer = await asset(new TextDecoder("utf-8", { ignoreBOM: true }).decode(name));
   if (!answer) return;
-  // The length of a packed file is not that of its bytes.
-  const { headers } = answer;
-  if (!headers.has("content-encoding") && headers.get("content-length") > most) {
+  if (lengthOf(answer) > most) {
     answer.body.cancel();
     throw TOO_BIG;
   }

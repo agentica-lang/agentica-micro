@@ -9,13 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
-use micro_hosted::heap;
+use micro_hosted::{asset, heap};
 use micro_ports::{
     Clock, HostCall, HostCancel, HostFunction, HostNode, HostRegistry, HostReturn, HostTree,
     HostType, HostValue,
 };
 
-use crate::asset;
 use crate::event::Event;
 use crate::frame::{CIRCLE, CLEAR, Frame, LINE, MAX_WORDS, POLYGON, RECT, SPRITE, number, text};
 use crate::image::{Image, SIZE, TOO_MANY};

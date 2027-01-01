@@ -5,6 +5,7 @@ import { measureText, textPixels } from "./texts.js";
 import { clipboardSet, language, openUrl, shareText, vibrate } from "./phone.js";
 import { pictures } from "./pictures.js";
 import { KEPT, slices } from "./slices.js";
+import { sounds } from "./sound.js";
 import { storage } from "./store.js";
 import { workers } from "./workers.js";
 import { webgl } from "./webgl.js";
@@ -49,6 +50,7 @@ const bytes = (at, length) => new Uint8Array(micro.memory.buffer, at, length);
 const text = (at, length) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes(at, length));
 const { goOn, run } = slices(step);
 const album = pictures(goOn);
+const sound = sounds();
 
 const page = {
   now: () => performance.now(),
@@ -93,6 +95,16 @@ const page = {
     return tag.length;
   },
   vibrate,
+  load_clip: (number, at, length, ...limits) =>
+    sounded(number, sound.load(text(at, length), ...limits)),
+  play_music: (number, at, length, ...how) =>
+    sounded(number, sound.playMusic(text(at, length), ...how)),
+  play_clip: sound.play,
+  stop_clip: sound.stop,
+  unload_clip: sound.unload,
+  music_volume: sound.musicVolume,
+  pause_music: sound.pauseMusic,
+  stop_music: sound.stopMusic,
   cores: () => navigator.hardwareConcurrency,
   argument: (at, length) => others.argument(bytes(at, length)),
   spawn: (peer, room) => others.spawn(peer, room),
@@ -179,6 +191,15 @@ function answered(number, { found, bytes }) {
   goOn();
 }
 
+function sounded(number, told) {
+  const answer = (found) => {
+    if (over) return;
+    micro.sound_answered(number, found);
+    goOn();
+  };
+  told.then(answer).catch(fail);
+}
+
 let refreshing;
 
 function ask() {
@@ -193,6 +214,7 @@ function step() {
   if (micro.frame_waits()) ask();
   if (wait >= 0) return wait;
   over = true;
+  sound.end();
   others.stop().then(() => (output.dataset.exit ??= micro.exit_code()));
 }
 
@@ -228,6 +250,7 @@ async function fail(error) {
   if (failed) return;
   failed = true;
   over = true;
+  sound.end();
   written += `${error}\n`;
   show();
   await others?.stop(error);

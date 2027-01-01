@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use micro_canvas::scene::{self, Scene};
 use micro_hosted::phone::{Ops as PhoneOps, Phone, without_phone};
+use micro_hosted::sound::{self, Ops as SoundOps, Sound};
 use micro_hosted::store::{Ops as StoreOps, Store, without_store};
 use micro_hosted::threads::{News, Threads};
 use micro_hosted::{StdClock, heap};
@@ -28,7 +29,6 @@ use crate::frame;
 use crate::gamepad::with_gamepad;
 #[cfg(feature = "profile")]
 use crate::profile::{self, Profiler};
-use crate::sound::{Ops as SoundOps, Sound};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
@@ -393,7 +393,7 @@ fn run_first(
                         if release.name == scene::MESH_RESOURCE {
                             scene.release(release.id);
                         }
-                        if release.name == crate::sound::CLIP_RESOURCE
+                        if release.name == sound::CLIP_RESOURCE
                             && let Some(sound) = &sound
                         {
                             sound.release(release.id);
@@ -429,7 +429,7 @@ fn run_first(
                 Some(sound) => sound.with_functions(|sound_registry| {
                     with_merged(merged, sound_registry, with_phone)
                 }),
-                None => crate::sound::without_sound(|sound_registry| {
+                None => sound::without_sound(|sound_registry| {
                     with_merged(merged, sound_registry, with_phone)
                 }),
             };
@@ -479,7 +479,7 @@ fn run_child(
                         merged_registry,
                         HostRegistry::new(random),
                         |merged_registry| {
-                            crate::sound::without_sound(|sound_registry| {
+                            sound::without_sound(|sound_registry| {
                                 with_merged(merged_registry, sound_registry, |merged_registry| {
                                     without_phone(|phone_registry| {
                                         with_merged(

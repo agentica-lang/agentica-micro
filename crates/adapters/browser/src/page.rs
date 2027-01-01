@@ -16,14 +16,16 @@ use micro_canvas::letters::{Measure, Pen};
 use micro_canvas::scene::{self, Scene};
 use micro_hosted::heap::{self, RunLimit};
 use micro_hosted::phone::{self, Phone};
+use micro_hosted::sound::{self, MAX_BYTES, MAX_MS, MAX_MUSIC};
 use micro_hosted::store::{self, Want};
 use micro_link::{End, Functions, Halt, Links, Twin};
 use micro_ports::{Clock, Console, HostCall, HostCancel, HostValue, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
 
 use crate::painter::{Gpu, Painter, Run};
+use crate::sound::{self as sounds, Sounds};
 use crate::store::Store;
-use crate::turns::{self, Next};
+use crate::turns::{self, Modules, Next};
 use crate::window::Window;
 use crate::workers::{self, Way, Workers};
 
@@ -80,6 +82,23 @@ unsafe extern "C" {
     fn clipboard_set(text: *const u8, length: usize);
     fn language(out: *mut u8, length: usize) -> i32;
     safe fn vibrate(ms: u32);
+    /// The calls of `sound::Player` and `sounds::Page`. `sound_answered` ends the two with a number,
+    /// which get the limits too.
+    fn load_clip(number: u32, name: *const u8, length: usize, most: usize, most_ms: u32);
+    fn play_music(
+        number: u32,
+        name: *const u8,
+        length: usize,
+        most: usize,
+        volume: f32,
+        repeat: bool,
+    );
+    safe fn play_clip(sound: i32, volume: f32, rate: f32) -> i32;
+    safe fn stop_clip(stream: i32);
+    safe fn unload_clip(sound: i32);
+    safe fn music_volume(volume: f32);
+    safe fn pause_music(paused: bool);
+    safe fn stop_music();
 }
 
 const NO_WIDGETS: &str = "a page has no widgets of Android: draw with `Canvas`";
@@ -141,6 +160,49 @@ impl phone::Ops for Device {
     fn sensors(&self, _: bool) {}
 
     fn release(&self) {}
+}
+
+impl sound::Player for Device {
+    fn play(&self, sound: i32, volume: f32, rate: f32) -> i32 {
+        play_clip(sound, volume, rate)
+    }
+
+    fn stop(&self, stream: i32) {
+        stop_clip(stream);
+    }
+
+    fn unload(&self, sound: i32) {
+        unload_clip(sound);
+    }
+
+    fn music_volume(&self, volume: f32) {
+        music_volume(volume);
+    }
+
+    fn pause_music(&self, paused: bool) {
+        pause_music(paused);
+    }
+
+    fn stop_music(&self) {
+        stop_music();
+    }
+
+    /// The page ends it all when the program is over, also after a panic.
+    fn release(&self) {}
+}
+
+impl sounds::Page for Device {
+    fn ask_clip(&self, number: u32, name: &str) {
+        let (at, length) = (name.as_ptr(), name.len());
+        // SAFETY: the page only reads the name, before it returns.
+        unsafe { load_clip(number, at, length, MAX_BYTES, MAX_MS as u32) }
+    }
+
+    fn ask_music(&self, number: u32, name: &str, volume: f32, repeat: bool) {
+        let (at, length) = (name.as_ptr(), name.len());
+        // SAFETY: as in `ask_clip`.
+        unsafe { play_music(number, at, length, MAX_MUSIC, volume, repeat) }
+    }
 }
 
 struct WebGl;
@@ -264,9 +326,7 @@ impl Console for Page {
 struct Program {
     vm: Vm<'static>,
     links: &'static Links<Workers>,
-    canvas: &'static Canvas<'static, Window>,
-    scene: &'static Scene<'static, Window>,
-    store: &'static Store<'static>,
+    modules: Modules<'static, Window>,
     /// From the load on, so that the program has all of it.
     _limit: RunLimit,
 }
@@ -314,8 +374,8 @@ extern "C" fn argument_came() {
 }
 
 /// Loads the program as a VM that another one started, with `bytes` of room
-/// each way. It has modules for the screen, the store and the phone that it
-/// cannot call.
+/// each way. It has modules for the screen, the store, the phone and the sound
+/// that it cannot call.
 #[unsafe(no_mangle)]
 extern "C" fn start_child(bytes: usize) {
     hear_panics();
@@ -346,14 +406,22 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
     let scene = leak(Scene::new(canvas, &|| false, &|| false));
     let store = leak(Store::new(&ask_store));
     let phone = leak(Phone::new(&Device));
-    let (calls, scenes, kept, phones) = if first {
-        (canvas.calls(), scene.calls(), store.calls(), phone.calls())
+    let sounds = leak(Sounds::new(&Device));
+    let (calls, scenes, kept, phones, played) = if first {
+        (
+            canvas.calls(),
+            scene.calls(),
+            store.calls(),
+            phone.calls(),
+            sounds.calls(),
+        )
     } else {
         (
             Calls::without_screen(),
             scene::Calls::without_scene(),
             store::Calls::without_store(),
             phone::Calls::without_phone(),
+            sound::Calls::without_sound(),
         )
     };
     let calls = leak(calls);
@@ -371,6 +439,7 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
         &leak(scenes).functions()[..],
         &leak(kept).functions()[..],
         &leak(phones).functions()[..],
+        &leak(played).functions()[..],
         &link.table()[..],
     ]
     .concat();
@@ -380,6 +449,7 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
         let (ticket, outcome) = (cancel.ticket, None);
         calls.cancel()(HostCancel { ticket, outcome });
         store.cancel(ticket);
+        sounds.cancel(ticket);
         if let Some(hook) = of_link {
             hook(cancel);
         }
@@ -394,9 +464,12 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
         Ok(vm) => PROGRAM.set(Some(Program {
             vm,
             links,
-            canvas,
-            scene,
-            store,
+            modules: Modules {
+                canvas,
+                scene,
+                store,
+                sounds,
+            },
             _limit: RunLimit::thread(MAX_HEAP),
         })),
         Err(error) => {
@@ -418,8 +491,19 @@ extern "C" fn heard(peer: usize, told: usize) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn store_answered(number: u32, found: i32) {
     PROGRAM.with_borrow(|program| {
-        if let Some(Program { store, .. }) = program {
-            heap::host_io(|| store.answered(number, found, BYTES.take()));
+        if let Some(Program { modules, .. }) = program {
+            heap::host_io(|| modules.store.answered(number, found, BYTES.take()));
+        }
+    });
+}
+
+/// The page is done with the call `number` of `Sound`, with the answer of
+/// `sound::Ops`.
+#[unsafe(no_mangle)]
+extern "C" fn sound_answered(number: u32, answer: i32) {
+    PROGRAM.with_borrow(|program| {
+        if let Some(Program { modules, .. }) = program {
+            modules.sounds.answered(number, answer);
         }
     });
 }
@@ -438,25 +522,13 @@ extern "C" fn stop() {
 extern "C" fn turn(slice: f64) -> f64 {
     PROGRAM.with_borrow_mut(|program| {
         let Some(Program {
-            vm,
-            links,
-            canvas,
-            scene,
-            store,
-            ..
+            vm, links, modules, ..
         }) = program
         else {
             return -1.0;
         };
-        match turns::run(
-            links,
-            vm,
-            &mut Page,
-            canvas,
-            scene,
-            store,
-            (slice * 1e6) as u64,
-        ) {
+        let slice_ns = (slice * 1e6) as u64;
+        match turns::run(links, vm, &mut Page, modules, slice_ns) {
             Next::After(left) => left as f64 / 1e6,
             Next::Over(code) => {
                 CODE.set(code);
