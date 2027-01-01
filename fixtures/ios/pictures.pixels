@@ -1,0 +1,28 @@
+180 420 e04020 the whole color of soft.png
+420 420 307860 half of it over the ground
+180 660 203040 its clear pixel
+420 660 35373e an eighth of a color
+750 420 d75d1f profile.png, whose red is c86432 in its own colors
+990 420 00cc56 its green, 32c864
+750 660 1a65cf its blue, 3264c8
+990 660 808080 its gray
+180 1020 202020 gray tones.png
+420 1020 404040
+180 1260 808080
+420 1260 c0c0c0
+870 1020 f0c030 the upper half of large.png
+870 1137 f0c030 its end
+870 1143 40c0e0 the start of the lower half
+180 1620 e04020 palette.png, a color with no alpha of its own
+420 1620 307860 half of a color
+180 1860 35373e an eighth of one
+420 1860 102030 a color past the end of the alphas
+180 2160 e04020 key.png
+420 2160 203040 the color that is clear
+180 2400 c86432
+870 1620 3cb450 the rows that half.png has
+870 1860 203040 those that it has not
+750 2160 e04020 palette8.png, as palette.png
+990 2160 307860
+750 2400 35373e
+990 2400 102030

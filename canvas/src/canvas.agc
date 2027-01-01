@@ -108,7 +108,7 @@ host module Canvas
   def image(columns: Int, pixels: Bytes, palette: List[Int]) -> Image
 
   ## A PNG bundled with the app, loaded as an image like `image` makes one:
-  ## `name` is a path in the files of the app (on Android, its assets), such as
+  ## `name` is a path in the folder `assets` beside the program, such as
   ## "tiles.png" or "fx/tiles.png". The picture keeps its alpha (0x00000000 is
   ## clear; the colours of pixels with a low alpha may round a little), is not
   ## scaled, and counts toward the same limit of images. Make it once and keep

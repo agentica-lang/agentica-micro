@@ -1,0 +1,12 @@
+missing.png: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: there is no bundled asset under that name", kind: "task.crashed")
+../program.agcb: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: a name is a relative path: no empty, \".\" or \"..\" part and no backslash", kind: "task.crashed")
+deeper: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: there is no bundled asset under that name", kind: "task.crashed")
+deeper/gray tones.png/none.png: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: there is no bundled asset under that name", kind: "task.crashed")
+empty.png: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: that asset is not a PNG picture", kind: "task.crashed")
+no pixels.png: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: that asset is not a PNG picture", kind: "task.crashed")
+cut.png: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: that asset is not a PNG picture", kind: "task.crashed")
+photo.jpg: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: that asset is not a PNG picture", kind: "task.crashed")
+photo.webp: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: that asset is not a PNG picture", kind: "task.crashed")
+too large.png: error("task crashed: RUNTIME-HOST at pictures.agc:40:10: an image needs whole rows, of 1 to 2048 pixels a side", kind: "task.crashed")
+largest.png: ok(0)
+both: [ok(0), ok(0)]

@@ -54,8 +54,8 @@ const LOAD_FAILED: &str = "the picture could not be loaded";
 /// is past 2048 and -3 for any other failure. `pixels` puts the picture in
 /// `out`, which holds exactly the pixels of that size, and gives their count, or
 /// the same refusals. The sides are known before anything is decoded. Android
-/// decodes in `pixels`, once `Image` has room for the picture, and a page before
-/// it is `ready`.
+/// and iOS decode in `pixels`, once `Image` has room for the picture, and a page
+/// before it is `ready`.
 pub trait Pictures {
     /// Whether the two calls have their answers for `name`. A page cannot wait
     /// for a picture, so there the first call sends for it, and `Canvas.load`

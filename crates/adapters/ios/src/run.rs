@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use micro_canvas::canvas::{Canvas, Over};
+use micro_canvas::canvas::{Canvas, Over, Pictures};
 use micro_canvas::scene::{MESH_RESOURCE, Scene};
 use micro_hosted::{StdClock, heap};
 use micro_ports::{Host, HostRegistry, HostValue};
@@ -69,10 +69,11 @@ pub fn run<H: Host>(
     bytes: &[u8],
     host: &mut H,
     window: &Window,
+    pictures: &dyn Pictures,
     draws: &dyn Fn() -> bool,
 ) -> Result<i32, String> {
     let clock = StdClock::new();
-    let canvas = Canvas::new(window, &clock, None);
+    let canvas = Canvas::new(window, &clock, Some(pictures));
     let scene = Scene::new(&canvas, draws, &|| true);
     with_functions(&canvas, &scene, |registry| {
         let vm = Vm::load_with_registry(bytes, registry)
@@ -121,7 +122,7 @@ fn with_functions<R>(
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
     use micro_canvas::canvas::Screen;
     use micro_canvas::fingers::Touch;
@@ -131,6 +132,7 @@ mod tests {
     use micro_vulkan::Frames;
 
     use super::*;
+    use crate::pictures::{Assets, Png};
 
     /// The window ends with the run, also when it panics.
     struct End<'a>(&'a Window);
@@ -141,11 +143,32 @@ mod tests {
         }
     }
 
+    /// Each picture is white.
+    fn assets() -> Assets {
+        Assets {
+            folder: "../../../fixtures/ios/assets".into(),
+            decode: |png, width, height, out| {
+                assert_eq!(width * height, out.len());
+                out.fill(u32::MAX);
+                let none = ["no pixels.png", "cut.png"];
+                !matches!(png, Png::File(file) if none.iter().any(|name| file.ends_with(name)))
+            },
+        }
+    }
+
     /// Runs `bytes` with a renderer on another thread that takes each frame, or
     /// refuses it when `takes` says so, until the program ends.
     fn play(
         bytes: &[u8],
         takes: impl Fn(&Window, &[u32]) -> bool + Sync,
+    ) -> (Result<i32, String>, String) {
+        play_while(bytes, takes, &|| true)
+    }
+
+    fn play_while(
+        bytes: &[u8],
+        takes: impl Fn(&Window, &[u32]) -> bool + Sync,
+        draws: &dyn Fn() -> bool,
     ) -> (Result<i32, String>, String) {
         let window = Window::new((400.0, 800.0), |_| {});
         let mut host = FakeHost::new();
@@ -164,7 +187,7 @@ mod tests {
                 }
             });
             let _end = End(&window);
-            run(bytes, &mut host, &window, &|| true)
+            run(bytes, &mut host, &window, &assets(), draws)
         });
         (result, String::from_utf8(host.stdout().to_vec()).unwrap())
     }
@@ -220,7 +243,7 @@ mod tests {
                 }
             });
             let _end = End(&window);
-            run(CANVAS, &mut host, &window, &draws)
+            run(CANVAS, &mut host, &window, &assets(), &draws)
         });
         assert!(!ran_hidden.into_inner());
         assert_eq!(result, Ok(0));
@@ -233,11 +256,27 @@ mod tests {
         assert_eq!((result, output.as_str()), (Ok(3), "shown\n"));
     }
 
+    /// The frames have five times the room that all images may take.
+    #[test]
+    fn a_program_loads_pictures_and_hears_of_those_it_cannot() {
+        let frames = AtomicUsize::new(0);
+        let pictures = include_bytes!("../../../../fixtures/ios/pictures.agcb");
+        let takes = |_: &Window, _: &[u32]| {
+            frames.fetch_add(1, Relaxed);
+            true
+        };
+        let (result, output) = play_while(pictures, takes, &|| frames.load(Relaxed) < 20);
+        assert_eq!(result, Err(NO_RENDERER.to_string()));
+        let expected = include_str!("../../../../fixtures/ios/pictures.stdout");
+        let said: Vec<_> = output.lines().filter(|line| *line != "shown").collect();
+        assert_eq!(said, expected.lines().collect::<Vec<_>>());
+    }
+
     /// The renderer goes away with a frame that it did not take.
     #[test]
     fn a_program_ends_without_its_renderer() {
         let window = Window::new((400.0, 800.0), |_| {});
-        let result = run(SCENE, &mut FakeHost::new(), &window, &|| {
+        let result = run(SCENE, &mut FakeHost::new(), &window, &assets(), &|| {
             window.frame_taken()
         });
         assert_eq!(result, Err(NO_RENDERER.to_string()));

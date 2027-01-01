@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-26, xcode-27]
-        programs: [shapes letters, still scene]
+        programs: [shapes letters pictures, still scene]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -41,7 +41,7 @@ jobs:
 
       # Not signed, so no phone takes it: it shows that it links.
       - name: Build the app for a phone
-        if: matrix.programs == 'shapes letters'
+        if: matrix.programs == 'shapes letters pictures'
         run: just ios fixtures/ios/scene.agcb iphoneos
 
       - name: Run the programs in the simulator

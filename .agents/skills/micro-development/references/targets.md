@@ -148,6 +148,25 @@ Apple check the calls, and they keep no text: the thread of the renderer makes
 each line, draws it and lets it go. The font has its size in points and Core
 Graphics scales it, as the letters of a small text have other shapes.
 
+`Canvas.load` takes PNGs from the folder `assets` beside the program, which
+`just ios` copies into the app. As on Android it decodes on the thread of the
+program, which waits, so a load is never parked nor canceled half way, and iOS
+may stop the app in the middle of one: nothing else waits for it. Rust reads the
+sides and refuses a file before Image I/O sees it, so a JPEG or a WebP is no
+picture here either. A picture with a color profile comes in sRGB, and the
+numbers of one without a profile stay. Image I/O gives most pictures with the
+alpha in the colors, so a color rounds: by 1 at half its alpha, by up to 4 at an
+eighth. On Android it does not. A file that ends too soon gives the rows that it
+has, as on Android, and the others are clear, or black in a picture with no
+alpha. It is refused when Image I/O gives none of its pixels, which it does with
+no error, as for a small file whose only chunk of pixels is cut: so `main.m`
+asks for them before it draws. Image I/O puts the alphas of a palette (`tRNS`)
+twice in the colors when it has less than 8 bits. So `pictures.rs` makes two
+pictures of such a file with no alphas, its colors and its alphas as grays, and
+decodes both: these colors do not round. The rows that a palette has not are of
+its first color. The disk of a phone tells `a.png` from `A.png`, that of a Mac
+with the simulator often does not.
+
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
 program is on stdout and the log on stderr (`xcrun simctl launch --console`).
@@ -159,19 +178,20 @@ libraries inside MoltenVK are still to be checked.
 The Metal of the simulator stops an app that writes a texture in an argument
 buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
-`just ios-simulator-check` runs `shapes`, `letters`, `still` and `scene` of
-`fixtures/ios/` in a simulator that it makes and deletes, and compares pixels of
-the pictures; `ios.yml` does it by hand and weekly. It hides all but `letters`
-twice behind another app. It turns the phone too, with `devicectl`, or before
-Xcode 27 with the menu of the Simulator. A picture is taken again until it
-matches, for 60 seconds. That shows nothing where the picture must not change,
-so for `letters`, which stays upright, an app that may turn opens over it first
-and must get the size of a phone on its side. The simulator does not refuse the
-work of a hidden app but leaves its frames waiting, so to see it refused needs
-`App::faults`, and a count of the frames shows no fault. Nothing there touches
-the screen: the tests on the PC start at `Window::touch`. For a new picture look
-at it first, then write its `.pixels`, for a text inside its thick strokes. The
-place of a pixel is that of an iPhone 17, with 3 in each point.
+`just ios-simulator-check` runs `shapes`, `letters`, `still`, `scene` and
+`pictures` of `fixtures/ios/` in a simulator that it makes and deletes, and
+compares pixels of the pictures; `ios.yml` does it by hand and weekly. It hides
+all but `letters` twice behind another app. It turns the phone too, with
+`devicectl`, or before Xcode 27 with the menu of the Simulator. A picture is
+taken again until it matches, for 60 seconds. That shows nothing where the
+picture must not change, so for `letters`, which stays upright, an app that may
+turn opens over it first and must get the size of a phone on its side. The
+simulator does not refuse the work of a hidden app but leaves its frames
+waiting, so to see it refused needs `App::faults`, and a count of the frames
+shows no fault. Nothing there touches the screen: the tests on the PC start at
+`Window::touch`. For a new picture look at it first, then write its `.pixels`,
+for a text inside its thick strokes. The place of a pixel is that of an iPhone
+17, with 3 in each point.
 
 ## ESP32-S3
 

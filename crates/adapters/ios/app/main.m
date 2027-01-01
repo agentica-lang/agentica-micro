@@ -1,10 +1,12 @@
 // The app: a screen for the program of the bundle (`program.agcb`).
 #import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
 
 // `src/app.rs` has the other side.
-void micro_ios_start(const uint8_t *program, size_t length, void *layer, float width, float height, float density);
+void micro_ios_start(const uint8_t *program, size_t length, const char *assets, void *layer, float width, float height,
+                     float density);
 void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
 void micro_ios_resize(float width, float height);
 void micro_ios_hide(bool hidden);
@@ -73,6 +75,46 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     }
 }
 
+// The PNG in words of 0xAARRGGBB of sRGB, with the alpha in the colors: Image I/O
+// gives most of them so. It is a file, or with no name there the bytes of `png`.
+// False when nothing of it decodes.
+bool micro_ios_picture(const char *file, const uint8_t *png, size_t length, size_t width, size_t height,
+                       uint32_t *pixels) {
+    @autoreleasepool {
+        CGImageSourceRef source;
+        if (file) {
+            NSURL *place = [NSURL fileURLWithFileSystemRepresentation:file isDirectory:NO relativeToURL:nil];
+            source = CGImageSourceCreateWithURL((__bridge CFURLRef)place, NULL);
+        } else {
+            NSData *bytes = [NSData dataWithBytes:png length:length];
+            source = CGImageSourceCreateWithData((__bridge CFDataRef)bytes, NULL);
+        }
+        // Two copies of the pixels are enough: the decoded ones and `pixels`.
+        NSDictionary *once = @{(__bridge NSString *)kCGImageSourceShouldCache : @NO};
+        CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)once) : NULL;
+        if (source) CFRelease(source);
+        // Only this tells that there are no pixels: it would be drawn clear, with
+        // no error.
+        CFDataRef data = image ? CGDataProviderCopyData(CGImageGetDataProvider(image)) : NULL;
+        bool found = data && CGImageGetWidth(image) == width && CGImageGetHeight(image) == height;
+        if (data) CFRelease(data);
+        if (found) {
+            CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef context = CGBitmapContextCreate(pixels, width, height, 8, width * 4, space,
+                                                         kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+            found = context != NULL;
+            if (found) {
+                CGContextSetBlendMode(context, kCGBlendModeCopy);
+                CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+            }
+            CGContextRelease(context);
+            CGColorSpaceRelease(space);
+        }
+        CGImageRelease(image);
+        return found;
+    }
+}
+
 @interface Screen : UIView
 @end
 
@@ -107,8 +149,9 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
     density = self.traitCollection.displayScale;
     CAMetalLayer *layer = (CAMetalLayer *)self.layer;
     layer.contentsScale = density;
+    NSString *assets = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"assets"];
     // Retained and never let go, as the renderer may use it until the end.
-    micro_ios_start(program.bytes, program.length, (void *)CFBridgingRetain(layer),
+    micro_ios_start(program.bytes, program.length, assets.fileSystemRepresentation, (void *)CFBridgingRetain(layer),
                     size.width, size.height, density);
     // Its scene said so before there was a program.
     if (self.window.windowScene.activationState == UISceneActivationStateBackground) micro_ios_hide(true);
