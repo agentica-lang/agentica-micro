@@ -13,7 +13,7 @@ const NOT_SOUND = -5;
 // nothing sound.
 const NO_SIGNS = ["Escape", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn"];
 const SIGNS = {
-  keydown: ({ key }) => !NO_SIGNS.includes(key),
+  keydown: ({ key, repeat }) => !repeat && !NO_SIGNS.includes(key),
   pointerdown: ({ pointerType }) => pointerType === "mouse",
   pointerup: ({ pointerType }) => pointerType !== "mouse",
   touchend: () => true,

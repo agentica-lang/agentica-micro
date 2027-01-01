@@ -2,13 +2,13 @@
 // milliseconds more to decode, and the audio `late` more to go on.
 globalThis.slow = 0;
 globalThis.late = 0;
-// Whether the browser says nothing when it is asked to let it sound.
 globalThis.refused = false;
 globalThis.logged = [];
 const tell = console.error;
 console.error = (...what) => logged.push(what.join(" ")) && tell(...what);
 
 let tap;
+let audio;
 const { connect } = AudioNode.prototype;
 AudioNode.prototype.connect = function (to, ...how) {
   if (to instanceof AudioDestinationNode) {
@@ -20,14 +20,21 @@ AudioNode.prototype.connect = function (to, ...how) {
 const { resume } = AudioContext.prototype;
 AudioContext.prototype.resume = function () {
   if (late) return new Promise((go) => setTimeout(go, late)).then(() => resume.call(this));
-  if (!refused) return resume.call(this);
-  // Chrome would start it at the next clip.
-  this.suspend();
-  return new Promise(() => {});
+  return refused ? new Promise(() => {}) : resume.call(this);
 };
-globalThis.goOn = () => void resume.call(tap.context);
+// The browser says nothing when it is asked to let it sound. Chrome would start
+// a context that was not suspended at the next clip.
+globalThis.refuse = async () => {
+  refused = true;
+  await audio.suspend();
+};
+globalThis.goOn = () => {
+  refused = false;
+  resume.call(audio);
+};
 const { decodeAudioData } = BaseAudioContext.prototype;
 BaseAudioContext.prototype.decodeAudioData = async function (...file) {
+  audio = this;
   const buffer = await decodeAudioData.apply(this, file);
   await new Promise((go) => setTimeout(go, slow));
   return buffer;

@@ -81,13 +81,13 @@ for each call. IndexedDB also works on plain HTTP, and a name goes there as
 bytes.
 
 `Sound` is of `micro-hosted` too. An adapter whose files answer at once gives it
-all of `Ops`, as Android. Here there is only a `Player`, and `src/sound.rs` parks
-`load` and `play_music` (`Sound::calls_with`). `page/sound.js` has one
+all of `Ops`, as Android. Here there is only a `Player`, and `src/sound.rs`
+parks `load` and `play_music` (`Sound::calls_with`). `page/sound.js` has one
 `AudioContext`, which a touch or a key resumes and a hidden page suspends: its
 time stands still, and the sounds with it. So music can be started at any time,
-and a clip only when it can sound. A browser may refuse with no answer: the clips
-that wait for it are dropped at the next touch, or after a second. There is no
-`AudioWorklet`, as it needs HTTPS.
+and a clip only when it can sound. A browser may refuse with no answer: the
+clips that wait for it are dropped at the next touch, or after a second. There
+is no `AudioWorklet`, as it needs HTTPS.
 
 `Phone` is of `micro-hosted` too, and `page/phone.js` does what a page can. With
 no renderer for it, `Scene` of `micro-canvas` is never `available`.

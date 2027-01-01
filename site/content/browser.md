@@ -91,23 +91,26 @@ The calls, the limits and the errors are those of
 What is different:
 
 - Browsers let nothing sound before the user presses a key or a button of the
-  mouse, or lifts a finger. The calls work before that, and the program need not
-  do anything. The music starts then, from its start, and the clips that were
+  mouse, or lifts a finger. Shift, Ctrl, Alt and the like alone do not count,
+  nor does Escape. The calls work before that, and the program need not do
+  anything. The music starts then, from its start, and the clips that were
   played before are not heard.
 - All goes silent while the page is hidden, also when the program draws nothing,
   and goes on when it is seen again. A clip that is played meanwhile is not
   heard.
-- `load` and `play_music` wait for the network, and the other tasks go on. `load`
-  waits until the clip is decoded. `play_music` waits until the web server has
-  said how long the file is, or for the whole file when it does not say it.
-  Until then the music there was goes on.
+- `load` and `play_music` wait for the network, and the other tasks go on.
+  `load` waits until the clip is decoded. `play_music` waits until the web
+  server has said how long the file is, or for the whole file when it does not
+  say it. Until then the music there was goes on.
 - A `load` whose task is cancelled counts as one of the 16 clips until its file
   has come. A `play_music` that is cancelled still plays.
 - After a call on an iPhone the music may stay silent until the next touch.
+- A program that first calls `Sound` after the touch may stay silent in Safari
+  until the next one. Safari was not tried.
 - The track is decoded whole, in the memory of the browser: about 22 MB for each
-  minute. A long one may end the page on a phone. Repeated, it has no gap, with OGG, with WAV, and with an MP3 that has
-  the LAME tag. An OGG file of about a second or less may lose its last
-  milliseconds in Chrome.
+  minute. A long one may end the page on a phone. Repeated, it has no gap, with
+  OGG, with WAV, and with an MP3 that has the LAME tag. An OGG file of about a
+  second or less may lose its last milliseconds in Chrome.
 - Which files play is up to the browser: Chrome takes WAV, OGG and MP3. Safari
   and Firefox were not tried.
 - Where the browser gives no audio at all, `load` and `play_music` fail with
