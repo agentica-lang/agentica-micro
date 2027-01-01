@@ -19,12 +19,13 @@ struct Meshes
 end
 
 def main() -> Void
-  puts("asked #{Scene.available()} #{Android.vulkan(true)} #{Scene.available()}")
   white = Scene.mesh(Other.cube())
+  puts("off #{Android.vulkan(false)}, parts #{parts(white, 1)}")
+  puts("asked #{Scene.available()} #{Android.vulkan(true)} #{Scene.available()}")
   meshes = Meshes(white: white, painted: Scene.mesh(painted()), sheet: Scene.mesh(sheet()))
   Scene.camera(0.0, 0.0, 30.0, 0.0, 0.0, 0.0, 20.0)
   Scene.light(0.0, 0.0, -2.0, 0xFF808080, 0xFF404040)
-  draw(meshes)
+  flat()
   while true
     Canvas.wait(60000)
     case Canvas.event()
@@ -87,26 +88,35 @@ def many() -> Void
   end
 end
 
+# Three live already.
 def limits(mesh: Scene.Mesh) -> Void
-  data = Other.cube()
-  refused = Task.spawn do
-    ok((1..255).to_a.map(->(_) { Scene.mesh(data) }).length)
-  end
-  puts("meshes #{kind(Task.await(refused))}")
+  puts("meshes #{more(253)}")
+  puts("meshes #{more(254)}")
   Canvas.clear(SKY)
-  refused = Task.spawn do
-    for _ in 1..4097
-      Scene.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, WHITE)
-    end
-    ok(4097)
-  end
-  puts("parts #{kind(Task.await(refused))}")
+  puts("parts #{parts(mesh, 4096)}")
+  Canvas.clear(SKY)
+  puts("parts #{parts(mesh, 4097)}")
   Canvas.clear(SKY)
 end
 
-def kind(outcome: Result[Int]) -> String
-  case outcome
-    ok(count) -> "#{count} drawn"
+def more(count: Int) -> String
+  data = Other.cube()
+  told(Task.spawn do ok((1..count).to_a.map(->(_) { Scene.mesh(data) }).length) end)
+end
+
+def parts(mesh: Scene.Mesh, count: Int) -> String
+  told(Task.spawn do
+    for _ in 1..count
+      Scene.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, WHITE)
+    end
+    ok(count)
+  end)
+end
+
+# A refusal ends the task.
+def told(task: Task[Result[Int]]) -> String
+  case Task.await(task)
+    ok(count) -> "#{count} fit"
     error(e) -> e.message.split(":").take(2).join(":")
   end
 end

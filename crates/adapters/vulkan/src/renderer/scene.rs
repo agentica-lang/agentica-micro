@@ -51,11 +51,8 @@ pub(super) struct DepthState {
     pub(super) bounds: [f32; 2],
 }
 
-const _: () = {
-    assert!(std::mem::size_of::<Instance>() == 52);
-    // The least that a device has for the push constants is 128 bytes.
-    assert!(std::mem::size_of::<Uniforms>() == 112);
-};
+// The least that a device has for the push constants.
+const _: () = assert!(size_of::<Uniforms>() <= 128);
 
 impl DepthState {
     /// `on` tests and writes (what is less is nearer); off does neither.

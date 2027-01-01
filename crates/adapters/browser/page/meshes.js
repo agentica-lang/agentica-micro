@@ -2,7 +2,7 @@
 // shaders are those of `crates/adapters/vulkan/shaders/scene.*`, with the place of
 // WebGL, where y goes up and the depth goes from -1 to 1.
 
-// As `mesh::VERTEX`, `Instance`, `View` and `Run` of micro-canvas.
+// As `mesh::VERTEX`, `Instance`, `Uniforms` and `Run` of micro-canvas.
 const VERTEX_BYTES = 28;
 const PART_BYTES = 52;
 export const VIEW_FLOATS = 28;
@@ -72,8 +72,11 @@ export function meshes(gl, link) {
 
   function forget(number) {
     const { vertices, indexes } = kept.get(number);
+    // A buffer lives on in the arrays that are not bound.
+    gl.bindVertexArray(arrays);
     gl.deleteBuffer(vertices);
     gl.deleteBuffer(indexes);
+    gl.bindVertexArray(null);
     kept.delete(number);
   }
 

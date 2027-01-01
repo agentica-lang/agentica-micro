@@ -126,6 +126,12 @@ pub struct Run {
     pub count: u32,
 }
 
+const _: () = {
+    assert!(size_of::<Instance>() == 52);
+    assert!(size_of::<Uniforms>() == 112);
+    assert!(size_of::<Run>() == 12);
+};
+
 impl Drawn {
     /// The parts by their mesh. The depth buffer makes the order free.
     pub fn runs(&self) -> (Vec<Instance>, Vec<Run>) {
