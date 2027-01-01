@@ -148,6 +148,9 @@ what a PR needs: read it first, and work from an issue. The design is in
 
 Apache License 2.0, but for the pictures of FuseWard TD. See [LICENSE](LICENSE).
 
+`crates/adapters/vorbis/stb/stb_vorbis.c`, by Sean Barrett and others, is in the
+public domain.
+
 [agentica]: https://www.agentica-lang.com/agentica/
 [android]: https://www.agentica-lang.com/agentica-micro/android/
 [docs]: https://www.agentica-lang.com/agentica-micro/

@@ -25,6 +25,7 @@ const RULES: &[(&str, &str, &[&str])] = &[
     ("micro-native", "adapters/native", &["micro-hosted", "micro-vm", "micro-ports"]),
     ("micro-wasi", "adapters/wasi", &["micro-hosted", "micro-vm", "micro-ports"]),
     ("micro-vulkan", "adapters/vulkan", &["micro-canvas"]),
+    ("micro-vorbis", "adapters/vorbis", &[]),
     ("micro-android", "adapters/android", &["micro-canvas", "micro-hosted", "micro-link", "micro-vm", "micro-ports", "micro-vulkan"]),
     ("micro-ios", "adapters/ios", &["micro-canvas", "micro-hosted", "micro-link", "micro-vm", "micro-ports", "micro-vulkan"]),
     ("micro-browser", "adapters/browser", &["micro-canvas", "micro-hosted", "micro-link", "micro-vm", "micro-ports"]),
@@ -55,6 +56,9 @@ const EXTERNAL: &[(&str, &str)] = &[
 
 /// The external crates that only the tests of a crate may use.
 const DEV_EXTERNAL: &[(&str, &str)] = &[("micro-vulkan", "ash")];
+
+/// The crates that may have a build script. That of `vorbis` compiles its C file.
+const BUILD_SCRIPTS: &[&str] = &["adapters/esp32s3", "adapters/qemu", "adapters/vorbis"];
 
 /// The crates with a workspace of their own, which the root excludes.
 const EXCLUDED: &[&str] = &["crates/adapters/esp32s3", "crates/adapters/qemu"];
@@ -387,6 +391,15 @@ fn core_crates_are_no_std_and_every_crate_is_a_member() {
         assert!(
             RULES.iter().any(|r| r.1 == folder),
             "{folder} is not in RULES"
+        );
+        assert!(
+            BUILD_SCRIPTS.contains(&folder.as_str())
+                || !root()
+                    .join("crates")
+                    .join(&folder)
+                    .join("build.rs")
+                    .exists(),
+            "{folder} has a build script"
         );
     }
     for (_, folder, _) in RULES {
