@@ -1072,9 +1072,9 @@ than from this page. The conventions a listing cannot show:
   out) and `storybook.agc`, one page per widget, played to its end by a test.
 - `fixtures/browser/` has the programs that run in a real page, with what the
   page shows (`.stdout`, `.stderr`, and `.pixels` for a picture), `input`, with
-  its touches and keys in `input.py`, `still`, whose VMs `still.py` stops,
-  `sound`, whose signal `sound.py` listens to, and `bench`, which shows its own
-  numbers.
+  its touches and keys in `input.py`, `still` and `early`, whose VMs `still.py`
+  stops, `sound`, whose signal `sound.py` listens to, and `bench`, which shows
+  its own numbers.
 - `fixtures/ios/` has the programs that the app shows in the simulator, with the
   `.pixels` of each picture (`-side` for a phone on its side), the files that
   `pictures` loads in `assets/`, `parked`, for the tests of the run, and what

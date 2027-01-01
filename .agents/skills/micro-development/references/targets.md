@@ -107,7 +107,7 @@ browser, pixels of
 `sound.py` does the same with `fixtures/browser/sound.agc`, and reads which tones
 go to the speakers from an `AnalyserNode`; the browser is mute. `still.py` hides
 the page of `still.agc` behind another tab, or holds it, and looks that no VM
-writes.
+writes, and that of `early.agc`, which draws nothing until its page is hidden.
 `fixtures/browser/bench.agcb` shows the frames a second of more and more shapes.
 The output is in the page, over the lower part of the picture if there is one,
 its last 1 MiB, and the exit code in `data-exit` of `#output`, or `failed` when

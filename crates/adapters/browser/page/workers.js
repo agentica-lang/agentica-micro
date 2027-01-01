@@ -53,8 +53,8 @@ export function workers(start, { hear, gone, print, fail }) {
         if (ended()) return;
         const text = `the Worker failed: ${why}`;
         print(`${text}\n`);
-        hear(peer, CRASHED, new TextEncoder().encode(text));
         end(peer);
+        hear(peer, CRASHED, new TextEncoder().encode(text));
       };
       // Browsers give locks and these names to HTTPS and localhost alone.
       const lock = navigator.locks && crypto.randomUUID();

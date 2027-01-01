@@ -23,6 +23,7 @@ end
 # All that the Worker told comes before its end, also to a page that was busy.
 def burst() -> Void
   peer = Link.start(["burst"], 100000).unwrap!
+  show(Link.recv(peer, WAIT))
   Link.send(peer, "go", WAIT).unwrap!
   for n in 0...MANY
     heard = Link.recv(peer, WAIT).unwrap!
@@ -37,6 +38,7 @@ def main() -> Void
   case Link.parent()
     some(parent) ->
       if System.args()[0] == "burst"
+        Link.send(parent, "ready", WAIT).unwrap!
         _ = Link.recv(parent, WAIT)
         for n in 0...MANY
           Link.send(parent, "#{n}", WAIT).unwrap!
