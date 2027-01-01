@@ -65,7 +65,7 @@ them.
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
 | `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi`, `android`, `ios` and `browser`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
-| `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
+| `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, its `Twin` copies for VMs with no memory in common, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
 | `micro-android` (`adapters/android`) | The host module `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, which is the `Screen` of `Canvas`, and the run loop that completes the parked calls. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). It gives `micro-vulkan` the window, the frames, the log and the pen of the texts. Java keeps the bitmap of an image while a frame shows it. | canvas, hosted, link, vm, vulkan, ports |
 | `micro-ios` (`adapters/ios`) | The VM as a library that an app links (`app/main.m`, a view on a `CAMetalLayer`). `run.rs` runs the one program of the bundle on its own thread, with `Canvas` and `Scene`, and `window.rs` is what that thread shares with the renderer and the touches: the `Screen` of the one and the `Frames` of the other. There is no other painter, so a text or a polygon that Vulkan cannot draw is left out, a frame that it refuses for another reason is dropped, each with a line in the log, and a program ends when the renderer does. The app writes the texts with Core Text, and `letters.rs` turns its numbers and pixels into those of `Canvas`. The app links MoltenVK, which makes Metal calls of those of Vulkan, and no other target has it. | canvas, hosted, vm, vulkan, ports |
 | `micro-vulkan` (`adapters/vulkan`) | The renderer that draws the frames of `Canvas` with Vulkan, on a thread of its own, and the host module `Scene` (`boards/android/scene.agc`), whose meshes go in the same frame and which only this renderer draws. It knows no Java: a `Window`, the `Frames` and `App` come from the adapter. It builds for Android and iOS, and one file for each has its surface and its extensions; elsewhere it never turns on. | canvas, hosted, ports |
@@ -739,6 +739,12 @@ the same for theirs. Each flushes its output and prints its own crash
 diagnostic. A program has 256 slots for VMs on Linux and 16 on Android,
 including the first. A child uses its slot until its thread and both pipe ends
 are gone, so retaining an ended peer also retains its slot.
+
+Two VMs with no memory in common each have a `Twin`, their own copy of the pipe.
+The target carries what a VM did to its copy to the other one, in order: a
+message, a `Took`, a close or an end. A message keeps its room in the copy of
+the sender until the `Took` comes back, so what is on its way stays within the
+room. No target has it yet.
 
 The peer guard in `Links` leaves the pipe on every exit. Keep `Links`
 outside loading and running the VM so a load failure or panic tells the

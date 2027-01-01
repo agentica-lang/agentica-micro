@@ -2,7 +2,7 @@
 //! each way, the `Calls` of one VM that wait on it, the `Link` host module that
 //! a program uses, and `drive`, the loop that runs a program with it. The
 //! target gives the lock and the wake through `Line`, and the cores through
-//! `Machine`.
+//! `Machine`. Where two VMs cannot share memory, each has a `Twin` of the pipe.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -16,11 +16,13 @@ mod calls;
 mod drive;
 mod module;
 mod pipe;
+mod twin;
 
 pub use calls::{Answer, Calls, Received, Sent};
 pub use drive::{Halt, drive};
-pub use module::{Links, MAX_ROOM, Machine};
+pub use module::{Functions, Links, MAX_ROOM, Machine};
 pub use pipe::{End, MAX_REASON, Next, Pipe, Put, Side};
+pub use twin::{Post, Told, Twin};
 
 /// One VM's end of a pipe: the lock, and the wake of the other VM. A target
 /// implements it over a mutex and a condition variable for each VM, or over a

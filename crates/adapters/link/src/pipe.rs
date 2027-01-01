@@ -5,6 +5,8 @@ use alloc::collections::TryReserveError;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::Told;
+
 /// The most bytes kept of the words of a crash.
 pub const MAX_REASON: usize = 1024;
 
@@ -225,6 +227,15 @@ impl Pipe {
         for part in lane.read(HEADER, size) {
             into.extend_from_slice(part);
         }
+        self.skip(side)
+    }
+
+    /// Drops the next message for `side`.
+    pub(crate) fn skip(&mut self, side: Side) -> bool {
+        let lane = self.lane(side.other());
+        let Some(size) = lane.front() else {
+            return false;
+        };
         let all = size.saturating_add(HEADER);
         lane.start = lane.at(all);
         lane.used = lane.used.saturating_sub(all);
@@ -258,6 +269,46 @@ impl Pipe {
             into.push_str(&self.reason);
         }
     }
+
+    /// What `since` compares.
+    pub(crate) fn mark(&mut self, side: Side) -> Mark {
+        Mark {
+            sent: self.lane(side).used,
+            waits: self.lane(side.other()).used,
+            closed: self.lane(side).closed,
+            ended: self.ended(side).is_some(),
+        }
+    }
+
+    /// The one thing that `side` did since `before`, with its bytes.
+    pub(crate) fn since(&mut self, side: Side, before: &Mark) -> Option<(Told, [&[u8]; 2])> {
+        let now = self.mark(side);
+        if now.sent > before.sent {
+            let size = now.sent.saturating_sub(before.sent).saturating_sub(HEADER);
+            let skip = before.sent.saturating_add(HEADER);
+            return Some((Told::Put, self.lane(side).read(skip, size)));
+        }
+        if now.waits < before.waits {
+            return Some((Told::Took, [&[]; 2]));
+        }
+        if now.ended && !before.ended {
+            let end = (*self.ended(side))?;
+            let reason = if end == End::Crashed {
+                &*self.reason
+            } else {
+                ""
+            };
+            return Some((Told::End(end), [reason.as_bytes(), &[]]));
+        }
+        (now.closed && !before.closed).then_some((Told::Close, [&[]; 2]))
+    }
+}
+
+pub(crate) struct Mark {
+    sent: usize,
+    waits: usize,
+    closed: bool,
+    ended: bool,
 }
 
 #[cfg(test)]
