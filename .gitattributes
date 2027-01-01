@@ -4,3 +4,4 @@
 *.gif binary
 *.hex text eol=lf
 *.expect text eol=lf
+crates/adapters/vorbis/stb/* -text linguist-vendored

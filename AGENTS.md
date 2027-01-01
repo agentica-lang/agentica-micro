@@ -11,8 +11,8 @@ crates/core/      no_std + alloc, pure: diag, format, ports, value, builtins, vm
 crates/adapters/  hosted (shared std), board and link (no_std host modules and
                   the loop that serves them), canvas (the module `Canvas`
                   on any screen), vulkan (the renderer of `Canvas` and
-                  `Scene`), plus one crate per target under its name; list
-                  targets with `ls crates/adapters/`
+                  `Scene`), vorbis (decodes OGG), plus one crate per target
+                  under its name; list targets with `ls crates/adapters/`
 canvas/, canvas-android/
                   packages: the host modules `Canvas` (any screen) and
                   `AndroidCanvas`; the root agentica.toml is their workspace
@@ -77,9 +77,10 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
 - Dependencies point inward: adapters use `vm` and `ports` (`qemu` and `hosted`
   also `micro-board`, `android`, `ios` and `browser` also `micro-canvas`, which
   uses `hosted` and `ports`, and `android` and `ios` also `micro-vulkan`, which
-  uses only `canvas`); `vm` the other core crates; `diag` and `ports`
-  nothing; dev: `micro-testkit`, and `ash` in `vulkan` (`DEV_EXTERNAL`). The
-  architecture test enforces it; a new crate or edge changes it and the design.
+  uses only `canvas`); `vm` the other core crates; `diag`, `ports` and
+  `vorbis` nothing; dev: `micro-testkit`, and `ash` in `vulkan`
+  (`DEV_EXTERNAL`). The architecture test enforces it; a new crate or edge
+  changes it and the design.
 - The loader trusts bytecode from the pinned compiler: a malformed or hostile
   `.agcb` is the problem of whoever made it. It checks only what keeps the VM
   from panicking or misbehaving, and returns a `LOAD-` error for it; any
@@ -101,7 +102,8 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
   architecture test. The core takes no external crate except the approved
   `libm` in `micro-builtins`, and no build script or proc macro. An adapter may
   take its platform's crate; the app of `ios`, and nothing else, links MoltenVK,
-  pinned in the justfile. `Cargo.lock` is committed. Ask first.
+  pinned in the justfile. The one C file is `stb_vorbis.c` in `vorbis`, pinned
+  beside it and never edited. `Cargo.lock` is committed. Ask first.
 
 ## Tests
 

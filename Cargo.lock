@@ -160,6 +160,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "micro-vorbis"
+version = "0.11.0"
+
+[[package]]
 name = "micro-vulkan"
 version = "0.11.0"
 dependencies = [

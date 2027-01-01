@@ -37,7 +37,7 @@ targets:
 # SDK, no link.
 ios-check:
     rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-    cargo clippy --locked -p micro-ios -p micro-vulkan --target aarch64-apple-ios --target aarch64-apple-ios-sim -- -D warnings
+    cargo clippy --locked -p micro-ios -p micro-vorbis -p micro-vulkan --target aarch64-apple-ios --target aarch64-apple-ios-sim -- -D warnings
 
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --workspace --document-private-items
