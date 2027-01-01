@@ -76,18 +76,25 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
 }
 
 // The PNG in words of 0xAARRGGBB of sRGB, with the alpha in the colors: Image I/O
-// gives most of them so. False when nothing of it decodes.
-bool micro_ios_picture(const char *file, size_t width, size_t height, uint32_t *pixels) {
+// gives most of them so. It is a file, or with no name there the bytes of `png`.
+// False when nothing of it decodes.
+bool micro_ios_picture(const char *file, const uint8_t *png, size_t length, size_t width, size_t height,
+                       uint32_t *pixels) {
     @autoreleasepool {
-        NSURL *place = [NSURL fileURLWithFileSystemRepresentation:file isDirectory:NO relativeToURL:nil];
-        CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)place, NULL);
+        CGImageSourceRef source;
+        if (file) {
+            NSURL *place = [NSURL fileURLWithFileSystemRepresentation:file isDirectory:NO relativeToURL:nil];
+            source = CGImageSourceCreateWithURL((__bridge CFURLRef)place, NULL);
+        } else {
+            NSData *bytes = [NSData dataWithBytes:png length:length];
+            source = CGImageSourceCreateWithData((__bridge CFDataRef)bytes, NULL);
+        }
         // Two copies of the pixels are enough: the decoded ones and `pixels`.
         NSDictionary *once = @{(__bridge NSString *)kCGImageSourceShouldCache : @NO};
         CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)once) : NULL;
         if (source) CFRelease(source);
         // Only this tells that there are no pixels: it would be drawn clear, with
-        // no error. They are not drawn from here: an image made of them had the
-        // alpha twice in its colors, for a palette with few alphas.
+        // no error.
         CFDataRef data = image ? CGDataProviderCopyData(CGImageGetDataProvider(image)) : NULL;
         bool found = data && CGImageGetWidth(image) == width && CGImageGetHeight(image) == height;
         if (data) CFRelease(data);

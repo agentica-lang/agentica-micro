@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::ffi::{CStr, CString, OsStr, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
+use std::ptr;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ use micro_hosted::{HostedHost, StdinReader};
 use micro_ports::StdinRead;
 
 use crate::letters::{Bounds, divide_by_alpha};
-use crate::pictures::Assets;
+use crate::pictures::{Assets, Png};
 use crate::run::{NO_RENDERER, run};
 use crate::window::Window;
 
@@ -106,23 +106,40 @@ unsafe extern "C" {
     ) -> bool;
 
     /// Puts the PNG of `width * height` pixels in `pixels`, with the alpha in
-    /// the colors, or answers false when nothing of it decodes.
+    /// the colors, or answers false when nothing of it decodes. It is a file, or
+    /// with no name there the `length` bytes of `png`.
     fn micro_ios_picture(
         file: *const c_char,
+        png: *const u8,
+        length: usize,
         width: usize,
         height: usize,
         pixels: *mut u32,
     ) -> bool;
 }
 
-fn decode(file: &Path, width: usize, height: usize, out: &mut [u32]) -> bool {
+fn decode(png: Png<'_>, width: usize, height: usize, out: &mut [u32]) -> bool {
     assert_eq!(width * height, out.len());
-    let Ok(file) = CString::new(file.as_os_str().as_bytes()) else {
-        return false;
+    let (file, png) = match png {
+        Png::File(file) => match CString::new(file.as_os_str().as_bytes()) {
+            Ok(file) => (Some(file), &[][..]),
+            Err(_) => return false,
+        },
+        Png::Bytes(png) => (None, png),
     };
-    // SAFETY: the name lives longer than the call, and `out` has that many
-    // pixels and is not used meanwhile.
-    let decoded = unsafe { micro_ios_picture(file.as_ptr(), width, height, out.as_mut_ptr()) };
+    let name = file.as_ref().map_or(ptr::null(), |file| file.as_ptr());
+    // SAFETY: the name and the bytes live longer than the call, and `out` has that
+    // many pixels and is not used meanwhile.
+    let decoded = unsafe {
+        micro_ios_picture(
+            name,
+            png.as_ptr(),
+            png.len(),
+            width,
+            height,
+            out.as_mut_ptr(),
+        )
+    };
     divide_by_alpha(out);
     decoded
 }

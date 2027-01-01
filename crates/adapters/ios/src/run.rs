@@ -132,7 +132,7 @@ mod tests {
     use micro_vulkan::Frames;
 
     use super::*;
-    use crate::pictures::Assets;
+    use crate::pictures::{Assets, Png};
 
     /// The window ends with the run, also when it panics.
     struct End<'a>(&'a Window);
@@ -147,12 +147,11 @@ mod tests {
     fn assets() -> Assets {
         Assets {
             folder: "../../../fixtures/ios/assets".into(),
-            decode: |file, width, height, out| {
+            decode: |png, width, height, out| {
                 assert_eq!(width * height, out.len());
                 out.fill(u32::MAX);
-                !["no pixels.png", "cut.png"]
-                    .iter()
-                    .any(|name| file.ends_with(name))
+                let none = ["no pixels.png", "cut.png"];
+                !matches!(png, Png::File(file) if none.iter().any(|name| file.ends_with(name)))
             },
         }
     }

@@ -50,9 +50,10 @@ def draw() -> Void
   picture("soft.png", 20.0, 100.0)
   picture("profile.png", 210.0, 100.0)
   picture("deeper/gray tones.png", 20.0, 300.0)
-  # Its palette has an alpha for some of the colors, and the next one has a color
-  # that stands for clear.
+  # Palettes of 2 and 8 bits with an alpha for some of the colors, and a color that
+  # stands for clear.
   picture("palette.png", 20.0, 500.0)
+  picture("palette8.png", 210.0, 680.0)
   picture("key.png", 20.0, 680.0)
   # It ends after the upper half.
   picture("half.png", 210.0, 500.0)

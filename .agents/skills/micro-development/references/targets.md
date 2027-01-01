@@ -160,8 +160,12 @@ eighth. On Android it does not. A file that ends too soon gives the rows that it
 has, as on Android, and the others are clear, or black in a picture with no
 alpha. It is refused when Image I/O gives none of its pixels, which it does with
 no error, as for a small file whose only chunk of pixels is cut: so `main.m`
-asks for them before it draws. The disk of a phone tells `a.png` from `A.png`,
-that of a Mac with the simulator often does not.
+asks for them before it draws. Image I/O puts the alphas of a palette (`tRNS`)
+twice in the colors when it has less than 8 bits. So `pictures.rs` makes two
+pictures of such a file with no alphas, its colors and its alphas as grays, and
+decodes both: these colors do not round. The rows that a palette has not are of
+its first color. The disk of a phone tells `a.png` from `A.png`, that of a Mac
+with the simulator often does not.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
