@@ -46,6 +46,7 @@ pub const TOO_BIG: &str = "past the store limit";
 pub const NOT_THERE: &str = "there is nothing under that name";
 const FAILED: &str = "the store could not do that";
 pub const NO_STORE: &str = "only the first VM has the store";
+const NO_MEMORY: &str = "no memory for what is kept";
 const NOT_TEXT: &str = "what is kept is not text";
 
 pub type Call = Result<HostCall, &'static str>;
@@ -235,7 +236,9 @@ impl<'a> Store<'a> {
     /// lives inside `body`.
     pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
         let calls = Calls::new(|want, name, value| {
-            let mut out = vec![0; want.most()];
+            let mut out = Vec::new();
+            out.try_reserve_exact(want.most()).map_err(|_| NO_MEMORY)?;
+            out.resize(want.most(), 0);
             let found = heap::host_io(|| self.ops.call(want.op, name, value, &mut out));
             want.answer(found, out).map(HostCall::Done)
         });
