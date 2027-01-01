@@ -134,18 +134,25 @@ const places = (formats, first = 0) => {
 };
 const WIDE = ["float32x4", "float32x4", "float32x4", "unorm8x4"];
 
-async function ready(software) {
+async function deviceOf(software) {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (!adapter) throw new Error("no adapter");
   const slow = adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter;
   if (slow && !software) throw new Error("only one of software");
   // The canvas may be larger than what any device has.
   const { maxTextureDimension2D } = adapter.limits;
-  const device = await adapter.requestDevice({ requiredLimits: { maxTextureDimension2D } });
+  return adapter.requestDevice({ requiredLimits: { maxTextureDimension2D } });
+}
+
+// A device may be lost when it comes, and its pipelines do not say so.
+async function ready(making) {
+  const device = await making;
+  const lost = device.lost.then(({ message }) => {
+    throw new Error(`lost at once, ${message}`);
+  });
   const quads = quadPipelines(device);
-  const pipelines = await Promise.all(
-    quads.of().map((how) => device.createRenderPipelineAsync(how)),
-  );
+  const made = quads.of().map((how) => device.createRenderPipelineAsync(how));
+  const pipelines = await Promise.race([lost, Promise.all(made)]);
   return { device, quads, pipelines };
 }
 
@@ -180,18 +187,24 @@ function quadPipelines(device) {
 }
 
 // It fails, and the canvas is still free for another kind, when the browser has
-// no device for it or does not answer in time.
+// no device for it or does not answer in time. Then it keeps no device.
 export async function webgpu(view, software) {
-  const making = ready(software);
-  const late = new Promise((_, fail) => {
-    setTimeout(() => fail(new Error("no answer")), LONGEST_MS);
-  });
-  const { device, quads, pipelines } = await Promise.race([making, late]).catch((error) => {
-    making.then(({ device }) => device.destroy()).catch(() => {});
+  const making = deviceOf(software);
+  try {
+    const late = new Promise((_, fail) => {
+      setTimeout(() => fail(new Error("no answer")), LONGEST_MS);
+    });
+    const made = await Promise.race([ready(making), late]);
+    const context = view.getContext("webgpu");
+    if (!context) throw new Error("no context for the canvas");
+    return painter(context, made);
+  } catch (error) {
+    making.then((device) => device.destroy()).catch(() => {});
     throw error;
-  });
-  const context = view.getContext("webgpu");
-  if (!context) throw new Error("no context for the canvas");
+  }
+}
+
+function painter(context, { device, quads, pipelines }) {
   const format = navigator.gpu.getPreferredCanvasFormat();
   context.configure({ device, format, alphaMode: "opaque" });
 

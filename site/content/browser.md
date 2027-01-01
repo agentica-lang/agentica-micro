@@ -26,14 +26,15 @@ any web server can serve them.
 
 - Tasks, channels and timers. The program has a heap of 256 MiB at most, no
   standard input and no network.
-- `Canvas` draws with the [GPU](#webgpu-and-webgl2): shapes, images, sheets, layers and texts. What it
-  cannot draw is left out, with a warning in the console. The calls are those of
+- `Canvas` draws with the [GPU](#webgpu-and-webgl2): shapes, images, sheets,
+  layers and texts. What it cannot draw is left out, with a warning in the
+  console. The calls are those of
   [`canvas/src/canvas.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/canvas/src/canvas.agc),
   explained in [Android](android/index.md#canvas).
 - `Scene` draws simple 3D under the shapes of `Canvas`, as [on
-  Android](android/index.md#vulkan-and-3d), with the GPU of the page in place of Vulkan. A
-  program asks for it in the same way: `AndroidCanvas.vulkan(true)` answers
-  `true`, and then `Scene.available` is `true`.
+  Android](android/index.md#vulkan-and-3d), with the GPU of the page in place of
+  Vulkan. A program asks for it in the same way: `AndroidCanvas.vulkan(true)`
+  answers `true`, and then `Scene.available` is `true`.
 - `Canvas.load` reads the pictures of the folder `assets` beside the program.
 - `Store` keeps values and files between runs, and reads the files of `assets`:
   see [below](#store).
@@ -118,9 +119,13 @@ one that it tries.
   device where WebGPU draws something wrong. `?gpu=webgpu` takes a WebGPU of
   software too.
 - When the browser takes the GPU away, the page asks for another one and shows
-  the last frame again. A hidden page waits until it is seen. If WebGPU is gone
-  for good, WebGL2 goes on, and a copy of the element `view` takes its place: a
-  page of your own must find it again.
+  the last frame again. A hidden page waits until it is seen. After four
+  failures in a row, WebGL2 goes on, and a copy of the element `view` takes its
+  place: a page of your own must find it again.
+- Chromium gives no GPU to a site for two minutes when its GPU process crashed
+  twice in that time. The program goes on meanwhile with no picture, and the
+  page asks again until there is one. A page that draws with WebGL2 from its
+  start waits for the browser to give it back.
 
 ## Store
 

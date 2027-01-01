@@ -1,10 +1,11 @@
 //! The pure half of the painters with a GPU, Vulkan on Android and iOS, and
-//! WebGPU or WebGL2 in the browser: a frame's words (`frame.rs`, read as `Frame.java` reads
-//! them) become one batch of quads, grouped into runs by the texture they
-//! sample. There is no call of a GPU and no `unsafe` here, so every shape —
-//! and the texture cache's bookkeeping — is tested on the host. On Android a
-//! frame with anything this refuses (`Batch::unsupported`) is left for the
-//! Java painter untouched; a page and iOS have no other one (`Refused`).
+//! WebGPU or WebGL2 in the browser: a frame's words (`frame.rs`, read as
+//! `Frame.java` reads them) become one batch of quads, grouped into runs by the
+//! texture they sample. There is no call of a GPU and no `unsafe` here, so
+//! every shape — and the texture cache's bookkeeping — is tested on the host.
+//! On Android a frame with anything this refuses (`Batch::unsupported`) is left
+//! for the Java painter untouched; a page and iOS have no other one
+//! (`Refused`).
 //!
 //! A circle, a line and a rounded rect are the same box with round
 //! corners, whose edge `canvas.frag` works out for each pixel. A shape

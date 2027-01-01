@@ -88,13 +88,14 @@ void main() {
     o_color = v_color;
 }`;
 
+// Nothing when the browser gives no context.
 export function webgl(view) {
   const gl = view.getContext("webgl2", {
     alpha: false,
     antialias: false,
     powerPreference: "high-performance",
   });
-  if (!gl) throw new Error("this browser has no WebGL2, which Canvas needs");
+  if (!gl) return;
 
   function program(vertex, fragment) {
     const made = gl.createProgram();

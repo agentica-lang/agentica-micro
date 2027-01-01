@@ -234,7 +234,7 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     # Its WebGPU is one of software too, and goes to the screen with Vulkan.
     webgpu=("${chrome[@]}" --enable-unsafe-webgpu --enable-features=Vulkan --use-vulkan=swiftshader
         --use-webgpu-adapter=swiftshader --user-data-dir="$work/webgpu")
-    python3 -I fixtures/browser/solid.py "http://127.0.0.1:$port/solid/" \
+    python3 -I fixtures/browser/solid.py "http://127.0.0.1:$port/solid/?gpu=webgl" \
         "${chrome[@]}" --user-data-dir="$work/solid" 2>"$work/solid.log" \
         || { cat "$work/solid.log" >&2; exit 1; }
     python3 -I fixtures/browser/solid.py "http://127.0.0.1:$port/solid/?gpu=webgpu" \

@@ -16,6 +16,7 @@ FAST = """
 Object.defineProperty(GPUAdapterInfo.prototype, "isFallbackAdapter", { value: false });
 const given = GPUAdapter.prototype.requestDevice;
 GPUAdapter.prototype.requestDevice = async function (...how) {
+  globalThis.first ??= document.querySelector("#view");
   return (globalThis.device = await given.apply(this, how));
 };
 """
@@ -27,6 +28,22 @@ GPUAdapter.prototype.requestDevice = async function (...how) {
 };
 """
 BOTH = ["webgl", "webgpu"]
+DEAD = """
+const alive = GPUAdapter.prototype.requestDevice;
+GPUAdapter.prototype.requestDevice = async function (...how) {
+  const made = await alive.apply(this, how);
+  made.destroy();
+  return made;
+};
+"""
+# Of a driver that does not bear what the page draws.
+WEAK = """
+const { submit } = GPUQueue.prototype;
+GPUQueue.prototype.submit = function (work) {
+  submit.call(this, work);
+  device.destroy();
+};
+"""
 CASES = [
     ("a GPU", "", FAST, "webgpu", ["webgpu"]),
     ("one of software", "", "", "webgl", BOTH),
@@ -39,6 +56,8 @@ CASES = [
     ("no pipeline", "", FAST + """GPUDevice.prototype.createRenderPipelineAsync = async () => {
         throw new Error("not for this GPU");
       };""", "webgl", BOTH),
+    ("a device that is lost when it comes", "", FAST + DEAD, "webgl", BOTH),
+    ("a device that is lost at each frame", "", FAST + WEAK, "webgl", BOTH),
     ("no answer", "", f"{ASKS} () {{ return {NEVER}; }};", "webgl", BOTH),
     ("a late answer", "", FAST + LATE, "webgl", BOTH),
 ]
@@ -73,15 +92,23 @@ def draws(what: str, wanted: str, files: list[str]) -> None:
     print(f"{what}: {kind}")
 
 
+def gives_back(what: str) -> None:
+    js("device.lost.then(() => { globalThis.back = true; }), 0")
+    page.waits(f"{what} is given back", "globalThis.back")
+
+
 for what, query, script, wanted, files in CASES:
     opens(query, script)
     draws(what, wanted, files)
+    if what == "no pipeline":
+        gives_back("the device with no pipeline")
+    if what == "a device that is lost when it comes" and not js("first.isConnected"):
+        raise SystemExit(f"{what}: it had the canvas")
 
 # The device that came too late is given back.
 js("answer(), 0")
 page.waits("the late device", "Boolean(globalThis.device)")
-js("device.lost.then(() => { globalThis.back = true; }), 0")
-page.waits("the late device is given back", "globalThis.back")
+gives_back("the late device")
 
 # The GPU is lost and there is no other one: a new canvas comes, which hears each
 # touch and key once. The finger on the last one is up.

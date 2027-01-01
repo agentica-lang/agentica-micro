@@ -53,13 +53,14 @@ target: the time comes from the page.
 the quads that Vulkan has and its shaders written again: change all three. Both
 give the object with the calls of `Gpu` in `src/painter.rs`, and `page/gpu.js`
 chooses at the first frame, as a canvas gives only one kind of context:
-`webgpu.js` fails before it takes that of the canvas. At each refresh of the screen the page
-paints the frame that waits and lets the program go on. The last frame stays
-when the program ends or fails, and is painted again when the window has other
-sides, as the browser then clears it. There is no other painter, so a shape that
-cannot be drawn is left out with a warning in the console, and the rest of the
-frame is there. When the browser takes the GPU away and gives another one, the
-images go there again.
+`webgpu.js` fails before it takes that of the canvas. It also counts the devices
+that are lost one soon after another, and asks again, slower each time. At each
+refresh of the screen the page paints the frame that waits and lets the program
+go on. The last frame stays when the program ends or fails, and is painted again
+when the window has other sides, as the browser then clears it. There is no
+other painter, so a shape that cannot be drawn is left out with a warning in the
+console, and the rest of the frame is there. When the browser takes the GPU away
+and gives another one, the images go there again.
 
 `page/input.js` gives the touches and the keys to the queue that Android uses.
 `fingers.rs` of `micro-canvas` numbers the pointers: a touch, a pen while it
@@ -97,13 +98,13 @@ is no `AudioWorklet`, as it needs HTTPS.
 `page/meshes.js`, and the end of `page/webgpu.js`, draw the meshes of `Scene`
 before the quads, with the matrix and the shaders of Vulkan: only the last line
 of the vertex shader turns the place into that of WebGL, or of WebGPU, whose
-depth is that of Vulkan. Nothing is made before the first mesh. The bytes of a mesh stay in the memory of
-the module, beside the heap of the program, and the GPU has a copy from the
-first frame that shows it: so the limit of 16 MiB is 32 at most. `Painter` frees
-the copy at the first frame after the program and the frames have dropped the
-mesh, and a new GPU gets those of the last frame from the module, also while the
-page is held. `AndroidCanvas.vulkan` is a switch in `window.rs`: a frame that is
-presented while it is off loses its meshes.
+depth is that of Vulkan. Nothing is made before the first mesh. The bytes of a
+mesh stay in the memory of the module, beside the heap of the program, and the
+GPU has a copy from the first frame that shows it: so the limit of 16 MiB is 32
+at most. `Painter` frees the copy at the first frame after the program and the
+frames have dropped the mesh, and a new GPU gets those of the last frame from
+the module, also while the page is held. `AndroidCanvas.vulkan` is a switch in
+`window.rs`: a frame that is presented while it is off loses its meshes.
 
 `page/workers.js` starts the children of `Link` and `page/child.js` is one: a
 Worker with the same module, where the calls of the screen throw. What they tell
