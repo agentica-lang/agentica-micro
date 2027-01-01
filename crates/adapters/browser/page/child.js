@@ -1,11 +1,10 @@
 // A VM that another one started, in a Worker: `workers.js` starts it and hears
 // what it sends. It has no screen.
 import { KEPT, slices } from "./slices.js";
-import { CRASHED, send } from "./workers.js";
+import { crash, send } from "./workers.js";
 
 // The page is the only other VM that it knows.
 const PARENT = 0;
-const NOTHING = new Uint8Array();
 
 const readers = { 1: new TextDecoder(), 2: new TextDecoder() };
 let micro;
@@ -75,40 +74,39 @@ function end() {
   postMessage({ over });
 }
 
-// What the module wrote last says why it stopped.
-function guarded(work) {
-  return (...given) => {
-    if (over) return;
-    try {
-      return work(...given);
-    } catch (error) {
-      written += `${error}\n`;
-      flush();
-      send(self, CRASHED, new TextEncoder().encode(`the other VM failed inside: ${error}`), NOTHING);
-      end();
-    }
-  };
-}
-
-const { goOn } = slices(guarded(() => {
-  if (unshown > 0) return;
+const { goOn } = slices(() => {
+  if (over || unshown > 0) return;
   const wait = micro.turn(slice);
   flush();
   if (wait >= 0) return wait;
   end();
-}));
+});
 
-onmessage = guarded(({ data }) => {
+onmessage = ({ data }) => {
+  if (over) return;
   if (data.module) {
     start(data);
   } else if (data.shown) {
     unshown -= 1;
     goOn();
   } else if (data.stop) {
+    // The program may have news of the end that it did not see yet.
+    micro.turn(slice);
     micro.stop();
     end();
   } else {
     put(data.bytes);
     if (micro.heard(PARENT, data.told)) goOn();
   }
+};
+
+// The page hears of an error here at no certain time, so this tells it, after
+// what was sent. What the module wrote last says why it stopped.
+addEventListener("error", (event) => {
+  event.preventDefault();
+  if (over) return;
+  written += `${event.message}\n`;
+  flush();
+  crash(self, event.message);
+  end();
 });

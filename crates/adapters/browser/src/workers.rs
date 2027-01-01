@@ -35,11 +35,10 @@ pub struct Way(usize);
 
 impl Post for Way {
     fn tell(&self, told: Told, [first, rest]: [&[u8]; 2]) {
-        let told = Told::ALL.iter().position(|other| *other == told);
-        let told = told.expect("each one is there");
         let (at, length) = (first.as_ptr(), first.len());
-        // SAFETY: the page only reads the two parts, before it returns.
-        unsafe { tell(self.0, told, at, length, rest.as_ptr(), rest.len()) }
+        // SAFETY: the page only reads the two parts, before it returns. It ends
+        // this VM when it cannot tell.
+        unsafe { tell(self.0, told.number(), at, length, rest.as_ptr(), rest.len()) }
     }
 }
 

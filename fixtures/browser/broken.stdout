@@ -1,0 +1,5 @@
+Uncaught Error: outside
+parent: 1000000
+parent: link.crashed: the other VM failed inside: Uncaught Error: outside
+Uncaught Error: no message
+child: link.crashed: the other VM failed inside: Uncaught Error: no message

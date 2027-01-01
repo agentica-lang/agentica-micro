@@ -21,6 +21,7 @@ let micro;
 let gpu;
 let others;
 let over = false;
+let failed = false;
 
 function cut() {
   written = written.slice(-KEPT);
@@ -138,10 +139,11 @@ async function load() {
   const program = new Uint8Array(await (await get("program.agcb")).arrayBuffer());
   others = workers({ module, program, slice: SLICE_MS }, {
     hear(peer, told, bytes) {
+      if (over) return;
       put(bytes);
       if (micro.heard(peer, told)) goOn();
     },
-    gone: (peer) => micro.gone(peer),
+    gone: (peer) => over || micro.gone(peer),
     print(text, cut) {
       written += text;
       if (cut) notice.hidden = false;
@@ -198,12 +200,13 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // What the module wrote last says why it stopped.
-function fail(error) {
-  if (output.dataset.exit === "failed") return;
+async function fail(error) {
+  if (failed) return;
+  failed = true;
+  over = true;
   written += `${error}\n`;
   show();
-  over = true;
-  others?.stop();
+  await others?.stop(error);
   output.dataset.exit = "failed";
 }
 

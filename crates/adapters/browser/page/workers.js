@@ -1,8 +1,9 @@
 // The VMs that the program starts with `Link`, each in a Worker that runs
 // `child.js`. `src/workers.rs` has the other side of these calls.
 
-// Its place in `Told::ALL`.
-export const CRASHED = 5;
+// Its `Told::number`.
+const CRASHED = 5;
+const NOTHING = new Uint8Array();
 
 // Sends what a VM told, in one piece that is not copied again.
 export function send(port, told, first, rest) {
@@ -10,6 +11,11 @@ export function send(port, told, first, rest) {
   bytes.set(first);
   bytes.set(rest, first.length);
   port.postMessage({ told, bytes }, [bytes.buffer]);
+}
+
+// Tells it for a VM that cannot any more.
+export function crash(port, why) {
+  send(port, CRASHED, new TextEncoder().encode(`the other VM failed inside: ${why}`), NOTHING);
 }
 
 // `start` is what each Worker needs to run the program, `hear` and `gone` tell
@@ -50,6 +56,7 @@ export function workers(start, { hear, gone, print }) {
       };
       // `child.js` tells its own failures: this one did not load.
       worker.onerror = (event) => {
+        event.preventDefault();
         const text = `the Worker failed: ${event.message ?? "child.js did not load"}`;
         print(`${text}\n`);
         hear(peer, CRASHED, new TextEncoder().encode(text));
@@ -62,9 +69,13 @@ export function workers(start, { hear, gone, print }) {
     tell(peer, ...news) {
       if (running.has(peer)) send(running.get(peer), ...news);
     },
-    // Asks them all to end, and waits until they did.
-    stop() {
-      for (const worker of running.values()) worker.postMessage({ stop: true });
+    // Asks them all to end, and waits until they did. `why` is for a first VM
+    // that could not tell its end.
+    stop(why) {
+      for (const worker of running.values()) {
+        if (why) crash(worker, why);
+        worker.postMessage({ stop: true });
+      }
       return new Promise((done) => {
         stopped = done;
         if (running.size === 0) done();
