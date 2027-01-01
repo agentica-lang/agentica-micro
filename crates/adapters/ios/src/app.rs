@@ -106,7 +106,7 @@ unsafe extern "C" {
     ) -> bool;
 
     /// Puts the PNG of `width * height` pixels in `pixels`, with the alpha in
-    /// the colors, or answers false when it does not decode.
+    /// the colors, or answers false when nothing of it decodes.
     fn micro_ios_picture(
         file: *const c_char,
         width: usize,

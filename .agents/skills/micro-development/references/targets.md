@@ -156,10 +156,12 @@ sides and refuses a file before Image I/O sees it, so a JPEG or a WebP is no
 picture here either. A picture with a color profile comes in sRGB, and the
 numbers of one without a profile stay. Image I/O gives most pictures with the
 alpha in the colors, so a color rounds: by 1 at half its alpha, by up to 4 at an
-eighth. On Android it does not. A file that ends too soon is refused, where
-Android shows the rows that it has: Image I/O gives no pixels for it, and no
-error, so `main.m` asks for them before it draws. The disk of a phone tells
-`a.png` from `A.png`, that of a Mac with the simulator often does not.
+eighth. On Android it does not. A file that ends too soon gives the rows that it
+has, as on Android, and the others are clear, or black in a picture with no
+alpha. It is refused when Image I/O gives none of its pixels, which it does with
+no error, as for a small file whose only chunk of pixels is cut: so `main.m`
+asks for them before it draws. The disk of a phone tells `a.png` from `A.png`,
+that of a Mac with the simulator often does not.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
@@ -174,17 +176,18 @@ buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
 `just ios-simulator-check` runs `shapes`, `letters`, `still`, `scene` and
 `pictures` of `fixtures/ios/` in a simulator that it makes and deletes, and
-compares pixels of the pictures; `ios.yml` does it by hand and weekly. It hides all but `letters`
-twice behind another app. It turns the phone too, with `devicectl`, or before
-Xcode 27 with the menu of the Simulator. A picture is taken again until it
-matches, for 60 seconds. That shows nothing where the picture must not change,
-so for `letters`, which stays upright, an app that may turn opens over it first
-and must get the size of a phone on its side. The simulator does not refuse the
-work of a hidden app but leaves its frames waiting, so to see it refused needs
-`App::faults`, and a count of the frames shows no fault. Nothing there touches
-the screen: the tests on the PC start at `Window::touch`. For a new picture look
-at it first, then write its `.pixels`, for a text inside its thick strokes. The
-place of a pixel is that of an iPhone 17, with 3 in each point.
+compares pixels of the pictures; `ios.yml` does it by hand and weekly. It hides
+all but `letters` twice behind another app. It turns the phone too, with
+`devicectl`, or before Xcode 27 with the menu of the Simulator. A picture is
+taken again until it matches, for 60 seconds. That shows nothing where the
+picture must not change, so for `letters`, which stays upright, an app that may
+turn opens over it first and must get the size of a phone on its side. The
+simulator does not refuse the work of a hidden app but leaves its frames
+waiting, so to see it refused needs `App::faults`, and a count of the frames
+shows no fault. Nothing there touches the screen: the tests on the PC start at
+`Window::touch`. For a new picture look at it first, then write its `.pixels`,
+for a text inside its thick strokes. The place of a pixel is that of an iPhone
+17, with 3 in each point.
 
 ## ESP32-S3
 

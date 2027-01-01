@@ -76,41 +76,35 @@ bool micro_ios_write(const uint8_t *text, size_t length, float size, uint32_t co
 }
 
 // The PNG in words of 0xAARRGGBB of sRGB, with the alpha in the colors: Image I/O
-// gives most of them so. False when it does not decode.
+// gives most of them so. False when nothing of it decodes.
 bool micro_ios_picture(const char *file, size_t width, size_t height, uint32_t *pixels) {
     @autoreleasepool {
         NSURL *place = [NSURL fileURLWithFileSystemRepresentation:file isDirectory:NO relativeToURL:nil];
         CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)place, NULL);
         // Two copies of the pixels are enough: the decoded ones and `pixels`.
         NSDictionary *once = @{(__bridge NSString *)kCGImageSourceShouldCache : @NO};
-        CGImageRef found = source ? CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)once) : NULL;
+        CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source, 0, (__bridge CFDictionaryRef)once) : NULL;
         if (source) CFRelease(source);
-        // It decodes here. A broken picture could be drawn too, but with no pixels
-        // and no error.
-        CFDataRef data = found ? CGDataProviderCopyData(CGImageGetDataProvider(found)) : NULL;
-        bool whole = data && CGImageGetWidth(found) == width && CGImageGetHeight(found) == height;
-        if (whole) {
-            CGDataProviderRef decoded = CGDataProviderCreateWithCFData(data);
-            CGImageRef image = CGImageCreate(width, height, CGImageGetBitsPerComponent(found),
-                                             CGImageGetBitsPerPixel(found), CGImageGetBytesPerRow(found),
-                                             CGImageGetColorSpace(found), CGImageGetBitmapInfo(found), decoded,
-                                             CGImageGetDecode(found), false, CGImageGetRenderingIntent(found));
+        // Only this tells that there are no pixels: it would be drawn clear, with
+        // no error. They are not drawn from here: an image made of them had the
+        // alpha twice in its colors, for a palette with few alphas.
+        CFDataRef data = image ? CGDataProviderCopyData(CGImageGetDataProvider(image)) : NULL;
+        bool found = data && CGImageGetWidth(image) == width && CGImageGetHeight(image) == height;
+        if (data) CFRelease(data);
+        if (found) {
             CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
             CGContextRef context = CGBitmapContextCreate(pixels, width, height, 8, width * 4, space,
                                                          kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
-            whole = image && context;
-            if (whole) {
+            found = context != NULL;
+            if (found) {
                 CGContextSetBlendMode(context, kCGBlendModeCopy);
                 CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
             }
             CGContextRelease(context);
             CGColorSpaceRelease(space);
-            CGImageRelease(image);
-            CGDataProviderRelease(decoded);
         }
-        if (data) CFRelease(data);
-        CGImageRelease(found);
-        return whole;
+        CGImageRelease(image);
+        return found;
     }
 }
 
@@ -148,8 +142,8 @@ bool micro_ios_picture(const char *file, size_t width, size_t height, uint32_t *
     density = self.traitCollection.displayScale;
     CAMetalLayer *layer = (CAMetalLayer *)self.layer;
     layer.contentsScale = density;
-    // Retained and never let go, as the renderer may use it until the end.
     NSString *assets = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"assets"];
+    // Retained and never let go, as the renderer may use it until the end.
     micro_ios_start(program.bytes, program.length, assets.fileSystemRepresentation, (void *)CFBridgingRetain(layer),
                     size.width, size.height, density);
     // Its scene said so before there was a program.

@@ -16,8 +16,8 @@ const TOO_LARGE: i32 = -4;
 
 const START: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0DIHDR";
 
-/// Puts the PNG of these sides in the pixels, or answers false when it does not
-/// decode.
+/// Puts the PNG of these sides in the pixels, or answers false when nothing of it
+/// decodes.
 pub type Decode = fn(&Path, usize, usize, &mut [u32]) -> bool;
 
 pub struct Assets {

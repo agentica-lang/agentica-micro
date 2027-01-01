@@ -50,6 +50,12 @@ def draw() -> Void
   picture("soft.png", 20.0, 100.0)
   picture("profile.png", 210.0, 100.0)
   picture("deeper/gray tones.png", 20.0, 300.0)
+  # Its palette has an alpha for some of the colors, and the next one has a color
+  # that stands for clear.
+  picture("palette.png", 20.0, 500.0)
+  picture("key.png", 20.0, 680.0)
+  # It ends after the upper half.
+  picture("half.png", 210.0, 500.0)
   # Five of these have no room, so the frames give theirs back.
   picture("large.png", 210.0, 300.0)
   Canvas.present()

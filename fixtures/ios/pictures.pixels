@@ -13,3 +13,12 @@
 870 1020 f0c030 the upper half of large.png
 870 1137 f0c030 its end
 870 1143 40c0e0 the start of the lower half
+180 1620 e04020 palette.png, a color with no alpha of its own
+420 1620 307860 half of a color
+180 1860 35373e an eighth of one
+420 1860 102030 a color past the end of the alphas
+180 2160 e04020 key.png
+420 2160 203040 the color that is clear
+180 2400 c86432
+870 1620 3cb450 the rows that half.png has
+870 1860 203040 those that it has not

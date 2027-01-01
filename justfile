@@ -793,7 +793,8 @@ ios-simulator-check *PROGRAMS:
                 picture scene-upright scene
                 kept scene ;;
             pictures)
-                goes_on pictures
+                # Memory that nobody wrote is then not clear by luck.
+                SIMCTL_CHILD_MallocPreScribble=1 goes_on pictures
                 grep -vxF shown "$out/pictures.stdout" | diff - fixtures/ios/pictures.stdout ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
