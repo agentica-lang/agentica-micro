@@ -5,8 +5,8 @@
 #import <UIKit/UIKit.h>
 
 // `src/app.rs` has the other side.
-void micro_ios_start(const uint8_t *program, size_t length, const char *assets, void *layer, float width, float height,
-                     float density);
+void micro_ios_start(const uint8_t *program, size_t length, const char *assets, const char *kept, void *layer,
+                     float width, float height, float density);
 void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
 void micro_ios_resize(float width, float height);
 void micro_ios_hide(bool hidden);
@@ -115,6 +115,22 @@ bool micro_ios_picture(const char *file, const uint8_t *png, size_t length, size
     }
 }
 
+// Where `Store` keeps its files: iOS does not delete them by itself. Each takes
+// the protection of its folder, which opens with the first unlock after a start
+// of the phone. As on Android the backup leaves them out.
+static NSString *kept(void) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *support = [files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *folder = [support URLByAppendingPathComponent:@"store" isDirectory:YES];
+    NSDictionary *protection = @{NSFileProtectionKey : NSFileProtectionCompleteUntilFirstUserAuthentication};
+    NSError *error;
+    if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:protection error:&error] ||
+        ![folder setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error]) {
+        fprintf(stderr, "ios: the folder of Store: %s\n", error.localizedDescription.UTF8String);
+    }
+    return folder.path;
+}
+
 @interface Screen : UIView
 @end
 
@@ -151,8 +167,8 @@ bool micro_ios_picture(const char *file, const uint8_t *png, size_t length, size
     layer.contentsScale = density;
     NSString *assets = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"assets"];
     // Retained and never let go, as the renderer may use it until the end.
-    micro_ios_start(program.bytes, program.length, assets.fileSystemRepresentation, (void *)CFBridgingRetain(layer),
-                    size.width, size.height, density);
+    micro_ios_start(program.bytes, program.length, assets.fileSystemRepresentation, kept().fileSystemRepresentation,
+                    (void *)CFBridgingRetain(layer), size.width, size.height, density);
     // Its scene said so before there was a program.
     if (self.window.windowScene.activationState == UISceneActivationStateBackground) micro_ios_hide(true);
 }

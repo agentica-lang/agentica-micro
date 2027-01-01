@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use micro_canvas::canvas::{Canvas, Over, Pictures};
 use micro_canvas::scene::{MESH_RESOURCE, Scene};
+use micro_hosted::store::{self, Store};
 use micro_hosted::{StdClock, heap};
 use micro_ports::{Host, HostRegistry, HostValue};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to_end};
@@ -70,12 +71,13 @@ pub fn run<H: Host>(
     host: &mut H,
     window: &Window,
     pictures: &dyn Pictures,
+    store: &dyn store::Ops,
     draws: &dyn Fn() -> bool,
 ) -> Result<i32, String> {
     let clock = StdClock::new();
     let canvas = Canvas::new(window, &clock, Some(pictures));
     let scene = Scene::new(&canvas, draws, &|| true);
-    with_functions(&canvas, &scene, |registry| {
+    with_functions(&canvas, &scene, &Store::new(store), |registry| {
         let vm = Vm::load_with_registry(bytes, registry)
             .map_err(|error| format!("invalid bytecode: {error}"))?;
         let mut turns = Turns {
@@ -109,12 +111,15 @@ pub fn run<H: Host>(
 fn with_functions<R>(
     canvas: &Canvas<'_, Window>,
     scene: &Scene<'_, Window>,
+    store: &Store<'_>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
     canvas.with_functions(|canvas| {
         scene.with_functions(|scene| {
-            let functions = [canvas.functions(), scene.functions()].concat();
-            body(canvas.with_functions(&functions))
+            store.with_functions(|store| {
+                let functions = [canvas.functions(), scene.functions(), store.functions()].concat();
+                body(canvas.with_functions(&functions))
+            })
         })
     })
 }
@@ -133,6 +138,8 @@ mod tests {
 
     use super::*;
     use crate::pictures::{Assets, Png};
+    use crate::store::Kept;
+    use crate::store::tests::kept;
 
     /// The window ends with the run, also when it panics.
     struct End<'a>(&'a Window);
@@ -156,6 +163,14 @@ mod tests {
         }
     }
 
+    /// For a program that keeps nothing.
+    fn no_store() -> Kept {
+        Kept {
+            folder: "no folder".into(),
+            assets: "no assets".into(),
+        }
+    }
+
     /// Runs `bytes` with a renderer on another thread that takes each frame, or
     /// refuses it when `takes` says so, until the program ends.
     fn play(
@@ -168,6 +183,15 @@ mod tests {
     fn play_while(
         bytes: &[u8],
         takes: impl Fn(&Window, &[u32]) -> bool + Sync,
+        draws: &dyn Fn() -> bool,
+    ) -> (Result<i32, String>, String) {
+        play_with(bytes, takes, &no_store(), draws)
+    }
+
+    fn play_with(
+        bytes: &[u8],
+        takes: impl Fn(&Window, &[u32]) -> bool + Sync,
+        store: &Kept,
         draws: &dyn Fn() -> bool,
     ) -> (Result<i32, String>, String) {
         let window = Window::new((400.0, 800.0), |_| {});
@@ -187,7 +211,7 @@ mod tests {
                 }
             });
             let _end = End(&window);
-            run(bytes, &mut host, &window, &assets(), draws)
+            run(bytes, &mut host, &window, &assets(), store, draws)
         });
         (result, String::from_utf8(host.stdout().to_vec()).unwrap())
     }
@@ -243,7 +267,7 @@ mod tests {
                 }
             });
             let _end = End(&window);
-            run(CANVAS, &mut host, &window, &assets(), &draws)
+            run(CANVAS, &mut host, &window, &assets(), &no_store(), &draws)
         });
         assert!(!ran_hidden.into_inner());
         assert_eq!(result, Ok(0));
@@ -272,13 +296,33 @@ mod tests {
         assert_eq!(said, expected.lines().collect::<Vec<_>>());
     }
 
+    /// The second run starts over the same folder, as in the check of the
+    /// simulator. The first one is in the middle of its writes at its end.
+    #[test]
+    fn a_program_finds_what_it_kept() {
+        let bytes = include_bytes!("../../../../fixtures/ios/kept.agcb");
+        let store = kept("program");
+        for expected in [
+            include_str!("../../../../fixtures/ios/kept.stdout"),
+            include_str!("../../../../fixtures/ios/kept-again.stdout"),
+        ] {
+            let frames = AtomicUsize::new(0);
+            let takes = |_: &Window, _: &[u32]| {
+                frames.fetch_add(1, Relaxed);
+                true
+            };
+            let draws = || frames.load(Relaxed) < 2;
+            let (result, output) = play_with(bytes, takes, &store, &draws);
+            assert_eq!((result, &*output), (Err(NO_RENDERER.into()), expected));
+        }
+    }
+
     /// The renderer goes away with a frame that it did not take.
     #[test]
     fn a_program_ends_without_its_renderer() {
         let window = Window::new((400.0, 800.0), |_| {});
-        let result = run(SCENE, &mut FakeHost::new(), &window, &assets(), &|| {
-            window.frame_taken()
-        });
+        let (mut host, draws) = (FakeHost::new(), || window.frame_taken());
+        let result = run(SCENE, &mut host, &window, &assets(), &no_store(), &draws);
         assert_eq!(result, Err(NO_RENDERER.to_string()));
         let frame = window.peek().unwrap();
         assert!(frame.scene.is_some());
@@ -294,7 +338,8 @@ mod tests {
         let draws = Cell::new(true);
         let there = || draws.get();
         let scene = Scene::new(&canvas, &there, &|| true);
-        with_functions(&canvas, &scene, |registry| {
+        let store = no_store();
+        with_functions(&canvas, &scene, &Store::new(&store), |registry| {
             let mut turns = Turns {
                 vm: Vm::load_with_registry(parked, registry).unwrap(),
                 window: &window,

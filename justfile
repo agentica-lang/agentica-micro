@@ -545,10 +545,11 @@ ios PROGRAM SDK="iphonesimulator":
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters`, `still`, `scene` and `pictures` of fixtures/ios,
-# or of PROGRAMS alone, and that they go on after the background and a turn. The
-# pictures and the logs stay in target/ios/check. Needs a Mac with Xcode; before
-# Xcode 27 the terminal must be allowed to control the Simulator (System
-# Settings, Accessibility). CI runs it by hand and weekly.
+# or of PROGRAMS alone, and that they go on after the background and a turn. And
+# what `kept` finds when it starts again after it was killed. The pictures and
+# the logs stay in target/ios/check. Needs a Mac with Xcode; before Xcode 27 the
+# terminal must be allowed to control the Simulator (System Settings,
+# Accessibility). CI runs it by hand and weekly.
 ios-simulator-check *PROGRAMS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -728,6 +729,15 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
         away $1 goes_on
     }
+    # again NAME: the program of the app that is there starts over.
+    again() {
+        app=$(xcrun simctl launch --terminate-running-process \
+            --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id)
+        says shown "$out/$1.stdout" 1
+        diff "$out/$1.stdout" "fixtures/ios/$1.stdout"
+        picture "$1" kept
+        if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
+    }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
         local log=$out/$1.stderr
@@ -740,7 +750,7 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
     }
     programs={{quote(PROGRAMS)}}
-    for name in ${programs:-shapes letters still scene pictures}; do
+    for name in ${programs:-shapes letters still scene pictures kept}; do
         case $name in
             shapes)
                 check shapes
@@ -796,6 +806,14 @@ ios-simulator-check *PROGRAMS:
                 # Memory that nobody wrote is then not clear by luck.
                 SIMCTL_CHILD_MallocPreScribble=1 goes_on pictures
                 grep -vxF shown "$out/pictures.stdout" | diff - fixtures/ios/pictures.stdout ;;
+            kept)
+                just ios fixtures/ios/kept.agcb
+                xcrun simctl bootstatus "$device"
+                xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
+                again kept
+                # With no word to the app, which is writing.
+                kill -9 "${app##* }"
+                again kept-again ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

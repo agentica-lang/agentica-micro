@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::ffi::{CStr, CString, OsStr, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use micro_ports::StdinRead;
 use crate::letters::{Bounds, divide_by_alpha};
 use crate::pictures::{Assets, Png};
 use crate::run::{NO_RENDERER, run};
+use crate::store::Kept;
 use crate::window::Window;
 
 static SHOWN: OnceLock<Shown> = OnceLock::new();
@@ -201,17 +203,19 @@ fn log(line: &str) {
 }
 
 /// Runs the program in a layer of so many points, with `density` pixels in
-/// each. Its pictures are in the folder `assets`, which may not be there. The
-/// output goes to stdout, and the log to stderr.
+/// each. Its pictures are in the folder `assets`, which may not be there, and
+/// what it keeps goes in the folder `kept`. The output goes to stdout, and the
+/// log to stderr.
 ///
 /// # Safety
-/// `program` has `length` bytes, `assets` is a string of C, and `layer` is a
-/// `CAMetalLayer` that lives as long as the process.
+/// `program` has `length` bytes, `assets` and `kept` are strings of C, and
+/// `layer` is a `CAMetalLayer` that lives as long as the process.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn micro_ios_start(
     program: *const u8,
     length: usize,
     assets: *const c_char,
+    kept: *const c_char,
     layer: *mut c_void,
     width: f32,
     height: f32,
@@ -232,10 +236,18 @@ unsafe extern "C" fn micro_ios_start(
     let window = &shown.window;
     // SAFETY: as the contract says.
     let program = unsafe { std::slice::from_raw_parts(program, length) }.to_vec();
-    // SAFETY: as the contract says.
-    let folder = unsafe { CStr::from_ptr(assets) }.to_bytes();
+    let [assets, folder] = [assets, kept].map(|path| {
+        // SAFETY: as the contract says.
+        PathBuf::from(OsStr::from_bytes(
+            unsafe { CStr::from_ptr(path) }.to_bytes(),
+        ))
+    });
+    let kept = Kept {
+        folder,
+        assets: assets.clone(),
+    };
     let assets = Assets {
-        folder: OsStr::from_bytes(folder).into(),
+        folder: assets,
         decode,
     };
     shown.give_layer();
@@ -247,7 +259,8 @@ unsafe extern "C" fn micro_ios_start(
                 return Err(NO_RENDERER.into());
             }
             let mut host = HostedHost::new(NoStdin);
-            run(&program, &mut host, window, &assets, &micro_vulkan::wanted)
+            let draws = &micro_vulkan::wanted;
+            run(&program, &mut host, window, &assets, &kept, draws)
         };
         let end = catch_unwind(AssertUnwindSafe(running))
             .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));
