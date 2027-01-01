@@ -12,7 +12,7 @@
   them starts. `Phone` does what a page can, and there are no widgets.
 - The page in the browser draws with WebGPU where the browser has it, and with
   WebGL2 where not. `?gpu=webgl` in its address asks for WebGL2.
-- `Scene` in the browser: the page draws the meshes under the shapes of `Canvas`.
+- `Scene` in the browser: meshes under the shapes of `Canvas`.
   `AndroidCanvas.vulkan(true)` answers `true` there, though it is not Vulkan.
 - `Sound` in the browser: clips and music from `assets`, with the calls and the
   limits of Android. What plays before the first touch or key is not heard, and
