@@ -4,6 +4,7 @@ import { listen } from "./input.js";
 import { measureText, textPixels } from "./texts.js";
 import { pictures } from "./pictures.js";
 import { KEPT, slices } from "./slices.js";
+import { storage } from "./store.js";
 import { workers } from "./workers.js";
 import { webgl } from "./webgl.js";
 
@@ -76,6 +77,10 @@ const page = {
   picture_bounds: (at, length) => album.bounds(text(at, length)),
   picture_pixels: (at, length, out, count) =>
     album.pixels(text(at, length), bytes(out, 4 * count)),
+  store(number, op, name, nameLength, value, length, most) {
+    const told = storage(op, bytes(name, nameLength).slice(), bytes(value, length).slice(), most);
+    told.then((answer) => answered(number, answer)).catch(fail);
+  },
   cores: () => navigator.hardwareConcurrency,
   argument: (at, length) => others.argument(bytes(at, length)),
   spawn: (peer, room) => others.spawn(peer, room),
@@ -153,6 +158,13 @@ async function load() {
   put(program);
   // The refresh that `watch` asks for takes the first step.
   micro.start(...(await watch()));
+}
+
+function answered(number, { found, bytes }) {
+  if (over) return;
+  put(bytes);
+  micro.store_answered(number, found);
+  goOn();
 }
 
 let refreshing;

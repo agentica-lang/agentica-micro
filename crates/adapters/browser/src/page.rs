@@ -12,11 +12,13 @@ use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Quad;
 use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::heap::{self, RunLimit};
+use micro_hosted::store::{self, Want};
 use micro_link::{End, Functions, Halt, Links};
 use micro_ports::{Clock, Console, HostCancel, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
 
 use crate::painter::{Gpu, Painter, Run};
+use crate::store::Store;
 use crate::turns::{self, Next};
 use crate::window::Window;
 use crate::workers::{self, Workers};
@@ -57,11 +59,39 @@ unsafe extern "C" {
     fn picture_forget(name: *const u8, length: usize);
     fn picture_bounds(name: *const u8, length: usize) -> i32;
     fn picture_pixels(name: *const u8, length: usize, out: *mut u32, count: usize) -> i32;
+    /// A call of `Store`, which `store_answered` ends: its number, its `Op`, the
+    /// name, the bytes to write, and the most that it may find.
+    fn store(
+        number: u32,
+        op: i32,
+        name: *const u8,
+        name_length: usize,
+        value: *const u8,
+        length: usize,
+        most: usize,
+    );
 }
 
 fn say(stream: u32, text: &[u8]) {
     // SAFETY: the page only reads these bytes, before it returns.
     unsafe { write(stream, text.as_ptr(), text.len()) }
+}
+
+fn ask_store(number: u32, want: Want, name: &str, value: &[u8]) {
+    let (at, length) = (name.as_ptr(), name.len());
+    let op = want.op as i32;
+    // SAFETY: the page only reads the name and the value, before it returns.
+    unsafe {
+        store(
+            number,
+            op,
+            at,
+            length,
+            value.as_ptr(),
+            value.len(),
+            want.most(),
+        );
+    }
 }
 
 struct WebGl;
@@ -186,6 +216,7 @@ struct Program {
     vm: Vm<'static>,
     links: &'static Links<Workers>,
     canvas: &'static Canvas<'static, Window>,
+    store: &'static Store<'static>,
     /// From the load on, so that the program has all of it.
     _limit: RunLimit,
 }
@@ -219,7 +250,8 @@ extern "C" fn start(width: f32, height: f32, density: f32) {
     let window: &Window = Box::leak(Box::new(Window::new([width, height], density)));
     WINDOW.set(Some(window));
     let canvas: &Canvas<'_, _> = Box::leak(Box::new(Canvas::new(window, &Page, Some(&Assets))));
-    load(Links::new(Workers::First, None), canvas, canvas.calls());
+    let links = Links::new(Workers::First, None);
+    load(links, canvas, canvas.calls(), Store::calls);
 }
 
 /// An argument for `start_child` is in `room`.
@@ -230,7 +262,7 @@ extern "C" fn argument_came() {
 }
 
 /// Loads the program as a VM that another one started, with `bytes` of room
-/// each way. It has a canvas that it cannot call.
+/// each way. It has a canvas and a store that it cannot call.
 #[unsafe(no_mangle)]
 extern "C" fn start_child(bytes: usize) {
     hear_panics();
@@ -239,7 +271,8 @@ extern "C" fn start_child(bytes: usize) {
             let window: &Window = Box::leak(Box::new(Window::new([0.0; 2], 1.0)));
             let canvas = Box::leak(Box::new(Canvas::new(window, &Page, None)));
             let links = Links::new(Workers::Child, Some(parent));
-            load(links, canvas, Calls::without_screen());
+            let without_store = |_| store::Calls::without_store();
+            load(links, canvas, Calls::without_screen(), without_store);
         }
         Err(error) => panic!("{error}"),
     }
@@ -249,16 +282,29 @@ fn hear_panics() {
     std::panic::set_hook(Box::new(|info| say(STDERR, format!("{info}\n").as_bytes())));
 }
 
-fn load(links: Links<Workers>, canvas: &'static Canvas<'static, Window>, calls: Calls<'static>) {
+fn load(
+    links: Links<Workers>,
+    canvas: &'static Canvas<'static, Window>,
+    calls: Calls<'static>,
+    calls_of: impl FnOnce(&'static Store<'static>) -> store::Calls<'static>,
+) {
     let links: &Links<_> = Box::leak(Box::new(links));
     let link: &Functions<'_> = Box::leak(Box::new(links.functions()));
     let calls: &Calls<'_> = Box::leak(Box::new(calls));
-    let table = [&calls.functions()[..], &link.table()[..]].concat();
+    let store: &Store<'_> = Box::leak(Box::new(Store::new(&ask_store)));
+    let kept: &store::Calls<'_> = Box::leak(Box::new(calls_of(store)));
+    let table = [
+        &calls.functions()[..],
+        &kept.functions()[..],
+        &link.table()[..],
+    ]
+    .concat();
     let registry = link.registry(table.leak());
     let of_link = registry.cancel_hook();
     let cancel = Box::leak(Box::new(move |cancel: HostCancel| {
         let (ticket, outcome) = (cancel.ticket, None);
         calls.cancel()(HostCancel { ticket, outcome });
+        store.cancel(ticket);
         if let Some(hook) = of_link {
             hook(cancel);
         }
@@ -274,6 +320,7 @@ fn load(links: Links<Workers>, canvas: &'static Canvas<'static, Window>, calls: 
             vm,
             links,
             canvas,
+            store,
             _limit: RunLimit::thread(MAX_HEAP),
         })),
         Err(error) => {
@@ -290,6 +337,17 @@ extern "C" fn heard(peer: usize, told: usize) -> bool {
     heap::host_io(|| workers::hear(peer, told, &BYTES.take()))
 }
 
+/// The page is done with the call `number` of `Store`: what it found is in
+/// `room`, and `found` is as the answer of `Ops::call`.
+#[unsafe(no_mangle)]
+extern "C" fn store_answered(number: u32, found: i32) {
+    PROGRAM.with_borrow(|program| {
+        if let Some(Program { store, .. }) = program {
+            heap::host_io(|| store.answered(number, found, BYTES.take()));
+        }
+    });
+}
+
 /// The first VM is over, so this one is too.
 #[unsafe(no_mangle)]
 extern "C" fn stop() {
@@ -304,12 +362,16 @@ extern "C" fn stop() {
 extern "C" fn turn(slice: f64) -> f64 {
     PROGRAM.with_borrow_mut(|program| {
         let Some(Program {
-            vm, links, canvas, ..
+            vm,
+            links,
+            canvas,
+            store,
+            ..
         }) = program
         else {
             return -1.0;
         };
-        match turns::run(links, vm, &mut Page, canvas, (slice * 1e6) as u64) {
+        match turns::run(links, vm, &mut Page, canvas, store, (slice * 1e6) as u64) {
             Next::After(left) => left as f64 / 1e6,
             Next::Over(code) => {
                 CODE.set(code);

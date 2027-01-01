@@ -74,13 +74,20 @@ in the console.
 `Canvas.load` cannot wait for the network, so its call is parked until
 `page/pictures.js` has the picture, from `assets/` beside the page.
 
+`Store` of `micro-hosted` has the limits and the answers for every target. Here
+its calls are parked too (`src/store.rs`), until the transaction of
+`page/store.js` is over: one in the IndexedDB of the folder of the page, opened
+for each call. IndexedDB also works on plain HTTP, and a name goes there as
+bytes.
+
 `page/workers.js` starts the children of `Link` and `page/child.js` is one: a
 Worker with the same module, where the calls of the screen throw. What they tell
 is in `Told` of `micro-link`, by its `Told::number`.
 
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
 and `just browser-check` compares what the page shows in a headless Chrome: the
-output, also of `fixtures/browser/link.agc` and its children, pixels of
+output, also of `fixtures/browser/link.agc` and its children, and of
+`fixtures/browser/store.agc` when it runs again, pixels of
 `fixtures/browser/scene.agc`, and what `fixtures/browser/input.agc` hears when
 `input.py` touches and types through the DevTools protocol.
 `fixtures/browser/bench.agcb` shows the frames a second of more and more shapes.

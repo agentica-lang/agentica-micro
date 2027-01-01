@@ -8,6 +8,7 @@ mod output;
 #[cfg(feature = "profile")]
 mod profile;
 pub mod random;
+pub mod store;
 #[cfg(not(target_family = "wasm"))]
 pub mod threads;
 

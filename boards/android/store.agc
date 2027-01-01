@@ -6,7 +6,7 @@
 # shipped next to the program). Names are paths in their own space;
 # no directories, listing or sync in this shape.
 #
-# Limits (the same numbers in src/store.rs and Store.java): a key or
+# Limits (the same numbers in store.rs of micro-hosted and Store.java): a key or
 # a name is 1 to 256 bytes of UTF-8; a value is at most 64 KiB; a
 # private file and a bundled asset are at most 1 MiB. A file or asset
 # name is a relative path: no leading "/", no "\" and no ".." or

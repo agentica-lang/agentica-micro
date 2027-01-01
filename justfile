@@ -127,14 +127,15 @@ _browser-page PROGRAM:
 
 # What the page shows in Chrome or Chromium (CHROME names another one): a page
 # with no program, a program to its end with its exit code, one that starts others
-# in Workers, one where a VM is lost, and one that draws and fails. A slice of 0
-# goes back to the page after each turn.
+# in Workers, one where a VM is lost, one that keeps data, again and in another
+# folder, one that may not, and one that draws and fails. A slice of 0 goes back
+# to the page after each turn.
 browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.agcb")
     #!/usr/bin/env bash
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
-    for page in none ticks link broken mute alone scene input; do
+    for page in none ticks link broken mute alone store store-other refused scene input; do
         mkdir target/browser/$page
         cp target/browser/{index.html,*.js,micro.wasm} target/browser/$page/
     done
@@ -147,6 +148,12 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     cat fixtures/browser/mute-child.js >> target/browser/mute/child.js
     cp fixtures/browser/mute.agcb target/browser/alone/program.agcb
     rm target/browser/alone/child.js
+    for page in store store-other; do
+        cp fixtures/browser/store.agcb target/browser/$page/program.agcb
+        cp -R target/browser/assets target/browser/$page/
+    done
+    cp fixtures/browser/refused.agcb target/browser/refused/program.agcb
+    cat fixtures/browser/refused-store.js >> target/browser/refused/store.js
     cp fixtures/browser/scene.agcb target/browser/scene/program.agcb
     cp fixtures/browser/input.agcb target/browser/input/program.agcb
     cp -R target/browser/assets target/browser/scene/
@@ -158,9 +165,10 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     # With a GPU of software.
     chrome=(timeout 60 "$chrome" --headless=new --no-sandbox --password-store=basic
         --use-angle=swiftshader --enable-unsafe-swiftshader)
-    # opens PAGE[&lost] FLAG: what Chrome says of the page.
+    # opens PAGE[&lost] FLAG: what Chrome says of the page. It is the same Chrome
+    # for PAGE and PAGE-OTHER.
     opens() {
-        "${chrome[@]}" --user-data-dir="$work/$1" "$2" "http://127.0.0.1:$port/check.html?$1" \
+        "${chrome[@]}" --user-data-dir="$work/${1%-*}" "$2" "http://127.0.0.1:$port/check.html?$1" \
             2>"$work/$1.log" || { cat "$work/$1.log" >&2; return 1; }
     }
     # shows PAGE EXIT FILE: the output in the page is that of the file.
@@ -176,6 +184,10 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     shows broken failed fixtures/browser/broken.stdout
     shows mute 4 fixtures/browser/mute.stdout
     shows alone 4 fixtures/browser/alone.stdout
+    shows store 0 fixtures/browser/store.stdout
+    shows store 0 fixtures/browser/store-again.stdout
+    shows store-other 0 fixtures/browser/store.stdout
+    shows refused 1 fixtures/browser/refused.stdout
     shows scene 1 fixtures/browser/scene.stderr
     # The last frame stays once the program has failed and the window is larger,
     # and also when the page gets another GPU.

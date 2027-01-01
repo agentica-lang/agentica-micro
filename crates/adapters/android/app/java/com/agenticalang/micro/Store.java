@@ -17,14 +17,14 @@ import java.nio.file.StandardOpenOption;
 
 /**
  * The Java side of the {@code Store} host module ({@code boards/android/store.agc},
- * {@code src/store.rs}): key-value pairs in the app's SharedPreferences, private
+ * {@code store.rs} of micro-hosted): key-value pairs in the app's SharedPreferences, private
  * files under its filesDir and bundled assets read-only. Every size is bounded
  * here as in Rust, and a failure is a negative answer, never an exception
  * across JNI. The activity passes its application context through
  * {@code Native.start}, where this store is made, like {@code Sockets}.
  */
 final class Store {
-    // Operation numbers, as in src/store.rs.
+    // Operation numbers, as in store.rs of micro-hosted.
     private static final int KV_GET = 0;
     private static final int KV_SET = 1;
     private static final int KV_DELETE = 2;

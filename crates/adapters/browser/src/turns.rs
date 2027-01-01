@@ -9,12 +9,14 @@ use micro_link::{Halt, Links, Machine, drive};
 use micro_ports::{Host, HostValue};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
+use crate::store::Store;
+
 /// What the page does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
     /// Goes on after the other work of the page, in so many nanoseconds, or
-    /// when a frame was painted, a picture, an input or news of another VM
-    /// came, or the page is seen again.
+    /// when a frame was painted, a picture, an answer for `Store`, an input or
+    /// news of another VM came, or the page is seen again.
     After(u64),
     /// The program ended with this exit code.
     Over(i32),
@@ -27,12 +29,19 @@ pub fn run<M: Machine, H: Host, S: Screen>(
     vm: &mut Vm<'_>,
     host: &mut H,
     canvas: &Canvas<'_, S>,
+    store: &Store<'_>,
     slice_ns: u64,
 ) -> Next {
     let end = host.now_ns().saturating_add(slice_ns);
     let after = Cell::new(None);
     let over = RefCell::new(None);
-    let next_over = || heap::host_io(|| canvas.over());
+    let next_over = || {
+        let over = heap::host_io(|| canvas.over()).map(|over| match over {
+            Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
+            Over::Loaded { ticket, outcome } => (ticket, outcome),
+        });
+        over.or_else(|| store.over())
+    };
     let mut ran = false;
     let result = drive(
         links,
@@ -41,11 +50,7 @@ pub fn run<M: Machine, H: Host, S: Screen>(
         || after.get().is_some(),
         |vm, host| {
             let ended = over.take();
-            for ended in ended.into_iter().chain(iter::from_fn(next_over)) {
-                let (ticket, outcome) = match ended {
-                    Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
-                    Over::Loaded { ticket, outcome } => (ticket, outcome),
-                };
+            for (ticket, outcome) in ended.into_iter().chain(iter::from_fn(next_over)) {
                 if let Err(diagnostic) = vm.complete_host(ticket, outcome) {
                     return Status::Finished(Exit::Failed(diagnostic));
                 }
@@ -153,6 +158,10 @@ mod tests {
         }
     }
 
+    fn idle() -> Store<'static> {
+        Store::new(&|_, _, _, _| {})
+    }
+
     /// Plays the page: the exit code, and how often it went on at once and
     /// after a wait.
     fn play(bytes: &[u8], host: &mut FakeHost, slice_ns: u64) -> (i32, u32, u32) {
@@ -162,7 +171,7 @@ mod tests {
         let mut vm = Vm::load(bytes).unwrap();
         let (mut at_once, mut waits) = (0, 0);
         loop {
-            match run(&links, &mut vm, host, &canvas, slice_ns) {
+            match run(&links, &mut vm, host, &canvas, &idle(), slice_ns) {
                 Next::After(0) => at_once += 1,
                 Next::After(left) => {
                     waits += 1;
@@ -216,7 +225,7 @@ mod tests {
             let mut host = FakeHost::new();
             let mut next = || {
                 loop {
-                    match run(&links, &mut vm, &mut host, &canvas, 0) {
+                    match run(&links, &mut vm, &mut host, &canvas, &idle(), 0) {
                         Next::After(0) => {}
                         Next::After(left) if left < u64::MAX => {
                             time.0.set(time.0.get() + left);
