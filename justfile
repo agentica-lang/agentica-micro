@@ -564,12 +564,29 @@ ios-simulator-check *PROGRAMS:
         xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
         grep -E "^[0-9]+[[:space:]].*$id" "$out/$1.apps"
     }
-    # picture FILE PIXELS
+    # picture FILE PIXELS: takes it again until it matches, for 60 seconds, as a
+    # slow machine may still be in the middle of a turn. The last one stays. It
+    # proves nothing where the picture before matches too: wait for a sign first.
     picture() {
-        xcrun simctl io "$device" screenshot "$out/$1.png"
+        local from=$SECONDS try=1
+        until matches "$1" "$2" 2> "$out/$1.wrong"; do
+            if [ $((SECONDS - from)) -ge 60 ]; then
+                cat "$out/$1.wrong" >&2
+                echo "$1.png is not as $2.pixels in $try tries, $((SECONDS - from)) seconds" >&2
+                return 1
+            fi
+            try=$((try + 1))
+            sleep 1
+        done
+        rm "$out/$1.wrong"
+        echo "$1.png is as $2.pixels, try $try"
+    }
+    # No `set -e` in here, as `until` calls it.
+    matches() {
+        xcrun simctl io "$device" screenshot "$out/$1.png" || return 1
         # Before Xcode 27 the picture of a phone on its side is on its side too.
         if [[ $2 = *-side ]] && sips -g pixelHeight "$out/$1.png" | grep -q ': 2622$'; then
-            sips --rotate 270 "$out/$1.png"
+            sips --rotate 270 "$out/$1.png" > /dev/null || return 1
         fi
         python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$2.pixels"
     }
@@ -579,7 +596,7 @@ ios-simulator-check *PROGRAMS:
     }
     # says TEXT FILE COUNT: waits until it has the line so many times.
     says() {
-        for _ in $(seq 30); do
+        for _ in $(seq 90); do
             ! test "$(lines "$1" "$2")" -ge "$3" || return 0
             sleep 1
         done
@@ -599,7 +616,20 @@ ios-simulator-check *PROGRAMS:
     # this one, the same process.
     hide() {
         launch "$device" com.apple.Preferences
-        says 'ios: hidden' "$out/$1.stderr" $2
+        says 'ios: hidden' "$out/$1.stderr" $2 || { not_hidden "$1" >&2; return 1; }
+    }
+    # not_hidden NAME: what is in front, with a picture, and what the system said.
+    not_hidden() {
+        if matches "$1-front" "$1"; then
+            echo "in front: $1, so the other app did not come yet"
+        else
+            echo "in front: not $1, see $1-front.png"
+        fi
+        xcrun simctl spawn "$device" launchctl list | grep UIKitApplication || true
+        xcrun simctl spawn "$device" log show --last 3m --style compact --predicate \
+            "process == 'AgenticaMicro' OR eventMessage CONTAINS '$id' OR eventMessage CONTAINS 'com.apple.Preferences'" \
+            > "$out/$1-front.log" || true
+        echo "$1 says 'ios: hidden' $(lines 'ios: hidden' "$out/$1.stderr") times by now"
     }
     show() {
         test "$(launch "$device" $id)" = "$app"
@@ -665,7 +695,19 @@ ios-simulator-check *PROGRAMS:
                 MICRO_APP_ORIENTATION=portrait check letters
                 left_out letters
                 turn Left
+                # Its picture is the same before and after the turn. So another
+                # app, which may turn, comes to the front and gets its size.
+                MICRO_APP_ORIENTATION=any just ios fixtures/ios/still.agcb
+                other=target/ios/iphonesimulator/AgenticaMicro.app
+                plutil -replace CFBundleIdentifier -string $id.turns $other/Info.plist
+                codesign --force --sign - $other
+                xcrun simctl install "$device" $other
+                launch --stdout="$out/turns.stdout" "$device" $id.turns
+                says '874.0 x 402.0' "$out/turns.stdout" 1
+                show letters 1
+                sleep 2
                 picture letters-kept letters
+                xcrun simctl uninstall "$device" $id.turns
                 turn Right ;;
             still)
                 MICRO_APP_ORIENTATION=landscape check still -side
@@ -675,6 +717,7 @@ ios-simulator-check *PROGRAMS:
                 says '874.0 x 402.0' "$out/still.stdout" 1
                 picture still-turned still-side
                 turn Right
+                says '402.0 x 874.0' "$out/still.stdout" 2
                 # And in the background.
                 hide still 3
                 turn Left

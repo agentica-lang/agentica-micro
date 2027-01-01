@@ -146,12 +146,15 @@ buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 `fixtures/ios/` in a simulator that it makes and deletes, and compares pixels of
 the pictures; `ios.yml` does it by hand and weekly. It hides all but `letters`
 twice behind another app. It turns the phone too, with `devicectl`, or before
-Xcode 27 with the menu of the Simulator. The simulator does not refuse the work
-of a hidden app but leaves its frames waiting, so to see it refused needs
+Xcode 27 with the menu of the Simulator. A picture is taken again until it
+matches, for 60 seconds. That shows nothing where the picture must not change,
+so for `letters`, which stays upright, an app that may turn opens over it first
+and must get the size of a phone on its side. The simulator does not refuse the
+work of a hidden app but leaves its frames waiting, so to see it refused needs
 `App::faults`, and a count of the frames shows no fault. Nothing there touches
-the screen: the tests on the PC start at `Window::touch`. For a new
-picture look at it first, then write its `.pixels`, for a text inside its thick
-strokes. The place of a pixel is that of an iPhone 17, with 3 in each point.
+the screen: the tests on the PC start at `Window::touch`. For a new picture look
+at it first, then write its `.pixels`, for a text inside its thick strokes. The
+place of a pixel is that of an iPhone 17, with 3 in each point.
 
 ## ESP32-S3
 
