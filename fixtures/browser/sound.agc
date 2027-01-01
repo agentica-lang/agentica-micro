@@ -30,11 +30,8 @@ def wait(task: Task[Void]) -> Void
   end
 end
 
-# The other tasks go on while a clip comes, and one is cancelled meanwhile.
+# The other tasks go on while a clip comes.
 def many() -> List[Sound.Clip]
-  cancelled = Task.spawn do _ = Sound.load("sounds/theme.ogg") end
-  Task.sleep(0)
-  Task.cancel(cancelled)
   tasks = (1..15).to_a.map do |_| Task.spawn do Sound.load("sounds/theme.ogg") end end
   clips = tasks.map do |task| Task.await(task) end
   clips = clips.push(Sound.load("sounds/limit.wav"))
@@ -62,6 +59,7 @@ def main() -> Void
       refused()
       _ = many()
       Task.sleep(0)
+      cancelled()
       play()
   end
 end
@@ -70,10 +68,17 @@ def music(name: String, volume: Float) -> Void
   Sound.play_music("sounds/#{name}", volume, true)
 end
 
+# A load that is cancelled while its clip comes.
+def cancelled() -> Void
+  task = Task.spawn do _ = Sound.load("sounds/theme.ogg") end
+  Task.sleep(0)
+  Task.cancel(task)
+end
+
 def play() -> Void
   clip = Sound.load("sounds/limit.wav")
   for _ in 0...12
-    Sound.play(clip, 1.0, 2.0)
+    Sound.play(clip, 1.0, 1.5)
   end
   Canvas.clear(0xFF203040)
   Canvas.present()
@@ -99,9 +104,9 @@ def play() -> Void
             end
           "8" ->
             for n in 0...8
-              last = Sound.play(clip, 0.1, 0.5 + n.to_f / 10.0)
+              last = Sound.play(clip, 0.1, 0.5 + n.to_f / 20.0)
             end
-          "9" -> last = Sound.play(clip, 0.1, 1.3)
+          "9" -> last = Sound.play(clip, 0.1, 2.0)
           "x" ->
             for stream in [last, last, 1, 2147483647]
               Sound.stop(stream)
@@ -109,8 +114,8 @@ def play() -> Void
           "f" ->
             mp3 = Sound.load("sounds/theme.mp3")
             ogg = Sound.load("sounds/theme.ogg")
-            Sound.play(mp3, 0.5, 1.0)
-            Sound.play(ogg, 0.5, 1.0)
+            Sound.play(mp3, 0.5, 0.5)
+            Sound.play(ogg, 0.5, 0.5)
             Task.sleep(2000)
           "d" -> clip = Sound.load("sounds/limit.wav")
           "e" -> break

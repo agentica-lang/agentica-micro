@@ -103,8 +103,9 @@ What is different:
   Until then the music there was goes on.
 - A `load` whose task is cancelled counts as one of the 16 clips until its file
   has come. A `play_music` that is cancelled still plays.
+- After a call on an iPhone the music may stay silent until the next touch.
 - The track is decoded whole, in the memory of the browser: about 22 MB for each
-  minute. Repeated, it has no gap, with OGG, with WAV, and with an MP3 that has
+  minute. A long one may end the page on a phone. Repeated, it has no gap, with OGG, with WAV, and with an MP3 that has
   the LAME tag. An OGG file of about a second or less may lose its last
   milliseconds in Chrome.
 - Which files play is up to the browser: Chrome takes WAV, OGG and MP3. Safari

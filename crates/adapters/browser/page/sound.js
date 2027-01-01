@@ -11,17 +11,33 @@ const NOT_SOUND = -5;
 
 // What the browser takes as a sign of the user: until the first one it lets
 // nothing sound.
+const NO_SIGNS = ["Escape", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "Fn"];
 const SIGNS = {
-  keydown: ({ key }) => key !== "Escape",
+  keydown: ({ key }) => !NO_SIGNS.includes(key),
   pointerdown: ({ pointerType }) => pointerType === "mouse",
   pointerup: ({ pointerType }) => pointerType !== "mouse",
   touchend: () => true,
 };
 
+// The browser may refuse without a word, so after these milliseconds it did.
+const ANSWER_MS = 1000;
+
+// Runs what it is given one at a time, as a file is many times larger once it is
+// decoded.
+function inTurn() {
+  let last = Promise.resolve();
+  return (work) => {
+    const done = last.then(work);
+    last = done.catch(() => {});
+    return done;
+  };
+}
+
 export function sounds() {
   let context;
-  // Whether the browser lets it sound, as far as it is known.
+  // Whether the browser lets it sound, or was just asked to.
   let open = false;
+  let asked;
   let over = false;
   let loaded = 0;
   let played = 0;
@@ -29,17 +45,33 @@ export function sounds() {
   const streams = new Map();
   // The music, after it was found, and those asked for after it.
   let tracks = [];
-  // One track is decoded at a time.
-  let decoded = Promise.resolve();
+  const clipTurn = inTurn();
+  const musicTurn = inTurn();
 
-  const resume = () => context?.resume().catch(() => {});
+  // What was played for a sign that the browser did not answer.
+  function dropWaiting() {
+    for (const [stream, { waits }] of streams) if (waits) stop(stream);
+  }
+
+  function resume() {
+    dropWaiting();
+    context?.resume().catch(() => {});
+    clearTimeout(asked);
+    asked = setTimeout(() => {
+      if (!context || document.hidden || context.state === "running") return;
+      open = false;
+      dropWaiting();
+    }, ANSWER_MS);
+  }
 
   // While it is suspended its time stands still, and all that sounds with it.
   function audio() {
     if (context) return context;
     context = new AudioContext();
     context.onstatechange = () => {
-      if (!document.hidden) open = context.state === "running";
+      const running = context.state === "running";
+      if (!document.hidden) open = running;
+      if (running) for (const playing of streams.values()) playing.waits = false;
     };
     if (document.hidden) context.suspend();
     else if (open) resume();
@@ -78,8 +110,9 @@ export function sounds() {
       }
       const file = await answer.arrayBuffer();
       if (file.byteLength > most) return TOO_BIG;
-      const clip = await context.decodeAudioData(file).catch(() => {});
-      if (!clip) return NOT_SOUND;
+      const decoded = clipTurn(() => !over && context.decodeAudioData(file));
+      const clip = await decoded.catch(() => {});
+      if (!clip || over) return NOT_SOUND;
       if (Math.round(clip.duration * 1000) > mostMs) return TOO_LONG;
       clips.set(++loaded, clip);
       return loaded;
@@ -98,12 +131,12 @@ export function sounds() {
     from.playbackRate.value = rate;
     from.onended = () => streams.delete(stream);
     from.start();
-    streams.set(stream, from);
+    streams.set(stream, { from, waits: context.state !== "running" });
     return stream;
   }
 
   function stop(stream) {
-    streams.get(stream)?.stop();
+    streams.get(stream)?.from.stop();
     streams.delete(stream);
   }
 
@@ -175,7 +208,7 @@ export function sounds() {
       }
       track.gone = gone;
       for (const before of tracks.slice(0, tracks.indexOf(track))) drop(before);
-      decoded = decoded.then(() => decode(track, file));
+      musicTurn(() => decode(track, file));
       return 0;
     } catch {
       return refused(FAILED);
@@ -204,7 +237,10 @@ export function sounds() {
   // The program is over, and so is all that sounds.
   function end() {
     over = true;
+    clearTimeout(asked);
     stopMusic();
+    clips.clear();
+    streams.clear();
     context?.close().catch(() => {});
   }
 

@@ -7,8 +7,8 @@ mod tests {
     use micro_hosted::asset::{BAD_NAME, BAD_PATH, MAX_NAME};
     use micro_hosted::sound::{
         ARGUMENTS, BAD_RATE, BAD_VOLUME, Call, FAILED, MAX_BYTES, MAX_CLIPS, MAX_MS, MAX_STREAMS,
-        MUSIC_TOO_BIG, NO_SOUND, NO_STREAM, NOT_SOUND, NOT_THERE, Ops, Sound, TOO_BIG, TOO_LONG,
-        TOO_MANY_CLIPS, without_sound,
+        MUSIC_TOO_BIG, NO_SOUND, NO_STREAM, NOT_SOUND, NOT_THERE, Ops, Player, Sound, TOO_BIG,
+        TOO_LONG, TOO_MANY_CLIPS, without_sound,
     };
     use micro_ports::{HostCall, HostType, HostValue};
 
@@ -70,22 +70,7 @@ mod tests {
         }
     }
 
-    impl Ops for Fake {
-        fn load(&self, name: &str) -> i32 {
-            let mut state = self.state.lock().unwrap();
-            match name {
-                "silent.wav" => 900,
-                "beep.wav" => {
-                    state.next_sound += 1;
-                    state.next_sound
-                }
-                "big.wav" => -2,
-                "long.wav" => -4,
-                "bad.wav" => -5,
-                _ => -1,
-            }
-        }
-
+    impl Player for Fake {
         fn play(&self, sound_id: i32, volume: f32, rate: f32) -> i32 {
             let mut state = self.state.lock().unwrap();
             state
@@ -108,18 +93,6 @@ mod tests {
             self.state.lock().unwrap().unloads.push(sound_id);
         }
 
-        fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32 {
-            match name {
-                "theme.ogg" => {
-                    self.note(Music::Play(name.into(), volume, repeat));
-                    0
-                }
-                "big.ogg" => -2,
-                "broken.ogg" => -3,
-                _ => -1,
-            }
-        }
-
         fn music_volume(&self, volume: f32) {
             self.note(Music::Volume(volume));
         }
@@ -135,6 +108,35 @@ mod tests {
 
         fn release(&self) {
             self.state.lock().unwrap().released = true;
+        }
+    }
+
+    impl Ops for Fake {
+        fn load(&self, name: &str) -> i32 {
+            let mut state = self.state.lock().unwrap();
+            match name {
+                "silent.wav" => 900,
+                "beep.wav" => {
+                    state.next_sound += 1;
+                    state.next_sound
+                }
+                "big.wav" => -2,
+                "long.wav" => -4,
+                "bad.wav" => -5,
+                _ => -1,
+            }
+        }
+
+        fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32 {
+            match name {
+                "theme.ogg" => {
+                    self.note(Music::Play(name.into(), volume, repeat));
+                    0
+                }
+                "big.ogg" => -2,
+                "broken.ogg" => -3,
+                _ => -1,
+            }
         }
     }
 

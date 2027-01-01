@@ -4,22 +4,22 @@
 use std::cell::RefCell;
 
 use micro_hosted::heap;
-use micro_hosted::sound::{Calls, Ops, Sound};
+use micro_hosted::sound::{Calls, Player, Sound, music_asked};
 use micro_ports::{HostCall, HostValue};
 
 /// `Canvas` counts its tickets from 0 and `Store` from 1 << 62.
 const FIRST_TICKET: u64 = 1 << 61;
 
 /// What the page is asked for, under the number of the call. Its answers are
-/// those of `Ops`.
-pub trait Page: Ops {
+/// those of `sound::Ops`.
+pub trait Page: Player {
     fn ask_clip(&self, number: u32, name: &str);
     fn ask_music(&self, number: u32, name: &str, volume: f32, repeat: bool);
 }
 
 pub struct Sounds<'a> {
     page: &'a dyn Page,
-    sound: Sound<'a>,
+    sound: Sound<'a, dyn Page + 'a>,
     state: RefCell<State>,
 }
 
@@ -46,7 +46,7 @@ impl<'a> Sounds<'a> {
     pub fn new(page: &'a dyn Page) -> Self {
         Self {
             page,
-            sound: Sound::new(page),
+            sound: Sound::with_player(page),
             state: RefCell::default(),
         }
     }
@@ -94,7 +94,7 @@ impl<'a> Sounds<'a> {
             let outcome = if call.clip {
                 self.sound.loaded(answer)
             } else {
-                Sound::music_asked(answer)
+                music_asked(answer)
             };
             if !call.cancelled {
                 return Some((ticket(call.number), outcome));
@@ -135,7 +135,7 @@ pub mod tests {
         }
     }
 
-    impl Ops for Fake {
+    impl Player for Fake {
         fn play(&self, _: i32, _: f32, _: f32) -> i32 {
             1
         }

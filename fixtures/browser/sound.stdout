@@ -1,9 +1,9 @@
-sound.agc:57:16 error[RUNTIME-HOST]
+sound.agc:54:16 error[RUNTIME-HOST]
 only the first VM has sound
 
-57 |     some(_) -> Sound.stop_music()
+54 |     some(_) -> Sound.stop_music()
    |                ^^^^^^^^^^^^^^^^^^
-sound.agc:57:16 error[RUNTIME-HOST]
+sound.agc:54:16 error[RUNTIME-HOST]
 sound.agc:18:30 error[RUNTIME-HOST] in a task
 there is no bundled asset under that name
 
@@ -61,12 +61,12 @@ a music track is at most 8 MiB
     block at sound.agc:22:26
     task spawned at sound.agc:22:12
 16 clips
-sound.agc:42:28 error[RUNTIME-HOST] in a task
+sound.agc:39:28 error[RUNTIME-HOST] in a task
 at most 16 clips may be loaded at a time
 
-42 |   more = Task.spawn do _ = Sound.load("sounds/theme.ogg") end
+39 |   more = Task.spawn do _ = Sound.load("sounds/theme.ogg") end
    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = stack, innermost first:
-    block at sound.agc:42:28
-    task spawned at sound.agc:42:10
+    block at sound.agc:39:28
+    task spawned at sound.agc:39:10
 ready

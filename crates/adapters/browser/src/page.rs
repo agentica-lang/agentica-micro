@@ -82,7 +82,7 @@ unsafe extern "C" {
     fn clipboard_set(text: *const u8, length: usize);
     fn language(out: *mut u8, length: usize) -> i32;
     safe fn vibrate(ms: u32);
-    /// The calls of `sound::Ops`. `sound_answered` ends the two with a number,
+    /// The calls of `sound::Player` and `sounds::Page`. `sound_answered` ends the two with a number,
     /// which get the limits too.
     fn load_clip(number: u32, name: *const u8, length: usize, most: usize, most_ms: u32);
     fn play_music(
@@ -162,7 +162,7 @@ impl phone::Ops for Device {
     fn release(&self) {}
 }
 
-impl sound::Ops for Device {
+impl sound::Player for Device {
     fn play(&self, sound: i32, volume: f32, rate: f32) -> i32 {
         play_clip(sound, volume, rate)
     }

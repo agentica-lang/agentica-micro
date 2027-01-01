@@ -13,7 +13,7 @@ from devtools import Page  # noqa: E402
 url, start, *chrome = sys.argv[1:]
 page = Page(chrome)
 ask, session = page.ask, page.session
-want = open(start, encoding="utf-8").read()
+want = ""
 
 
 def js(code: str) -> object:
@@ -27,10 +27,15 @@ def near(heard: dict[str, float], wanted: dict[int, float]) -> bool:
     )
 
 
-def hears(what: str, wanted: dict[int, float], stays: bool = True) -> None:
-    """Waits for these tones, by their Hz, each with its volume, and no other."""
-    end = time.monotonic() + 10
+def hears(
+    what: str, wanted: dict[int, float], stays: bool = True, never: int = 0
+) -> None:
+    """Waits for these tones, by their Hz, each with its volume, and no other.
+    The one of `never` is not heard meanwhile."""
+    end = time.monotonic() + 15
     while not near(heard := js("heard()"), wanted):
+        if str(never) in heard:
+            raise SystemExit(f"{what}: heard {heard}")
         if time.monotonic() > end:
             raise SystemExit(f"{what}: wanted {wanted} and heard {heard}")
         time.sleep(0.02)
@@ -82,8 +87,14 @@ def smooth(hertz: int) -> None:
         raise SystemExit(f"{hertz} Hz has a gap of {gap} ms")
 
 
-ask("Page.navigate", session, url=url)
-prints("")
+def opens() -> None:
+    global want
+    want = open(start, encoding="utf-8").read()
+    ask("Page.navigate", session, url=url)
+    prints("")
+
+
+opens()
 
 # The clips and the music of before the first touch.
 time.sleep(0.5)
@@ -98,17 +109,16 @@ press_9 = "dispatchEvent(new KeyboardEvent('keydown', { key: '9' }))"
 js(f"addEventListener('pointerup', () => {press_9}, {{ once: true }})")
 finger("End")
 prints("9\n")
-hears("the clip of the touch, and the music from its start", {200: 0.5, 1300: 0.1})
+hears("the clip of the touch, and the music from its start", {200: 0.5, 2000: 0.1})
 press("x")
 press("h")
 hears("held", {})
-time.sleep(2)
 press("r")
 hears("where it was held", {200: 0.5}, stays=False)
 hears("its second tone", {700: 0.5})
 press("h")
 press("r")
-hears("held and not from its start", {700: 0.5})
+hears("held and not from its start", {700: 0.5}, never=200)
 hears("it ended", {})
 
 # Each format, and its end.
@@ -124,21 +134,23 @@ smooth(1400)
 press("v")
 hears("louder", {1400: 1.0})
 
-# 0.5 to 1.2 times 1000 Hz, and one more takes the place of the first.
-eight = {1000 * (5 + n) // 10: 0.1 for n in range(8)}
+# 0.5 to 0.85 times 1000 Hz, and one more, of 2.0, takes the place of the first.
+eight = {500 + 50 * n: 0.1 for n in range(8)}
 press("8")
 hears("eight clips", eight | {1400: 1.0})
 press("9")
-nine = {hertz: volume for hertz, volume in eight.items() if hertz != 500} | {1300: 0.1}
+nine = {hertz: volume for hertz, volume in eight.items() if hertz != 500} | {2000: 0.1}
 hears("and one more", nine | {1400: 1.0})
 press("x")
-del nine[1300]
+del nine[2000]
 hears("the last one stopped", nine | {1400: 1.0})
 page.hide()
 hears("hidden", {})
-time.sleep(1)
+# The browser takes its time.
+js("late = 1300")
 page.show()
 hears("seen again", nine | {1400: 1.0})
+js("late = 0")
 press("d")
 hears("the clip is dropped", {1400: 1.0})
 
@@ -164,11 +176,12 @@ page.show()
 hears("and seen", {400: 0.5})
 press("b")
 hears("a file that is no sound", {})
+js("new Promise(function look(go) { logged.length ? go() : setTimeout(look, 5, go) })")
 if "sounds/broken.wav" not in str(js("logged")):
     raise SystemExit(f"the console has {js('logged')}")
 js("slow = 0")
 press("f", done=False)
-hears("clips of MP3 and OGG", {300: 0.5, 400: 0.5}, stays=False)
+hears("clips of MP3 and OGG", {150: 0.5, 200: 0.5}, stays=False)
 prints("f\n")
 
 press("o")
@@ -177,4 +190,19 @@ press("e", done=False)
 hears("the program is over", {})
 if (code := js("document.querySelector('#output').dataset.exit")) != "1":
     raise SystemExit(f"exit {code}")
+
+# The browser says nothing to the first sign of the user. Then it hears the next
+# one, or goes on by itself.
+opens()
+js("refused = true")
+press("8")
+js("refused = false")
+press("9")
+hears("only the clip of the second sign", {200: 0.5, 2000: 0.1})
+opens()
+js("refused = true")
+press("8")
+time.sleep(1.5)
+js("goOn()")
+hears("no clip of a sign that was refused", {200: 0.5})
 page.close()

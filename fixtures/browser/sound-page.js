@@ -1,6 +1,9 @@
-// For `sound.py`: what goes to the speakers also goes to `tap`, and a file takes
-// `slow` milliseconds more to decode.
+// For `sound.py`: what goes to the speakers also goes to `tap`. A file takes `slow`
+// milliseconds more to decode, and the audio `late` more to go on.
 globalThis.slow = 0;
+globalThis.late = 0;
+// Whether the browser says nothing when it is asked to let it sound.
+globalThis.refused = false;
 globalThis.logged = [];
 const tell = console.error;
 console.error = (...what) => logged.push(what.join(" ")) && tell(...what);
@@ -14,6 +17,15 @@ AudioNode.prototype.connect = function (to, ...how) {
   }
   return connect.call(this, to, ...how);
 };
+const { resume } = AudioContext.prototype;
+AudioContext.prototype.resume = function () {
+  if (late) return new Promise((go) => setTimeout(go, late)).then(() => resume.call(this));
+  if (!refused) return resume.call(this);
+  // Chrome would start it at the next clip.
+  this.suspend();
+  return new Promise(() => {});
+};
+globalThis.goOn = () => void resume.call(tap.context);
 const { decodeAudioData } = BaseAudioContext.prototype;
 BaseAudioContext.prototype.decodeAudioData = async function (...file) {
   const buffer = await decodeAudioData.apply(this, file);
@@ -42,6 +54,8 @@ function tone(all, hertz, shape = () => 1) {
   return [(2 * cosine) / sum, (2 * sine) / sum];
 }
 
+const TONES = [150, 200, 300, 400, 500, 550, 600, 650, 700, 750, 800, 850, 1400, 1500, 2000];
+
 // The tones of the last 0.2 s and the volume of each: those of the files have
 // half of the full one.
 globalThis.heard = () => {
@@ -49,7 +63,7 @@ globalThis.heard = () => {
   const found = {};
   if (last.length === 0) return found;
   const bell = (at) => 1 - Math.cos(2 * Math.PI * at);
-  for (let hertz = 100; hertz <= 3000; hertz += 100) {
+  for (const hertz of TONES) {
     const volume = 2 * Math.hypot(...tone(last, hertz, bell));
     if (volume > 0.02) found[hertz] = volume;
   }

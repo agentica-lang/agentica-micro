@@ -2,7 +2,8 @@
 //! program on its own thread, `surface` is what it shares with the UI
 //! thread and the screen of `Canvas` (`micro-canvas`), `android_canvas` the
 //! `AndroidCanvas` host module, `gamepad` the `Gamepad` one, and `jni` the calls
-//! from Java. `Store`, `Phone` and `Sound` are of `micro-hosted`, `Scene` of `micro-canvas` and the renderer of `micro-vulkan`.
+//! from Java. `Store`, `Phone` and `Sound` are of `micro-hosted`, `Scene` of
+//! `micro-canvas` and the renderer of `micro-vulkan`.
 
 #![deny(unsafe_code)]
 

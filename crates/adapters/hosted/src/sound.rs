@@ -3,8 +3,8 @@
 //! adapter answers, as `Sound.java` with a `SoundPool` or `page/sound.js`. Every
 //! call is charged to the limits of `sound.agc` before the bridge is touched, so
 //! past a limit nothing is loaded or played. An adapter whose files answer at
-//! once uses `Sound::calls`; one that has to wait parks the two calls that read
-//! a file with `Sound::calls_with`, and ends them later with `loaded` and
+//! once uses `Sound::calls`; one that has to wait has only a `Player`, parks the
+//! two calls that read a file with `Sound::calls_with`, and ends them later with `loaded` and
 //! `music_asked`.
 
 use std::cell::RefCell;
@@ -36,23 +36,13 @@ pub const MAX_STREAMS: usize = 8;
 /// The name of the `Clip` resource, as in `boards/android/sound.agc`.
 pub const CLIP_RESOURCE: &str = "Clip";
 
-/// The bridge to what sounds. `load` gives the pool's sound id (above 0), or
-/// -1 when there is no asset under `name`, -2 past the byte cap, -4
-/// past the duration cap, -5 when the asset is not a playable sound
-/// and -3 for any other failure. `play` gives the pool's stream id
-/// (above 0), or 0 when the play did not start. An adapter that uses
-/// `Sound::calls_with` leaves out `load` and `play_music`.
-pub trait Ops {
-    fn load(&self, _name: &str) -> i32 {
-        OTHER
-    }
+/// The bridge to what sounds, apart from the two calls that read a file.
+/// `play` gives the pool's stream id (above 0), or 0 when the play did not
+/// start.
+pub trait Player {
     fn play(&self, sound_id: i32, volume: f32, rate: f32) -> i32;
     fn stop(&self, stream_id: i32);
     fn unload(&self, sound_id: i32);
-    /// Asks for the track and returns: 0, or -1, -2 or -3 as `load`.
-    fn play_music(&self, _name: &str, _volume: f32, _repeat: bool) -> i32 {
-        OTHER
-    }
     fn music_volume(&self, volume: f32);
     fn pause_music(&self, paused: bool);
     fn stop_music(&self);
@@ -60,8 +50,15 @@ pub trait Ops {
     fn release(&self);
 }
 
-/// An answer of the bridge for any other failure.
-const OTHER: i32 = -3;
+/// The bridge of an adapter whose files answer at once. `load` gives the pool's sound id (above 0), or
+/// -1 when there is no asset under `name`, -2 past the byte cap, -4
+/// past the duration cap, -5 when the asset is not a playable sound
+/// and -3 for any other failure.
+pub trait Ops: Player {
+    fn load(&self, name: &str) -> i32;
+    /// Asks for the track and returns: 0, or -1, -2 or -3 as `load`.
+    fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32;
+}
 
 pub const ARGUMENTS: &str = "unexpected arguments";
 pub const TOO_MANY_CLIPS: &str = "at most 16 clips may be loaded at a time";
@@ -96,15 +93,43 @@ fn done(value: HostValue) -> Call {
     Ok(HostCall::Done(value))
 }
 
-pub struct Sound<'a> {
-    ops: &'a dyn Ops,
+/// `P` is `Ops` where the files answer at once.
+pub struct Sound<'a, P: Player + ?Sized = dyn Ops + 'a> {
+    player: &'a P,
     state: RefCell<State>,
 }
 
 impl<'a> Sound<'a> {
     pub fn new(ops: &'a dyn Ops) -> Self {
+        Self::with_player(ops)
+    }
+
+    /// The calls, over a bridge that answers each one at once.
+    pub fn calls(&self) -> Calls<'_> {
+        self.calls_with(
+            |name| {
+                let sound_id = heap::host_io(|| self.player.load(name));
+                self.loaded(sound_id).map(HostCall::Done)
+            },
+            |name, volume, repeat| {
+                let answer = heap::host_io(|| self.player.play_music(name, volume, repeat));
+                music_asked(answer).map(HostCall::Done)
+            },
+        )
+    }
+
+    /// Runs `body` with the registry of the module; the VM that uses
+    /// it lives inside `body`.
+    pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
+        body(HostRegistry::new(&self.calls().functions()))
+    }
+}
+
+impl<'a, P: Player + ?Sized> Sound<'a, P> {
+    /// For an adapter that parks the two calls that read a file.
+    pub fn with_player(player: &'a P) -> Self {
         Self {
-            ops,
+            player,
             state: RefCell::default(),
         }
     }
@@ -169,7 +194,7 @@ impl<'a> Sound<'a> {
         else {
             return Err(ARGUMENTS);
         };
-        let stream_id = heap::host_io(|| self.ops.play(sound_id, *volume as f32, *rate as f32));
+        let stream_id = heap::host_io(|| self.player.play(sound_id, *volume as f32, *rate as f32));
         if stream_id <= 0 {
             return Err(NO_STREAM);
         }
@@ -180,7 +205,7 @@ impl<'a> Sound<'a> {
                 break;
             };
             if oldest != stream_id {
-                heap::host_io(|| self.ops.stop(oldest));
+                heap::host_io(|| self.player.stop(oldest));
             }
         }
         done(HostValue::Int(stream_id.into()))
@@ -194,7 +219,7 @@ impl<'a> Sound<'a> {
             return Err(ARGUMENTS);
         }
         let stream_id = i32::try_from(*stream).map_err(|_| ARGUMENTS)?;
-        heap::host_io(|| self.ops.stop(stream_id));
+        heap::host_io(|| self.player.stop(stream_id));
         self.state
             .borrow_mut()
             .streams
@@ -218,16 +243,6 @@ impl<'a> Sound<'a> {
         ask(name, *volume as f32, *repeat)
     }
 
-    /// What `play_music` returns, for an answer as that of `Ops::play_music`.
-    pub fn music_asked(answer: i32) -> Result<HostValue, &'static str> {
-        match answer {
-            0 => Ok(HostValue::Void),
-            -1 => Err(NOT_THERE),
-            -2 => Err(MUSIC_TOO_BIG),
-            _ => Err(FAILED),
-        }
-    }
-
     fn music_volume(&self, args: &[HostValue]) -> Call {
         let [HostValue::Float(volume)] = args else {
             return Err(ARGUMENTS);
@@ -235,7 +250,7 @@ impl<'a> Sound<'a> {
         if !(0.0..=1.0).contains(volume) {
             return Err(BAD_VOLUME);
         }
-        heap::host_io(|| self.ops.music_volume(*volume as f32));
+        heap::host_io(|| self.player.music_volume(*volume as f32));
         done(HostValue::Void)
     }
 
@@ -243,7 +258,7 @@ impl<'a> Sound<'a> {
         if !args.is_empty() {
             return Err(ARGUMENTS);
         }
-        heap::host_io(|| self.ops.pause_music(paused));
+        heap::host_io(|| self.player.pause_music(paused));
         done(HostValue::Void)
     }
 
@@ -251,7 +266,7 @@ impl<'a> Sound<'a> {
         if !args.is_empty() {
             return Err(ARGUMENTS);
         }
-        heap::host_io(|| self.ops.stop_music());
+        heap::host_io(|| self.player.stop_music());
         done(HostValue::Void)
     }
 
@@ -273,23 +288,9 @@ impl<'a> Sound<'a> {
             .collect();
         state.streams.retain(|(_, clip)| *clip != id);
         for stream_id in streams {
-            heap::host_io(|| self.ops.stop(stream_id));
+            heap::host_io(|| self.player.stop(stream_id));
         }
-        heap::host_io(|| self.ops.unload(sound_id));
-    }
-
-    /// The calls, over a bridge that answers each one at once.
-    pub fn calls(&self) -> Calls<'_> {
-        self.calls_with(
-            |name| {
-                let sound_id = heap::host_io(|| self.ops.load(name));
-                self.loaded(sound_id).map(HostCall::Done)
-            },
-            |name, volume, repeat| {
-                let answer = heap::host_io(|| self.ops.play_music(name, volume, repeat));
-                Self::music_asked(answer).map(HostCall::Done)
-            },
-        )
+        heap::host_io(|| self.player.unload(sound_id));
     }
 
     /// The calls, with `load` and `play_music` for what is within the limits.
@@ -309,16 +310,10 @@ impl<'a> Sound<'a> {
             Box::new(|args| self.stop_music(&args)),
         ])
     }
-
-    /// Runs `body` with the registry of the module; the VM that uses
-    /// it lives inside `body`.
-    pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-        body(HostRegistry::new(&self.calls().functions()))
-    }
 }
 
 /// A drop, so that the sound also ends when the VM panics.
-impl Drop for Sound<'_> {
+impl<P: Player + ?Sized> Drop for Sound<'_, P> {
     fn drop(&mut self) {
         let clips: Vec<u64> = self
             .state
@@ -330,7 +325,17 @@ impl Drop for Sound<'_> {
         for id in clips {
             self.release(id);
         }
-        heap::host_io(|| self.ops.release());
+        heap::host_io(|| self.player.release());
+    }
+}
+
+/// What `play_music` returns, for an answer as that of `Ops::play_music`.
+pub fn music_asked(answer: i32) -> Result<HostValue, &'static str> {
+    match answer {
+        0 => Ok(HostValue::Void),
+        -1 => Err(NOT_THERE),
+        -2 => Err(MUSIC_TOO_BIG),
+        _ => Err(FAILED),
     }
 }
 
