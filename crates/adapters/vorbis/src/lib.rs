@@ -12,12 +12,17 @@ use core::hint::spin_loop;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+/// The most samples of each channel that one call of the C code gives.
+const AT_ONCE: usize = 4096;
+
 /// The most parts of a page (`segments`) that may pass without a byte of it.
 const PARTS: u32 = 255;
 
 /// Whether a thread is in C code that uses its one global, the table of the
 /// sums: each open writes it, and the search for the last page reads it. There is
-/// no `Mutex` without `std`, and another open waits about a millisecond.
+/// no `Mutex` without `std`, and it spins for about a millisecond. It is not fair:
+/// do not open, rewind or read a file of no known length all the time on two
+/// threads, nor from a callback of the audio.
 static TABLE: AtomicBool = AtomicBool::new(false);
 
 struct Table;
@@ -134,8 +139,9 @@ impl<'a> Decoder<'a> {
         self.channels
     }
 
-    /// The samples of each channel in the whole file, as its last page says: a
-    /// damaged file may have another number. 0 is not known.
+    /// The samples of each channel in the whole file, as its last page says; 0 is
+    /// not known. `read` may give fewer: of a damaged file, and of one that starts
+    /// with a long block before short ones, whose start the C code leaves out.
     pub fn frames(&self) -> u64 {
         self.frames
     }
@@ -149,12 +155,11 @@ impl<'a> Decoder<'a> {
     /// Writes the next samples, those of all channels together, and gives how
     /// many of each channel. It fills `out` but for the end of the file, and
     /// gives 0 there, or when `out` has no place for one sample of each channel.
+    /// What is after them in `out` may have changed.
     pub fn read(&mut self, out: &mut [f32]) -> usize {
         let Some(stream) = self.stream else {
             return 0;
         };
-        // `frames` is 0 where each call of the C code looks for the last page.
-        let _table = (self.frames == 0).then(Table::take);
         let wanted = out.len() / self.channels;
         let mut read = 0;
         let mut still = 0;
@@ -162,10 +167,12 @@ impl<'a> Decoder<'a> {
         // start, and holds none then. Each call takes a byte of the file or a part
         // of the page, so it is over when neither is left.
         while read < wanted && still <= PARTS {
-            let free = &mut out[read * self.channels..];
-            let room = c_int::try_from(free.len()).unwrap_or(c_int::MAX);
+            let count = (wanted - read).min(AT_ONCE);
+            let free = &mut out[read * self.channels..][..count * self.channels];
+            // `frames` is 0 where each call of the C code looks for the last page.
+            let _table = (self.frames == 0).then(Table::take);
             // SAFETY: `stream` is open, only `self` has it, and the C code writes
-            // at most `room` samples in `free`.
+            // at most as many samples as `free` has.
             let (before, got, after) = unsafe {
                 (
                     stb_vorbis_get_file_offset(stream.as_ptr()),
@@ -173,12 +180,12 @@ impl<'a> Decoder<'a> {
                         stream.as_ptr(),
                         self.channels as c_int,
                         free.as_mut_ptr(),
-                        room,
+                        free.len() as c_int,
                     ),
                     stb_vorbis_get_file_offset(stream.as_ptr()),
                 )
             };
-            let got = usize::try_from(got).unwrap_or(0).min(wanted - read);
+            let got = usize::try_from(got).unwrap_or(0).min(count);
             read += got;
             still = if got > 0 || after != before {
                 0

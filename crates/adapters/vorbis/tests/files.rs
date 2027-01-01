@@ -75,13 +75,13 @@ fn gives_the_sound_of_a_file_again_after_a_rewind() {
     }
 }
 
-/// Its first samples, which the format takes away, are more than a short block.
+/// The C decoder leaves out more of its start than the format does.
 #[test]
 fn hears_a_file_that_starts_with_a_long_block_and_goes_on_with_short_ones() {
     let data = fixture("vorbis/long-then-short.ogg");
     let mut decoder = Decoder::open(&data, MEMORY).expect("a good file");
     let all = rest(&mut decoder, 4096);
-    assert!(all.len() > 11_000, "only {} samples", all.len());
+    assert_eq!((decoder.frames(), all.len()), (12_032, 11_136));
     let level = loudness(&all, &decoder, 0, 300.0);
     assert!((level - 0.5).abs() < 0.05, "300 Hz at {level}");
 }
@@ -178,6 +178,9 @@ fn a_damaged_file_has_an_end() {
     data[pages[3]] = b'x';
     let left = ends(&data).expect("its start is good");
     assert!(left > full / 2 && left < full, "{left} of {full}");
+
+    // Of no known length: only its last block, which is then past its end, is lost.
+    assert_eq!(ends(&with_end(whole.clone(), 0)), Ok(22_080 - 1024));
 
     let (mut refused, mut heard) = (0, 0);
     for length in (0..whole.len()).step_by(97) {
