@@ -897,10 +897,13 @@ ios-simulator-check *PROGRAMS:
                 again kept-again ;;
             link)
                 check link
-                grep -vxE 'shown|a child goes on' "$out/link.stdout" | diff - fixtures/ios/link.stdout
-                grep -qF RUNTIME-INDEX-OUT-OF-RANGE "$out/link.stderr"
+                for why in 'error[RUNTIME-INDEX-OUT-OF-RANGE]' '1 task crash was not observed' RUNTIME-HEAP-LIMIT; do
+                    grep -qF "$why" "$out/link.stderr"
+                done
                 # The children say `shown` too: they stand still with the first VM.
                 away link goes_on
+                # Each VM writes whole lines.
+                grep -vxE 'shown|a child goes on' "$out/link.stdout" | diff - fixtures/ios/link.stdout
                 says 'a child goes on' "$out/link.stdout" $(($(lines 'a child goes on' "$out/link.stdout") + 2))
                 turn Left
                 # Its children are over then.

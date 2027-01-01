@@ -223,9 +223,11 @@ and, unlike Android, no digits or calendar after the region.
 
 `Link` is that of Android, with the threads of `micro_hosted::threads`
 (`src/run.rs`). Only the first VM has the screen, `Store` and `Phone`. A child
-stands still while the app is hidden, its output goes to stdout with that of the
-others, and why it failed to the log. The app says that the program ended once
-all children are over.
+stands still while the app is hidden. Each VM writes whole lines to stdout, and
+the log has why a child failed and the tasks whose crash nobody observed. The
+app says that the program ended once all children are over. On Apple a `Mutex` or
+a `Condvar` of `std` takes its memory at its first use: one that the VMs share is
+used once before they run, or a VM with a full heap would abort there.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the

@@ -202,8 +202,9 @@ impl<P: Send + Sync + 'static> Threads<P> {
     pub fn wait(&self, news: &Receiver<News>, limit: Option<Duration>) {
         match limit {
             Some(Duration::ZERO) => return,
-            Some(limit) => drop(news.recv_timeout(limit)),
-            None => drop(news.recv()),
+            // The first one of a thread takes memory, which is not the program's.
+            Some(limit) => drop(heap::host_io(|| news.recv_timeout(limit))),
+            None => drop(heap::host_io(|| news.recv())),
         }
         self.wake.received();
     }
@@ -251,6 +252,8 @@ impl<P: Send + Sync + 'static> Machine for Threads<P> {
                 pipe: Mutex::new(pipe),
                 _slot: slot,
             });
+            // On Apple the first lock of a mutex takes memory: here no VM pays it.
+            drop(shared.pipe.lock());
             let (wake, news) = Wake::channel_with_notify(None, self.program.notify.clone());
             let parent = ThreadLine {
                 shared: shared.clone(),

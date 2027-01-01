@@ -339,7 +339,8 @@ impl<M: Machine> Links<M> {
         }
     }
 
-    pub(crate) fn set_now(&self, now_ns: u64) {
+    /// The time that the limit of a call starts from.
+    pub fn set_now(&self, now_ns: u64) {
         self.state.borrow_mut().now_ns = now_ns;
     }
 

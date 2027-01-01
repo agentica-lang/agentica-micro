@@ -24,8 +24,8 @@ const VM_LIMIT: (usize, &str) = (
     "Link: the limit is 16 VMs including the first VM and retained peers",
 );
 
-/// How long a program that waits for the screen does so before it looks whether
-/// the renderer is still there.
+/// How long the first VM waits before it looks whether the renderer is still
+/// there.
 const LOOK: Duration = Duration::from_secs(1);
 
 pub const NO_RENDERER: &str = "Vulkan does not draw, and nothing else does here";
@@ -37,7 +37,7 @@ pub struct Program<H> {
     pub window: Arc<Window>,
     /// The host of a VM, on its thread.
     pub host: Box<dyn Fn() -> H + Send + Sync>,
-    /// Hears why a child failed.
+    /// Hears why a child failed, and of the tasks whose crash nobody observed.
     pub log: Box<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -85,6 +85,7 @@ fn run_first<H: Host + 'static>(
             stopped = true;
             return Status::Finished(Exit::Code(1));
         }
+        links.set_now(host.now_ns());
         while let Some(over) = heap::host_io(|| canvas.over()) {
             let (ticket, outcome) = match over {
                 Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
@@ -104,8 +105,8 @@ fn run_first<H: Host + 'static>(
     };
     let wait = |left: Option<Duration>| {
         let wish = canvas.wish();
-        let look = wish.map(|wish| wish.event.unwrap_or(LOOK).min(LOOK));
-        let limit = left.into_iter().chain(look).min().unwrap_or(LOOK);
+        let event = wish.and_then(|wish| wish.event);
+        let limit = left.into_iter().chain(event).fold(LOOK, Duration::min);
         window.wait(limit, wish, links.machine().wake());
     };
     let result = with_functions(&canvas, &scene, &store, &phone, |own| {
@@ -135,8 +136,22 @@ fn run_child<H: Host + 'static>(
         if machine.stopped() {
             return Status::Yielded;
         }
+        links.set_now(host.now_ns());
         vm.run(host, TURN_STEPS)
     };
+    without_functions(|own| {
+        links.with_registry(|link| {
+            with_merged(own, link, |registry| {
+                let wait = |left| machine.wait(&news, left);
+                run_vm(links, program, &args, registry, turn, |_| {}, wait)
+            })
+        })
+    })?;
+    Ok(())
+}
+
+/// The calls of `with_functions`, which all fail.
+fn without_functions<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     let canvas = canvas::Calls::without_screen();
     let scene = scene::Calls::without_scene();
     let (store, phone) = (store::Calls::without_store(), phone::Calls::without_phone());
@@ -148,13 +163,7 @@ fn run_child<H: Host + 'static>(
         &phone.functions(),
     ]
     .concat();
-    links.with_registry(|link| {
-        with_merged(HostRegistry::new(&functions), link, |registry| {
-            let wait = |left| machine.wait(&news, left);
-            run_vm(links, program, &args, registry, turn, |_| {}, wait)
-        })
-    })?;
-    Ok(())
+    body(HostRegistry::new(&functions))
 }
 
 fn run_vm<H: Host + 'static>(
@@ -162,13 +171,14 @@ fn run_vm<H: Host + 'static>(
     program: &Program<H>,
     args: &[String],
     registry: HostRegistry<'_>,
-    mut turn: impl FnMut(&mut Vm<'_>, &mut H) -> Status,
+    turn: impl FnMut(&mut Vm<'_>, &mut H) -> Status,
     release: impl FnMut(HostRelease),
     mut wait: impl FnMut(Option<Duration>),
 ) -> Result<i32, String> {
     let mut host = (program.host)();
     let mut vm = Vm::load_with_registry(&program.bytes, registry)
         .map_err(|error| format!("invalid bytecode: {error}"))?;
+    vm.defer_task_summary();
     if let Err(diagnostic) = vm.set_args(args) {
         return Err(vm.diagnostic_text(&diagnostic).into());
     }
@@ -178,12 +188,7 @@ fn run_vm<H: Host + 'static>(
         &mut vm,
         &mut host,
         || links.machine().stopped(),
-        |vm, host| {
-            let status = turn(vm, host);
-            // The program hears of an output that fails when it writes again.
-            let _ = host.flush_stdout();
-            status
-        },
+        turn,
         release,
         |host, next: Wait| {
             let now = host.now_ns();
@@ -196,6 +201,11 @@ fn run_vm<H: Host + 'static>(
     drop(limit);
     links.finish(&vm, &result);
     links.machine().join_children();
+    // Nobody is left to hear of an output that fails.
+    let _ = host.flush_stdout();
+    if let Some(crashes) = vm.task_summary() {
+        (program.log)(crashes);
+    }
     match result {
         Ok(Exit::Failed(diagnostic)) => Err(vm.diagnostic_text(&diagnostic).into()),
         Ok(exit) => Ok(exit.process_code()),
@@ -267,6 +277,7 @@ mod tests {
     /// The output of all VMs goes to one text.
     struct Host {
         clock: StdClock,
+        line: String,
         said: Said,
     }
 
@@ -284,8 +295,16 @@ mod tests {
 
     impl Console for Host {
         fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
-            let text = str::from_utf8(bytes).unwrap();
-            heap::host_io(|| self.said.lock().unwrap().push_str(text));
+            heap::host_io(|| self.line.push_str(str::from_utf8(bytes).unwrap()));
+            if bytes.ends_with(b"\n") {
+                return self.flush_stdout();
+            }
+            Ok(())
+        }
+
+        fn flush_stdout(&mut self) -> Result<(), WriteError> {
+            heap::host_io(|| self.said.lock().unwrap().push_str(&self.line));
+            self.line.clear();
             Ok(())
         }
 
@@ -311,6 +330,7 @@ mod tests {
             window: window.clone(),
             host: Box::new(move || Host {
                 clock: StdClock::new(),
+                line: String::new(),
                 said: out.clone(),
             }),
             log: Box::new(move |text| log.lock().unwrap().push_str(text)),
@@ -590,13 +610,25 @@ mod tests {
     }
 
     #[test]
-    fn vulkan_is_there_and_widgets_are_not() {
+    fn vulkan_is_there_and_widgets_are_not_and_a_child_has_neither() {
         let (window, clock) = (window(), StdClock::new());
         let canvas = Canvas::new(&*window, &clock, None);
         let scene = Scene::new(&canvas, &|| true, &|| true);
         let (store, phone) = (no_store(), phone("und"));
         let (store, phone) = (Store::new(&store), phone::Phone::new(&phone));
         with_functions(&canvas, &scene, &store, &phone, |registry| {
+            without_functions(|refused| {
+                let keys = |of: &HostRegistry<'_>| -> Vec<_> {
+                    of.functions()
+                        .iter()
+                        .map(|one| one.key.to_string())
+                        .collect()
+                };
+                assert_eq!(keys(&refused), keys(&registry));
+                for function in refused.functions() {
+                    assert!((function.call)(vec![]).is_err(), "{}", function.key);
+                }
+            });
             let call = |key, args| {
                 let mut all = registry.functions().iter();
                 (all.find(|function| function.key == key).unwrap().call)(args)
@@ -739,7 +771,56 @@ mod tests {
         assert!(said.starts_with(expected), "{said}");
         assert!(said.contains("over with 3 children\n"), "{said}");
         let failed = take(&failed);
-        assert!(failed.contains("RUNTIME-INDEX-OUT-OF-RANGE"), "{failed}");
-        assert!(failed.contains(NO_SCREEN), "{failed}");
+        for reason in [
+            "RUNTIME-INDEX-OUT-OF-RANGE",
+            "1 task crash was not observed",
+            "RUNTIME-HEAP-LIMIT",
+            NO_SCREEN,
+        ] {
+            assert!(failed.contains(reason), "{reason}: {failed}");
+        }
+    }
+
+    #[test]
+    fn the_children_end_when_the_renderer_is_gone() {
+        let window = window();
+        let (program, said, _) = program(LINK, &window);
+        let draws = || !said.lock().unwrap().contains("goes on");
+        let device = Device {
+            pictures: &assets(),
+            store: &no_store(),
+            phone: &phone("und"),
+            draws: &draws,
+        };
+        // The first VM waits for a frame to be taken, which nobody does.
+        assert_eq!(run(program, &device), Err(NO_RENDERER.to_string()));
+        assert!(!take(&said).contains("over with"));
+    }
+
+    #[test]
+    fn a_call_after_a_hide_has_all_its_time() {
+        let bytes = include_bytes!("../../../../fixtures/link/hidden.agcb");
+        let window = window();
+        let (program, said, _) = program(bytes, &window);
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !window.over() && said.lock().unwrap().matches("ready").count() < 2 {
+                    std::thread::yield_now();
+                }
+                window.hide(true);
+                std::thread::sleep(Duration::from_millis(1200));
+                window.hide(false);
+            });
+            let _end = End(&window);
+            let device = Device {
+                pictures: &assets(),
+                store: &no_store(),
+                phone: &phone("und"),
+                draws: &|| true,
+            };
+            run(program, &device)
+        });
+        assert_eq!(result, Ok(0));
+        assert_eq!(take(&said), "ready\nready\nheard 1\nheard 1\nover");
     }
 }

@@ -334,6 +334,7 @@ fn run_first(
                     registry,
                     |vm, host| {
                         surface.wait_visible();
+                        links.set_now(host.now_ns());
                         while let Some((ticket, outcome)) = heap::host_io(|| screen.over()) {
                             if let Err(d) = vm.complete_host(ticket, outcome) {
                                 return Status::Finished(Exit::Failed(d));
@@ -458,6 +459,7 @@ fn run_child(
                                                                 if links.machine().stopped() {
                                                                     return Status::Yielded;
                                                                 }
+                                                                links.set_now(host.now_ns());
                                                                 vm.run(host, TURN_STEPS)
                                                             },
                                                             |_| {},
@@ -1512,6 +1514,21 @@ pub mod tests {
         // The turn in progress at the pause may present once more.
         assert!(hidden <= 1, "{hidden}");
         assert!(resumed.is_some());
+    }
+
+    #[test]
+    fn link_call_after_a_hide_has_all_its_time() {
+        let bytes = include_bytes!("../../../../fixtures/link/hidden.agcb");
+        let (result, _, log) = play_with(bytes, |surface, log| {
+            for _ in 0..2 {
+                assert_eq!(log.recv().as_deref(), Ok("ready"));
+            }
+            surface.pause(true);
+            std::thread::sleep(Duration::from_millis(1200));
+            surface.pause(false);
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(log, ["ready", "ready", "heard 1", "heard 1", "over"]);
     }
 
     #[test]

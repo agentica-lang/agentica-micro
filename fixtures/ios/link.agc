@@ -23,7 +23,7 @@ def main() -> Void
     none ->
       echo()
       puts("nobody reads: #{full()}")
-      for role in ["crashes", "draws", "starts"]
+      for role in ["crashes", "crashes unseen", "fills", "draws", "starts"]
         puts("one that #{role}: #{last(role)}")
       end
       many()
@@ -43,14 +43,23 @@ def child(parent: Link.Peer, role: String) -> Void
     "crashes" ->
       items = [1]
       puts(items[items.length])
+    "crashes unseen" ->
+      items = [1]
+      _ = Task.spawn(-> { items[items.length] })
+      Task.sleep(1)
+    "fills" ->
+      texts = ["a", "b"].map do |letter| letter * 200000000 end
+      puts(texts.length)
     "draws" -> Canvas.clear(0)
     "starts" -> ready(["sleeps", "listens", "spins"])
     "computes" -> compute(parent)
     "says" ->
       while true
         puts("shown")
-        puts("a child goes on")
+        # No line of another VM comes in between.
+        print("a child ")
         Task.sleep(50)
+        puts("goes on")
       end
     _ ->
       Link.send(parent, 1, WAIT).unwrap!

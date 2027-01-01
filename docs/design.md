@@ -728,7 +728,8 @@ with no time limit can wait for ever once both rings are full.
 the other side after releasing the lock. The wait takes back the news flag
 before `drive` serves calls, so news during service ends the next wait.
 `drive` runs each turn without holding the module state, so VM hooks can
-use it. Linux coalesces Link news in the VM's event queue. A poisoned mutex
+use it. It gives `Links` the time before each turn, and a turn that first waits
+for a hidden app gives it again, or a call would start with its time over. Linux coalesces Link news in the VM's event queue. A poisoned mutex
 still gives access to the pipe: only a complete message is published.
 
 The first VM supplies the process exit code. On Android, the first VM alone has

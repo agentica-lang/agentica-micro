@@ -99,6 +99,14 @@ impl<R> HostedHost<R> {
             reader,
         }
     }
+
+    /// Its output goes out in whole lines, as other VMs write to the same place,
+    /// and what has no end of a line with `flush_stdout`.
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
+    pub fn by_lines(mut self) -> Self {
+        self.console.lines();
+        self
+    }
 }
 
 impl<R> Clock for HostedHost<R> {
@@ -187,8 +195,9 @@ pub fn run_with<R: StdinReader>(
     })
 }
 
-/// One registry out of two, with the hooks of both. The first hears its tickets
-/// as abandoned with no outcome.
+/// One registry out of two. Both cancel hooks hear of each ticket, the first one
+/// with no outcome. Only one hook can say how large a message may be: that of the
+/// first, or else of the second.
 pub fn with_merged<R>(
     first: HostRegistry<'_>,
     second: HostRegistry<'_>,

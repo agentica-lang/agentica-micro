@@ -14,7 +14,8 @@ pub enum Halt {
 
 /// Runs the program to its end and completes its `Link` calls that wait.
 ///
-/// `turn` runs one turn of the VM. `wait` is the one place that waits: for the
+/// `turn` runs one turn of the VM. One that first waits for something else, such
+/// as an app that is hidden, calls `Links::set_now` after that. `wait` is the one place that waits: for the
 /// time, the input or the sockets that it is given, and with `Wait::host` for
 /// the news of a pipe. It takes the flag of that news back before it returns,
 /// so news that comes while the calls are served ends the next wait at once.

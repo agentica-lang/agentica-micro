@@ -44,14 +44,17 @@ impl State {
 impl Window {
     /// The sides are in points.
     pub fn new(size: (f32, f32), log: fn(&str)) -> Self {
-        Self {
+        let window = Self {
             log,
             state: Mutex::new(State {
                 size,
                 ..State::default()
             }),
             changed: Condvar::new(),
-        }
+        };
+        // On Apple the first use of the two takes memory: here no VM pays it.
+        window.notify();
+        window
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

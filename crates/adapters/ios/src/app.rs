@@ -311,7 +311,7 @@ unsafe extern "C" fn micro_ios_start(
             let program = Program {
                 bytes: program,
                 window: window.clone(),
-                host: Box::new(|| HostedHost::new(NoStdin)),
+                host: Box::new(|| HostedHost::new(NoStdin).by_lines()),
                 log: Box::new(log),
             };
             let device = Device {

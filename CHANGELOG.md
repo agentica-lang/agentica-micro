@@ -21,6 +21,12 @@
 - In the browser `Canvas.load` of a folder that the web server lists gives
   `there is no bundled asset under that name`, and not that it is no PNG.
 
+### Fixed
+
+- On Android the first `Link.send` or `Link.recv` after the app was hidden has
+  all its time. It gave `link.timeout` at once when the app was hidden for
+  longer than that.
+
 ## [0.11.0] - 2026-12-31
 
 ### Added

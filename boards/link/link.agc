@@ -14,6 +14,9 @@
 # A VM that only sends, with no limit of time, can wait for ever: the other one
 # may do the same with both ways full. Keep a task that receives, or a limit.
 #
+# The time of a call that waits goes on while the app is hidden, as that of
+# `Time.monotonic_ms` does.
+#
 # An error has one of these kinds: link.timeout (nothing in that time),
 # link.closed (a side called `close`, or the VM that started the other dropped
 # its Peer), link.ended (the other program is over), link.crashed (with its
