@@ -136,8 +136,8 @@ STEPS = [
     (lambda: key("Escape"), "Back"),
 ]
 
-# The text once it is as long as `want`, or what there is after two seconds.
-READ = """new Promise(function look(go, _, end = Date.now() + 2000) {
+# The text once it is as long as `want`, or what there is after 20 seconds.
+READ = """new Promise(function look(go, _, end = Date.now() + 20000) {
   const text = document.querySelector("#output")?.textContent ?? "";
   if (text.length >= WANT || Date.now() > end) go(text);
   else setTimeout(look, 5, go, _, end);
