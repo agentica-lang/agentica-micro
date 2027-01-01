@@ -72,9 +72,16 @@ as on Android: `Time.monotonic_ms` counts it, and a `Task.sleep` or a
 A program that draws nothing goes on in a hidden page.
 
 The page can ask for the same with `hold`, for any program. This one holds it
-while the phone is upright:
+while the phone is upright. The message covers the canvas, which is fixed over
+the whole page and keeps the last frame:
 
 ```html
+<style>
+  #turn {
+    position: fixed; inset: 0; z-index: 1; margin: 0; padding-top: 45vh;
+    text-align: center; color: CanvasText; background: Canvas;
+  }
+</style>
 <p id="turn" hidden>Turn your phone.</p>
 <script type="module">
   import { hold } from "./micro.js";
@@ -181,9 +188,11 @@ differences:
 - The children stand still when the first VM does: while the page
   [is hidden or held](#a-page-of-your-own). A turn that runs at that time ends
   first, and what they told and printed by then still comes.
-- A child that the browser ends with no error gives `link.crashed` when the page
-  comes from HTTPS or `localhost`. Elsewhere the page does not notice: a `recv`
-  waits until its time is over.
+- A child that the browser ends with no error, once it runs, gives
+  `link.crashed` when the page comes from HTTPS or `localhost`. In Chromium all
+  that it told comes first; other browsers were not tried. When it ends while it
+  loads, or elsewhere, the page does not notice: a `recv` waits until its time
+  is over.
 - At the end of the program a child has 10 seconds to end. Then the page gives
   the exit code without it, and its last output is lost.
 - Both VMs keep a copy of what waits, so a room takes four times its size in

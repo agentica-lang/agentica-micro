@@ -127,7 +127,7 @@ _browser-page PROGRAM:
 
 # What the page shows in Chrome or Chromium (CHROME names another one): a page
 # with no program, a program to its end with its exit code, one that starts others
-# in Workers, three where a VM is lost, one that keeps data, again and in another
+# in Workers, four where a VM is lost, one that keeps data, again and in another
 # folder, one that may not, two with the calls of a phone, one with sound, also
 # where the browser has none, and one that draws and fails. Then what one hears of
 # the user, how all VMs stand still in a page that is hidden or held, and what
@@ -137,7 +137,7 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
-    for page in none ticks link broken mute alone lost store store-other refused phone calls scene input still sound android silent; do
+    for page in none ticks link broken mute alone lost deaf store store-other refused phone calls scene input still early sound android silent; do
         mkdir target/browser/$page
         cp target/browser/{index.html,*.js,micro.wasm} target/browser/$page/
     done
@@ -150,10 +150,14 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     cat fixtures/browser/mute-child.js >> target/browser/mute/child.js
     cp fixtures/browser/mute.agcb target/browser/alone/program.agcb
     rm target/browser/alone/child.js
-    cp fixtures/browser/lost.agcb target/browser/lost/program.agcb
-    cat fixtures/browser/lost-child.js >> target/browser/lost/child.js
+    for page in lost deaf; do
+        cp fixtures/browser/lost.agcb target/browser/$page/program.agcb
+        cat fixtures/browser/lost-child.js >> target/browser/$page/child.js
+        cat fixtures/browser/$page-page.js >> target/browser/$page/workers.js
+    done
     cp fixtures/browser/still.agcb target/browser/still/program.agcb
-    for page in still sound; do cat fixtures/browser/hold-page.html >> target/browser/$page/index.html; done
+    cp fixtures/browser/early.agcb target/browser/early/program.agcb
+    for page in still early sound; do cat fixtures/browser/hold-page.html >> target/browser/$page/index.html; done
     for page in store store-other; do
         cp fixtures/browser/store.agcb target/browser/$page/program.agcb
         cp -R target/browser/assets target/browser/$page/
@@ -206,6 +210,7 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     shows mute 4 fixtures/browser/mute.stdout
     shows alone 4 fixtures/browser/alone.stdout
     shows lost 6 fixtures/browser/lost.stdout
+    shows deaf failed fixtures/browser/deaf.stdout
     shows store 0 fixtures/browser/store.stdout
     shows store 0 fixtures/browser/store-again.stdout
     shows store-other 0 fixtures/browser/store.stdout
@@ -224,7 +229,7 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     python3 -I fixtures/browser/input.py "http://127.0.0.1:$port/input/" \
         "${chrome[@]}" --user-data-dir="$work/input" 2>"$work/input.log" \
         || { cat "$work/input.log" >&2; exit 1; }
-    python3 -I fixtures/browser/still.py "http://127.0.0.1:$port/still/" \
+    python3 -I fixtures/browser/still.py "http://127.0.0.1:$port/still/" "http://127.0.0.1:$port/early/" \
         "${chrome[@]}" --user-data-dir="$work/still" 2>"$work/still.log" \
         || { cat "$work/still.log" >&2; exit 1; }
     python3 -I fixtures/browser/sound.py "http://127.0.0.1:$port/sound/" fixtures/browser/sound.stdout \

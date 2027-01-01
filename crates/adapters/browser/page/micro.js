@@ -183,6 +183,7 @@ async function load() {
       if (cut) notice.hidden = false;
       show();
     },
+    fail,
   });
   put(program);
   // The refresh that `watch` asks for takes the first step.
@@ -217,9 +218,10 @@ function ask() {
 // and any program while the page holds it. The VMs of `Link` do it together.
 function settle() {
   if (!started || over) return;
-  const unseen = document.hidden && (gpu !== undefined || micro.frame_waits());
-  if (still === (held || unseen)) return;
-  still = !still;
+  const draws = gpu || micro.frame_waits();
+  const now = held || (document.hidden && Boolean(draws));
+  if (still === now) return;
+  still = now;
   others.hold(still);
   if (still) micro.hide();
   else goOn();

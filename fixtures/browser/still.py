@@ -1,5 +1,5 @@
-"""still.py URL CHROME...: opens the page of `still.agcb`, whose VMs all write
-letters, hides the page and holds it (`hold-page.html`), and looks that no VM
+"""still.py URL EARLY CHROME...: opens the page of `still.agcb`, whose VMs all write
+letters, and at EARLY that of `early.agcb`, hides the page and holds it (`hold-page.html`), and looks that no VM
 writes meanwhile and that all go on after it."""
 
 import os
@@ -9,7 +9,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from devtools import Page  # noqa: E402
 
-url, *chrome = sys.argv[1:]
+url, early, *chrome = sys.argv[1:]
 page = Page(chrome)
 js = page.js
 # One for each kind of work of the children, and of the first VM.
@@ -138,4 +138,16 @@ writes("another run", *ALL)
 js("hold(true)")
 js("dispatchEvent(new ErrorEvent('error', { message: 'broken' })), 0")
 exits("failed")
+
+# It draws nothing: it goes on in a hidden page, until its first frame.
+opens(early)
+writes("it draws nothing", "c", "F")
+page.hide()
+goes_on("and is hidden", "0", "c", "F")
+js("hold(true)")
+still("hidden and held")
+goes_on("hidden and let go", "hold(false)", "c", "F")
+js("Object.defineProperty(navigator, 'languages', { value: ['xx'] }), 0")
+still("its first frame, hidden")
+goes_on("its first frame, seen", None, "c", "F")
 page.close()

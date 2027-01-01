@@ -483,18 +483,18 @@ the one place that waits. It uses `poll_oneoff` on WASI (a call that waits for
 an event or a time), a light sleep on a board, and `thread::sleep` on a desktop.
 The browser cannot block. So its adapter runs turns for 8 ms at most and gives
 control back to the page, which goes on with a message to itself, with
-`setTimeout` when the program waits, after it painted a frame, or when a picture,
-an answer for `Store` or `Sound`, or an input came. A program that draws gets no
-turn while its page is hidden, and no program gets one while the page around it
-holds it (`hold` of `page/micro.js`). Then the children of `Link` get none
-either, and time goes on, as on Android. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
-it fails the test after too many waits. In a test, a program that sleeps for an
-hour runs in microseconds, because `wait_for` moves the clock. Waiting for
-nothing (no deadline and no input) gives `Err(Stuck)`. The VM rounds
-`Clock::now_ns` down to milliseconds for sleep and wait deadlines. On Linux a
-deferred channel wait of at least 1000 ms starts at the coarse sample plus two
-ticks and 2 ms when available. WASI and QEMU use exact time. It returns
-deadlines in nanoseconds.
+`setTimeout` when the program waits, after it painted a frame, or when a
+picture, an answer for `Store` or `Sound`, or an input came. A program that
+draws gets no turn while its page is hidden, and no program gets one while the
+page around it holds it (`hold` of `page/micro.js`). Then the children of `Link`
+get none either, and time goes on, as on Android. A test's `wait` is
+`FakeHost::wait_for(until_ns)`. It moves the clock, and it fails the test after
+too many waits. In a test, a program that sleeps for an hour runs in
+microseconds, because `wait_for` moves the clock. Waiting for nothing (no
+deadline and no input) gives `Err(Stuck)`. The VM rounds `Clock::now_ns` down to
+milliseconds for sleep and wait deadlines. On Linux a deferred channel wait of
+at least 1000 ms starts at the coarse sample plus two ticks and 2 ms when
+available. WASI and QEMU use exact time. It returns deadlines in nanoseconds.
 Equal deadlines fire in insertion order. The scheduler checks timers after a
 turn and when it runs out of ready tasks. A channel timeout starts at the end of
 the next turn, at the next channel wait, or when the scheduler goes idle.
@@ -760,9 +760,9 @@ the Worker said that nothing more comes. An error of JavaScript or of the module
 ends the VM of its thread, and JavaScript tells `link.crashed` for it, after all
 that the VM told. A child that prints waits until the page has shown it. Each
 Worker holds a Web Lock, which the browser frees when the Worker is gone with no
-event: the page waits for it, and tells `link.crashed`. Only HTTPS and
-`localhost` have these locks, so at the end the page also stops waiting for a
-Worker after 10 seconds.
+event: once it runs, the page waits for it, and tells `link.crashed`. Only HTTPS
+and `localhost` have these locks, so at the end the page also stops waiting for
+a Worker after 10 seconds.
 
 The peer guard in `Links` leaves the pipe on every exit. Keep `Links`
 outside loading and running the VM so a load failure or panic tells the

@@ -21,8 +21,8 @@ export function crash(port, why) {
 }
 
 // `start` is what each Worker needs to run the program, `hear` and `gone` tell
-// the first VM, and `print` takes the output of the others.
-export function workers(start, { hear, gone, print }) {
+// the first VM, `print` takes the output of the others, and `fail` an error here.
+export function workers(start, { hear, gone, print, fail }) {
   const running = new Map();
   let args = [];
   let stopped = () => {};
@@ -66,7 +66,7 @@ export function workers(start, { hear, gone, print }) {
           print(data.text, data.cut);
           worker.postMessage({ shown: true });
         } else if ("kept" in data) {
-          navigator.locks.request(lock, () => lose("the browser ended it"));
+          navigator.locks.request(lock, () => lose("the browser ended it")).catch(fail);
         } else {
           end(peer);
         }

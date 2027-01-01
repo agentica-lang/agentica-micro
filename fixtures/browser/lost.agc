@@ -2,6 +2,7 @@
 # program when one does it only then: `lost-child.js`.
 
 WAIT = 30000
+MANY = 3000
 
 host module Link
   resource Peer
@@ -19,16 +20,38 @@ def show(r: Result[String]) -> Void
   end
 end
 
+# All that the Worker told comes before its end, also to a page that was busy.
+def burst() -> Void
+  peer = Link.start(["burst"], 100000).unwrap!
+  Link.send(peer, "go", WAIT).unwrap!
+  for n in 0...MANY
+    heard = Link.recv(peer, WAIT).unwrap!
+    if heard != "#{n}"
+      puts("#{heard} came in place of #{n}")
+    end
+  end
+  show(Link.recv(peer, WAIT))
+end
+
 def main() -> Void
   case Link.parent()
     some(parent) ->
-      Link.send(parent, "here", WAIT).unwrap!
+      if System.args()[0] == "burst"
+        _ = Link.recv(parent, WAIT)
+        for n in 0...MANY
+          Link.send(parent, "#{n}", WAIT).unwrap!
+        end
+        puts("last words")
+      else
+        Link.send(parent, "here", WAIT).unwrap!
+      end
       _ = Link.recv(parent, WAIT)
     none ->
       peer = Link.start(["lock"], 100).unwrap!
       show(Link.recv(peer, WAIT))
       Link.send(peer, "end", WAIT).unwrap!
       show(Link.recv(peer, WAIT))
+      burst()
       stays = Link.start(["no lock"], 100).unwrap!
       show(Link.recv(stays, WAIT))
       System.exit(6)
