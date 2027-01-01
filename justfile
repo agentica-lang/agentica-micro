@@ -509,12 +509,12 @@ ios PROGRAM SDK="iphonesimulator":
     echo "$app: $(stat -f %z "$app/AgenticaMicro") bytes of code"
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
-# pixels of `shapes`, `letters`, `still` and `scene` of fixtures/ios, and that
-# they go on after the background and a turn. The pictures and the logs stay in
-# target/ios/check. Needs a Mac with Xcode; before Xcode 27 the terminal must be
-# allowed to control the Simulator (System Settings, Accessibility). CI runs it
-# by hand and weekly.
-ios-simulator-check:
+# pixels of `shapes`, `letters`, `still` and `scene` of fixtures/ios, or of
+# PROGRAMS alone, and that they go on after the background and a turn. The
+# pictures and the logs stay in target/ios/check. Needs a Mac with Xcode; before
+# Xcode 27 the terminal must be allowed to control the Simulator (System
+# Settings, Accessibility). CI runs it by hand and weekly.
+ios-simulator-check *PROGRAMS:
     #!/usr/bin/env bash
     set -euo pipefail
     id=org.agentica.micro.sample
@@ -632,6 +632,12 @@ ios-simulator-check:
         done
         kept "$1"
     }
+    # goes_on NAME: a program that has no end, also after the background.
+    goes_on() {
+        check $1
+        if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
+        away $1 goes_on
+    }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
         local log=$out/$1.stderr
@@ -643,39 +649,48 @@ ios-simulator-check:
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
         grep -qx 'ios: the program ended with code 3' "$log"
     }
-    check shapes
-    left_out shapes Texts Text Polygon
-    away shapes over
-    # Nobody draws it again: it is whole, with black around.
-    turn Left
-    picture shapes-side shapes-side
-    turn Right
-    picture shapes-upright shapes
-    MICRO_APP_ORIENTATION=portrait check letters
-    left_out letters
-    turn Left
-    picture letters-kept letters
-    turn Right
-    MICRO_APP_ORIENTATION=landscape check still -side
-    test "$(head -1 "$out/still-side.stdout")" = '874.0 x 402.0'
-    for name in still scene; do
-        check $name
-        if grep '^ios: ' "$out/$name.stderr"; then exit 1; fi
-        away $name goes_on
-        turn Left
-        if [ $name = still ]; then
-            says '874.0 x 402.0' "$out/still.stdout" 1
-            picture still-turned still-side
-            turn Right
-            # And in the background.
-            hide still 3
-            turn Left
-            show still 3
-            says '874.0 x 402.0' "$out/still.stdout" 2
-            sleep 2
-            picture still-turned-hidden still-side
-        fi
-        turn Right
-        picture $name-upright $name
-        kept $name
+    programs={{quote(PROGRAMS)}}
+    for name in ${programs:-shapes letters still scene}; do
+        case $name in
+            shapes)
+                check shapes
+                left_out shapes Texts Text Polygon
+                away shapes over
+                # Nobody draws it again: it is whole, with black around.
+                turn Left
+                picture shapes-side shapes-side
+                turn Right
+                picture shapes-upright shapes ;;
+            letters)
+                MICRO_APP_ORIENTATION=portrait check letters
+                left_out letters
+                turn Left
+                picture letters-kept letters
+                turn Right ;;
+            still)
+                MICRO_APP_ORIENTATION=landscape check still -side
+                test "$(head -1 "$out/still-side.stdout")" = '874.0 x 402.0'
+                goes_on still
+                turn Left
+                says '874.0 x 402.0' "$out/still.stdout" 1
+                picture still-turned still-side
+                turn Right
+                # And in the background.
+                hide still 3
+                turn Left
+                show still 3
+                says '874.0 x 402.0' "$out/still.stdout" 2
+                sleep 2
+                picture still-turned-hidden still-side
+                turn Right
+                picture still-upright still
+                kept still ;;
+            scene)
+                goes_on scene
+                turn Left
+                turn Right
+                picture scene-upright scene
+                kept scene ;;
+            *) echo "no check for $name" >&2; exit 2 ;;
+        esac
     done
