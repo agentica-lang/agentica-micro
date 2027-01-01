@@ -7,6 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use micro_canvas::canvas::Screen;
 use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Refused;
 use micro_canvas::letters::{Measure, Pen};
@@ -23,11 +24,17 @@ static SHOWN: OnceLock<Shown> = OnceLock::new();
 struct Shown {
     window: Window,
     layer: Layer,
-    /// The sides in pixels.
-    size: (u32, u32),
+    /// The pixels in a point.
+    density: f32,
 }
 
 impl Shown {
+    fn pixels(&self) -> (u32, u32) {
+        let (width, height) = Screen::size(&self.window);
+        let pixels = |points: f32| (points * self.density).round() as u32;
+        (pixels(width), pixels(height))
+    }
+
     /// The renderer starts with the first layer and then draws, and with each
     /// other one it draws the last frame again.
     fn give_layer(&'static self) {
@@ -36,7 +43,7 @@ impl Shown {
             pen: || Some(Box::<Letters>::default()),
             refused: Refused::IsLeftOut,
         };
-        let (width, height) = self.size;
+        let (width, height) = self.pixels();
         micro_vulkan::gpu_window(Box::new(self.layer), width, height, &self.window, app);
     }
 }
@@ -51,8 +58,11 @@ struct Layer(*mut c_void);
 // SAFETY: the layer is never let go (`micro_ios_start`), and the count of an
 // object of Objective-C is atomic. The renderer draws in it on its own thread
 // while UIKit places it on the main one: Core Animation keeps its layers sound
-// when several threads call them (`CATransaction.lock`). `main.m` sets the size
-// and the scale before this, and does not touch them again.
+// when several threads call them (`CATransaction.lock`). `drawableSize` is of the
+// renderer alone: MoltenVK sets it with each swapchain, to the bounds that the
+// layer has then. The main thread changes the bounds and tells of it after. Both
+// set `contentsGravity`: MoltenVK with each swapchain, the main thread with each
+// new size.
 unsafe impl Send for Layer {}
 
 // SAFETY: as above, and a shared one is only copied.
@@ -166,11 +176,10 @@ unsafe extern "C" fn micro_ios_start(
     if program.is_null() || length == 0 {
         return log("ios: the program is empty");
     }
-    let pixels = |points: f32| (points * density).round() as u32;
     let shown = Shown {
         window: Window::new((width, height), log),
         layer: Layer(layer),
-        size: (pixels(width), pixels(height)),
+        density,
     };
     if SHOWN.set(shown).is_err() {
         return log("ios: a program runs already");
@@ -204,6 +213,17 @@ unsafe extern "C" fn micro_ios_start(
         }
         micro_vulkan::reset();
     });
+}
+
+/// The layer has another size, in points. The renderer then makes new images and
+/// draws the last frame in them. With no layer it does so when it gets one.
+#[unsafe(no_mangle)]
+extern "C" fn micro_ios_resize(width: f32, height: f32) {
+    let Some(shown) = SHOWN.get() else { return };
+    if shown.window.resize((width, height)) {
+        let (width, height) = shown.pixels();
+        micro_vulkan::gpu_resize(width, height);
+    }
 }
 
 /// The app goes to the background, or comes back. There iOS refuses the work of

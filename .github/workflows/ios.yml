@@ -23,8 +23,9 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-26, xcode-27]
+        programs: [shapes letters, still scene]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -40,10 +41,11 @@ jobs:
 
       # Not signed, so no phone takes it: it shows that it links.
       - name: Build the app for a phone
+        if: matrix.programs == 'shapes letters'
         run: just ios fixtures/ios/scene.agcb iphoneos
 
       - name: Run the programs in the simulator
-        run: just ios-simulator-check
+        run: just ios-simulator-check ${{ matrix.programs }}
 
       - name: Crash reports
         if: failure()
@@ -52,5 +54,5 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: simulator-${{ matrix.runner }}
+          name: simulator-${{ matrix.runner }}-${{ matrix.programs }}
           path: target/ios/check

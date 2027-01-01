@@ -1056,7 +1056,8 @@ than from this page. The conventions a listing cannot show:
   page shows (`.stdout`, `.stderr`, and `.pixels` for a picture), `input`, with
   its touches and keys in `input.py`, and `bench`, which shows its own numbers.
 - `fixtures/ios/` has the programs that the app shows in the simulator, with the
-  `.pixels` of each picture, and `parked`, for the tests of the run.
+  `.pixels` of each picture (`-side` for a phone on its side), and `parked`, for
+  the tests of the run.
 - `fixtures/profile/` is what the test of the profile runs; `counts.folded` is
   what the pinned C VM writes.
 - `fixtures/bench/` holds the benchmark programs: short, each with one kind of

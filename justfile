@@ -460,6 +460,14 @@ ios PROGRAM SDK="iphonesimulator":
     set -euo pipefail
     program=$(cd {{quote(invocation_directory())}} && realpath {{quote(PROGRAM)}})
     test -f "$program"
+    # As `scripts/android/settings.agc` has it.
+    way=${MICRO_APP_ORIENTATION:-any}
+    case $way in
+        any) sides='Portrait LandscapeLeft LandscapeRight' ;;
+        landscape) sides='LandscapeLeft LandscapeRight' ;;
+        portrait) sides=Portrait ;;
+        *) echo "MICRO_APP_ORIENTATION is not any, landscape or portrait: $way" >&2; exit 2 ;;
+    esac
     sdk={{quote(SDK)}}
     case $sdk in
         iphonesimulator) target=aarch64-apple-ios-sim suffix=-simulator slice=ios-arm64_x86_64-simulator ;;
@@ -493,16 +501,20 @@ ios PROGRAM SDK="iphonesimulator":
         -framework CoreGraphics -framework CoreText -framework IOSurface -Wl,-dead_strip -o "$app/AgenticaMicro"
     xcrun strip -x "$app/AgenticaMicro"
     cp crates/adapters/ios/app/Info.plist "$app/"
+    plutil -replace UISupportedInterfaceOrientations \
+        -json "[$(printf '"UIInterfaceOrientation%s",' $sides | sed 's/,$//')]" "$app/Info.plist"
     cp "$program" "$app/program.agcb"
     cp "$vulkan/LICENSE" "$app/MoltenVK-LICENSE.txt"
     if [ $sdk = iphonesimulator ]; then codesign --force --sign - "$app"; fi
     echo "$app: $(stat -f %z "$app/AgenticaMicro") bytes of code"
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
-# pixels of `shapes`, `letters`, `still` and `scene` of fixtures/ios, and that
-# they go on after the background. The pictures and the logs stay in
-# target/ios/check. Needs a Mac with Xcode; CI runs it by hand and weekly.
-ios-simulator-check:
+# pixels of `shapes`, `letters`, `still` and `scene` of fixtures/ios, or of
+# PROGRAMS alone, and that they go on after the background and a turn. The
+# pictures and the logs stay in target/ios/check. Needs a Mac with Xcode; before
+# Xcode 27 the terminal must be allowed to control the Simulator (System
+# Settings, Accessibility). CI runs it by hand and weekly.
+ios-simulator-check *PROGRAMS:
     #!/usr/bin/env bash
     set -euo pipefail
     id=org.agentica.micro.sample
@@ -513,32 +525,78 @@ ios-simulator-check:
     trap 'xcrun simctl delete "$device"' EXIT
     # It starts while the app builds.
     xcrun simctl boot "$device"
-    # check NAME: runs the program until it says `shown` and compares a picture.
+    # turn Left|Right: no `simctl` turns it. Xcode 27 has a command that does, and
+    # before it the menu of the Simulator. It does not wait for the turn to end.
+    turn() {
+        if [ -d "$(xcode-select -p)/Applications/Simulator.app" ]; then
+            open -a Simulator --args -CurrentDeviceUDID "$device"
+            # The app needs its time to have the phone in a window, and a menu.
+            osascript -e 'tell application "Simulator" to activate' \
+                -e "set itemName to \"Rotate $1\"" \
+                -e 'tell application "System Events"' \
+                -e 'repeat 60 times' \
+                -e 'try' \
+                -e 'tell process "Simulator"' \
+                -e 'set isReady to (exists window 1) and (exists menu item itemName of menu "Device" of menu bar 1)' \
+                -e 'end tell' \
+                -e 'on error' \
+                -e 'set isReady to false' \
+                -e 'end try' \
+                -e 'if isReady then exit repeat' \
+                -e 'delay 1' \
+                -e 'end repeat' \
+                -e 'tell process "Simulator" to click menu item itemName of menu "Device" of menu bar 1' \
+                -e 'end tell'
+        elif [ $1 = Left ]; then
+            xcrun devicectl device orientation rotate --device "$device" left
+        else
+            xcrun devicectl device orientation rotate --device "$device" right
+        fi
+    }
+    # check NAME [SIDE]: runs the program until it says `shown` and compares a
+    # picture. The files have the SIDE in their name.
     check() {
         just ios "fixtures/ios/$1.agcb"
+        set -- "$1${2-}"
         xcrun simctl bootstatus "$device"
         xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
         # The number of the process.
         app=$(xcrun simctl launch --terminate-running-process \
             --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id)
-        for _ in $(seq 60); do
-            ! grep -qx shown "$out/$1.stdout" || break
-            sleep 1
-        done
-        sleep 2
-        picture "$1"
+        says shown "$out/$1.stdout" 1
+        picture "$1" "$1"
         cat "$out/$1.stdout"
         grep -v '^[[:space:]]' "$out/$1.stderr"
-        grep -qx shown "$out/$1.stdout"
         grep -qxF 'vulkan: presenting Canvas (FIFO)' "$out/$1.stderr"
         # One that crashed has no number of a process.
         xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
         grep -E "^[0-9]+[[:space:]].*$id" "$out/$1.apps"
     }
-    # picture NAME [WHEN]: takes one and compares its pixels.
+    # picture FILE PIXELS: takes it again until it matches, for 60 seconds, as a
+    # slow machine may still be in the middle of a turn. The last one stays. It
+    # proves nothing where the picture before matches too: wait for a sign first.
     picture() {
-        xcrun simctl io "$device" screenshot "$out/$1${2-}.png"
-        python3 -I fixtures/browser/pixels.py "$out/$1${2-}.png" "fixtures/ios/$1.pixels"
+        local from=$SECONDS try=1
+        until matches "$1" "$2" 2> "$out/$1.wrong"; do
+            if [ $((SECONDS - from)) -ge 60 ]; then
+                cat "$out/$1.wrong" >&2
+                echo "$1.png is not as $2.pixels in $try tries, $((SECONDS - from)) seconds" >&2
+                return 1
+            fi
+            try=$((try + 1))
+            sleep 1
+        done
+        rm "$out/$1.wrong"
+        echo "$1.png is as $2.pixels, try $try"
+    }
+    # No `set -e` in here, as `until` calls it.
+    matches() {
+        xcrun simctl io "$device" screenshot "$out/$1.png" || return 1
+        # Before Xcode 27 the picture of a phone on its side is on its side too.
+        if [[ $2 = *-side ]] && sips -g pixelHeight "$out/$1.png" | grep -q ': 2622$'; then
+            sips --rotate 270 "$out/$1.png" > /dev/null || return 1
+        fi
+        python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$2.pixels"
     }
     # lines TEXT FILE
     lines() {
@@ -546,7 +604,7 @@ ios-simulator-check:
     }
     # says TEXT FILE COUNT: waits until it has the line so many times.
     says() {
-        for _ in $(seq 30); do
+        for _ in $(seq 90); do
             ! test "$(lines "$1" "$2")" -ge "$3" || return 0
             sleep 1
         done
@@ -562,49 +620,143 @@ ios-simulator-check:
         done
         xcrun simctl launch "$@"
     }
-    # away NAME goes_on|over: twice, another app comes to the front and then this
-    # one, the same process. While it is hidden it draws nothing and says nothing.
+    # hide NAME TIME and show NAME TIME: another app comes to the front, and then
+    # this one, the same process.
+    hide() {
+        launch "$device" com.apple.Preferences
+        says 'ios: hidden' "$out/$1.stderr" $2 || { not_hidden "$1" >&2; return 1; }
+    }
+    # not_hidden NAME: what is in front, with a picture, and what the system said.
+    not_hidden() {
+        if matches "$1-front" "$1"; then
+            echo "in front: $1, so the other app did not come yet"
+        else
+            echo "in front: not $1, see $1-front.png"
+        fi
+        xcrun simctl spawn "$device" launchctl list | grep UIKitApplication || true
+        xcrun simctl spawn "$device" log show --last 3m --style compact --predicate \
+            "process == 'AgenticaMicro' OR eventMessage CONTAINS '$id' OR eventMessage CONTAINS 'com.apple.Preferences'" \
+            > "$out/$1-front.log" || true
+        echo "$1 says 'ios: hidden' $(lines 'ios: hidden' "$out/$1.stderr") times by now"
+    }
+    show() {
+        test "$(launch "$device" $id)" = "$app"
+        says 'ios: visible again' "$out/$1.stderr" $2
+        # On the way iOS shows its own picture of the app, which would match too, and
+        # nothing tells when it is gone. This is not for a slow machine: without it
+        # no good app fails.
+        sleep 2
+    }
+    # other NAME TIME: an app that may turn comes to the front, over NAME. It says
+    # its size, so it tells when the phone has turned, which NAME cannot.
+    other() {
+        local app=target/ios/iphonesimulator/AgenticaMicro.app
+        MICRO_APP_ORIENTATION=any just ios fixtures/ios/still.agcb
+        plutil -replace CFBundleIdentifier -string $id.other $app/Info.plist
+        codesign --force --sign - $app
+        xcrun simctl install "$device" $app
+        launch --stdout="$out/other-$1.stdout" "$device" $id.other
+        says shown "$out/other-$1.stdout" 1
+        says 'ios: hidden' "$out/$1.stderr" $2
+    }
+    # kept NAME: the renderer lost nothing.
+    kept() {
+        if grep -E '^vulkan: (Canvas fallback|[A-Z][a-z]+ again)' "$out/$1.stderr"; then exit 1; fi
+    }
+    # away NAME goes_on|over: twice. While it is hidden it draws nothing and says
+    # nothing.
     away() {
         local log=$out/$1.stderr said=$out/$1.stdout drawn=1 before
         for time in 1 2; do
-            launch "$device" com.apple.Preferences
-            says 'ios: hidden' "$log" $time
-            # The turn that was on its way may end.
-            sleep 1
-            before=$(lines shown "$said")
-            sleep 4
+            hide "$1" $time
+            # The turn that was on its way may end, so it has three tries.
+            for _ in 1 2 3; do
+                before=$(lines shown "$said")
+                sleep 4
+                test "$(lines shown "$said")" != "$before" || break
+            done
             test "$(lines shown "$said")" = "$before"
             test "$(lines 'vulkan: presenting Canvas (FIFO)' "$log")" = $drawn
-            test "$(launch "$device" $id)" = "$app"
-            says 'ios: visible again' "$log" $time
+            show "$1" $time
             if [ $2 = goes_on ]; then
                 drawn=$((drawn + 1))
                 says 'vulkan: presenting Canvas (FIFO)' "$log" $drawn
                 says shown "$said" $((before + 2))
             fi
-            sleep 2
-            picture "$1" "-back-$time"
+            picture "$1-back-$time" "$1"
         done
-        if grep -E '^vulkan: (Canvas fallback|[A-Z][a-z]+ again)' "$log"; then exit 1; fi
+        kept "$1"
+    }
+    # goes_on NAME: a program that has no end, also after the background.
+    goes_on() {
+        check $1
+        if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
+        away $1 goes_on
     }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
         local log=$out/$1.stderr
+        says 'ios: the program ended with code 3' "$log" 1
         shift
         for why; do
             test "$(grep -cxF "vulkan: Canvas leaves out what it cannot draw ($why)" "$log")" = 1
         done
         test "$(grep -c 'leaves out' "$log")" = $#
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
-        grep -qx 'ios: the program ended with code 3' "$log"
     }
-    check shapes
-    left_out shapes Texts Text Polygon
-    away shapes over
-    check letters
-    left_out letters
-    for name in still scene; do
-        check $name
-        if grep '^ios: ' "$out/$name.stderr"; then exit 1; fi
-        away $name goes_on
+    programs={{quote(PROGRAMS)}}
+    for name in ${programs:-shapes letters still scene}; do
+        case $name in
+            shapes)
+                check shapes
+                left_out shapes Texts Text Polygon
+                away shapes over
+                # Nobody draws it again: it is whole, with black around.
+                turn Left
+                picture shapes-side shapes-side
+                turn Right
+                picture shapes-upright shapes ;;
+            letters)
+                MICRO_APP_ORIENTATION=portrait check letters
+                left_out letters
+                turn Left
+                # Its picture is the same before and after the turn.
+                other letters 1
+                says '874.0 x 402.0' "$out/other-letters.stdout" 1
+                show letters 1
+                picture letters-kept letters
+                launch "$device" $id.other
+                upright=$(lines '402.0 x 874.0' "$out/other-letters.stdout")
+                turn Right
+                says '402.0 x 874.0' "$out/other-letters.stdout" $((upright + 1))
+                xcrun simctl uninstall "$device" $id.other ;;
+            still)
+                MICRO_APP_ORIENTATION=landscape check still -side
+                test "$(head -1 "$out/still-side.stdout")" = '874.0 x 402.0'
+                goes_on still
+                turn Left
+                says '874.0 x 402.0' "$out/still.stdout" 1
+                picture still-turned still-side
+                turn Right
+                says '402.0 x 874.0' "$out/still.stdout" 2
+                # And in the background.
+                other still 3
+                turn Left
+                says '874.0 x 402.0' "$out/other-still.stdout" 1
+                show still 3
+                xcrun simctl uninstall "$device" $id.other
+                says '874.0 x 402.0' "$out/still.stdout" 2
+                picture still-turned-hidden still-side
+                turn Right
+                picture still-upright still
+                kept still ;;
+            scene)
+                goes_on scene
+                turn Left
+                picture scene-side scene-side
+                turn Right
+                picture scene-upright scene
+                kept scene ;;
+            *) echo "no check for $name" >&2; exit 2 ;;
+        esac
     done

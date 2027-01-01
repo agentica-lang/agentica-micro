@@ -93,9 +93,20 @@ draws. So a text or a polygon that it cannot draw is left out of the frame, as i
 the browser, with one line in the log for each kind. A frame that it refuses for
 another reason, such as an image it does not hold, is dropped, with one line and
 the reason in the next one. A clear with an alpha is drawn over what the frame
-has, which starts black; Java draws it over the frame before. The app is upright,
-with one size. Built with the SDK of iOS 27, it does not start without the scene
-manifest of `Info.plist`.
+has, which starts black; Java draws it over the frame before. Built with the SDK
+of iOS 27, the app does not start without the scene manifest of `Info.plist`.
+
+`MICRO_APP_ORIENTATION` says how `just ios` lets the app turn, with the words of
+Android, but it is never upside down: there `portrait` is either way up. The
+program has the whole screen, also under the camera, as with Android 15 and
+later (before, Android leaves black beside it). The status bar is hidden, and
+the home indicator hides itself. A turn is a new size of the view, which goes
+first to `Window`, for `Event.Resize`, and then to the renderer, which makes new
+images and draws the last frame in them, by the points of the old size, until
+the program draws. Fingers stay down unless iOS takes them. `drawableSize` is of
+the renderer's thread alone, as MoltenVK sets it with each swapchain, to the
+bounds that the layer has then. The picture of a program that is over stays
+whole in the middle, with black around, as nobody draws it again.
 
 In the background iOS refuses the work of the GPU, MoltenVK then loses its
 device, and a second loss within 10 seconds ends the program. So
@@ -134,11 +145,15 @@ buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 `just ios-simulator-check` runs `shapes`, `letters`, `still` and `scene` of
 `fixtures/ios/` in a simulator that it makes and deletes, and compares pixels of
 the pictures; `ios.yml` does it by hand and weekly. It hides all but `letters`
-twice behind another app. The simulator does not refuse the work of a hidden app
-but leaves its frames waiting, so to see it refused needs `App::faults`, and a
-count of the frames shows no fault. Nothing there touches the
-screen: the tests on the PC start at `Window::touch`. For a new picture look at
-it first, then write its `.pixels`, for a text inside its thick strokes. The
+twice behind another app. It turns the phone too, with `devicectl`, or before
+Xcode 27 with the menu of the Simulator. A picture is taken again until it
+matches, for 60 seconds. That shows nothing where the picture must not change,
+so for `letters`, which stays upright, an app that may turn opens over it first
+and must get the size of a phone on its side. The simulator does not refuse the
+work of a hidden app but leaves its frames waiting, so to see it refused needs
+`App::faults`, and a count of the frames shows no fault. Nothing there touches
+the screen: the tests on the PC start at `Window::touch`. For a new picture look
+at it first, then write its `.pixels`, for a text inside its thick strokes. The
 place of a pixel is that of an iPhone 17, with 3 in each point.
 
 ## ESP32-S3

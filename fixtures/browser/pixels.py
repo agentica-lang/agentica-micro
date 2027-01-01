@@ -22,9 +22,16 @@ def rows(png: bytes) -> tuple[list[bytes], int]:
         at += 12 + length
     raw, wide = zlib.decompress(data), width * size
     done = [bytes(wide)]
+    low = int.from_bytes(b"\x7f" * wide, "big")
     for start in range(0, len(raw), wide + 1):
         kind, row = raw[start], bytearray(raw[start + 1 : start + 1 + wide])
         above = done[-1]
+        if kind == 2:
+            # Most rows: all bytes at once, with no carry from one to the next.
+            a, b = int.from_bytes(row, "big"), int.from_bytes(above, "big")
+            added = ((a & low) + (b & low)) ^ ((a ^ b) & ~low)
+            done.append(added.to_bytes(wide, "big"))
+            continue
         for i in range(wide):
             left, corner = (row[i - size], above[i - size]) if i >= size else (0, 0)
             guess = left + above[i] - corner
