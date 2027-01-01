@@ -3,7 +3,8 @@
 //! in it (`fingers`), a `frame` as words, the `image`s and the `layer`s in it,
 //! and what a GPU draws of it (`gpu`), with its texts (`letters`). Also `Scene`
 //! (`boards/android/scene.agc`, `scene`), with its `mesh` format and the
-//! arithmetic of `space`, and the table of `AndroidCanvas`. An adapter has the screen and the renderer.
+//! arithmetic of `space`, and the table of `AndroidCanvas`. An adapter has the
+//! screen and the renderer.
 
 #![forbid(unsafe_code)]
 

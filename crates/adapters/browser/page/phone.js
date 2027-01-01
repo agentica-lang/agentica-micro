@@ -8,7 +8,8 @@ export function openUrl(url) {
   const scheme = /^([a-z][a-z0-9+.-]*):/.exec(url)?.[1];
   if (!scheme || NOT_LINKS.has(scheme)) return;
   try {
-    open(url, "_blank", "noopener");
+    // A text such as `https:a` would be of this site.
+    open(new URL(url).href, "_blank", "noopener");
   } catch {
     // It is no URL.
   }

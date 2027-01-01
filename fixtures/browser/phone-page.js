@@ -2,7 +2,7 @@
 // and the user has other languages each time.
 const say = (...what) => document.querySelector("#output").append(`${what.join(" ")}\n`);
 const has = (on, name, value) => Object.defineProperty(on, name, { value });
-globalThis.open = (url, ...how) => say("open", new URL(url).href, ...how);
+globalThis.open = (url, ...how) => say("open", new URL(url, document.baseURI).href, ...how);
 has(navigator, "share", async ({ text }) => say("share", text));
 has(navigator, "vibrate", (ms) => say("vibrate", ms));
 has(navigator, "clipboard", { writeText: async (text) => say("copy", text) });

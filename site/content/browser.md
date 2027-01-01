@@ -56,8 +56,8 @@ any web server can serve them.
 - `AndroidCanvas.keyboard` does nothing.
 - There are no widgets. A program of the UI kit starts, and its first tree fails
   with `RUNTIME-HOST`.
-- A program that calls `Sound` or `Gamepad` does not start: the page shows
-  `invalid bytecode: unknown builtin` and the name of the call.
+- A program that calls `Sound`, `Gamepad` or `NetRandom` does not start: the page
+  shows `invalid bytecode: unknown builtin` and the name of the call.
 
 ## Store
 
@@ -92,7 +92,9 @@ What the browser lacks or refuses does nothing, as on a phone.
 - `language` is the first language of the browser, written as on Android. Chinese
   has its script: `zh-Hant-TW` for the `zh-TW` of a browser.
 - `open_url` opens another tab. Browsers block it, and `share_text`, without a
-  touch or a key just before. A link starts with its scheme in small letters;
+  touch or a key just before. By the rules of browsers a touch counts once the
+  finger is lifted, so a call on `Event.Up` is safer than one on `Event.Down`.
+  Safari was not tried. A link starts with its scheme in small letters;
   `javascript:`, `data:`, `blob:`, `file:` and `about:` never open.
 - `share_text` and `clipboard_set` need HTTPS or `localhost`, and not every
   browser can share or vibrate.

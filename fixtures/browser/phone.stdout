@@ -1,6 +1,7 @@
 open https://example.com/?q=%C3%B1 _blank noopener
 open mailto:a@example.com _blank noopener
 open market:x _blank noopener
+open http://page.html/ _blank noopener
 share shared 😀
 copy copied
 
@@ -15,7 +16,7 @@ only the first VM has Phone
    |            ^^^^^^^^^^^^^^^^
   = stack, innermost first:
     child at phone.agc:42:12
-    main at phone.agc:96:16
+    main at phone.agc:102:16
 phone.agc:42:12 error[RUNTIME-HOST]
 phone.agc:44:12 error[RUNTIME-HOST]
 only the first VM has the screen
@@ -24,7 +25,7 @@ only the first VM has the screen
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
   = stack, innermost first:
     child at phone.agc:44:12
-    main at phone.agc:96:16
+    main at phone.agc:102:16
 phone.agc:44:12 error[RUNTIME-HOST]
 phone.agc:46:12 error[RUNTIME-HOST]
 only the first VM has the screen
@@ -33,64 +34,64 @@ only the first VM has the screen
    |            ^^^^^^^^^^^^^^^^^
   = stack, innermost first:
     child at phone.agc:46:12
-    main at phone.agc:96:16
+    main at phone.agc:102:16
 phone.agc:46:12 error[RUNTIME-HOST]
 a mesh, available: false
-phone.agc:69:12 error[RUNTIME-HOST] in a task
+phone.agc:75:12 error[RUNTIME-HOST] in a task
 3D needs Vulkan: draw only when `Scene.available()` is true
 
-69 |       puts(Scene.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE))
+75 |       puts(Scene.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE))
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = stack, innermost first:
-    block at phone.agc:69:12
-    task spawned at phone.agc:68:5
-phone.agc:72:12 error[RUNTIME-HOST] in a task
-3D needs Vulkan: draw only when `Scene.available()` is true
-
-72 |       puts(Scene.part(1, mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE))
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = stack, innermost first:
-    block at phone.agc:72:12
-    task spawned at phone.agc:71:5
-phone.agc:75:11 error[RUNTIME-HOST] in a task
-the bytes of a mesh do not have the length that its counts give
-
-75 |       _ = Scene.mesh(Bytes.from_list([3, 0, 0, 0]).unwrap!)
-   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = stack, innermost first:
-    block at phone.agc:75:11
+    block at phone.agc:75:12
     task spawned at phone.agc:74:5
 phone.agc:78:12 error[RUNTIME-HOST] in a task
-a page has no widgets of Android: draw with `Canvas`
+3D needs Vulkan: draw only when `Scene.available()` is true
 
-78 |       puts(AndroidCanvas.tree(0))
-   |            ^^^^^^^^^^^^^^^^^^^^^
+78 |       puts(Scene.part(1, mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE))
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = stack, innermost first:
     block at phone.agc:78:12
     task spawned at phone.agc:77:5
-phone.agc:81:12 error[RUNTIME-HOST] in a task
+phone.agc:81:11 error[RUNTIME-HOST] in a task
+the bytes of a mesh do not have the length that its counts give
+
+81 |       _ = Scene.mesh(Bytes.from_list([3, 0, 0, 0]).unwrap!)
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:81:11
+    task spawned at phone.agc:80:5
+phone.agc:84:12 error[RUNTIME-HOST] in a task
 a page has no widgets of Android: draw with `Canvas`
 
-81 |       puts(AndroidCanvas.same_tree(0))
+84 |       puts(AndroidCanvas.tree(0))
+   |            ^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:84:12
+    task spawned at phone.agc:83:5
+phone.agc:87:12 error[RUNTIME-HOST] in a task
+a page has no widgets of Android: draw with `Canvas`
+
+87 |       puts(AndroidCanvas.same_tree(0))
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
   = stack, innermost first:
-    block at phone.agc:81:12
-    task spawned at phone.agc:80:5
-phone.agc:84:7 error[RUNTIME-HOST] in a task
+    block at phone.agc:87:12
+    task spawned at phone.agc:86:5
+phone.agc:90:7 error[RUNTIME-HOST] in a task
 a page has no widgets of Android: draw with `Canvas`
 
-84 |       AndroidCanvas.widget(0, 0, 0, 0, [])
+90 |       AndroidCanvas.widget(0, 0, 0, 0, [])
    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = stack, innermost first:
-    block at phone.agc:84:7
-    task spawned at phone.agc:83:5
-phone.agc:87:7 error[RUNTIME-HOST] in a task
+    block at phone.agc:90:7
+    task spawned at phone.agc:89:5
+phone.agc:93:7 error[RUNTIME-HOST] in a task
 a vibration is 0 to 10000 ms
 
-87 |       Phone.vibrate(10001)
+93 |       Phone.vibrate(10001)
    |       ^^^^^^^^^^^^^^^^^^^^
   = stack, innermost first:
-    block at phone.agc:87:7
-    task spawned at phone.agc:86:5
+    block at phone.agc:93:7
+    task spawned at phone.agc:92:5
 7 tasks failed
-7 task crashes were not observed; first: task crashed: RUNTIME-HOST at phone.agc:69:12: 3D needs Vulkan: draw only when `Scene.available()` is true
+7 task crashes were not observed; first: task crashed: RUNTIME-HOST at phone.agc:75:12: 3D needs Vulkan: draw only when `Scene.available()` is true

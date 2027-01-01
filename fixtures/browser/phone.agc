@@ -18,7 +18,7 @@ def open_urls() -> Void
   for url in [
     "https://example.com/?q=ñ", "mailto:a@example.com", "market:x", "javascript:a", "JavaScript:a",
     " javascript:a", "java\tscript:a", "data:text/html,a", "blob:a", "file:///a", "about:blank",
-    "page.html", "//example.com", "https://",
+    "page.html", "//example.com", "https://", "http:page.html",
   ]
     Phone.open_url(url)
   end
@@ -60,7 +60,13 @@ end
 def draw() -> Void
   numbers = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 63, 255, 128, 0, 255]
   bytes = [3, 0, 0, 0, 3, 0, 0, 0] + [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] + numbers + [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] + numbers
-  mesh = Scene.mesh(Bytes.from_list(bytes + [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] + numbers + [0, 0, 1, 0, 2, 0]).unwrap!)
+  data = Bytes.from_list(bytes + [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] + numbers + [0, 0, 1, 0, 2, 0]).unwrap!
+  # One more than may live at a time.
+  for _ in 0...257
+    _ = Scene.mesh(data)
+    Task.sleep(0)
+  end
+  mesh = Scene.mesh(data)
   Scene.camera(0.0, 2.0, 6.0, 0.0, 0.0, 0.0, 60.0)
   Scene.light(0.0, -1.0, -1.0, WHITE, WHITE)
   puts("a mesh, available: #{Scene.available()}")
