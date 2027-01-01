@@ -560,7 +560,7 @@ extern "C" fn touch(kind: usize, pointer: i32, x: f32, y: f32) -> bool {
     heap::host_io(|| WINDOW.get().is_some_and(touch))
 }
 
-/// The page is not seen any more.
+/// The program stands still from now on: the page is hidden, or holds it.
 #[unsafe(no_mangle)]
 extern "C" fn hide() {
     if let Some(window) = WINDOW.get() {

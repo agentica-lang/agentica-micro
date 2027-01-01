@@ -14,6 +14,8 @@ let cut = false;
 // The texts that the page did not show yet: the program waits for it, or one
 // that only prints would fill the memory.
 let unshown = 0;
+// As the page is.
+let still = false;
 let over = false;
 
 const bytes = (at, length) => new Uint8Array(micro.memory.buffer, at, length);
@@ -54,7 +56,17 @@ function put(what) {
   bytes(room, what.length).set(what);
 }
 
-function start({ module, program, args, room, slice: length }) {
+// It is free again once this Worker is gone, also when nothing tells that.
+function keep(lock) {
+  const kept = () => {
+    postMessage({ kept: true });
+    return new Promise(() => {});
+  };
+  navigator.locks.request(lock, kept).catch(() => {});
+}
+
+function start({ module, program, args, room, lock, slice: length }) {
+  if (lock) keep(lock);
   const names = WebAssembly.Module.imports(module).map(({ name }) => name);
   const calls = Object.fromEntries(names.map((name) => [name, page[name] ?? missing(name)]));
   micro = new WebAssembly.Instance(module, { page: calls }).exports;
@@ -75,7 +87,7 @@ function end() {
 }
 
 const { goOn } = slices(() => {
-  if (over || unshown > 0) return;
+  if (over || still || unshown > 0) return;
   const wait = micro.turn(slice);
   flush();
   if (wait >= 0) return wait;
@@ -89,6 +101,9 @@ onmessage = ({ data }) => {
   } else if (data.shown) {
     unshown -= 1;
     goOn();
+  } else if ("still" in data) {
+    still = data.still;
+    if (!still) goOn();
   } else if (data.stop) {
     // The program may have news of the end: a turn that waits takes it, and the
     // next one uses it.

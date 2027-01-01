@@ -94,7 +94,8 @@ no renderer for it, `Scene` of `micro-canvas` is never `available`.
 
 `page/workers.js` starts the children of `Link` and `page/child.js` is one: a
 Worker with the same module, where the calls of the screen throw. What they tell
-is in `Told` of `micro-link`, by its `Told::number`.
+is in `Told` of `micro-link`, by its `Told::number`. `settle` of `micro.js` is
+the one place that says whether the VMs stand still, and tells the children.
 
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
 and `just browser-check` compares what the page shows in a headless Chrome: the
@@ -104,7 +105,9 @@ browser, pixels of
 `fixtures/browser/scene.agc`, and what `fixtures/browser/input.agc` hears when
 `input.py` touches and types through the DevTools protocol (`devtools.py`).
 `sound.py` does the same with `fixtures/browser/sound.agc`, and reads which tones
-go to the speakers from an `AnalyserNode`; the browser is mute.
+go to the speakers from an `AnalyserNode`; the browser is mute. `still.py` hides
+the page of `still.agc` behind another tab, or holds it, and looks that no VM
+writes, and that of `early.agc`, which draws nothing until its page is hidden.
 `fixtures/browser/bench.agcb` shows the frames a second of more and more shapes.
 The output is in the page, over the lower part of the picture if there is one,
 its last 1 MiB, and the exit code in `data-exit` of `#output`, or `failed` when

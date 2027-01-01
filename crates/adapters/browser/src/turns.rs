@@ -19,7 +19,8 @@ use crate::store::Store;
 pub enum Next {
     /// Goes on after the other work of the page, in so many nanoseconds, or
     /// when a frame was painted, a picture, an answer for `Store` or `Sound`, an
-    /// input or news of another VM came, or the page is seen again.
+    /// input or news of another VM came, or the page is seen again or lets the
+    /// program go on.
     After(u64),
     /// The program ended with this exit code.
     Over(i32),

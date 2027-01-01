@@ -1,0 +1,6 @@
+<!-- For `still.py` and `sound.py`: the page around the program holds it. -->
+<script type="module">
+  import { hold } from "./micro.js";
+  globalThis.hold = hold;
+  if (location.hash === "#held") hold(true);
+</script>
