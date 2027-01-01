@@ -24,6 +24,7 @@ def main() -> Void
     2 -> share()
     3 -> leave()
     8 -> paste(copied)
+    9 -> share()
     _ -> Phone.open_url(LINKS[step - 4])
   end
   while true

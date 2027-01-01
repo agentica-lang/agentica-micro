@@ -746,18 +746,37 @@ ios-simulator-check *PROGRAMS:
     language() {
         xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$1"
     }
-    # press NAME AT: a click in the middle of the phone, at a part of the height of
-    # the window of the Simulator, which Xcode 27 has not.
+    # press FROM [TO]: the mouse in the middle of the phone, at a part of the height
+    # of the window of the Simulator, which Xcode 27 has not. `click at` of System
+    # Events does not reach the phone.
     presses=$([ -d "$(xcode-select -p)/Applications/Simulator.app" ] && echo yes || true)
     press() {
         open -a Simulator --args -CurrentDeviceUDID "$device"
-        osascript -e 'tell application "Simulator" to activate' \
-            -e 'tell application "System Events" to tell process "Simulator"' \
-            -e 'repeat 60 times' -e 'if exists window 1 then exit repeat' -e 'delay 1' -e 'end repeat' \
-            -e 'delay 1' \
-            -e 'set {x, y} to position of window 1' -e 'set {w, h} to size of window 1' \
-            -e "click at {x + w div 2, y + (round (h * $2))}" -e 'return {x, y, w, h}' -e 'end tell'
-        screencapture -x "$out/$1-window.png"
+        osascript -e 'tell application "Simulator" to activate' -e 'delay 1'
+        osascript -l JavaScript \
+            -e 'ObjC.import("CoreGraphics")' \
+            -e 'const all = Application("System Events").processes["Simulator"].windows' \
+            -e 'for (let i = 0; i < 60 && all.length === 0; i++) delay(1)' \
+            -e 'const [x, y] = all[0].position(), [w, h] = all[0].size()' \
+            -e 'const mouse = (kind, part) => {' \
+            -e 'const at = $.CGPointMake(x + w / 2, y + h * part)' \
+            -e '$.CGEventPost(0, $.CGEventCreateMouseEvent($(), kind, at, 0)); delay(0.05) }' \
+            -e "const from = $1, to = ${2:-$1}" \
+            -e 'mouse(5, from); mouse(1, from)' \
+            -e 'for (let i = 1; i <= 10 && from !== to; i++) mouse(6, from + (to - from) * i / 10)' \
+            -e 'mouse(2, to)'
+    }
+    # asked COUNT: waits until iOS says that it asks for a paste so many times.
+    asked() {
+        local times=0
+        for _ in $(seq 30); do
+            times=$(xcrun simctl spawn "$device" log show --last 10m --style compact --predicate \
+                "process == 'pasted' AND eventMessage CONTAINS 'Prompting'" | grep -c 'Prompting\.' || true)
+            test "$times" -lt "$1" || break
+            sleep 1
+        done
+        echo "iOS asked $times times"
+        test "$times" = "$1"
     }
     # goes_on_saying NAME: the program is not stuck.
     goes_on_saying() {
@@ -856,14 +875,6 @@ ios-simulator-check *PROGRAMS:
                 says 'step 2 in zh-Hans-CN' "$out/phone-shares.stdout" 1
                 picture phone-shares phone-sheet
                 goes_on_saying phone-shares
-                if [ "$presses" ]; then
-                    for time in 1 2; do
-                        press phone-shares 0.25
-                        says 'ios: a share sheet closes' "$out/phone-shares.stderr" $time
-                        picture phone-shares-$time phone-sheet
-                    done
-                    goes_on_saying phone-shares
-                fi
                 start phone-leaves
                 says 'ios: a link opens' "$out/phone-leaves.stderr" 1
                 says 'ios: hidden' "$out/phone-leaves.stderr" 1
@@ -899,30 +910,35 @@ ios-simulator-check *PROGRAMS:
                     hide phone-pastes 1
                     test "$(launch "$device" $id)" = "$app"
                     picture phone-pastes-back phone-question
-                    press phone-pastes 0.659
+                    press 0.656
                     says 'clipboard some("of another app")' "$out/phone-pastes.stdout" 1
                     printf 'another one' | xcrun simctl pbcopy "$device"
                     picture phone-pastes-more phone-question
-                    press phone-pastes-more 0.606
+                    press 0.603
                     says 'clipboard none' "$out/phone-pastes.stdout" 1
                     # It asks for that text no more.
                     goes_on_saying phone-pastes
                     picture phone-pastes-no phone
-                else
-                    for text in first second; do
-                        sleep 5
-                        xcrun simctl io "$device" screenshot "$out/phone-pastes-$text.png"
-                        printf "$text" | xcrun simctl pbcopy "$device"
+                    # A sheet opens again once the user closed the one before.
+                    start phone-closes
+                    for time in 1 2; do
+                        picture phone-closes-$time phone-sheet
+                        press 0.657 0.96
+                        says 'ios: a share sheet closes' "$out/phone-closes.stderr" $time
                     done
-                    sleep 5
+                    goes_on_saying phone-closes
+                else
+                    # Here iOS says that it asks, shows nothing and gives no text. It is
+                    # asked at the start, for another text, and after the background.
+                    says 'clipboard none' "$out/phone-pastes.stdout" 1
+                    asked 1
+                    printf 'another one' | xcrun simctl pbcopy "$device"
+                    asked 2
                     hide phone-pastes 1
                     show phone-pastes 1
-                    sleep 5
-                    xcrun simctl io "$device" screenshot "$out/phone-pastes-end.png"
-                    uniq -c "$out/phone-pastes.stdout"
-                    xcrun simctl spawn "$device" log show --last 2m --info --style compact --predicate \
-                        "process == 'pasted' AND NOT eventMessage CONTAINS 'silently'" > "$out/phone-pastes.log"
-                    grep -E 'Prompting|TCC value' "$out/phone-pastes.log"
+                    asked 3
+                    goes_on_saying phone-pastes
+                    asked 3
                 fi ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac

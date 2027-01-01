@@ -181,14 +181,19 @@ folders of its name, so `a/b` is refused where `a` is a file, as on Android. The
 names of assets are those of the disk.
 
 `Phone` is in `main.m`, and the main thread never waits for it. `open_url` takes
-a scheme in small letters, as in the browser, and not `app-settings:`; the log
-says whether an app opened it. iOS asks the user before an app reads what
+a scheme in small letters, as in the browser, and not `app-settings:`;
+`phone.rs` writes in numbers what a URL cannot have, and the log says whether an
+app opened it. The clipboard is used on the thread of the program, as
+`UIPasteboard` is of no thread. iOS asks the user before an app reads what
 another one copied: only the program waits for the answer, as in a picture that
-loads, and the question stays when the app is hidden and comes back. It is asked
-once for each text, as a program may look in each frame. The simulator of Xcode
-27 shows no question and gives `none`. UIKit has one tap, of no length, in place
-of a vibration. The sensors give nothing. `language` has the script of Chinese
-and, unlike Android, no digits or calendar after the region.
+loads, and the question is still there when the app was hidden and comes back.
+Nothing tells a "no" from a failure, and a program may look in each frame. So a
+text that iOS did not give is asked for again only after the background, and the
+first read waits up to 5 seconds until the app is active. The simulator of Xcode
+27 gives no text: its log says `Prompting...` and no question shows. UIKit has
+one tap, of no length, in place of a vibration. The sensors give nothing.
+`language` has the script of Chinese and, unlike Android, no digits or calendar
+after the region.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
