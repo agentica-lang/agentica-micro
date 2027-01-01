@@ -15,4 +15,5 @@ micro-hosted.workspace = true
 micro-link.workspace = true
 micro-ports.workspace = true
 micro-vm.workspace = true
+micro-vorbis.workspace = true
 micro-vulkan.workspace = true

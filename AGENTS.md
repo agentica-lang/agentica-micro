@@ -77,11 +77,11 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
   through `micro-ports` traits. The core never waits: it returns a status.
 - Dependencies point inward: adapters use `vm` and `ports` (`qemu` and `hosted`
   also `micro-board`, `android`, `ios` and `browser` also `micro-canvas`, which
-  uses `hosted` and `ports`, and `android` and `ios` also `micro-vulkan`, which
-  uses only `canvas`); `vm` the other core crates; `diag`, `ports` and
-  `vorbis` nothing; dev: `micro-testkit`, and `ash` in `vulkan`
-  (`DEV_EXTERNAL`). The architecture test enforces it; a new crate or edge
-  changes it and the design.
+  uses `hosted` and `ports`, `android` and `ios` also `micro-vulkan`, which
+  uses only `canvas`, and `ios` also `micro-vorbis`); `vm` the other core
+  crates; `diag`, `ports` and `vorbis` nothing; dev: `micro-testkit`, and `ash`
+  in `vulkan` (`DEV_EXTERNAL`). The architecture test enforces it; a new crate
+  or edge changes it and the design.
 - The loader trusts bytecode from the pinned compiler: a malformed or hostile
   `.agcb` is the problem of whoever made it. It checks only what keeps the VM
   from panicking or misbehaving, and returns a `LOAD-` error for it; any
