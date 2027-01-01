@@ -1,7 +1,8 @@
 // Loads `program.agcb` and runs it in slices, so the page stays alive.
 // `src/page.rs` has the other side of these calls.
-import { listen } from "./input.js";
-import { MESH_RUN_WORDS, VIEW_FLOATS } from "./meshes.js";
+import { choose } from "./gpu.js";
+import { listenKeys, listenTouches } from "./input.js";
+import { MESH_RUN_WORDS, QUAD_BYTES, RUN_WORDS, VIEW_FLOATS } from "./layout.js";
 import { measureText, textPixels } from "./texts.js";
 import { clipboardSet, language, openUrl, shareText, vibrate } from "./phone.js";
 import { pictures } from "./pictures.js";
@@ -9,12 +10,11 @@ import { KEPT, slices } from "./slices.js";
 import { sounds } from "./sound.js";
 import { storage } from "./store.js";
 import { workers } from "./workers.js";
-import { webgl } from "./webgl.js";
 
 // `?slice=0` gives control back to the page after each turn.
 const SLICE_MS = Number(new URLSearchParams(location.search).get("slice") ?? 8);
 
-const view = document.getElementById("view");
+let view = document.getElementById("view");
 const output = document.getElementById("output");
 const notice = document.getElementById("cut");
 // One for each stream, as a character may come in two writes.
@@ -23,6 +23,7 @@ let written = "";
 let kept = 0;
 let micro;
 let gpu;
+let choosing = false;
 let others;
 let started = false;
 let over = false;
@@ -73,9 +74,8 @@ const page = {
   forget: (texture) => gpu.forget(texture),
   clear: (red, green, blue) => gpu.clear(red, green, blue),
   draw(quads, quadCount, runs, runCount) {
-    const { draw, QUAD_BYTES, RUN_WORDS } = gpu;
     const words = new Uint32Array(micro.memory.buffer, runs, RUN_WORDS * runCount);
-    draw(bytes(quads, QUAD_BYTES * quadCount), words);
+    gpu.draw(bytes(quads, QUAD_BYTES * quadCount), words);
   },
   keep_mesh: (mesh, at, length, start) => gpu.scene().keep(mesh, bytes(at, length), start),
   forget_mesh: (mesh) => gpu.scene().forget(mesh),
@@ -263,22 +263,37 @@ function step() {
 // nothing is new, also once the program is over.
 function refresh() {
   refreshing = undefined;
-  if (!gpu && micro.frame_waits()) {
-    gpu = webgl(view);
+  if (!choosing && micro.frame_waits()) {
+    choosing = true;
     document.body.classList.add("drawn");
-    listen(view, micro, put, goOn, () => over || held);
+    listenTouches(view, micro, goOn, deaf);
+    listenKeys(micro, put, goOn, deaf);
+    choose(view, renew, replace).catch(fail);
   }
-  micro.paint();
+  if (gpu) micro.paint();
   run();
 }
 
-// A phone takes the GPU from a page that is not seen, and gives another one.
-view.addEventListener("webglcontextlost", (event) => event.preventDefault());
-view.addEventListener("webglcontextrestored", () => {
-  gpu = webgl(view);
+const deaf = () => over || held;
+
+// Another GPU has nothing of the last one.
+function renew(made) {
+  gpu = made;
   micro.start_again();
   micro.paint();
-});
+  ask();
+}
+
+// Another canvas takes the place of `view`, and no finger is down on it.
+function replace() {
+  const last = view;
+  view = last.cloneNode();
+  last.replaceWith(view);
+  micro.hide();
+  listenTouches(view, micro, goOn, deaf);
+  watch();
+  return view;
+}
 
 document.addEventListener("visibilitychange", settle);
 

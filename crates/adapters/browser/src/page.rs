@@ -211,9 +211,9 @@ impl sounds::Page for Device {
     }
 }
 
-struct WebGl;
+struct Graphics;
 
-impl Pen for WebGl {
+impl Pen for Graphics {
     fn measure(&self, text: &str, size: f32, color: u32) -> Option<Measure> {
         let mut sides = [0; 4];
         // SAFETY: the page reads the text and writes four numbers, before it
@@ -261,7 +261,7 @@ impl Pictures for Assets {
     }
 }
 
-impl Gpu for WebGl {
+impl Gpu for Graphics {
     fn keep(&mut self, texture: u32, [width, height]: [u32; 2]) {
         keep(texture, width, height);
     }
@@ -454,7 +454,7 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
     let calls = leak(calls);
     let widget: Handler<'_> = &|_| Err(NO_WIDGETS);
     let keyboard: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Void));
-    // The page draws all with WebGL2, which has the meshes too.
+    // The page draws all with the GPU, which has the meshes too.
     let vulkan: Handler<'_> = &|args| {
         let [HostValue::Bool(on)] = args[..] else {
             return Err(ARGUMENTS);
@@ -619,7 +619,7 @@ extern "C" fn typed() {
         let text = BYTES.take();
         let push = |window: &Window| window.push_text(&String::from_utf8_lossy(&text));
         if !WINDOW.get().is_none_or(push) {
-            WebGl.warn("the end of a long text was dropped");
+            Graphics.warn("the end of a long text was dropped");
         }
     });
 }
@@ -641,7 +641,7 @@ extern "C" fn start_again() {
 extern "C" fn paint() {
     let Some(window) = WINDOW.get() else { return };
     let paint = |painter: &mut Painter| {
-        window.show(|frame, area| painter.paint(&mut WebGl, frame, area));
+        window.show(|frame, area| painter.paint(&mut Graphics, frame, area));
     };
     heap::host_io(|| PAINTER.with_borrow_mut(paint));
 }

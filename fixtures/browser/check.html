@@ -10,7 +10,7 @@
   const held = new Image();
   held.src = `wait${location.search}`;
   const frame = document.querySelector("iframe");
-  frame.src = `${page}/?slice=0`;
+  frame.src = `${page}/?slice=0&gpu=webgl`;
   const next = () => new Promise(requestAnimationFrame);
   const over = () => frame.contentDocument.querySelector("#output[data-exit]");
   (async () => {

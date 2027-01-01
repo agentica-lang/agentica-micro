@@ -121,11 +121,13 @@ def told(task: Task[Result[Int]]) -> String
   end
 end
 
-# The side +z of the white cube: its first six indexes.
+# The side +z of the white cube: its first six indexes, and three of them again, so
+# that their number is odd.
 def sheet() -> Bytes
   data = Other.cube()
   vertices = data.slice(8, 28 * 24)
-  Bytes.concat([data.take(4), Bytes.from_list([6, 0, 0, 0]).unwrap!, vertices, data.slice(8 + 28 * 24, 12)])
+  indexes = [data.slice(8 + 28 * 24, 12), data.slice(8 + 28 * 24, 6)]
+  Bytes.concat([data.take(4), Bytes.from_list([9, 0, 0, 0]).unwrap!, vertices] + indexes)
 end
 
 # The white cube with a color for each side: it has four vertices for each, of

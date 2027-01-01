@@ -26,14 +26,15 @@ any web server can serve them.
 
 - Tasks, channels and timers. The program has a heap of 256 MiB at most, no
   standard input and no network.
-- `Canvas` draws with WebGL2: shapes, images, sheets, layers and texts. What it
-  cannot draw is left out, with a warning in the console. The calls are those of
+- `Canvas` draws with the [GPU](#webgpu-and-webgl2): shapes, images, sheets,
+  layers and texts. What it cannot draw is left out, with a warning in the
+  console. The calls are those of
   [`canvas/src/canvas.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/canvas/src/canvas.agc),
   explained in [Android](android/index.md#canvas).
 - `Scene` draws simple 3D under the shapes of `Canvas`, as [on
-  Android](android/index.md#vulkan-and-3d), with WebGL2 in place of Vulkan. A
-  program asks for it in the same way: `AndroidCanvas.vulkan(true)` answers
-  `true`, and then `Scene.available` is `true`.
+  Android](android/index.md#vulkan-and-3d), with the GPU of the page in place of
+  Vulkan. A program asks for it in the same way: `AndroidCanvas.vulkan(true)`
+  answers `true`, and then `Scene.available` is `true`.
 - `Canvas.load` reads the pictures of the folder `assets` beside the program.
 - `Store` keeps values and files between runs, and reads the files of `assets`:
   see [below](#store).
@@ -102,6 +103,30 @@ the whole page and keeps the last frame:
   finger that was down ends, as when the page is hidden.
 - Import `micro.js` with the same address as the script of the page, or the
   program runs twice.
+
+## WebGPU and WebGL2
+
+The page draws with WebGPU where the browser has it, and with WebGL2 where not.
+The program does not see which one, and the picture is the same. The page
+chooses when the program shows its first frame, and loads only the file of the
+one that it tries.
+
+- Browsers have WebGPU only on HTTPS and on `localhost`. A page on plain HTTP of
+  the local network draws with WebGL2.
+- WebGL2 draws too when the browser gives no GPU for WebGPU, or only one of
+  software, or does not answer in 3 seconds. The console says why.
+- `?gpu=webgl` at the end of the address of the page asks for WebGL2, for a
+  device where WebGPU draws something wrong. `?gpu=webgpu` takes a WebGPU of
+  software too.
+- When the browser takes the GPU away, the page asks for another one and shows
+  the last frame again. A hidden page waits until it is seen. After four
+  failures in a row, WebGL2 goes on, and a copy of the element `view` takes its
+  place: a page of your own must find it again.
+- Chromium gives no GPU to a site for two minutes when its GPU process crashed
+  twice in that time. The program goes on meanwhile with no picture, and the
+  page asks again until there is one. A page that draws with WebGL2 when the
+  second crash comes shows no picture until it is loaded again, while its
+  program goes on.
 
 ## Store
 
