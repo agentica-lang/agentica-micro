@@ -11,7 +11,7 @@ with open(name, "rb") as file:
     signal.frombytes(file.read())
 # All tones have whole waves in a tenth of a second, so none is heard as another.
 part = rate // 10
-TONES = [150, 200, 300, 350, 400, 500, 550, 600, 650, 700, 750, 800, 850, 1400, 2000]
+TONES = [150, 200, 300, 350, 400, 500, 550, 600, 650, 700, 750, 800, 850, 1000, 1400, 2000]
 waves = {
     hertz: [
         (math.cos(turn), math.sin(turn))
@@ -91,6 +91,9 @@ find("not held", {400: 0.5}, 0.6)
 find("a file that is no sound", {}, 0.6)
 find("once", {1400: 0.25}, 0.3)
 find("its end", {}, 0.6)
+
+if not all(1000 in tones for tones in heard[-37:-2]):
+    raise SystemExit("the clip does not go on after the app was hidden")
 
 # From here on each tone lasts a second, and after it comes the next one: the
 # music goes on from its place, also after the app was hidden. An interruption

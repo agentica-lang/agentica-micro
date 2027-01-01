@@ -27,6 +27,7 @@ enum { STREAMS = 8, PARTS = 4 };
 @interface Music : NSObject {
   @public
     void *track;
+    size_t channels;
     AVAudioFormat *format;
     float volume;
     BOOL paused, over;
@@ -75,15 +76,20 @@ static void ask(dispatch_block_t step) {
     });
 }
 
+static AVAudioFormat *stereo(double rate) {
+    return [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate channels:2];
+}
+
 // The samples of Rust have all channels together, and those of the engine do not.
-static AVAudioPCMBuffer *buffer(AVAudioFormat *format, const float *samples, size_t frames) {
+// One channel is put on both sides: the mixer would make it less loud.
+static AVAudioPCMBuffer *buffer(AVAudioFormat *format, const float *samples, size_t frames, size_t channels) {
     AVAudioPCMBuffer *made = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format
                                                            frameCapacity:(AVAudioFrameCount)frames];
     made.frameLength = (AVAudioFrameCount)frames;
-    size_t channels = format.channelCount;
-    for (size_t channel = 0; channel < channels; channel++) {
-        float *out = made.floatChannelData[channel];
-        for (size_t at = 0; at < frames; at++) out[at] = samples[at * channels + channel];
+    for (size_t side = 0; side < format.channelCount; side++) {
+        const float *in = samples + (side < channels ? side : 0);
+        float *out = made.floatChannelData[side];
+        for (size_t at = 0; at < frames; at++) out[at] = in[at * channels];
     }
     return made;
 }
@@ -108,12 +114,12 @@ static void schedule(AVAudioPCMBuffer *part) {
 // A second of the music is ready, in parts.
 static void feed(void) {
     size_t frames = music->format.sampleRate / PARTS;
-    NSMutableData *samples = [NSMutableData dataWithLength:frames * music->format.channelCount * sizeof(float)];
+    NSMutableData *samples = [NSMutableData dataWithLength:frames * music->channels * sizeof(float)];
     while (music->parts.count < PARTS && !music->over) {
         size_t filled = micro_ios_track_fill(music->track, samples.mutableBytes, frames);
         music->over = filled < frames;
         if (filled == 0) break;
-        AVAudioPCMBuffer *part = buffer(music->format, samples.bytes, filled);
+        AVAudioPCMBuffer *part = buffer(music->format, samples.bytes, filled, music->channels);
         [music->parts addObject:part];
         schedule(part);
     }
@@ -139,14 +145,16 @@ static void tap(AVAudioNode *mixer) {
     static FILE *file;
     const char *name = getenv("MICRO_SOUND_TAP");
     if (!name) return;
-    if (!file) {
-        file = fopen(name, "wb");
-        fprintf(stderr, "ios: the sound is in a file, %.0f Hz\n", [mixer outputFormatForBus:0].sampleRate);
-    }
+    if (!file) file = fopen(name, "wb");
     [mixer installTapOnBus:0
                 bufferSize:4096
                     format:nil
                      block:^(AVAudioPCMBuffer *part, AVAudioTime *when) {
+                         static double rate;
+                         if (rate != part.format.sampleRate) {
+                             rate = part.format.sampleRate;
+                             fprintf(stderr, "ios: the sound is in a file, %.0f Hz\n", rate);
+                         }
                          AVAudioChannelCount channels = part.format.channelCount;
                          for (AVAudioFrameCount at = 0; at < part.frameLength; at++) {
                              float sum = 0;
@@ -257,31 +265,45 @@ static void use(void) {
 }
 
 // The app went to the background, or is active again: also after a call, when
-// only iOS stopped the engine.
+// only iOS stopped the engine. Each player stands still too, or it loses what it
+// has of its part when the engine starts again.
 void micro_ios_sound_hide(bool hide) {
     ask(^{
         hidden = hide;
         if (!used) return;
-        if (hide) return [engine pause];
+        if (hide) {
+            for (Stream *stream in streams) [stream->node pause];
+            [player pause];
+            return [engine pause];
+        }
         if (engine.isRunning) return;
         if (!engine || ![engine startAndReturnError:nil]) return build();
+        for (Stream *stream in streams) {
+            if (stream->number) [stream->node play];
+        }
         if (music && !music->paused) [player play];
     });
 }
 
-// 0 when it cannot play them.
+// 0 when it cannot play them. The engine takes its time to start, so the first
+// clip waits for it: a play right after that is not late.
 int32_t micro_ios_clip(const float *samples, size_t frames, size_t channels, double rate) {
     static _Atomic int32_t last;
     @autoreleasepool {
-        AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
-                                                                               channels:(AVAudioChannelCount)channels];
-        AVAudioPCMBuffer *clip = format ? buffer(format, samples, frames) : nil;
+        AVAudioFormat *format = stereo(rate);
+        AVAudioPCMBuffer *clip = format ? buffer(format, samples, frames, channels) : nil;
         if (!clip) return 0;
         int32_t number = ++last;
+        dispatch_semaphore_t ready = dispatch_semaphore_create(0);
         ask(^{
-            use();
-            clips[@(number)] = clip;
+            @try {
+                use();
+                clips[@(number)] = clip;
+            } @finally {
+                dispatch_semaphore_signal(ready);
+            }
         });
+        dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
         return number;
     }
 }
@@ -351,8 +373,8 @@ void micro_ios_music(void *track, float volume) {
         double rate;
         size_t channels;
         if (micro_ios_track_open(track, &rate, &channels)) {
-            next->format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
-                                                                          channels:(AVAudioChannelCount)channels];
+            next->channels = channels;
+            next->format = stereo(rate);
         }
         music = next->format ? next : nil;
         play_music();

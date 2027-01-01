@@ -12,7 +12,6 @@ def main() -> Void
   Sound.play_music("sounds/steps.wav", 1.0, true)
   puts("steps")
   away()
-  Task.sleep(4000)
 end
 
 def clips() -> Void
@@ -57,11 +56,19 @@ def tracks() -> Void
   Task.sleep(1500)
 end
 
-# Until the program stood still for long.
+# Until the program stood still for long. The clip that sounds then has nearly 5
+# seconds left.
 def away() -> Void
+  clip = Sound.load("sounds/limit.wav")
   before = Time.monotonic_ms()
+  ticks = 0
   while Time.monotonic_ms() - before < 3000
     before = Time.monotonic_ms()
+    if ticks % 50 == 0
+      Sound.play(clip, 0.1, 1.0)
+    end
+    ticks += 1
     Task.sleep(100)
   end
+  Task.sleep(4000)
 end

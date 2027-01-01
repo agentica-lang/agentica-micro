@@ -24,9 +24,6 @@ const MEMORY: usize = 1 << 20;
 /// The samples of each channel that are read at a time.
 const PART: usize = 4096;
 
-/// The frames that a decoder of MP3 gives before those of the file.
-const MP3_DELAY: u64 = 529;
-
 pub struct Shape {
     pub rate: f64,
     pub channels: usize,
@@ -153,7 +150,8 @@ impl Track {
 }
 
 /// Where the sound of an MP3 starts and ends, when its encoder wrote it in the
-/// first frame, after `Xing` or `Info`, as LAME does.
+/// first frame, after `Xing` or `Info`, as LAME does. iOS already takes away the
+/// 529 samples that each decoder puts before it.
 fn mp3_sound(data: &[u8]) -> Option<(u64, u64)> {
     let word = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
     let first = match data.get(..10)? {
@@ -194,11 +192,10 @@ fn mp3_sound(data: &[u8]) -> Option<(u64, u64)> {
     }
     let silence = u64::from(word(encoder + 21)? >> 8);
     let (before, after) = (silence >> 12, silence & 0xFFF);
-    let start = before + MP3_DELAY;
     let length = frames
         .checked_sub(before + after)
         .filter(|length| *length > 0)?;
-    Some((start, start + length))
+    Some((before, before + length))
 }
 
 /// A whole sound, its channels together.
@@ -319,7 +316,9 @@ mod tests {
     fn a_clip_is_whole_or_refused() {
         let found = sounds("browser/assets/sounds");
         for (name, frames) in [("theme.ogg", 96_000), ("theme.mp3", 96_000)] {
-            let clip = found.clip(name).ok().expect(name);
+            let clip = found
+                .clip(name)
+                .unwrap_or_else(|code| panic!("{name}: {code}"));
             assert_eq!(
                 (clip.shape.channels, clip.samples.len()),
                 (1, frames),
@@ -371,7 +370,9 @@ mod tests {
         for name in ["theme.ogg", "theme.mp3"] {
             let file = folder.join(name);
             let fill = |frames: usize, repeat| {
-                let mut track = Track::open(&file, open).ok().expect(name).0;
+                let mut track = Track::open(&file, open)
+                    .unwrap_or_else(|code| panic!("{name}: {code}"))
+                    .0;
                 let mut all = Vec::new();
                 while all.len() < frames {
                     let mut part = [0.0; 12_000];
@@ -392,7 +393,7 @@ mod tests {
             );
             assert!(more[192_000..] == once[..60_000], "{name}");
             if name == "theme.mp3" {
-                assert_eq!((once[0], once[95_999]), (1105.0, 97_104.0));
+                assert_eq!((once[0], once[95_999]), (576.0, 96_575.0));
             }
         }
         let mut nothing = Track {

@@ -136,8 +136,8 @@ network.
 
 `crates/adapters/ios/` is a static library that `app/main.m` links; `src/app.rs`
 has the calls between the two, and is the only file with `unsafe`. It has
-`Canvas`, `AndroidCanvas`, `Scene`, `Store`, `Phone` and `Link`: a program that
-calls another host module, such as `Sound`, does not load. Vulkan is on from the
+`Canvas`, `AndroidCanvas`, `Scene`, `Store`, `Phone`, `Sound` and `Link`: a
+program that calls another host module, such as `Gamepad`, does not load. Vulkan is on from the
 start, and nothing else draws. So `AndroidCanvas.vulkan` answers what it is
 asked and changes nothing, `keyboard` does nothing, the calls of a tree fail,
 and a text or a polygon that it cannot draw is left out of the frame, as in the
@@ -227,13 +227,36 @@ gives `none`. The simulator of Xcode 27 gives no text: its log says
 of a vibration. The sensors give nothing. `language` has the script of Chinese
 and, unlike Android, no digits or calendar after the region.
 
+`Sound` is one `AVAudioEngine` (`app/sound.m`), with 8 players for the clips and
+one for the music, on a queue of its own: neither the program nor the main
+thread waits for it. A clip is decoded on the thread of the program, which waits
+as on Android, and the music a second ahead, in four parts, on that queue.
+`src/sound.rs` makes the samples of both: an OGG with `micro-vorbis`, as iOS
+opens none in the simulator up to 27.2, and a WAV or an MP3 with `AVAudioFile`.
+A track repeats by what its file gives, so nothing is between its end and its
+start. iOS gives an MP3 with the silence of its encoder: it is cut when the file
+has the tag of LAME. An OGG whose decoder needs more than 1 MiB fails (the usual
+encoder takes up to 223 KB for stereo), and a sound of more than two channels is
+none. A clip stays as floats: 3.7 MiB for 10 seconds of stereo at 48 kHz.
+
+The session is `ambient`, which Apple has for games whose sound is not the main
+thing: it plays over the music of other apps, as on Android, and is silent with
+the switch of the phone. In the background the engine stands still, and goes on
+from there; a play that is asked for then is not heard later. After a call, for
+another output, or when the media services started again there is a new engine:
+the clips that sounded are over, and the music starts again with the part that
+it was in, up to a quarter of a second earlier. Without the headphones it goes
+on in the speaker. With no output, which AVFAudio takes for a fault of the app,
+the program goes on in silence, and the log has `no sound for now`.
+
 `Link` is that of Android, with the threads of `micro_hosted::threads`
-(`src/run.rs`). Only the first VM has the screen, `Store` and `Phone`. A child
-stands still while the app is hidden. Each VM writes whole lines to stdout, and
-the log has why a child failed and the tasks whose crash nobody observed. The
-app says that the program ended once all children are over. On Apple a `Mutex` or
-a `Condvar` of `std` takes its memory at its first use: one that the VMs share is
-used once before they run, or a VM with a full heap would abort there.
+(`src/run.rs`). Only the first VM has the screen, `Store`, `Phone` and `Sound`.
+A child stands still while the app is hidden. Each VM writes whole lines to
+stdout, and the log has why a child failed and the tasks whose crash nobody
+observed. The app says that the program ended once all children are over. On
+Apple a `Mutex` or a `Condvar` of `std` takes its memory at its first use: one
+that the VMs share is used once before they run, or a VM with a full heap would
+abort there.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
@@ -247,21 +270,24 @@ The Metal of the simulator stops an app that writes a texture in an argument
 buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
 `just ios-simulator-check` runs `shapes`, `letters`, `still`, `scene`,
-`pictures`, `kept`, `link` and `phone` of `fixtures/ios/` in a simulator it
-makes and deletes, and compares pixels of the pictures; `ios.yml` does it by
-hand and weekly. It hides all but `letters`, `kept` and `phone` twice behind
-another app. It kills `kept` while that writes, and starts it again. It starts
-`phone` for each of its steps, in two languages. `link` ends with a turn of the
-phone, while its children run. It turns the phone too, with `devicectl`, or
-before Xcode 27 with the menu of the Simulator. A picture is taken again until
-it matches, for 60 seconds. That shows nothing where the picture must not
+`pictures`, `kept`, `link`, `phone`, `sound` and `clips` of `fixtures/ios/` in a
+simulator it makes and deletes, and compares pixels of the pictures; `ios.yml`
+does it by hand and weekly. It hides all but `letters`, `kept` and `phone` twice
+behind another app. It kills `kept` while that writes, and starts it again. It
+starts `phone` for each of its steps, in two languages. `link` ends with a turn
+of the phone, while its children run. It turns the phone too, with `devicectl`,
+or before Xcode 27 with the menu of the Simulator. A picture is taken again
+until it matches, for 60 seconds. That shows nothing where the picture must not
 change, so for `letters`, which stays upright, an app that may turn opens over
 it first and must get the size of a phone on its side. The simulator does not
 refuse the work of a hidden app but leaves its frames waiting, so to see it
 refused needs `App::faults`, and a count of the frames shows no fault. Nothing
-there touches the screen: the tests on the PC start at `Window::touch`. For a
-new picture look at it first, then write its `.pixels`, for a text inside its
-thick strokes. The place of a pixel is that of an iPhone 17, with 3 in each
+there touches the screen: the tests on the PC start at `Window::touch`. Of
+`sound` a tap writes what goes to the output to a file, where `sound.py` finds
+the tones of each step, in their order; nobody hears whether a speaker gives
+them. The check makes the end of an interruption itself, as nothing calls there.
+For a new picture look at it first, then write its `.pixels`, for a text inside
+its thick strokes. The place of a pixel is that of an iPhone 17, with 3 in each
 point.
 
 ## ESP32-S3
