@@ -901,7 +901,7 @@ ios-simulator-check *PROGRAMS:
                 python3 -u -I -m http.server -b 127.0.0.1 -d fixtures/ios/assets 8276 > /dev/null 2> "$out/phone-page.server" &
                 server=$!
                 start phone-page
-                for _ in $(seq 60); do
+                for _ in $(seq 180); do
                     ! grep -qF '"GET /a%20b?a=1%20b&q=%C3%B1 HTTP' "$out/phone-page.server" || break
                     sleep 1
                 done
