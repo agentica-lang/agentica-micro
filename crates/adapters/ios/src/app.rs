@@ -9,7 +9,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use micro_canvas::canvas::Screen;
@@ -23,7 +23,7 @@ use crate::letters::{Bounds, divide_by_alpha};
 use crate::phone::link;
 use crate::pictures::{Assets, Png};
 use crate::run::{Device, NO_RENDERER, Program, run};
-use crate::sound::{NOT_SOUND, Reader, Shape, Sounds, Track};
+use crate::sound::{NOT_SOUND, Reader, Shape, Sounds, Track, Untaken};
 use crate::store::Kept;
 use crate::window::Window;
 
@@ -131,7 +131,7 @@ unsafe extern "C" {
     safe fn micro_ios_vibrate();
 
     /// The calls of `sound::Ops`. A clip is copied before it returns, and 0 is
-    /// none. The app owns a track from then on.
+    /// none: for another one `micro_ios_clip_taken` comes once. The app owns a track from then on.
     fn micro_ios_clip(samples: *const f32, frames: usize, channels: usize, rate: f64) -> i32;
     safe fn micro_ios_play(clip: i32, volume: f32, rate: f32) -> i32;
     safe fn micro_ios_stop(stream: i32);
@@ -268,6 +268,17 @@ unsafe extern "C" fn micro_ios_track_close(asked: *mut Asked) {
     drop(unsafe { Box::from_raw(asked) });
 }
 
+static UNTAKEN: LazyLock<Untaken> = LazyLock::new(Untaken::default);
+
+/// Longer than an engine takes to start.
+const BEHIND: Duration = Duration::from_secs(3);
+
+/// The queue of the sounds has a clip of `micro_ios_clip`.
+#[unsafe(no_mangle)]
+extern "C" fn micro_ios_clip_taken() {
+    UNTAKEN.take();
+}
+
 struct Speaker {
     sounds: Sounds,
 }
@@ -310,9 +321,13 @@ impl sound::Ops for Speaker {
         };
         let Shape { rate, channels } = clip.shape;
         let frames = clip.samples.len() / channels;
+        UNTAKEN.add(BEHIND);
         // SAFETY: the samples are so many, and live longer than the call.
         match unsafe { micro_ios_clip(clip.samples.as_ptr(), frames, channels, rate) } {
-            0 => NOT_SOUND,
+            0 => {
+                UNTAKEN.take();
+                NOT_SOUND
+            }
             number => number,
         }
     }

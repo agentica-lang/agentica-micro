@@ -231,7 +231,9 @@ and, unlike Android, no digits or calendar after the region.
 the program nor the main thread waits for it. The first clip or track starts it,
 which takes up to a second or two, and a play that is asked for meanwhile sounds
 then: load clips before they are needed. 8 players have the clips. A clip is
-decoded on the thread of the program, which waits as on Android.
+decoded on the thread of the program, which waits as on Android. It waits for
+the queue too when that is behind by 16 clips, for 3 seconds at most: a program
+that loads and drops clips in a loop would fill the memory.
 
 The music is an `AVAudioSourceNode`, which reads a ring of 1 to 2 seconds. A
 timer on the queue decodes into it ten times a second, and the block that reads

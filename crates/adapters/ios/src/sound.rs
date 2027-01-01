@@ -4,8 +4,10 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
-use micro_hosted::sound::{MAX_BYTES, MAX_MS, MAX_MUSIC};
+use micro_hosted::sound::{MAX_BYTES, MAX_CLIPS, MAX_MS, MAX_MUSIC};
 use micro_vorbis::{Decoder, Refused};
 
 use crate::store::refusal;
@@ -270,6 +272,35 @@ impl Sounds {
     }
 }
 
+/// The clips that the queue of the sounds did not take yet. A program that loads
+/// and drops them faster than it does waits for it, or they would fill the memory.
+#[derive(Default)]
+pub struct Untaken {
+    count: Mutex<usize>,
+    fewer: Condvar,
+}
+
+impl Untaken {
+    /// One more, which waits while there are as many as a program may have. After
+    /// `limit` it goes on all the same, and gives `false`.
+    pub fn add(&self, limit: Duration) -> bool {
+        let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut count, _) = self
+            .fewer
+            .wait_timeout_while(count, limit, |count| *count >= MAX_CLIPS)
+            .unwrap_or_else(PoisonError::into_inner);
+        let fits = *count < MAX_CLIPS;
+        *count += 1;
+        fits
+    }
+
+    pub fn take(&self) {
+        let mut count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        *count = count.saturating_sub(1);
+        self.fewer.notify_one();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,6 +502,29 @@ mod tests {
         fs::write(&file_name, file).unwrap();
         let (track, _) = Track::open(&file_name, open).ok().unwrap();
         assert_eq!((track.start, track.end), (576, 10_520));
+    }
+
+    #[test]
+    fn a_load_waits_only_for_a_queue_that_is_behind() {
+        let long = Duration::from_secs(600);
+        let untaken = Untaken::default();
+        for _ in 0..MAX_CLIPS {
+            assert!(untaken.add(long));
+        }
+        // The queue never runs.
+        assert!(!untaken.add(Duration::ZERO));
+        // It has to take two before one more fits.
+        std::thread::scope(|scope| {
+            let load = scope.spawn(|| untaken.add(long));
+            untaken.take();
+            untaken.take();
+            assert!(load.join().unwrap());
+        });
+        assert!(!untaken.add(Duration::ZERO));
+        for _ in 0..2 * MAX_CLIPS {
+            untaken.take();
+        }
+        assert!(untaken.add(Duration::ZERO));
     }
 
     /// The parts are not those of the file.

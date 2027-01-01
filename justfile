@@ -1047,9 +1047,10 @@ ios-simulator-check *PROGRAMS:
                 says shown "$out/clips.stdout" 1
                 after=$(ps -o rss= -p "${app##* }")
                 grep -vxF shown "$out/clips.stdout" | diff - fixtures/ios/clips.stdout
-                # Each of the 200 has 2 MiB of samples.
+                # Each of the 200 has 2 MiB of samples, and 16 of them may still wait
+                # for the queue of the sounds.
                 echo "$before KiB with 20 clips made and dropped, $after KiB with 220"
-                test $((after - before)) -lt 100000
+                test $((after - before)) -lt 40000
                 # And as if the phone had no output.
                 SIMCTL_CHILD_MICRO_SOUND_NONE=1 start clips-silent
                 says shown "$out/clips-silent.stdout" 1

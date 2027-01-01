@@ -9,6 +9,7 @@
 bool micro_ios_track_open(void *track, double *rate, size_t *channels);
 size_t micro_ios_track_fill(void *track, float *samples, size_t frames);
 void micro_ios_track_close(void *track);
+void micro_ios_clip_taken(void);
 
 enum { STREAMS = 8 };
 
@@ -385,8 +386,12 @@ int32_t micro_ios_clip(const float *samples, size_t frames, size_t channels, dou
         if (!clip) return 0;
         int32_t number = ++last;
         ask(^{
-            use();
-            clips[@(number)] = clip;
+            @try {
+                use();
+                clips[@(number)] = clip;
+            } @finally {
+                micro_ios_clip_taken();
+            }
         });
         return number;
     }
