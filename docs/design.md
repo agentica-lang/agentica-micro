@@ -744,7 +744,7 @@ Two VMs with no memory in common each have a `Twin`, their own copy of the pipe.
 The target carries what a VM did to its copy to the other one, in order: a
 message, a `Took`, a close or an end. A message keeps its room in the copy of
 the sender until the `Took` comes back, so what is on its way stays within the
-room. No target has it yet.
+room.
 
 The peer guard in `Links` leaves the pipe on every exit. Keep `Links`
 outside loading and running the VM so a load failure or panic tells the

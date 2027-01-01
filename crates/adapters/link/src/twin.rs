@@ -5,7 +5,7 @@ use alloc::collections::TryReserveError;
 use alloc::rc::Rc;
 use core::cell::RefCell;
 
-use crate::{End, Line, Pipe, Side};
+use crate::{End, Line, Pipe, Put, Side};
 
 /// What a VM did to its copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub enum Told {
 }
 
 impl Told {
-    /// Each one at its number, for a target that sends numbers.
+    /// Each one at its `number`, for a target that sends numbers.
     pub const ALL: [Self; 6] = [
         Self::Put,
         Self::Took,
@@ -29,12 +29,29 @@ impl Told {
         Self::End(End::Ended),
         Self::End(End::Crashed),
     ];
+
+    pub fn number(self) -> usize {
+        match self {
+            Self::Put => 0,
+            Self::Took => 1,
+            Self::Close => 2,
+            Self::End(End::Closed) => 3,
+            Self::End(End::Ended) => 4,
+            Self::End(End::Crashed) => 5,
+        }
+    }
 }
 
 /// The way to the other VM. What it is given comes out of `Twin::hear` there,
 /// all of it and in the same order, at any later time and never inside `tell`.
+///
+/// A VM can be gone and not have told it, as a trap of WebAssembly drops
+/// nothing. The target then calls `hear` with `End::Crashed` and some words on
+/// the copy that is left. It does so after all that the lost VM told: a message
+/// that comes after an end is dropped.
 pub trait Post {
-    /// The bytes come in two parts, as the ring has them.
+    /// The bytes come in two parts, as the ring has them. It does not fail: a
+    /// VM whose target cannot tell is over.
     fn tell(&self, told: Told, bytes: [&[u8]; 2]);
 }
 
@@ -47,6 +64,7 @@ pub struct Twin<P> {
 }
 
 impl<P: Post> Twin<P> {
+    /// `room` is the same for both copies, or messages are lost.
     pub fn new(room: usize, side: Side, post: P) -> Result<Self, TryReserveError> {
         Ok(Self {
             pipe: RefCell::new(Pipe::new(room)?),
@@ -60,7 +78,11 @@ impl<P: Post> Twin<P> {
         let mut pipe = self.pipe.borrow_mut();
         let other = self.side.other();
         match told {
-            Told::Put => pipe.put(other, bytes).1,
+            Told::Put => {
+                let (put, news) = pipe.put(other, bytes);
+                debug_assert!(!matches!(put, Put::Full | Put::TooBig), "{put:?}");
+                news
+            }
             Told::Took => pipe.skip(other),
             Told::Close => pipe.close(other),
             Told::End(end) => {
