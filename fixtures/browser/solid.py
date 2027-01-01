@@ -46,6 +46,13 @@ GPUAdapter.prototype.requestDevice = async function (...how) {
   devices++;
   return made;
 };
+globalThis.refused = 0;
+const { getContext } = HTMLCanvasElement.prototype;
+HTMLCanvasElement.prototype.getContext = function (...how) {
+  const made = getContext.apply(this, how);
+  refused += how[0] === "webgl2" && !made;
+  return made;
+};
 const { createBuffer } = GPUDevice.prototype;
 GPUDevice.prototype.createBuffer = function (how) {
   const made = createBuffer.call(this, how);
@@ -98,16 +105,23 @@ def asks(letter: str, *lines: str) -> None:
             raise SystemExit(f"{letter}: no {line!r} in {said!r}")
 
 
-def loses_gpu(meanwhile: Callable[[], None]) -> None:
+def destroys() -> None:
+    js("device.destroy(), 0")
+
+
+def crashes() -> None:
+    page.ask("Browser.crashGpuProcess")
+
+
+def loses_gpu(meanwhile: Callable[[], None], lose: Callable[[], None] = destroys) -> None:
     """Another one comes after `meanwhile`, and two refreshes with WebGL2."""
     if WEBGPU:
-        before = js("""new Promise((go) => {
-          globalThis.gate = new Promise((open) => { globalThis.open = open; });
+        js("""globalThis.gate = new Promise((open) => { globalThis.open = open; });
           later += 6000;
-          device.lost.then(() => go(devices));
-          device.destroy();
-          buffers.clear();
-        })""")
+          globalThis.gone = device.lost.then(() => { buffers.clear(); return devices; });
+          0""")
+        lose()
+        before = js("gone")
         meanwhile()
         js("open()")
         waits("another device", f"devices > {before}")
@@ -252,13 +266,12 @@ if WEBGPU:
     waits("the start", "document.querySelector('#output')?.textContent.includes('asked')")
     js("document.querySelector('#output').style.opacity = 0, 0")
     shows("before a crash", SKY, WHITE)
-    page.ask("Browser.crashGpuProcess")
-    widens(500, SKY + WHITE)
+    loses_gpu(lambda: widens(500, SKY + WHITE), crashes)
     shows("after a crash", SKY, WHITE)
     for _ in range(2):
-        js("globalThis.crashed = device.lost.then(() => 0), 0")
-        page.ask("Browser.crashGpuProcess")
-        js("crashed")
+        crashes()
+        js("device.lost.then(() => 0)")
+    waits("no GPU of any kind", "refused > 1")
     asks("m")
     asks("f")
     if error := js("document.querySelector('#output').dataset.exit"):
