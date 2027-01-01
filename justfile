@@ -688,6 +688,7 @@ ios-simulator-check *PROGRAMS:
             scene)
                 goes_on scene
                 turn Left
+                picture scene-side scene-side
                 turn Right
                 picture scene-upright scene
                 kept scene ;;

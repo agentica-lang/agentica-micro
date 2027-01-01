@@ -60,7 +60,9 @@ struct Layer(*mut c_void);
 // while UIKit places it on the main one: Core Animation keeps its layers sound
 // when several threads call them (`CATransaction.lock`). `drawableSize` is of the
 // renderer alone: MoltenVK sets it with each swapchain, to the bounds that the
-// layer has then. The main thread changes the bounds and tells of it after.
+// layer has then. The main thread changes the bounds and tells of it after. Both
+// set `contentsGravity`: MoltenVK with each swapchain, the main thread with each
+// new size.
 unsafe impl Send for Layer {}
 
 // SAFETY: as above, and a shared one is only copied.

@@ -96,8 +96,9 @@ the reason in the next one. A clear with an alpha is drawn over what the frame
 has, which starts black; Java draws it over the frame before. Built with the SDK
 of iOS 27, the app does not start without the scene manifest of `Info.plist`.
 
-`MICRO_APP_ORIENTATION` says how `just ios` lets the app turn, as for Android.
-The program has the whole screen, also under the camera, as with Android 15 and
+`MICRO_APP_ORIENTATION` says how `just ios` lets the app turn, with the words of
+Android, but it is never upside down: there `portrait` is either way up. The
+program has the whole screen, also under the camera, as with Android 15 and
 later (before, Android leaves black beside it). The status bar is hidden, and
 the home indicator hides itself. A turn is a new size of the view, which goes
 first to `Window`, for `Event.Resize`, and then to the renderer, which makes new
