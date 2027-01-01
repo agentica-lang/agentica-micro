@@ -50,7 +50,7 @@ any web server can serve them.
 - The wheel, the other buttons of the mouse and a mouse with no button down give
   no event.
 - A program that draws stands still while its page is hidden, as an app on
-  Android.
+  Android: see [below](#a-page-of-your-own).
 - There is no Vulkan and no 3D yet. `AndroidCanvas.vulkan` answers `false`,
   `Scene.available` is `false`, and the other calls of `Scene` do what they do on
   a phone with no Vulkan: `draw` and `part` fail with `RUNTIME-HOST`.
@@ -59,6 +59,41 @@ any web server can serve them.
   with `RUNTIME-HOST`.
 - A program that calls `Gamepad` or `NetRandom` does not start: the page shows
   `invalid bytecode: unknown builtin` and the name of the call.
+
+## A page of your own
+
+`index.html` is small, and a copy with changes can take its place. It keeps the
+elements `view`, `output` and `cut`, their styles, and the script `micro.js`.
+
+While the page is hidden, a program that draws stands still, with all its VMs
+and its sound. It goes on when the page is seen again. Time goes on meanwhile,
+as on Android: `Time.monotonic_ms` counts it, and a `Task.sleep` or a
+`Link.recv` whose time is over ends at once, or with the message that had come.
+A program that draws nothing goes on in a hidden page.
+
+The page can ask for the same with `hold`, for any program. This one holds it
+while the phone is upright:
+
+```html
+<p id="turn" hidden>Turn your phone.</p>
+<script type="module">
+  import { hold } from "./micro.js";
+  const upright = matchMedia("(orientation: portrait)");
+  function look() {
+    document.getElementById("turn").hidden = !upright.matches;
+    hold(upright.matches);
+  }
+  upright.addEventListener("change", look);
+  look();
+</script>
+```
+
+- `hold(true)` may come before the program is loaded: then it does not start.
+  `hold(false)` lets it go on once the page is seen too.
+- The touches and keys that come while it is held are not for the program. A
+  finger that was down ends, as when the page is hidden.
+- Import `micro.js` with the same address as the script of the page, or the
+  program runs twice.
 
 ## Store
 
@@ -143,6 +178,13 @@ differences:
   gives an error.
 - A child prints in the page. It has `Link`, the clock and its heap, and a call
   of `Canvas` there fails with `RUNTIME-HOST`.
-- The children go on while the page is hidden.
+- The children stand still when the first VM does: while the page
+  [is hidden or held](#a-page-of-your-own). A turn that runs at that time ends
+  first, and what they told and printed by then still comes.
+- A child that the browser ends with no error gives `link.crashed` when the page
+  comes from HTTPS or `localhost`. Elsewhere the page does not notice: a `recv`
+  waits until its time is over.
+- At the end of the program a child has 10 seconds to end. Then the page gives
+  the exit code without it, and its last output is lost.
 - Both VMs keep a copy of what waits, so a room takes four times its size in
   memory, outside of the heap of both.

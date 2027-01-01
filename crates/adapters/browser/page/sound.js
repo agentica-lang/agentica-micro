@@ -39,6 +39,7 @@ export function sounds() {
   let open = false;
   let asked;
   let over = false;
+  let held = false;
   let loaded = 0;
   let played = 0;
   const clips = new Map();
@@ -47,6 +48,8 @@ export function sounds() {
   let tracks = [];
   const clipTurn = inTurn();
   const musicTurn = inTurn();
+
+  const quiet = () => held || document.hidden;
 
   // What was played for a sign that the browser did not answer.
   function dropWaiting() {
@@ -58,7 +61,7 @@ export function sounds() {
     context?.resume().catch(() => {});
     clearTimeout(asked);
     asked = setTimeout(() => {
-      if (!context || document.hidden || context.state === "running") return;
+      if (!context || quiet() || context.state === "running") return;
       open = false;
       dropWaiting();
     }, ANSWER_MS);
@@ -70,10 +73,10 @@ export function sounds() {
     context = new AudioContext();
     context.onstatechange = () => {
       const running = context.state === "running";
-      if (!document.hidden) open = running;
+      if (!quiet()) open = running;
       if (running) for (const playing of streams.values()) playing.waits = false;
     };
-    if (document.hidden) context.suspend();
+    if (quiet()) context.suspend();
     else if (open) resume();
     return context;
   }
@@ -82,15 +85,22 @@ export function sounds() {
     const signed = (event) => {
       if (over || !event.isTrusted || !counts(event)) return;
       open = true;
-      resume();
+      if (!quiet()) resume();
     };
     addEventListener(name, signed, { capture: true });
   }
-  document.addEventListener("visibilitychange", () => {
+  function settle() {
     if (over) return;
-    if (document.hidden) context?.suspend();
+    if (quiet()) context?.suspend();
     else resume();
-  });
+  }
+  document.addEventListener("visibilitychange", settle);
+
+  function silence(on) {
+    if (held === on) return;
+    held = on;
+    settle();
+  }
 
   function source(buffer, volume) {
     const from = new AudioBufferSourceNode(context, { buffer });
@@ -125,7 +135,7 @@ export function sounds() {
   // together with the others.
   function play(clip, volume, rate) {
     played += 1;
-    if (!open || document.hidden) return played;
+    if (!open || quiet()) return played;
     const stream = played;
     const { from } = source(clips.get(clip), volume);
     from.playbackRate.value = rate;
@@ -245,6 +255,7 @@ export function sounds() {
   }
 
   return {
+    silence,
     load,
     play,
     stop,

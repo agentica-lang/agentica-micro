@@ -23,7 +23,12 @@ let kept = 0;
 let micro;
 let gpu;
 let others;
+let started = false;
 let over = false;
+// The page asked for it with `hold`.
+let held = false;
+// No VM of the program gets a turn.
+let still = false;
 let failed = false;
 
 function cut() {
@@ -182,6 +187,8 @@ async function load() {
   put(program);
   // The refresh that `watch` asks for takes the first step.
   micro.start(...(await watch()));
+  started = true;
+  settle();
 }
 
 function answered(number, { found, bytes }) {
@@ -206,13 +213,35 @@ function ask() {
   refreshing ??= requestAnimationFrame(refresh);
 }
 
-// A program that draws stands still while its page is not seen, as on Android.
+// A program that draws stands still while its page is not seen, as on Android,
+// and any program while the page holds it. The VMs of `Link` do it together.
+function settle() {
+  if (!started || over) return;
+  const unseen = document.hidden && (gpu !== undefined || micro.frame_waits());
+  if (still === (held || unseen)) return;
+  still = !still;
+  others.hold(still);
+  if (still) micro.hide();
+  else goOn();
+}
+
+// For the page around the program: `true` holds all of it, its sound too, and
+// `false` lets it go on. It may come before the program is there.
+export function hold(on) {
+  held = Boolean(on);
+  sound.silence(held);
+  settle();
+}
+
 function step() {
-  if (over || (gpu && document.hidden)) return;
+  if (over || still) return;
   const wait = micro.turn(SLICE_MS);
   show();
   if (micro.frame_waits()) ask();
-  if (wait >= 0) return wait;
+  if (wait >= 0) {
+    settle();
+    return wait;
+  }
   over = true;
   sound.end();
   others.stop().then(() => (output.dataset.exit ??= micro.exit_code()));
@@ -225,7 +254,7 @@ function refresh() {
   if (!gpu && micro.frame_waits()) {
     gpu = webgl(view);
     document.body.classList.add("drawn");
-    listen(view, micro, put, goOn, () => over);
+    listen(view, micro, put, goOn, () => over || held);
   }
   micro.paint();
   run();
@@ -239,11 +268,7 @@ view.addEventListener("webglcontextrestored", () => {
   micro.paint();
 });
 
-document.addEventListener("visibilitychange", () => {
-  if (!gpu) return;
-  if (document.hidden) micro.hide();
-  else goOn();
-});
+document.addEventListener("visibilitychange", settle);
 
 // What the module wrote last says why it stopped.
 async function fail(error) {

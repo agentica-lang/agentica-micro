@@ -30,9 +30,10 @@ function command(event) {
   return event.ctrlKey || (event.altKey && !/Mac|iP/.test(navigator.platform));
 }
 
-export function listen(view, micro, put, goOn, over) {
+export function listen(view, micro, put, goOn, deaf) {
   for (const [kind, name] of TOUCHES.entries()) {
     view.addEventListener(name, (event) => {
+      if (deaf()) return;
       let touch = kind;
       if (name === "pointermove" && changes(event)) {
         touch = TOUCHES.indexOf(touching(event) ? "pointerdown" : "pointerup");
@@ -57,7 +58,7 @@ export function listen(view, micro, put, goOn, over) {
   addEventListener("keydown", (event) => {
     const { key } = event;
     const typed = TYPES.test(key);
-    if (over() || command(event) || event.isComposing) return;
+    if (deaf() || command(event) || event.isComposing) return;
     if (!typed && !KEYS.includes(key)) return;
     event.preventDefault();
     if (typed) type(key);
@@ -66,7 +67,7 @@ export function listen(view, micro, put, goOn, over) {
     goOn();
   });
   addEventListener("paste", (event) => {
-    if (over()) return;
+    if (deaf()) return;
     type(event.clipboardData.getData("text"));
     goOn();
   });

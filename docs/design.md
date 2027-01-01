@@ -485,7 +485,9 @@ The browser cannot block. So its adapter runs turns for 8 ms at most and gives
 control back to the page, which goes on with a message to itself, with
 `setTimeout` when the program waits, after it painted a frame, or when a picture,
 an answer for `Store` or `Sound`, or an input came. A program that draws gets no
-turn while its page is hidden, and goes on when it is seen again. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
+turn while its page is hidden, and no program gets one while the page around it
+holds it (`hold` of `page/micro.js`). Then the children of `Link` get none
+either, and time goes on, as on Android. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
 it fails the test after too many waits. In a test, a program that sleeps for an
 hour runs in microseconds, because `wait_for` moves the clock. Waiting for
 nothing (no deadline and no input) gives `Err(Stuck)`. The VM rounds
@@ -756,7 +758,11 @@ ends, the page asks the children to stop, each after two slices at most, waits
 for their last output and then gives the exit code. It ends a Worker only after
 the Worker said that nothing more comes. An error of JavaScript or of the module
 ends the VM of its thread, and JavaScript tells `link.crashed` for it, after all
-that the VM told. A child that prints waits until the page has shown it.
+that the VM told. A child that prints waits until the page has shown it. Each
+Worker holds a Web Lock, which the browser frees when the Worker is gone with no
+event: the page waits for it, and tells `link.crashed`. Only HTTPS and
+`localhost` have these locks, so at the end the page also stops waiting for a
+Worker after 10 seconds.
 
 The peer guard in `Links` leaves the pipe on every exit. Keep `Links`
 outside loading and running the VM so a load failure or panic tells the
@@ -1066,8 +1072,9 @@ than from this page. The conventions a listing cannot show:
   out) and `storybook.agc`, one page per widget, played to its end by a test.
 - `fixtures/browser/` has the programs that run in a real page, with what the
   page shows (`.stdout`, `.stderr`, and `.pixels` for a picture), `input`, with
-  its touches and keys in `input.py`, `sound`, whose signal `sound.py` listens
-  to, and `bench`, which shows its own numbers.
+  its touches and keys in `input.py`, `still`, whose VMs `still.py` stops,
+  `sound`, whose signal `sound.py` listens to, and `bench`, which shows its own
+  numbers.
 - `fixtures/ios/` has the programs that the app shows in the simulator, with the
   `.pixels` of each picture (`-side` for a phone on its side), the files that
   `pictures` loads in `assets/`, `parked`, for the tests of the run, and what
