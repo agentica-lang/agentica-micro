@@ -151,6 +151,8 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     for page in store store-other; do
         cp fixtures/browser/store.agcb target/browser/$page/program.agcb
         cp -R target/browser/assets target/browser/$page/
+        head -c 1048576 /dev/zero > target/browser/$page/assets/large
+        head -c 1048577 /dev/zero > target/browser/$page/assets/over
     done
     cp fixtures/browser/refused.agcb target/browser/refused/program.agcb
     cat fixtures/browser/refused-store.js >> target/browser/refused/store.js

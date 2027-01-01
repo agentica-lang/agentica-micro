@@ -52,21 +52,28 @@ async function ask(op, name, value) {
   }
 }
 
-async function find(op, name, value) {
+async function find(op, name, value, most) {
   if (op !== ASSET) return ask(op, name, value);
-  const file = await asset(new TextDecoder("utf-8", { ignoreBOM: true }).decode(name));
-  return file && new Uint8Array(file);
+  const answer = await asset(new TextDecoder("utf-8", { ignoreBOM: true }).decode(name));
+  if (!answer) return;
+  // The length of a packed file is not that of its bytes.
+  const { headers } = answer;
+  if (!headers.has("content-encoding") && headers.get("content-length") > most) {
+    answer.body.cancel();
+    throw TOO_BIG;
+  }
+  return new Uint8Array(await answer.arrayBuffer());
 }
 
 // What the call found, `most` bytes at most, and how many, or why it has none.
 export async function storage(op, name, value, most) {
   const nothing = (found) => ({ found, bytes: new Uint8Array() });
   try {
-    const bytes = await find(op, name, value);
+    const bytes = await find(op, name, value, most);
     if (op === SET || op === WRITE) return nothing(0);
     if (!bytes) return nothing(NOT_THERE);
     return bytes.length > most ? nothing(TOO_BIG) : { found: bytes.length, bytes };
-  } catch {
-    return nothing(FAILED);
+  } catch (why) {
+    return nothing(why === TOO_BIG ? TOO_BIG : FAILED);
   }
 }

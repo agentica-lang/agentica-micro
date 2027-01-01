@@ -1,7 +1,6 @@
 //! The tests of `Store` (`micro_hosted::store`) as the app has it, over the
 //! bridge that `Store.java` answers.
 
-#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
     use std::sync::Mutex;

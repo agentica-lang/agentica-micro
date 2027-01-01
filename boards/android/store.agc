@@ -1,5 +1,6 @@
 # What the Android app keeps between runs, and what it reads that
-# shipped bundled with it. First VM only, like Canvas.
+# shipped bundled with it. First VM only, like Canvas. In a web page the
+# browser keeps it: site/content/browser.md has what differs.
 #
 # Three separate spaces: key-value pairs, private files of the app
 # (gone when the app is uninstalled), and bundled assets (read-only,

@@ -65,6 +65,9 @@ The calls, the limits and the errors are those of
 - A write is in that storage when its call returns, whole. The task waits for
   some milliseconds, and the other tasks go on. A write whose task is cancelled
   meanwhile may still be done.
+- The browser works on 4 MiB of `Store` at a time. A call past that waits for its
+  turn, and what it writes is meanwhile in the heap of the program. A call that
+  finds no room there gives the error `no memory for what is kept`.
 - A file may have the name of a folder that is in the name of another one, which
   Android refuses.
 - With the page open in two tabs, the last write to a key or a file stays.

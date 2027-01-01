@@ -71,6 +71,20 @@ def both(value: String) -> Void
   Store.set("both", value).unwrap!
 end
 
+# More than the page holds at once.
+def many() -> Void
+  value = ("x" * MIB).bytes
+  tasks = (1..6).to_a.map do |n|
+    Task.spawn do
+      Store.write_bytes("many/#{n}", value).unwrap!
+    end
+  end
+  for task in tasks
+    Task.await(task)
+  end
+  puts((1..6).to_a.map do |n| Store.read_bytes("many/#{n}").unwrap!.length end)
+end
+
 def refused() -> Void
   say("over the key", Store.set(LONG_KEY + "x", ""))
   say("over the value", Store.set("text", "x" * 65537))
@@ -83,7 +97,8 @@ def refused() -> Void
 end
 
 def assets() -> Void
-  for name in ["texts/a+b%.txt", "none", "texts", "../program.agcb"]
+  puts(Store.asset("large").unwrap!.length)
+  for name in ["texts/a+b%.txt", "none", "texts", "../program.agcb", "over"]
     case Store.asset(name)
       ok(bytes) -> puts(String.from_bytes(bytes).unwrap!.strip)
       error(e) -> puts("#{name}: #{first_line(e.message)}")
@@ -108,6 +123,7 @@ def main() -> Void
     none ->
       look()
       write()
+      many()
       refused()
       assets()
       other()
