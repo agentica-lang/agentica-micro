@@ -42,16 +42,18 @@ def rows(png: bytes) -> tuple[list[bytes], int]:
     return done[1:], size
 
 
-def main() -> None:
-    picture, size = rows(Path(sys.argv[1]).read_bytes())
-    wrong = 0
-    for line in Path(sys.argv[2]).read_text().splitlines():
+def wrong(png: bytes, lines: str) -> list[str]:
+    picture, size = rows(png)
+    bad = []
+    for line in lines.splitlines():
         x, y, color, *what = line.split(" ", 3)
         seen = picture[int(y)][int(x) * size :][:3]
         if any(abs(a - b) > 2 for a, b in zip(seen, bytes.fromhex(color))):
-            print(f"{x} {y}: {seen.hex()}, not {color}", *what, file=sys.stderr)
-            wrong += 1
-    sys.exit(wrong > 0)
+            bad.append(" ".join([f"{x} {y}: {seen.hex()}, not {color}", *what]))
+    return bad
 
 
-main()
+if __name__ == "__main__":
+    bad = wrong(Path(sys.argv[1]).read_bytes(), Path(sys.argv[2]).read_text())
+    if bad:
+        sys.exit("\n".join(bad))

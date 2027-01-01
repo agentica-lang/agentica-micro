@@ -3,6 +3,8 @@
 
 // Its `Told::number`.
 const CRASHED = 5;
+// A Worker that was asked to end did so after these milliseconds, or is lost.
+const STOP_MS = 10000;
 const NOTHING = new Uint8Array();
 
 // Sends what a VM told, in one piece that is not copied again.
@@ -19,8 +21,8 @@ export function crash(port, why) {
 }
 
 // `start` is what each Worker needs to run the program, `hear` and `gone` tell
-// the first VM, and `print` takes the output of the others.
-export function workers(start, { hear, gone, print }) {
+// the first VM, `print` takes the output of the others, and `fail` an error here.
+export function workers(start, { hear, gone, print, fail }) {
   const running = new Map();
   let args = [];
   let stopped = () => {};
@@ -47,6 +49,15 @@ export function workers(start, { hear, gone, print }) {
       running.set(peer, worker);
       // Events of a Worker that was ended may still come.
       const ended = () => running.get(peer) !== worker;
+      const lose = (why) => {
+        if (ended()) return;
+        const text = `the Worker failed: ${why}`;
+        print(`${text}\n`);
+        end(peer);
+        hear(peer, CRASHED, new TextEncoder().encode(text));
+      };
+      // Browsers give locks and these names to HTTPS and localhost alone.
+      const lock = navigator.locks && crypto.randomUUID();
       worker.onmessage = ({ data }) => {
         if (ended()) return;
         if ("told" in data) {
@@ -54,6 +65,8 @@ export function workers(start, { hear, gone, print }) {
         } else if ("text" in data) {
           print(data.text, data.cut);
           worker.postMessage({ shown: true });
+        } else if ("kept" in data) {
+          navigator.locks.request(lock, () => lose("the browser ended it")).catch(fail);
         } else {
           end(peer);
         }
@@ -61,17 +74,16 @@ export function workers(start, { hear, gone, print }) {
       // `child.js` tells its own failures: this one did not load.
       worker.onerror = (event) => {
         event.preventDefault();
-        if (ended()) return;
-        const text = `the Worker failed: ${event.message ?? "child.js did not load"}`;
-        print(`${text}\n`);
-        hear(peer, CRASHED, new TextEncoder().encode(text));
-        end(peer);
+        lose(event.message ?? "child.js did not load");
       };
-      worker.postMessage({ ...start, args: given, room });
+      worker.postMessage({ ...start, args: given, room, lock });
       return true;
     },
     tell(peer, ...news) {
       if (running.has(peer)) send(running.get(peer), ...news);
+    },
+    hold(still) {
+      for (const worker of running.values()) worker.postMessage({ still });
     },
     // Asks them all to end, and waits until they did. `why` is for a first VM
     // that could not tell its end.
@@ -83,6 +95,7 @@ export function workers(start, { hear, gone, print }) {
       return new Promise((done) => {
         stopped = done;
         if (running.size === 0) done();
+        setTimeout(() => [...running.keys()].forEach(end), STOP_MS);
       });
     },
   };

@@ -1,7 +1,7 @@
 # Simple 3D for the Android app (micro's android adapter): solid meshes with a
 # color for each vertex, one sun and an ambient light. It draws with Vulkan
-# only, under what `Canvas` draws in the same frame, and `Canvas.present`
-# shows both. A web page does not draw it yet: `available` is `false` there.
+# only, or with WebGL2 in a web page, under what `Canvas` draws in the same
+# frame, and `Canvas.present` shows both.
 #
 # A frame: `Canvas.clear(sky)`, which drops what the frame had, then the
 # meshes, then the shapes and texts of `Canvas`, then `Canvas.present()`. The
@@ -29,6 +29,10 @@ host module Scene
   #
   # When a hidden app comes back it has no window for some frames. The program
   # goes on, and of the frames with meshes from then only the last one shows.
+  #
+  # In a web page it is the same call that asks, though WebGL2 draws the meshes:
+  # `AndroidCanvas.vulkan(true)` answers `true` there. Only a `vulkan(false)`
+  # makes this `false` again.
   #
   # `draw` and `part` are RUNTIME-HOST in a run where it was never `true`. If
   # Vulkan goes away later they go on with no error, and the frames show only

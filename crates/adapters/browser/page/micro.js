@@ -1,10 +1,12 @@
 // Loads `program.agcb` and runs it in slices, so the page stays alive.
 // `src/page.rs` has the other side of these calls.
 import { listen } from "./input.js";
+import { MESH_RUN_WORDS, VIEW_FLOATS } from "./meshes.js";
 import { measureText, textPixels } from "./texts.js";
 import { clipboardSet, language, openUrl, shareText, vibrate } from "./phone.js";
 import { pictures } from "./pictures.js";
 import { KEPT, slices } from "./slices.js";
+import { sounds } from "./sound.js";
 import { storage } from "./store.js";
 import { workers } from "./workers.js";
 import { webgl } from "./webgl.js";
@@ -22,7 +24,12 @@ let kept = 0;
 let micro;
 let gpu;
 let others;
+let started = false;
 let over = false;
+// The page asked for it with `hold`.
+let held = false;
+// No VM of the program gets a turn.
+let still = false;
 let failed = false;
 
 function cut() {
@@ -49,6 +56,7 @@ const bytes = (at, length) => new Uint8Array(micro.memory.buffer, at, length);
 const text = (at, length) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes(at, length));
 const { goOn, run } = slices(step);
 const album = pictures(goOn);
+const sound = sounds();
 
 const page = {
   now: () => performance.now(),
@@ -63,10 +71,19 @@ const page = {
     gpu.copy(texture, x, y, width, height, bytes(pixels, 4 * width * height));
   },
   forget: (texture) => gpu.forget(texture),
-  draw(red, green, blue, quads, quadCount, runs, runCount) {
+  clear: (red, green, blue) => gpu.clear(red, green, blue),
+  draw(quads, quadCount, runs, runCount) {
     const { draw, QUAD_BYTES, RUN_WORDS } = gpu;
     const words = new Uint32Array(micro.memory.buffer, runs, RUN_WORDS * runCount);
-    draw(red, green, blue, bytes(quads, QUAD_BYTES * quadCount), words);
+    draw(bytes(quads, QUAD_BYTES * quadCount), words);
+  },
+  keep_mesh: (mesh, at, length, start) => gpu.scene().keep(mesh, bytes(at, length), start),
+  forget_mesh: (mesh) => gpu.scene().forget(mesh),
+  draw_meshes(view, parts, length, runs, runCount) {
+    const { buffer } = micro.memory;
+    const seen = new Float32Array(buffer, view, VIEW_FLOATS);
+    const words = new Uint32Array(buffer, runs, MESH_RUN_WORDS * runCount);
+    gpu.scene().draw(seen, bytes(parts, length), words);
   },
   measure_text(at, length, size, color, out) {
     const { sides, advance } = measureText(text(at, length), size, color);
@@ -93,6 +110,16 @@ const page = {
     return tag.length;
   },
   vibrate,
+  load_clip: (number, at, length, ...limits) =>
+    sounded(number, sound.load(text(at, length), ...limits)),
+  play_music: (number, at, length, ...how) =>
+    sounded(number, sound.playMusic(text(at, length), ...how)),
+  play_clip: sound.play,
+  stop_clip: sound.stop,
+  unload_clip: sound.unload,
+  music_volume: sound.musicVolume,
+  pause_music: sound.pauseMusic,
+  stop_music: sound.stopMusic,
   cores: () => navigator.hardwareConcurrency,
   argument: (at, length) => others.argument(bytes(at, length)),
   spawn: (peer, room) => others.spawn(peer, room),
@@ -166,10 +193,13 @@ async function load() {
       if (cut) notice.hidden = false;
       show();
     },
+    fail,
   });
   put(program);
   // The refresh that `watch` asks for takes the first step.
   micro.start(...(await watch()));
+  started = true;
+  settle();
 }
 
 function answered(number, { found, bytes }) {
@@ -179,20 +209,53 @@ function answered(number, { found, bytes }) {
   goOn();
 }
 
+function sounded(number, told) {
+  const answer = (found) => {
+    if (over) return;
+    micro.sound_answered(number, found);
+    goOn();
+  };
+  told.then(answer).catch(fail);
+}
+
 let refreshing;
 
 function ask() {
   refreshing ??= requestAnimationFrame(refresh);
 }
 
-// A program that draws stands still while its page is not seen, as on Android.
+// A program that draws stands still while its page is not seen, as on Android,
+// and any program while the page holds it. The VMs of `Link` do it together.
+function settle() {
+  if (!started || over) return;
+  const draws = gpu || micro.frame_waits();
+  const now = held || (document.hidden && Boolean(draws));
+  if (still === now) return;
+  still = now;
+  others.hold(still);
+  if (still) micro.hide();
+  else goOn();
+}
+
+// For the page around the program: `true` holds all of it, its sound too, and
+// `false` lets it go on. It may come before the program is there.
+export function hold(on) {
+  held = Boolean(on);
+  sound.silence(held);
+  settle();
+}
+
 function step() {
-  if (over || (gpu && document.hidden)) return;
+  if (over || still) return;
   const wait = micro.turn(SLICE_MS);
   show();
   if (micro.frame_waits()) ask();
-  if (wait >= 0) return wait;
+  if (wait >= 0) {
+    settle();
+    return wait;
+  }
   over = true;
+  sound.end();
   others.stop().then(() => (output.dataset.exit ??= micro.exit_code()));
 }
 
@@ -203,7 +266,7 @@ function refresh() {
   if (!gpu && micro.frame_waits()) {
     gpu = webgl(view);
     document.body.classList.add("drawn");
-    listen(view, micro, put, goOn, () => over);
+    listen(view, micro, put, goOn, () => over || held);
   }
   micro.paint();
   run();
@@ -217,17 +280,14 @@ view.addEventListener("webglcontextrestored", () => {
   micro.paint();
 });
 
-document.addEventListener("visibilitychange", () => {
-  if (!gpu) return;
-  if (document.hidden) micro.hide();
-  else goOn();
-});
+document.addEventListener("visibilitychange", settle);
 
 // What the module wrote last says why it stopped.
 async function fail(error) {
   if (failed) return;
   failed = true;
   over = true;
+  sound.end();
   written += `${error}\n`;
   show();
   await others?.stop(error);

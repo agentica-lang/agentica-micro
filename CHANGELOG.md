@@ -8,9 +8,13 @@
   the calls that Linux and Android have.
 - `Store` in the browser: values and files stay between runs, with the calls and
   the limits of Android.
-- `Phone`, `AndroidCanvas` and `Scene` in the browser: a program for Android that
-  calls them starts. `Phone` does what a page can, and the other two answer as on
-  a phone with no Vulkan.
+- `Phone` and `AndroidCanvas` in the browser: a program for Android that calls
+  them starts. `Phone` does what a page can, and there are no widgets.
+- `Scene` in the browser: WebGL2 draws the meshes under the shapes of `Canvas`.
+  `AndroidCanvas.vulkan(true)` answers `true` there, though it is not Vulkan.
+- `Sound` in the browser: clips and music from `assets`, with the calls and the
+  limits of Android. What plays before the first touch or key is not heard, and
+  the music starts with it.
 
 ### Changed
 

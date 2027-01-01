@@ -127,15 +127,17 @@ _browser-page PROGRAM:
 
 # What the page shows in Chrome or Chromium (CHROME names another one): a page
 # with no program, a program to its end with its exit code, one that starts others
-# in Workers, one where a VM is lost, one that keeps data, again and in another
-# folder, one that may not, two with the calls of a phone, and one that draws and
-# fails. A slice of 0 goes back to the page after each turn.
+# in Workers, four where a VM is lost, one that keeps data, again and in another
+# folder, one that may not, two with the calls of a phone, one with sound, also
+# where the browser has none, and one that draws and fails. Then what one hears of
+# the user, what one draws with meshes, how all VMs stand still in a page that is
+# hidden or held, and what sounds of another. A slice of 0 goes back to the page after each turn.
 browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.agcb")
     #!/usr/bin/env bash
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
-    for page in none ticks link broken mute alone store store-other refused phone calls scene input; do
+    for page in none ticks link broken mute alone lost deaf store store-other refused phone calls scene input solid still early sound android silent; do
         mkdir target/browser/$page
         cp target/browser/{index.html,*.js,micro.wasm} target/browser/$page/
     done
@@ -148,6 +150,14 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     cat fixtures/browser/mute-child.js >> target/browser/mute/child.js
     cp fixtures/browser/mute.agcb target/browser/alone/program.agcb
     rm target/browser/alone/child.js
+    for page in lost deaf; do
+        cp fixtures/browser/lost.agcb target/browser/$page/program.agcb
+        cat fixtures/browser/lost-child.js >> target/browser/$page/child.js
+        cat fixtures/browser/$page-page.js >> target/browser/$page/workers.js
+    done
+    cp fixtures/browser/still.agcb target/browser/still/program.agcb
+    cp fixtures/browser/early.agcb target/browser/early/program.agcb
+    for page in solid still early sound; do cat fixtures/browser/hold-page.html >> target/browser/$page/index.html; done
     for page in store store-other; do
         cp fixtures/browser/store.agcb target/browser/$page/program.agcb
         cp -R target/browser/assets target/browser/$page/
@@ -161,15 +171,26 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     cp fixtures/android/scene-calls.agcb target/browser/calls/program.agcb
     cp fixtures/browser/scene.agcb target/browser/scene/program.agcb
     cp fixtures/browser/input.agcb target/browser/input/program.agcb
+    cp fixtures/browser/solid.agcb target/browser/solid/program.agcb
     cp -R target/browser/assets target/browser/scene/
+    cp fixtures/browser/sound.agcb target/browser/sound/program.agcb
+    cp -R target/browser/assets target/browser/sound/
+    python3 -I fixtures/browser/tones.py target/browser/sound/assets/sounds
+    cat fixtures/browser/sound-page.js >> target/browser/sound/sound.js
+    for page in android silent; do
+        cp fixtures/android/sound.agcb target/browser/$page/program.agcb
+        cp -R fixtures/android/assets target/browser/$page/
+        cp fixtures/browser/assets/sounds/theme.ogg target/browser/$page/assets/
+    done
+    echo 'globalThis.AudioContext = class { constructor() { throw new Error("no audio"); } };' >> target/browser/silent/sound.js
     cp fixtures/browser/check.html target/browser/
     coproc server { exec python3 -I fixtures/browser/server.py target/browser; }
     work=$(mktemp -d)
     trap 'kill "$server_PID" || true; rm -rf "$work" || true' EXIT
     read -r port <&"${server[0]}"
-    # With a GPU of software.
+    # With a GPU of software, and no sound in the speakers of this machine.
     chrome=(timeout 60 "$chrome" --headless=new --no-sandbox --password-store=basic
-        --use-angle=swiftshader --enable-unsafe-swiftshader)
+        --use-angle=swiftshader --enable-unsafe-swiftshader --mute-audio --disable-audio-output)
     # opens PAGE[&lost] FLAG: what Chrome says of the page. It is the same Chrome
     # for PAGE and PAGE-OTHER.
     opens() {
@@ -189,11 +210,15 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     shows broken failed fixtures/browser/broken.stdout
     shows mute 4 fixtures/browser/mute.stdout
     shows alone 4 fixtures/browser/alone.stdout
+    shows lost 6 fixtures/browser/lost.stdout
+    shows deaf failed fixtures/browser/deaf.stdout
     shows store 0 fixtures/browser/store.stdout
     shows store 0 fixtures/browser/store-again.stdout
     shows store-other 0 fixtures/browser/store.stdout
     shows refused 1 fixtures/browser/refused.stdout
     shows phone 1 fixtures/browser/phone.stdout
+    shows android 0 fixtures/browser/sound-android.stdout
+    shows silent 1 fixtures/browser/sound-silent.stdout
     shows calls 1 fixtures/browser/scene-calls.stdout
     shows scene 1 fixtures/browser/scene.stderr
     # The last frame stays once the program has failed and the window is larger,
@@ -205,6 +230,15 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     python3 -I fixtures/browser/input.py "http://127.0.0.1:$port/input/" \
         "${chrome[@]}" --user-data-dir="$work/input" 2>"$work/input.log" \
         || { cat "$work/input.log" >&2; exit 1; }
+    python3 -I fixtures/browser/solid.py "http://127.0.0.1:$port/solid/" \
+        "${chrome[@]}" --user-data-dir="$work/solid" 2>"$work/solid.log" \
+        || { cat "$work/solid.log" >&2; exit 1; }
+    python3 -I fixtures/browser/still.py "http://127.0.0.1:$port/still/" "http://127.0.0.1:$port/early/" \
+        "${chrome[@]}" --user-data-dir="$work/still" 2>"$work/still.log" \
+        || { cat "$work/still.log" >&2; exit 1; }
+    python3 -I fixtures/browser/sound.py "http://127.0.0.1:$port/sound/" fixtures/browser/sound.stdout \
+        "${chrome[@]}" --user-data-dir="$work/sound" 2>"$work/sound.log" \
+        || { cat "$work/sound.log" >&2; exit 1; }
 
 # Reruns the Python peers and fails if a grid they write changes. Not part of
 # verify: it needs python3, which the Rust steps do not.

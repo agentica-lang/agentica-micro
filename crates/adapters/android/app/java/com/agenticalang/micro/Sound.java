@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * The Java side of the {@code Sound} host module ({@code boards/android/sound.agc},
- * {@code src/sound.rs}): a {@link SoundPool} over the bundled assets, with
+ * {@code sound.rs} of micro-hosted): a {@link SoundPool} over the bundled assets, with
  * the limits {@code refusal} enforces before a clip loads: at most 1 MiB
  * and 10 seconds. Loading waits for the pool to decode the clip, so a
  * play right after it sounds. Failures are negative answers, never an
@@ -31,7 +31,7 @@ import java.util.concurrent.TimeUnit;
  * the VM thread one at a time, so one waiter is enough.
  */
 final class Sound {
-    // The limits of boards/android/sound.agc, as in src/sound.rs.
+    // The limits of boards/android/sound.agc, as in sound.rs of micro-hosted.
     static final int MAX_NAME = 256;
     static final int MAX_BYTES = 1 << 20;
     static final int MAX_MS = 10_000;

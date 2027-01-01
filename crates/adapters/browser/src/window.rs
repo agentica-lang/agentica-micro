@@ -17,6 +17,8 @@ struct State {
     last: Option<Frame>,
     events: Events,
     fingers: Fingers,
+    /// Whether new frames show their meshes, once the program has asked for it.
+    meshes: Option<bool>,
 }
 
 impl Window {
@@ -29,6 +31,7 @@ impl Window {
             last: None,
             events: Events::new(),
             fingers: Fingers::default(),
+            meshes: None,
         }))
     }
 
@@ -50,6 +53,23 @@ impl Window {
             state.events.push(event);
         }
         heard
+    }
+
+    /// What `AndroidCanvas.vulkan` does here.
+    pub fn show_meshes(&self, on: bool) {
+        let meshes = &mut self.0.borrow_mut().meshes;
+        if on || meshes.is_some() {
+            *meshes = Some(on);
+        }
+    }
+
+    pub fn shows_meshes(&self) -> bool {
+        self.0.borrow().meshes == Some(true)
+    }
+
+    /// Whether it ever did.
+    pub fn showed_meshes(&self) -> bool {
+        self.0.borrow().meshes.is_some()
     }
 
     /// Ends every finger still down, as when Android hides an app.
@@ -97,12 +117,15 @@ impl Screen for Window {
         self.size()
     }
 
-    fn present(&self, frame: Frame) -> Option<Frame> {
-        let next = &mut self.0.borrow_mut().next;
-        if next.is_some() {
+    fn present(&self, mut frame: Frame) -> Option<Frame> {
+        let state = &mut *self.0.borrow_mut();
+        if state.next.is_some() {
             return Some(frame);
         }
-        *next = Some(frame);
+        if state.meshes != Some(true) {
+            frame.scene = None;
+        }
+        state.next = Some(frame);
         None
     }
 

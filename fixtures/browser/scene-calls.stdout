@@ -1,6 +1,6 @@
 available false
 scene-calls.agc:13:10 error[RUNTIME-HOST]
-3D needs Vulkan: draw only when `Scene.available()` is true
+3D starts with `AndroidCanvas.vulkan(true)`: draw only when `Scene.available()` is true
 
 13 |   body = Scene.draw(mesh, 0.0, 0.0, 0.0, 30.0, 0.0, 0.0, 1.0, WHITE)
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

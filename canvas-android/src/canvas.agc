@@ -3,9 +3,10 @@
 ## Android's own widgets in place of shapes. It is the same screen: a frame is
 ## shown by `Canvas.present`, and the input comes from `Canvas.event`.
 ##
-## In a web page `vulkan` answers `false`, `keyboard` does nothing and the calls
-## of a tree fail with RUNTIME-HOST. On iOS too, but there only Vulkan draws, so
-## `vulkan` answers what it is asked and changes nothing.
+## In a web page `vulkan` only turns the meshes of `Scene` on and off,
+## `keyboard` does nothing and the calls of a tree fail with RUNTIME-HOST. On iOS
+## the last two are the same, but there only Vulkan draws, so `vulkan` answers
+## what it is asked and changes nothing.
 
 ## The calls that only Android has.
 host module AndroidCanvas
@@ -39,6 +40,11 @@ host module AndroidCanvas
   ## `vulkan(true)` waits until the screen has taken the frames from before it:
   ## ask once, as a call for each frame waits for the screen each time. A
   ## `vulkan(false)` from another task meanwhile makes it answer `false`.
+  ##
+  ## A web page has no Vulkan and no Java painter: WebGL2 draws every frame,
+  ## with no call of this. There `vulkan(true)` answers `true` at once, and from
+  ## then on the frames show the meshes of `Scene` too. After `vulkan(false)`
+  ## new frames show none, and the rest of them is the same.
   def vulkan(on: Bool) -> Bool
 
   ## Shows or hides the phone's keyboard. Call it with `true` each time the

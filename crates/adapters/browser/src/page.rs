@@ -13,17 +13,20 @@ use micro_canvas::event::Event;
 use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Quad;
 use micro_canvas::letters::{Measure, Pen};
-use micro_canvas::scene::{self, Scene};
+use micro_canvas::mesh::Mesh;
+use micro_canvas::scene::{self, Instance, Scene, Uniforms};
 use micro_hosted::heap::{self, RunLimit};
 use micro_hosted::phone::{self, Phone};
+use micro_hosted::sound::{self, MAX_BYTES, MAX_MS, MAX_MUSIC};
 use micro_hosted::store::{self, Want};
 use micro_link::{End, Functions, Halt, Links, Twin};
 use micro_ports::{Clock, Console, HostCall, HostCancel, HostValue, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
 
 use crate::painter::{Gpu, Painter, Run};
+use crate::sound::{self as sounds, Sounds};
 use crate::store::Store;
-use crate::turns::{self, Next};
+use crate::turns::{self, Modules, Next};
 use crate::window::Window;
 use crate::workers::{self, Way, Workers};
 
@@ -44,13 +47,17 @@ unsafe extern "C" {
     safe fn keep(texture: u32, width: u32, height: u32);
     fn copy(texture: u32, x: u32, y: u32, width: u32, height: u32, pixels: *const [u8; 4]);
     safe fn forget(texture: u32);
-    fn draw(
-        red: f32,
-        green: f32,
-        blue: f32,
-        quads: *const Quad,
-        quad_count: usize,
-        runs: *const Run,
+    safe fn clear(red: f32, green: f32, blue: f32);
+    fn draw(quads: *const Quad, quad_count: usize, runs: *const Run, run_count: usize);
+    /// The vertices of a mesh, and from `index_start` on its indexes.
+    fn keep_mesh(mesh: u32, data: *const u8, length: usize, index_start: usize);
+    safe fn forget_mesh(mesh: u32);
+    /// `length` is the bytes of the parts.
+    fn draw_meshes(
+        view: *const Uniforms,
+        parts: *const Instance,
+        length: usize,
+        runs: *const scene::Run,
         run_count: usize,
     );
     /// Puts the left, the top, the width and the height of the pixels of a text
@@ -80,8 +87,26 @@ unsafe extern "C" {
     fn clipboard_set(text: *const u8, length: usize);
     fn language(out: *mut u8, length: usize) -> i32;
     safe fn vibrate(ms: u32);
+    /// The calls of `sound::Player` and `sounds::Page`. `sound_answered` ends the two with a number,
+    /// which get the limits too.
+    fn load_clip(number: u32, name: *const u8, length: usize, most: usize, most_ms: u32);
+    fn play_music(
+        number: u32,
+        name: *const u8,
+        length: usize,
+        most: usize,
+        volume: f32,
+        repeat: bool,
+    );
+    safe fn play_clip(sound: i32, volume: f32, rate: f32) -> i32;
+    safe fn stop_clip(stream: i32);
+    safe fn unload_clip(sound: i32);
+    safe fn music_volume(volume: f32);
+    safe fn pause_music(paused: bool);
+    safe fn stop_music();
 }
 
+const ARGUMENTS: &str = "unexpected arguments";
 const NO_WIDGETS: &str = "a page has no widgets of Android: draw with `Canvas`";
 
 fn say(stream: u32, text: &[u8]) {
@@ -141,6 +166,49 @@ impl phone::Ops for Device {
     fn sensors(&self, _: bool) {}
 
     fn release(&self) {}
+}
+
+impl sound::Player for Device {
+    fn play(&self, sound: i32, volume: f32, rate: f32) -> i32 {
+        play_clip(sound, volume, rate)
+    }
+
+    fn stop(&self, stream: i32) {
+        stop_clip(stream);
+    }
+
+    fn unload(&self, sound: i32) {
+        unload_clip(sound);
+    }
+
+    fn music_volume(&self, volume: f32) {
+        music_volume(volume);
+    }
+
+    fn pause_music(&self, paused: bool) {
+        pause_music(paused);
+    }
+
+    fn stop_music(&self) {
+        stop_music();
+    }
+
+    /// The page ends it all when the program is over, also after a panic.
+    fn release(&self) {}
+}
+
+impl sounds::Page for Device {
+    fn ask_clip(&self, number: u32, name: &str) {
+        let (at, length) = (name.as_ptr(), name.len());
+        // SAFETY: the page only reads the name, before it returns.
+        unsafe { load_clip(number, at, length, MAX_BYTES, MAX_MS as u32) }
+    }
+
+    fn ask_music(&self, number: u32, name: &str, volume: f32, repeat: bool) {
+        let (at, length) = (name.as_ptr(), name.len());
+        // SAFETY: as in `ask_clip`.
+        unsafe { play_music(number, at, length, MAX_MUSIC, volume, repeat) }
+    }
 }
 
 struct WebGl;
@@ -214,11 +282,31 @@ impl Gpu for WebGl {
         forget(texture);
     }
 
-    fn draw(&mut self, [red, green, blue, _]: [f32; 4], quads: &[Quad], runs: &[Run]) {
+    fn clear(&mut self, [red, green, blue, _]: [f32; 4]) {
+        clear(red, green, blue);
+    }
+
+    fn draw(&mut self, quads: &[Quad], runs: &[Run]) {
         let (quads, quad_count) = (quads.as_ptr(), quads.len());
         let (runs, run_count) = (runs.as_ptr(), runs.len());
         // SAFETY: the page only reads the two lists, before it returns.
-        unsafe { draw(red, green, blue, quads, quad_count, runs, run_count) }
+        unsafe { draw(quads, quad_count, runs, run_count) }
+    }
+
+    fn keep_mesh(&mut self, number: u32, mesh: &Mesh) {
+        let data = mesh.data();
+        // SAFETY: the page only reads the bytes, before it returns.
+        unsafe { keep_mesh(number, data.as_ptr(), data.len(), mesh.index_start()) }
+    }
+
+    fn drop_mesh(&mut self, number: u32) {
+        forget_mesh(number);
+    }
+
+    fn draw_meshes(&mut self, view: &Uniforms, parts: &[Instance], runs: &[scene::Run]) {
+        let (length, run_count) = (size_of_val(parts), runs.len());
+        // SAFETY: the page only reads the three, before it returns.
+        unsafe { draw_meshes(view, parts.as_ptr(), length, runs.as_ptr(), run_count) }
     }
 
     fn warn(&mut self, what: &str) {
@@ -264,9 +352,7 @@ impl Console for Page {
 struct Program {
     vm: Vm<'static>,
     links: &'static Links<Workers>,
-    canvas: &'static Canvas<'static, Window>,
-    scene: &'static Scene<'static, Window>,
-    store: &'static Store<'static>,
+    modules: Modules<'static, Window>,
     /// From the load on, so that the program has all of it.
     _limit: RunLimit,
 }
@@ -314,8 +400,8 @@ extern "C" fn argument_came() {
 }
 
 /// Loads the program as a VM that another one started, with `bytes` of room
-/// each way. It has modules for the screen, the store and the phone that it
-/// cannot call.
+/// each way. It has modules for the screen, the store, the phone and the sound
+/// that it cannot call.
 #[unsafe(no_mangle)]
 extern "C" fn start_child(bytes: usize) {
     hear_panics();
@@ -342,24 +428,42 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
     let links = leak(Links::new(workers, parent));
     let link: &Functions<'_> = leak(links.functions());
     let canvas = leak(canvas);
-    // As on a phone with no Vulkan.
-    let scene = leak(Scene::new(canvas, &|| false, &|| false));
+    let shows = || WINDOW.get().is_some_and(Window::shows_meshes);
+    let showed = || WINDOW.get().is_some_and(Window::showed_meshes);
+    let scene = leak(Scene::new(canvas, leak(shows), leak(showed)));
     let store = leak(Store::new(&ask_store));
     let phone = leak(Phone::new(&Device));
-    let (calls, scenes, kept, phones) = if first {
-        (canvas.calls(), scene.calls(), store.calls(), phone.calls())
+    let sounds = leak(Sounds::new(&Device));
+    let (calls, scenes, kept, phones, played) = if first {
+        (
+            canvas.calls(),
+            scene.calls(),
+            store.calls(),
+            phone.calls(),
+            sounds.calls(),
+        )
     } else {
         (
             Calls::without_screen(),
             scene::Calls::without_scene(),
             store::Calls::without_store(),
             phone::Calls::without_phone(),
+            sound::Calls::without_sound(),
         )
     };
     let calls = leak(calls);
     let widget: Handler<'_> = &|_| Err(NO_WIDGETS);
     let keyboard: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Void));
-    let vulkan: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Bool(false)));
+    // The page draws all with WebGL2, which has the meshes too.
+    let vulkan: Handler<'_> = &|args| {
+        let [HostValue::Bool(on)] = args[..] else {
+            return Err(ARGUMENTS);
+        };
+        if let Some(window) = WINDOW.get() {
+            window.show_meshes(on);
+        }
+        Ok(HostCall::Done(HostValue::Bool(on)))
+    };
     let of_android = android_canvas::functions(if first {
         [widget, widget, widget, keyboard, vulkan]
     } else {
@@ -371,6 +475,7 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
         &leak(scenes).functions()[..],
         &leak(kept).functions()[..],
         &leak(phones).functions()[..],
+        &leak(played).functions()[..],
         &link.table()[..],
     ]
     .concat();
@@ -380,6 +485,7 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
         let (ticket, outcome) = (cancel.ticket, None);
         calls.cancel()(HostCancel { ticket, outcome });
         store.cancel(ticket);
+        sounds.cancel(ticket);
         if let Some(hook) = of_link {
             hook(cancel);
         }
@@ -394,9 +500,12 @@ fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static,
         Ok(vm) => PROGRAM.set(Some(Program {
             vm,
             links,
-            canvas,
-            scene,
-            store,
+            modules: Modules {
+                canvas,
+                scene,
+                store,
+                sounds,
+            },
             _limit: RunLimit::thread(MAX_HEAP),
         })),
         Err(error) => {
@@ -418,8 +527,19 @@ extern "C" fn heard(peer: usize, told: usize) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn store_answered(number: u32, found: i32) {
     PROGRAM.with_borrow(|program| {
-        if let Some(Program { store, .. }) = program {
-            heap::host_io(|| store.answered(number, found, BYTES.take()));
+        if let Some(Program { modules, .. }) = program {
+            heap::host_io(|| modules.store.answered(number, found, BYTES.take()));
+        }
+    });
+}
+
+/// The page is done with the call `number` of `Sound`, with the answer of
+/// `sound::Ops`.
+#[unsafe(no_mangle)]
+extern "C" fn sound_answered(number: u32, answer: i32) {
+    PROGRAM.with_borrow(|program| {
+        if let Some(Program { modules, .. }) = program {
+            modules.sounds.answered(number, answer);
         }
     });
 }
@@ -438,25 +558,13 @@ extern "C" fn stop() {
 extern "C" fn turn(slice: f64) -> f64 {
     PROGRAM.with_borrow_mut(|program| {
         let Some(Program {
-            vm,
-            links,
-            canvas,
-            scene,
-            store,
-            ..
+            vm, links, modules, ..
         }) = program
         else {
             return -1.0;
         };
-        match turns::run(
-            links,
-            vm,
-            &mut Page,
-            canvas,
-            scene,
-            store,
-            (slice * 1e6) as u64,
-        ) {
+        let slice_ns = (slice * 1e6) as u64;
+        match turns::run(links, vm, &mut Page, modules, slice_ns) {
             Next::After(left) => left as f64 / 1e6,
             Next::Over(code) => {
                 CODE.set(code);
@@ -488,7 +596,7 @@ extern "C" fn touch(kind: usize, pointer: i32, x: f32, y: f32) -> bool {
     heap::host_io(|| WINDOW.get().is_some_and(touch))
 }
 
-/// The page is not seen any more.
+/// The program stands still from now on: the page is hidden, or holds it.
 #[unsafe(no_mangle)]
 extern "C" fn hide() {
     if let Some(window) = WINDOW.get() {

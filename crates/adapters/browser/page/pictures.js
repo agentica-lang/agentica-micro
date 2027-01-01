@@ -17,13 +17,20 @@ export function toWords(pixels, out) {
 }
 
 // The answer with a file of `assets`, or nothing when there is none.
-export async function asset(name) {
+export async function asset(name, signal) {
   const path = name.split("/").map(encodeURIComponent).join("/");
-  const answer = await fetch(`assets/${path}`, { cache: "no-cache" });
+  const answer = await fetch(`assets/${path}`, { cache: "no-cache", signal });
   // A server may show what is in a folder.
   if (answer.status === 404 || answer.url.endsWith("/")) return;
   if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
   return answer;
+}
+
+// How many bytes the file has, or nothing when only its end tells it: the length
+// of a packed file is not that of its bytes.
+export function lengthOf({ headers }) {
+  if (headers.has("content-encoding") || !headers.has("content-length")) return;
+  return Number(headers.get("content-length"));
 }
 
 async function get(name) {

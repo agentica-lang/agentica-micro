@@ -1,0 +1,72 @@
+sound.agc:54:16 error[RUNTIME-HOST]
+only the first VM has sound
+
+54 |     some(_) -> Sound.stop_music()
+   |                ^^^^^^^^^^^^^^^^^^
+sound.agc:54:16 error[RUNTIME-HOST]
+sound.agc:18:30 error[RUNTIME-HOST] in a task
+there is no bundled asset under that name
+
+18 |     task = Task.spawn do _ = Sound.load("sounds/#{name}") end
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at sound.agc:18:30
+    task spawned at sound.agc:18:12
+sound.agc:18:30 error[RUNTIME-HOST] in a task
+that asset is not a sound the phone can play
+
+18 |     task = Task.spawn do _ = Sound.load("sounds/#{name}") end
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at sound.agc:18:30
+    task spawned at sound.agc:18:12
+sound.agc:18:30 error[RUNTIME-HOST] in a task
+that asset is not a sound the phone can play
+
+18 |     task = Task.spawn do _ = Sound.load("sounds/#{name}") end
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at sound.agc:18:30
+    task spawned at sound.agc:18:12
+sound.agc:18:30 error[RUNTIME-HOST] in a task
+a clip is at most 1 MiB
+
+18 |     task = Task.spawn do _ = Sound.load("sounds/#{name}") end
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at sound.agc:18:30
+    task spawned at sound.agc:18:12
+sound.agc:18:30 error[RUNTIME-HOST] in a task
+a clip is at most 10 seconds
+
+18 |     task = Task.spawn do _ = Sound.load("sounds/#{name}") end
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at sound.agc:18:30
+    task spawned at sound.agc:18:12
+sound.agc:22:26 error[RUNTIME-HOST] in a task
+there is no bundled asset under that name
+
+22 |     task = Task.spawn do Sound.play_music("sounds/#{name}", 1.0, true) end
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at sound.agc:22:26
+    task spawned at sound.agc:22:12
+sound.agc:22:26 error[RUNTIME-HOST] in a task
+a music track is at most 8 MiB
+
+22 |     task = Task.spawn do Sound.play_music("sounds/#{name}", 1.0, true) end
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at sound.agc:22:26
+    task spawned at sound.agc:22:12
+16 clips
+sound.agc:39:28 error[RUNTIME-HOST] in a task
+at most 16 clips may be loaded at a time
+
+39 |   more = Task.spawn do _ = Sound.load("sounds/theme.ogg") end
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at sound.agc:39:28
+    task spawned at sound.agc:39:10
+ready

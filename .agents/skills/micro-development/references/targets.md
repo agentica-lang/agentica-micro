@@ -80,12 +80,32 @@ its calls are parked too (`src/store.rs`), until the transaction of
 for each call. IndexedDB also works on plain HTTP, and a name goes there as
 bytes.
 
-`Phone` is of `micro-hosted` too, and `page/phone.js` does what a page can. With
-no renderer for it, `Scene` of `micro-canvas` is never `available`.
+`Sound` is of `micro-hosted` too. An adapter whose files answer at once gives it
+all of `Ops`, as Android. Here there is only a `Player`, and `src/sound.rs`
+parks `load` and `play_music` (`Sound::calls_with`). `page/sound.js` has one
+`AudioContext`, which a touch or a key resumes and a hidden page suspends: its
+time stands still, and the sounds with it. So music can be started at any time,
+and a clip only when it can sound. A browser may refuse with no answer: the
+clips that wait for it are dropped at the next touch, or after a second. There
+is no `AudioWorklet`, as it needs HTTPS.
+
+`Phone` is of `micro-hosted` too, and `page/phone.js` does what a page can.
+
+`page/meshes.js` draws the meshes of `Scene` before the quads, with the matrix
+and the shaders of Vulkan: only the last line of the vertex shader turns the
+place into that of WebGL. The depth buffer is that of the canvas, and nothing
+else is made before the first mesh. The bytes of a mesh stay in the memory of
+the module, beside the heap of the program, and the GPU has a copy from the
+first frame that shows it: so the limit of 16 MiB is 32 at most. `Painter` frees
+the copy at the first frame after the program and the frames have dropped the
+mesh, and a new GPU gets those of the last frame from the module, also while the
+page is held. `AndroidCanvas.vulkan` is a switch in `window.rs`: a frame that is
+presented while it is off loses its meshes.
 
 `page/workers.js` starts the children of `Link` and `page/child.js` is one: a
 Worker with the same module, where the calls of the screen throw. What they tell
-is in `Told` of `micro-link`, by its `Told::number`.
+is in `Told` of `micro-link`, by its `Told::number`. `settle` of `micro.js` is
+the one place that says whether the VMs stand still, and tells the children.
 
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
 and `just browser-check` compares what the page shows in a headless Chrome: the
@@ -93,7 +113,13 @@ output, also of `fixtures/browser/link.agc` and its children, and of
 `fixtures/browser/store.agc` when it runs again, what `phone.agc` asks of the
 browser, pixels of
 `fixtures/browser/scene.agc`, and what `fixtures/browser/input.agc` hears when
-`input.py` touches and types through the DevTools protocol.
+`input.py` touches and types through the DevTools protocol (`devtools.py`).
+`solid.py` looks at the frames of `solid.agc`, which have meshes, and at
+`fixtures/ios/scene.agc`, whose pixels must be those that Vulkan gives on iOS.
+`sound.py` does the same with `fixtures/browser/sound.agc`, and reads which tones
+go to the speakers from an `AnalyserNode`; the browser is mute. `still.py` hides
+the page of `still.agc` behind another tab, or holds it, and looks that no VM
+writes, and that of `early.agc`, which draws nothing until its page is hidden.
 `fixtures/browser/bench.agcb` shows the frames a second of more and more shapes.
 The output is in the page, over the lower part of the picture if there is one,
 its last 1 MiB, and the exit code in `data-exit` of `#output`, or `failed` when

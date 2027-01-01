@@ -1,53 +1,15 @@
 """input.py URL CHROME...: opens the page of `input.agcb` and gives it input
-through the browser, by its DevTools protocol on a pipe. Each step has the lines
-that the program prints for it."""
+through the browser. Each step has the lines that the program prints for it."""
 
-import json
 import os
-import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from devtools import Page  # noqa: E402
+
 url, *chrome = sys.argv[1:]
-from_us, to_chrome = os.pipe()
-from_chrome, to_us = os.pipe()
-# Chrome reads from 3 and writes to 4.
-shell = ["bash", "-c", f'exec 8<&{from_us} 9>&{to_us}; exec "$@" 3<&8 4>&9 8<&- 9>&-', "chrome"]
-browser = subprocess.Popen(
-    [*shell, *chrome, "--remote-debugging-pipe"], pass_fds=(from_us, to_us)
-)
-os.close(from_us)
-os.close(to_us)
-answers = os.fdopen(from_chrome, "rb")
-asked = 0
-
-
-def ask(method: str, session: str | None = None, **params: object) -> dict:
-    global asked
-    asked += 1
-    call = {"id": asked, "method": method, "params": params}
-    if session:
-        call["sessionId"] = session
-    os.write(to_chrome, json.dumps(call).encode() + b"\0")
-    said = b""
-    while byte := answers.read(1):
-        if byte != b"\0":
-            said += byte
-            continue
-        answer = json.loads(said)
-        said = b""
-        if answer.get("id") == asked:
-            if "error" in answer:
-                raise SystemExit(f"{method}: {answer['error']}")
-            return answer["result"]
-    raise SystemExit(f"{method}: Chrome is gone")
-
-
-def tab(address: str) -> str:
-    return ask("Target.createTarget", url=address)["targetId"]
-
-
-page = tab("about:blank")
-session = ask("Target.attachToTarget", targetId=page, flatten=True)["sessionId"]
+page = Page(chrome)
+ask, js, session = page.ask, page.js, page.session
 
 
 def touch(kind: str, *points: tuple[int, int, int]) -> None:
@@ -87,24 +49,16 @@ def event(name: str) -> None:
     js(f"dispatchEvent(new KeyboardEvent('keydown', {{ key: '{name}' }})), 0")
 
 
-def js(code: str) -> object:
-    told = ask("Runtime.evaluate", session, expression=code, awaitPromise=True, userGesture=True)
-    if "exceptionDetails" in told:
-        raise SystemExit(f"{code}: {told['exceptionDetails']}")
-    return told["result"].get("value")
-
-
 def behind() -> None:
     """The input that comes while the page is hidden waits until it is seen."""
     shown = "document.querySelector('#output').textContent"
-    ask("Target.activateTarget", targetId=tab("about:blank"))
-    js("new Promise(function look(go) { document.hidden ? go() : setTimeout(look, 5, go) })")
+    page.hide()
     before = js(shown)
     event("b")
     js("new Promise((go) => setTimeout(go, 100))")
     if js(shown) != before:
         raise SystemExit("the program went on in a hidden page")
-    ask("Target.activateTarget", targetId=page)
+    page.show()
 
 
 def paste() -> None:
@@ -199,5 +153,4 @@ for number, (act, lines) in enumerate(STEPS):
 end = js("[document.querySelector('#output').dataset.exit, scrollY, visualViewport.scale].join()")
 if end != "0,0,1":
     raise SystemExit(f"exit, scroll and zoom: {end}")
-ask("Browser.close")
-browser.wait()
+page.close()
