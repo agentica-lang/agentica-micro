@@ -1012,7 +1012,7 @@ pub mod tests {
         let (result, _, log) = play(bytes, &[]);
         assert_eq!(log, ["available false"]);
         let error = result.unwrap_err();
-        assert!(error.contains("RUNTIME-HOST") && error.contains("3D needs Vulkan"));
+        assert!(error.contains("RUNTIME-HOST") && error.contains("Scene.available"));
     }
 
     #[test]

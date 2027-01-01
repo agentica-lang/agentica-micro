@@ -130,14 +130,14 @@ _browser-page PROGRAM:
 # in Workers, four where a VM is lost, one that keeps data, again and in another
 # folder, one that may not, two with the calls of a phone, one with sound, also
 # where the browser has none, and one that draws and fails. Then what one hears of
-# the user, how all VMs stand still in a page that is hidden or held, and what
-# sounds of another. A slice of 0 goes back to the page after each turn.
+# the user, what one draws with meshes, how all VMs stand still in a page that is
+# hidden or held, and what sounds of another. A slice of 0 goes back to the page after each turn.
 browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.agcb")
     #!/usr/bin/env bash
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
-    for page in none ticks link broken mute alone lost deaf store store-other refused phone calls scene input still early sound android silent; do
+    for page in none ticks link broken mute alone lost deaf store store-other refused phone calls scene input solid still early sound android silent; do
         mkdir target/browser/$page
         cp target/browser/{index.html,*.js,micro.wasm} target/browser/$page/
     done
@@ -157,7 +157,7 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     done
     cp fixtures/browser/still.agcb target/browser/still/program.agcb
     cp fixtures/browser/early.agcb target/browser/early/program.agcb
-    for page in still early sound; do cat fixtures/browser/hold-page.html >> target/browser/$page/index.html; done
+    for page in solid still early sound; do cat fixtures/browser/hold-page.html >> target/browser/$page/index.html; done
     for page in store store-other; do
         cp fixtures/browser/store.agcb target/browser/$page/program.agcb
         cp -R target/browser/assets target/browser/$page/
@@ -171,6 +171,7 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     cp fixtures/android/scene-calls.agcb target/browser/calls/program.agcb
     cp fixtures/browser/scene.agcb target/browser/scene/program.agcb
     cp fixtures/browser/input.agcb target/browser/input/program.agcb
+    cp fixtures/browser/solid.agcb target/browser/solid/program.agcb
     cp -R target/browser/assets target/browser/scene/
     cp fixtures/browser/sound.agcb target/browser/sound/program.agcb
     cp -R target/browser/assets target/browser/sound/
@@ -229,6 +230,9 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     python3 -I fixtures/browser/input.py "http://127.0.0.1:$port/input/" \
         "${chrome[@]}" --user-data-dir="$work/input" 2>"$work/input.log" \
         || { cat "$work/input.log" >&2; exit 1; }
+    python3 -I fixtures/browser/solid.py "http://127.0.0.1:$port/solid/" \
+        "${chrome[@]}" --user-data-dir="$work/solid" 2>"$work/solid.log" \
+        || { cat "$work/solid.log" >&2; exit 1; }
     python3 -I fixtures/browser/still.py "http://127.0.0.1:$port/still/" "http://127.0.0.1:$port/early/" \
         "${chrome[@]}" --user-data-dir="$work/still" 2>"$work/still.log" \
         || { cat "$work/still.log" >&2; exit 1; }
