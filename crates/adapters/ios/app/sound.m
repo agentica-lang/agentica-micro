@@ -237,7 +237,6 @@ static void tap(AVAudioEngine *made) {
     const char *name = getenv("MICRO_SOUND_TAP");
     if (!name) return;
     if (!heard) heard = calloc(HEARD, sizeof(float));
-    fprintf(stderr, "ios: the sound is in a file, %.0f Hz\n", [made.outputNode inputFormatForBus:0].sampleRate);
     AudioUnitAddRenderNotify(made.outputNode.audioUnit, record, NULL);
     if (writer) return;
     FILE *file = fopen(name, "wb");
@@ -300,6 +299,10 @@ static void build(void) {
     streams = all;
     seat();
     fprintf(stderr, "ios: the sound starts\n");
+#if TARGET_OS_SIMULATOR
+    // Before it runs, this is another one.
+    fprintf(stderr, "ios: the output has %.0f Hz\n", [made.outputNode inputFormatForBus:0].sampleRate);
+#endif
 }
 
 static void hear(NSString *name, void (^change)(NSNotification *note)) {

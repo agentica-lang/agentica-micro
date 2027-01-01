@@ -11,7 +11,7 @@ from array import array
 name = sys.argv[1]
 with open(sys.argv[2]) as file:
     log = file.read()
-(rate,) = {int(hertz) for hertz in re.findall(r"^ios: the sound is in a file, (\d+) Hz$", log, re.M)}
+(rate,) = {int(hertz) for hertz in re.findall(r"^ios: the output has (\d+) Hz$", log, re.M)}
 signal = array("f")
 with open(name, "rb") as file:
     signal.frombytes(file.read())
