@@ -526,19 +526,32 @@ ios-simulator-check *PROGRAMS:
     # It starts while the app builds.
     xcrun simctl boot "$device"
     # turn Left|Right: no `simctl` turns it. Xcode 27 has a command that does, and
-    # before it the menu of the Simulator.
+    # before it the menu of the Simulator. It does not wait for the turn to end.
     turn() {
         if [ -d "$(xcode-select -p)/Applications/Simulator.app" ]; then
             open -a Simulator --args -CurrentDeviceUDID "$device"
-            osascript -e 'tell application "Simulator" to activate' -e 'delay 2' \
-                -e 'tell application "System Events" to tell process "Simulator"' \
-                -e "click menu item \"Rotate $1\" of menu \"Device\" of menu bar 1" -e 'end tell'
+            # The app needs its time to have the phone in a window, and a menu.
+            osascript -e 'tell application "Simulator" to activate' \
+                -e "set itemName to \"Rotate $1\"" \
+                -e 'tell application "System Events"' \
+                -e 'repeat 60 times' \
+                -e 'try' \
+                -e 'tell process "Simulator"' \
+                -e 'set isReady to (exists window 1) and (exists menu item itemName of menu "Device" of menu bar 1)' \
+                -e 'end tell' \
+                -e 'on error' \
+                -e 'set isReady to false' \
+                -e 'end try' \
+                -e 'if isReady then exit repeat' \
+                -e 'delay 1' \
+                -e 'end repeat' \
+                -e 'tell process "Simulator" to click menu item itemName of menu "Device" of menu bar 1' \
+                -e 'end tell'
         elif [ $1 = Left ]; then
             xcrun devicectl device orientation rotate --device "$device" left
         else
             xcrun devicectl device orientation rotate --device "$device" right
         fi
-        sleep 3
     }
     # check NAME [SIDE]: runs the program until it says `shown` and compares a
     # picture. The files have the SIDE in their name.
@@ -550,15 +563,10 @@ ios-simulator-check *PROGRAMS:
         # The number of the process.
         app=$(xcrun simctl launch --terminate-running-process \
             --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id)
-        for _ in $(seq 60); do
-            ! grep -qx shown "$out/$1.stdout" || break
-            sleep 1
-        done
-        sleep 2
+        says shown "$out/$1.stdout" 1
         picture "$1" "$1"
         cat "$out/$1.stdout"
         grep -v '^[[:space:]]' "$out/$1.stderr"
-        grep -qx shown "$out/$1.stdout"
         grep -qxF 'vulkan: presenting Canvas (FIFO)' "$out/$1.stderr"
         # One that crashed has no number of a process.
         xcrun simctl spawn "$device" launchctl list > "$out/$1.apps"
@@ -634,6 +642,22 @@ ios-simulator-check *PROGRAMS:
     show() {
         test "$(launch "$device" $id)" = "$app"
         says 'ios: visible again' "$out/$1.stderr" $2
+        # On the way iOS shows its own picture of the app, which would match too, and
+        # nothing tells when it is gone. This is not for a slow machine: without it
+        # no good app fails.
+        sleep 2
+    }
+    # other NAME TIME: an app that may turn comes to the front, over NAME. It says
+    # its size, so it tells when the phone has turned, which NAME cannot.
+    other() {
+        local app=target/ios/iphonesimulator/AgenticaMicro.app
+        MICRO_APP_ORIENTATION=any just ios fixtures/ios/still.agcb
+        plutil -replace CFBundleIdentifier -string $id.other $app/Info.plist
+        codesign --force --sign - $app
+        xcrun simctl install "$device" $app
+        launch --stdout="$out/other-$1.stdout" "$device" $id.other
+        says shown "$out/other-$1.stdout" 1
+        says 'ios: hidden' "$out/$1.stderr" $2
     }
     # kept NAME: the renderer lost nothing.
     kept() {
@@ -645,10 +669,12 @@ ios-simulator-check *PROGRAMS:
         local log=$out/$1.stderr said=$out/$1.stdout drawn=1 before
         for time in 1 2; do
             hide "$1" $time
-            # The turn that was on its way may end.
-            sleep 1
-            before=$(lines shown "$said")
-            sleep 4
+            # The turn that was on its way may end, so it has three tries.
+            for _ in 1 2 3; do
+                before=$(lines shown "$said")
+                sleep 4
+                test "$(lines shown "$said")" != "$before" || break
+            done
             test "$(lines shown "$said")" = "$before"
             test "$(lines 'vulkan: presenting Canvas (FIFO)' "$log")" = $drawn
             show "$1" $time
@@ -657,7 +683,6 @@ ios-simulator-check *PROGRAMS:
                 says 'vulkan: presenting Canvas (FIFO)' "$log" $drawn
                 says shown "$said" $((before + 2))
             fi
-            sleep 2
             picture "$1-back-$time" "$1"
         done
         kept "$1"
@@ -671,13 +696,13 @@ ios-simulator-check *PROGRAMS:
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
         local log=$out/$1.stderr
+        says 'ios: the program ended with code 3' "$log" 1
         shift
         for why; do
             test "$(grep -cxF "vulkan: Canvas leaves out what it cannot draw ($why)" "$log")" = 1
         done
         test "$(grep -c 'leaves out' "$log")" = $#
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
-        grep -qx 'ios: the program ended with code 3' "$log"
     }
     programs={{quote(PROGRAMS)}}
     for name in ${programs:-shapes letters still scene}; do
@@ -695,20 +720,16 @@ ios-simulator-check *PROGRAMS:
                 MICRO_APP_ORIENTATION=portrait check letters
                 left_out letters
                 turn Left
-                # Its picture is the same before and after the turn. So another
-                # app, which may turn, comes to the front and gets its size.
-                MICRO_APP_ORIENTATION=any just ios fixtures/ios/still.agcb
-                other=target/ios/iphonesimulator/AgenticaMicro.app
-                plutil -replace CFBundleIdentifier -string $id.turns $other/Info.plist
-                codesign --force --sign - $other
-                xcrun simctl install "$device" $other
-                launch --stdout="$out/turns.stdout" "$device" $id.turns
-                says '874.0 x 402.0' "$out/turns.stdout" 1
+                # Its picture is the same before and after the turn.
+                other letters 1
+                says '874.0 x 402.0' "$out/other-letters.stdout" 1
                 show letters 1
-                sleep 2
                 picture letters-kept letters
-                xcrun simctl uninstall "$device" $id.turns
-                turn Right ;;
+                launch "$device" $id.other
+                upright=$(lines '402.0 x 874.0' "$out/other-letters.stdout")
+                turn Right
+                says '402.0 x 874.0' "$out/other-letters.stdout" $((upright + 1))
+                xcrun simctl uninstall "$device" $id.other ;;
             still)
                 MICRO_APP_ORIENTATION=landscape check still -side
                 test "$(head -1 "$out/still-side.stdout")" = '874.0 x 402.0'
@@ -719,11 +740,12 @@ ios-simulator-check *PROGRAMS:
                 turn Right
                 says '402.0 x 874.0' "$out/still.stdout" 2
                 # And in the background.
-                hide still 3
+                other still 3
                 turn Left
+                says '874.0 x 402.0' "$out/other-still.stdout" 1
                 show still 3
+                xcrun simctl uninstall "$device" $id.other
                 says '874.0 x 402.0' "$out/still.stdout" 2
-                sleep 2
                 picture still-turned-hidden still-side
                 turn Right
                 picture still-upright still
