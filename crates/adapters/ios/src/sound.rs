@@ -1,6 +1,5 @@
 //! The files of `Sound`, from the folder `assets` of the app, as samples. An OGG
-//! is decoded here, and a WAV or an MP3 by iOS (`app/sound.m`), which also plays
-//! them.
+//! is decoded here, and a WAV or an MP3 by iOS, behind `Open`.
 
 use std::fs;
 use std::path::{Path, PathBuf};

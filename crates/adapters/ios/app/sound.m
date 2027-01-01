@@ -85,6 +85,7 @@ static AVAudioFormat *stereo(double rate) {
 static AVAudioPCMBuffer *buffer(AVAudioFormat *format, const float *samples, size_t frames, size_t channels) {
     AVAudioPCMBuffer *made = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format
                                                            frameCapacity:(AVAudioFrameCount)frames];
+    if (!made) return nil;
     made.frameLength = (AVAudioFrameCount)frames;
     for (size_t side = 0; side < format.channelCount; side++) {
         const float *in = samples + (side < channels ? side : 0);
@@ -120,6 +121,7 @@ static void feed(void) {
         music->over = filled < frames;
         if (filled == 0) break;
         AVAudioPCMBuffer *part = buffer(music->format, samples.bytes, filled, music->channels);
+        if (!part) break;
         [music->parts addObject:part];
         schedule(part);
     }
@@ -285,6 +287,8 @@ void micro_ios_sound_hide(bool hide) {
         for (Stream *stream in streams) {
             if (stream->number) [stream->node play];
         }
+        // It was asked for when the engine stood still already.
+        if (music && music->parts.count == 0) return play_music();
         if (music && !music->paused) [player play];
     });
 }
