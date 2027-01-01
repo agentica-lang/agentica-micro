@@ -202,39 +202,58 @@ static void start_music(Music *next) {
 }
 
 #if TARGET_OS_SIMULATOR
-// For the check: what goes to the output, as one channel, in the file that
-// MICRO_SOUND_TAP names.
-static void tap(AVAudioNode *mixer) {
-    static FILE *file;
+// For the check: what the output got, as one channel, for the file that
+// MICRO_SOUND_TAP names, and where in it the output had lost time before. A tap of
+// AVFAudio has silence there, as if the sound had a gap.
+enum { HEARD = 48000 * 300, LATES = 1000 };
+static float *heard;
+static uint32_t lates[LATES];
+static _Atomic uint32_t heard_count, late_count;
+
+static OSStatus record(void *context, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *when, UInt32 bus,
+                       UInt32 frames, AudioBufferList *data) {
+    static double next;
+    uint32_t count = atomic_load(&heard_count), late = atomic_load(&late_count);
+    if (bus != 0 || !(*flags & kAudioUnitRenderAction_PostRender) || count + frames > HEARD) return noErr;
+    if (when->mSampleTime != next && late < LATES) {
+        lates[late] = count;
+        atomic_store(&late_count, late + 1);
+    }
+    next = when->mSampleTime + frames;
+    bool silent = *flags & kAudioUnitRenderAction_OutputIsSilence;
+    for (UInt32 at = 0; at < frames; at++) {
+        float sum = 0;
+        for (UInt32 side = 0; side < data->mNumberBuffers && !silent; side++) {
+            sum += ((const float *)data->mBuffers[side].mData)[at];
+        }
+        heard[count + at] = sum / data->mNumberBuffers;
+    }
+    atomic_store(&heard_count, count + frames);
+    return noErr;
+}
+
+static void tap(AVAudioEngine *made) {
+    static dispatch_source_t writer;
     const char *name = getenv("MICRO_SOUND_TAP");
     if (!name) return;
-    if (!file) file = fopen(name, "wb");
-    [mixer installTapOnBus:0
-                bufferSize:4096
-                    format:nil
-                     block:^(AVAudioPCMBuffer *part, AVAudioTime *when) {
-                         static double rate;
-                         // The engine gave nothing for a while, and no part of it did.
-                         static AVAudioFramePosition next;
-                         if (when.sampleTime > next && next > 0) {
-                             fprintf(stderr, "ios: the output lost %lld frames\n", when.sampleTime - next);
-                         }
-                         next = when.sampleTime + part.frameLength;
-                         if (rate != part.format.sampleRate) {
-                             rate = part.format.sampleRate;
-                             fprintf(stderr, "ios: the sound is in a file, %.0f Hz\n", rate);
-                         }
-                         AVAudioChannelCount channels = part.format.channelCount;
-                         for (AVAudioFrameCount at = 0; at < part.frameLength; at++) {
-                             float sum = 0;
-                             for (AVAudioChannelCount one = 0; one < channels; one++) {
-                                 sum += part.floatChannelData[one][at * part.stride];
-                             }
-                             sum /= channels;
-                             fwrite(&sum, sizeof(sum), 1, file);
-                         }
-                         fflush(file);
-                     }];
+    if (!heard) heard = calloc(HEARD, sizeof(float));
+    fprintf(stderr, "ios: the sound is in a file, %.0f Hz\n", [made.outputNode inputFormatForBus:0].sampleRate);
+    AudioUnitAddRenderNotify(made.outputNode.audioUnit, record, NULL);
+    if (writer) return;
+    FILE *file = fopen(name, "wb");
+    __block uint32_t written = 0, said = 0;
+    writer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(writer, DISPATCH_TIME_NOW, NSEC_PER_SEC / 10, 0);
+    dispatch_source_set_event_handler(writer, ^{
+        uint32_t count = atomic_load(&heard_count);
+        fwrite(heard + written, sizeof(float), count - written, file);
+        fflush(file);
+        written = count;
+        for (; said < atomic_load(&late_count); said++) {
+            fprintf(stderr, "ios: the output was late at %u\n", lates[said]);
+        }
+    });
+    dispatch_resume(writer);
 }
 #endif
 
@@ -274,7 +293,7 @@ static void build(void) {
     // It is made, and connected to the output, when it is first asked for.
     made.mainMixerNode.outputVolume = 1;
 #if TARGET_OS_SIMULATOR
-    tap(made.mainMixerNode);
+    tap(made);
 #endif
     if (![made startAndReturnError:&error]) return say("no sound for now", error.localizedDescription);
     engine = made;

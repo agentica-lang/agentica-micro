@@ -1,11 +1,17 @@
-"""sound.py FILE RATE: finds the tones of each step of `sound.agc`, in their
-order, in the signal that the app gave: 32-bit floats, one channel."""
+"""sound.py FILE LOG: finds the tones of each step of `sound.agc`, in their order,
+in the signal that the output got: 32-bit floats, one channel. The log of the app
+has its rate, and where the machine was too slow for the output: there a clip
+leaves out what nobody heard, but the music does not."""
 
 import math
+import re
 import sys
 from array import array
 
-name, rate = sys.argv[1], int(sys.argv[2])
+name = sys.argv[1]
+with open(sys.argv[2]) as file:
+    log = file.read()
+(rate,) = {int(hertz) for hertz in re.findall(r"^ios: the sound is in a file, (\d+) Hz$", log, re.M)}
 signal = array("f")
 with open(name, "rb") as file:
     signal.frombytes(file.read())
@@ -34,6 +40,15 @@ for at in range(0, len(signal) - part + 1, part):
     heard.append({hertz: level for hertz, level in loud.items() if abs(level) > 0.015})
 
 
+# The clip may leave out what was right before too.
+late = {
+    (int(at) - before) // part
+    for at in re.findall(r"^ios: the output was late at (\d+)$", log, re.M)
+    for before in (0, rate // 100)
+}
+print("the output was late at", sorted(at / 10 for at in late), "s")
+
+
 def near(tones: dict[int, complex], wanted: dict[int, float]) -> bool:
     return tones.keys() == wanted.keys() and all(
         abs(abs(tones[hertz]) - level) < 0.02 for hertz, level in wanted.items()
@@ -50,13 +65,15 @@ place = 0
 def find(what: str, wanted: dict[int, float], seconds: float, smooth: int = 0) -> None:
     """The next part of the signal that has these tones and no other, for so long.
     Between two steps half a second may have others. A wave that starts again too
-    late or too soon is off by that part of a turn."""
+    late or too soon is off by that part of a turn: that is for the music, also where
+    the output was late."""
     global place
     start = place
+    unsure = set() if smooth else late
     while start < len(heard) and not near(heard[start], wanted):
         start += 1
     end = start
-    while end < len(heard) and near(heard[end], wanted):
+    while end < len(heard) and (near(heard[end], wanted) or end in unsure):
         end += 1
     if start - place > 5 or end - start < seconds * 10:
         near_by = "\n".join(show(tones) for tones in heard[place : place + 60])

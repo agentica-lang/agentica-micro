@@ -572,7 +572,7 @@ ios PROGRAM SDK="iphonesimulator":
         target/$target/release/libmicro_ios.a \
         "$vulkan/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a" \
         -lc++ -framework UIKit -framework QuartzCore -framework Metal -framework Foundation \
-        -framework CoreGraphics -framework CoreText -framework AVFoundation -framework ImageIO -framework IOSurface \
+        -framework CoreGraphics -framework CoreText -framework AVFoundation -framework AudioToolbox -framework ImageIO -framework IOSurface \
         -Wl,-dead_strip -o "$app/AgenticaMicro"
     xcrun strip -x "$app/AgenticaMicro"
     cp crates/adapters/ios/app/Info.plist "$app/"
@@ -803,6 +803,12 @@ ios-simulator-check *PROGRAMS:
         xcrun simctl bootstatus "$device"
         xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
     }
+    # within LIMIT PATTERN FILE COUNT: so many lines match, and say at most LIMIT ms.
+    within() {
+        awk -v limit="$1" -v pattern="$2" -v count="$4" '
+            $0 ~ pattern { found++; if ($(NF - 1) > limit) { print "past " limit " ms: " $0; bad = 1 } }
+            END { exit bad || found != count }' "$3"
+    }
     # silent FILE: nothing comes to it any more.
     silent() {
         local before
@@ -1027,9 +1033,12 @@ ios-simulator-check *PROGRAMS:
                 show sound 1
                 says 'ios: the program ended with code 0' "$out/sound.stderr" 1
                 silent "$out/sound.f32"
-                python3 -I fixtures/ios/sound.py "$out/sound.f32" \
-                    "$(sed -n 's/^ios: the sound is in a file, \([0-9]*\) Hz$/\1/p' "$out/sound.stderr")"
-                if grep '^ios: a sound is lost' "$out/sound.stderr"; then exit 1; fi ;;
+                python3 -I fixtures/ios/sound.py "$out/sound.f32" "$out/sound.stderr"
+                if grep -E '^ios: (a sound is lost|the music came late)' "$out/sound.stderr"; then exit 1; fi
+                cat "$out/sound.stdout"
+                # The engine takes longer than this to start, and nobody waits for it.
+                within 300 '^(load|play) ' "$out/sound.stdout" 3
+                within 500 '^a frame ' "$out/sound.stdout" 3 ;;
             clips)
                 with_sounds clips
                 start clips
