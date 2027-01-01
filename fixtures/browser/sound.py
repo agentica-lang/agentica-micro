@@ -46,6 +46,10 @@ def hears(
     print(f"{what}: {wanted}")
 
 
+def waits(condition: str) -> None:
+    js(f"new Promise(function look(go) {{ {condition} ? go() : setTimeout(look, 5, go) }})")
+
+
 def prints(text: str) -> None:
     global want
     want += text
@@ -92,6 +96,8 @@ def opens() -> None:
     want = open(start, encoding="utf-8").read()
     ask("Page.navigate", session, url=url)
     prints("")
+    # The page hears keys from its first picture on.
+    waits("document.body.classList.contains('drawn')")
 
 
 opens()
@@ -176,7 +182,7 @@ page.show()
 hears("and seen", {400: 0.5})
 press("b")
 hears("a file that is no sound", {})
-js("new Promise(function look(go) { logged.length ? go() : setTimeout(look, 5, go) })")
+waits("logged.length")
 if "sounds/broken.wav" not in str(js("logged")):
     raise SystemExit(f"the console has {js('logged')}")
 js("slow = 0")
