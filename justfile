@@ -882,6 +882,15 @@ ios-simulator-check *PROGRAMS:
                 says 'step 2 in zh-Hans-CN' "$out/phone-shares.stdout" 1
                 picture phone-shares phone-sheet
                 goes_on_saying phone-shares
+                # Each time that the user closes the sheet the next one opens.
+                if [ "$presses" ]; then
+                    for time in 1 2; do
+                        press 0.657 0.96
+                        says 'ios: a share sheet closes' "$out/phone-shares.stderr" $time
+                        picture phone-shares-$time phone-sheet
+                    done
+                    goes_on_saying phone-shares
+                fi
                 start phone-leaves
                 says 'ios: a link opens' "$out/phone-leaves.stderr" 1
                 says 'ios: hidden' "$out/phone-leaves.stderr" 1
@@ -926,14 +935,6 @@ ios-simulator-check *PROGRAMS:
                     # It asks for that text no more.
                     goes_on_saying phone-pastes
                     picture phone-pastes-no phone
-                    # A sheet opens again once the user closed the one before.
-                    start phone-closes
-                    for time in 1 2; do
-                        picture phone-closes-$time phone-sheet
-                        press 0.657 0.96
-                        says 'ios: a share sheet closes' "$out/phone-closes.stderr" $time
-                    done
-                    goes_on_saying phone-closes
                 else
                     # Here iOS says that it asks, shows nothing and gives no text. It is
                     # asked at the start, for another text, and after the background.
