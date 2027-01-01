@@ -124,8 +124,9 @@ one that it tries.
   place: a page of your own must find it again.
 - Chromium gives no GPU to a site for two minutes when its GPU process crashed
   twice in that time. The program goes on meanwhile with no picture, and the
-  page asks again until there is one. A page that draws with WebGL2 from its
-  start waits for the browser to give it back.
+  page asks again until there is one. A page that draws with WebGL2 when the
+  second crash comes shows no picture until it is loaded again, while its
+  program goes on.
 
 ## Store
 

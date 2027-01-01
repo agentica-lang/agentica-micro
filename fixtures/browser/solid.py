@@ -33,6 +33,12 @@ globalThis.most = 0;
 COUNT += """
 globalThis.errors = [];
 globalThis.devices = 0;
+globalThis.asked = 0;
+const { requestAdapter } = GPU.prototype;
+GPU.prototype.requestAdapter = function (...how) {
+  asked++;
+  return requestAdapter.apply(this, how);
+};
 // The page gives WebGPU up when devices are lost one soon after another.
 globalThis.later = 0;
 const { now } = performance;
@@ -175,10 +181,10 @@ page.show()
 asks("f")
 shows("hidden, seen, and a frame with no mesh", SKY, WHITE)
 if WEBGPU:
-    before = js("devices")
+    before, asked = js("devices"), js("asked")
     page.hide()
     js("later += 6000, device.destroy(), buffers.clear(), new Promise((go) => setTimeout(go, 100))")
-    if js("devices") != before:
+    if js("asked") != asked:
         raise SystemExit("a hidden page asked for another GPU")
     js("globalThis.gate = new Promise((open) => { globalThis.open = open; }), 0")
     page.show()

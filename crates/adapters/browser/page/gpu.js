@@ -20,6 +20,7 @@ async function rest(failures) {
 async function webgl2(view, renew, wait) {
   const { webgl } = await import("./webgl.js");
   let made = webgl(view);
+  if (wait && !made) console.warn("no GPU: asking again");
   // After two crashes of its GPU, Chromium gives none for two minutes.
   for (let failures = 1; wait && !made; failures++) {
     await rest(failures);
@@ -55,8 +56,10 @@ export async function choose(view, renew, replace) {
     renew(made);
     const { reason, message } = await made.lost;
     console.warn(`the GPU is lost: ${reason}, ${message}`);
+    // For later, when there may be no network.
+    import("./webgl.js").catch(() => {});
     failures = performance.now() - since < YOUNG_MS ? failures + 1 : 1;
   }
+  await webgl2(had ? replace() : view, renew, had);
   console.warn("WebGL2 draws");
-  return webgl2(had ? replace() : view, renew, had);
 }

@@ -99,6 +99,8 @@ def gives_back(what: str) -> None:
 
 for what, query, script, wanted, files in CASES:
     opens(query, script)
+    if what == "a device that is lost at each frame":
+        page.waits("another canvas", "globalThis.first && !first.isConnected")
     draws(what, wanted, files)
     if what == "no pipeline":
         gives_back("the device with no pipeline")
