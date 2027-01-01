@@ -274,7 +274,7 @@ fn load(links: Links<Workers>, canvas: &'static Canvas<'static, Window>, calls: 
             vm,
             links,
             canvas,
-            _limit: RunLimit::new(MAX_HEAP),
+            _limit: RunLimit::thread(MAX_HEAP),
         })),
         Err(error) => {
             say(STDERR, format!("{error}\n").as_bytes());

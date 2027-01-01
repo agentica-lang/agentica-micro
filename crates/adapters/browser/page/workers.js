@@ -44,7 +44,11 @@ export function workers(start, { hear, gone, print }) {
       } catch {
         return false;
       }
+      running.set(peer, worker);
+      // Events of a Worker that was ended may still come.
+      const ended = () => running.get(peer) !== worker;
       worker.onmessage = ({ data }) => {
+        if (ended()) return;
         if ("told" in data) {
           hear(peer, data.told, data.bytes);
         } else if ("text" in data) {
@@ -57,13 +61,13 @@ export function workers(start, { hear, gone, print }) {
       // `child.js` tells its own failures: this one did not load.
       worker.onerror = (event) => {
         event.preventDefault();
+        if (ended()) return;
         const text = `the Worker failed: ${event.message ?? "child.js did not load"}`;
         print(`${text}\n`);
         hear(peer, CRASHED, new TextEncoder().encode(text));
         end(peer);
       };
       worker.postMessage({ ...start, args: given, room });
-      running.set(peer, worker);
       return true;
     },
     tell(peer, ...news) {

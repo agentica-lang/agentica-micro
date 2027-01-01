@@ -77,8 +77,9 @@ cargo build --locked --release --target wasm32-wasip1 -p micro-wasi
 
 ## Using several cores
 
-Linux programs can use the `Link` host module to run the same bytecode on
-several VM threads. Copy the module declaration from
+Programs on Linux, on [Android](android/index.md#link) and in
+[the browser](browser.md#link) can use the `Link` host module to run the same
+bytecode in several VMs at the same time. Copy the module declaration from
 [`boards/link/link.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/link/link.agc)
 and define the message type in your program.
 

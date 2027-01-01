@@ -134,7 +134,7 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
-    for page in none ticks link broken scene input; do
+    for page in none ticks link broken mute alone scene input; do
         mkdir target/browser/$page
         cp target/browser/{index.html,*.js,micro.wasm} target/browser/$page/
     done
@@ -143,6 +143,10 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     cp fixtures/browser/broken.agcb target/browser/broken/program.agcb
     cat fixtures/browser/broken-child.js >> target/browser/broken/child.js
     cat fixtures/browser/broken-page.js >> target/browser/broken/workers.js
+    cp fixtures/browser/mute.agcb target/browser/mute/program.agcb
+    cat fixtures/browser/mute-child.js >> target/browser/mute/child.js
+    cp fixtures/browser/mute.agcb target/browser/alone/program.agcb
+    rm target/browser/alone/child.js
     cp fixtures/browser/scene.agcb target/browser/scene/program.agcb
     cp fixtures/browser/input.agcb target/browser/input/program.agcb
     cp -R target/browser/assets target/browser/scene/
@@ -170,6 +174,8 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     shows ticks 3 fixtures/browser/ticks.stdout
     shows link 7 fixtures/browser/link.stdout
     shows broken failed fixtures/browser/broken.stdout
+    shows mute 4 fixtures/browser/mute.stdout
+    shows alone 4 fixtures/browser/alone.stdout
     shows scene 1 fixtures/browser/scene.stderr
     # The last frame stays once the program has failed and the window is larger,
     # and also when the page gets another GPU.

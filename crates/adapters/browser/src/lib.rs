@@ -18,4 +18,4 @@ mod workers;
 
 #[cfg(target_family = "wasm")]
 #[global_allocator]
-static ALLOCATOR: micro_hosted::heap::Counting = micro_hosted::heap::Counting;
+static ALLOCATOR: micro_hosted::heap::ThreadCounting = micro_hosted::heap::ThreadCounting;

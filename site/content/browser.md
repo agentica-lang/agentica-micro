@@ -47,9 +47,9 @@ any web server can serve them.
   no event.
 - A program that draws stands still while its page is hidden, as an app on
   Android.
-- The page has only `Canvas` and `Link`. A program that calls `AndroidCanvas`, the UI kit,
-  `Store`, `Sound`, `Scene` or `Gamepad` does not start: the page shows
-  `invalid bytecode: unknown builtin` and the name of the call.
+- The page has only `Canvas` and `Link`. A program that calls `AndroidCanvas`,
+  the UI kit, `Store`, `Sound`, `Scene` or `Gamepad` does not start: the page
+  shows `invalid bytecode: unknown builtin` and the name of the call.
 
 ## Link
 
@@ -62,4 +62,4 @@ differences:
   of `Canvas` there fails with `RUNTIME-HOST`.
 - The children go on while the page is hidden.
 - Both VMs keep a copy of what waits, so a room takes four times its size in
-  memory.
+  memory, outside of the heap of both.

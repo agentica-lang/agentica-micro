@@ -5,7 +5,7 @@ use std::{iter, mem};
 
 use micro_canvas::canvas::{Canvas, Over, Screen};
 use micro_hosted::heap;
-use micro_link::{Links, Machine, drive};
+use micro_link::{Halt, Links, Machine, drive};
 use micro_ports::{Host, HostValue};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
@@ -71,8 +71,8 @@ pub fn run<M: Machine, H: Host, S: Screen>(
             }
         },
     );
-    if let Some(left) = after.get() {
-        return Next::After(left);
+    if result == Err(Halt::Stopped) {
+        return Next::After(after.get().unwrap_or(0));
     }
     let stuck = || Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)));
     let exit = result.unwrap_or_else(|_| stuck());
