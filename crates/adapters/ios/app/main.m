@@ -10,6 +10,8 @@ void micro_ios_start(const uint8_t *program, size_t length, const char *assets, 
 void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
 void micro_ios_resize(float width, float height);
 void micro_ios_hide(bool hidden);
+// In `sound.m`.
+void micro_ios_sound_hide(bool hidden);
 
 // `Bounds` in `src/letters.rs`.
 struct Bounds {
@@ -349,6 +351,7 @@ static NSString *kept(void) {
 
 // Before it returns, as then iOS takes the GPU away.
 - (void)sceneDidEnterBackground:(UIScene *)scene {
+    micro_ios_sound_hide(true);
     micro_ios_hide(true);
 }
 
@@ -363,6 +366,7 @@ static NSString *kept(void) {
         dispatch_group_leave(inactive);
     });
     micro_ios_hide(false);
+    micro_ios_sound_hide(false);
 }
 
 @end

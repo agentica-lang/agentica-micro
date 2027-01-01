@@ -9,6 +9,7 @@ use micro_canvas::android_canvas::{self, Handler, NO_SCREEN};
 use micro_canvas::canvas::{self, Call, Canvas, Over, Pictures};
 use micro_canvas::scene::{self, MESH_RESOURCE, Scene};
 use micro_hosted::phone::{self, Phone};
+use micro_hosted::sound::{self, CLIP_RESOURCE, Sound};
 use micro_hosted::store::{self, Store};
 use micro_hosted::threads::{Links, News, Threads};
 use micro_hosted::{StdClock, heap, with_merged};
@@ -46,6 +47,7 @@ pub struct Device<'a> {
     pub pictures: &'a dyn Pictures,
     pub store: &'a dyn store::Ops,
     pub phone: &'a dyn phone::Ops,
+    pub sound: &'a dyn sound::Ops,
     /// Whether the renderer is there: the program ends without it.
     pub draws: &'a dyn Fn() -> bool,
 }
@@ -78,6 +80,7 @@ fn run_first<H: Host + 'static>(
     let canvas = Canvas::new(window, &clock, Some(device.pictures));
     let scene = Scene::new(&canvas, draws, &|| true);
     let (store, phone) = (Store::new(device.store), Phone::new(device.phone));
+    let sound = Sound::new(device.sound);
     let mut stopped = false;
     let turn = |vm: &mut Vm<'_>, host: &mut H| {
         window.wait_visible();
@@ -102,6 +105,9 @@ fn run_first<H: Host + 'static>(
         if release.name == MESH_RESOURCE {
             scene.release(release.id);
         }
+        if release.name == CLIP_RESOURCE {
+            sound.release(release.id);
+        }
     };
     let wait = |left: Option<Duration>| {
         let wish = canvas.wish();
@@ -109,7 +115,7 @@ fn run_first<H: Host + 'static>(
         let limit = left.into_iter().chain(event).fold(LOOK, Duration::min);
         window.wait(limit, wish, links.machine().wake());
     };
-    let result = with_functions(&canvas, &scene, &store, &phone, |own| {
+    let result = with_functions(&canvas, &scene, &store, &phone, &sound, |own| {
         links.with_registry(|link| {
             with_merged(own, link, |registry| {
                 run_vm(links, program, &[], registry, turn, release, wait)
@@ -122,8 +128,8 @@ fn run_first<H: Host + 'static>(
     result
 }
 
-/// It has no screen, `Store` nor `Phone`, and stands still while the app is
-/// hidden.
+/// It has no screen, `Store`, `Phone` nor `Sound`, and stands still while the app
+/// is hidden.
 fn run_child<H: Host + 'static>(
     links: &Links<Threads<Program<H>>>,
     program: &Program<H>,
@@ -155,12 +161,14 @@ fn without_functions<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
     let canvas = canvas::Calls::without_screen();
     let scene = scene::Calls::without_scene();
     let (store, phone) = (store::Calls::without_store(), phone::Calls::without_phone());
+    let sound = sound::Calls::without_sound();
     let functions = [
         &canvas.functions()[..],
         &android_canvas::functions([&|_| Err(NO_SCREEN); 5]),
         &scene.functions(),
         &store.functions(),
         &phone.functions(),
+        &sound.functions(),
     ]
     .concat();
     body(HostRegistry::new(&functions))
@@ -222,11 +230,13 @@ fn with_functions<R>(
     scene: &Scene<'_, Window>,
     store: &Store<'_>,
     phone: &Phone<'_>,
+    sound: &Sound<'_>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
     let widget: Handler<'_> = &|_| Err(NO_WIDGETS);
     let keyboard: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Void));
     let calls = [widget, widget, widget, keyboard, &vulkan];
+    let sound = sound.calls();
     canvas.with_functions(|canvas| {
         scene.with_functions(|scene| {
             store.with_functions(|store| {
@@ -237,6 +247,7 @@ fn with_functions<R>(
                         scene.functions(),
                         store.functions(),
                         phone.functions(),
+                        &sound.functions(),
                     ]
                     .concat();
                     body(canvas.with_functions(&functions))
@@ -416,6 +427,58 @@ mod tests {
         fn release(&self) {}
     }
 
+    /// Hears what it is asked.
+    #[derive(Default)]
+    struct Speaker(RefCell<Vec<String>>);
+
+    impl Speaker {
+        fn note(&self, asked: String) -> i32 {
+            self.0.borrow_mut().push(asked);
+            self.0.borrow().len() as i32
+        }
+    }
+
+    impl sound::Player for Speaker {
+        fn play(&self, clip: i32, volume: f32, rate: f32) -> i32 {
+            self.note(format!("play {clip} {volume} {rate}"))
+        }
+
+        fn stop(&self, stream: i32) {
+            self.note(format!("stop {stream}"));
+        }
+
+        fn unload(&self, clip: i32) {
+            self.note(format!("unload {clip}"));
+        }
+
+        fn music_volume(&self, _: f32) {}
+
+        fn pause_music(&self, _: bool) {}
+
+        fn stop_music(&self) {}
+
+        fn release(&self) {
+            self.note("release".into());
+        }
+    }
+
+    /// The names say what is wrong with a file.
+    impl sound::Ops for Speaker {
+        fn load(&self, name: &str) -> i32 {
+            match name {
+                "sounds/none.wav" => -1,
+                "sounds/over.wav" => -2,
+                "sounds/long.wav" => -4,
+                "sounds/limit.wav" => self.note("load".into()),
+                _ => -5,
+            }
+        }
+
+        fn play_music(&self, name: &str, _: f32, _: bool) -> i32 {
+            if name == "sounds/over.ogg" { -2 } else { -1 }
+        }
+    }
+
     /// For a program that keeps nothing.
     fn no_store() -> Kept {
         Kept {
@@ -469,6 +532,7 @@ mod tests {
                 pictures: &assets(),
                 store,
                 phone,
+                sound: &Speaker::default(),
                 draws,
             };
             run(program, &device)
@@ -531,6 +595,7 @@ mod tests {
                 pictures: &assets(),
                 store: &no_store(),
                 phone: &phone("und"),
+                sound: &Speaker::default(),
                 draws: &draws,
             };
             run(program, &device)
@@ -609,6 +674,31 @@ mod tests {
         assert_eq!(asked, ["share shared ñ", "share shared again"]);
     }
 
+    /// It loads 220 clips, and no more than 16 may be there at a time.
+    #[test]
+    fn a_program_loads_clips_and_lets_them_go() {
+        let bytes = include_bytes!("../../../../fixtures/ios/clips.agcb");
+        let window = window();
+        let speaker = Speaker::default();
+        let (program, said, _) = program(bytes, &window);
+        let device = Device {
+            pictures: &assets(),
+            store: &no_store(),
+            phone: &phone("und"),
+            sound: &speaker,
+            draws: &|| window.peek().is_none(),
+        };
+        assert_eq!(run(program, &device), Err(NO_RENDERER.to_string()));
+        assert_eq!(
+            take(&said),
+            include_str!("../../../../fixtures/ios/clips.stdout")
+        );
+        let asked = speaker.0.into_inner();
+        let count = |what: &str| asked.iter().filter(|one| one.starts_with(what)).count();
+        assert_eq!(["load", "play", "stop", "unload"].map(count), [220; 4]);
+        assert_eq!(asked.last().unwrap(), "release");
+    }
+
     #[test]
     fn vulkan_is_there_and_widgets_are_not_and_a_child_has_neither() {
         let (window, clock) = (window(), StdClock::new());
@@ -616,7 +706,9 @@ mod tests {
         let scene = Scene::new(&canvas, &|| true, &|| true);
         let (store, phone) = (no_store(), phone("und"));
         let (store, phone) = (Store::new(&store), phone::Phone::new(&phone));
-        with_functions(&canvas, &scene, &store, &phone, |registry| {
+        let speaker = Speaker::default();
+        let sound = Sound::new(&speaker);
+        with_functions(&canvas, &scene, &store, &phone, &sound, |registry| {
             without_functions(|refused| {
                 let keys = |of: &HostRegistry<'_>| -> Vec<_> {
                     of.functions()
@@ -659,6 +751,7 @@ mod tests {
             pictures: &assets(),
             store: &no_store(),
             phone: &phone("und"),
+            sound: &Speaker::default(),
             draws: &draws,
         };
         let result = run(program(SCENE, &window).0, &device);
@@ -686,6 +779,7 @@ mod tests {
                         pictures: &assets(),
                         store: &no_store(),
                         phone: &phone("und"),
+                        sound: &Speaker::default(),
                         draws: &draws,
                     };
                     let result = run(program(bytes, &window).0, &device);
@@ -761,6 +855,7 @@ mod tests {
                 pictures: &assets(),
                 store: &no_store(),
                 phone: &phone("und"),
+                sound: &Speaker::default(),
                 draws: &draws,
             };
             run(program, &device)
@@ -790,6 +885,7 @@ mod tests {
             pictures: &assets(),
             store: &no_store(),
             phone: &phone("und"),
+            sound: &Speaker::default(),
             draws: &draws,
         };
         // The first VM waits for a frame to be taken, which nobody does.
@@ -816,6 +912,7 @@ mod tests {
                 pictures: &assets(),
                 store: &no_store(),
                 phone: &phone("und"),
+                sound: &Speaker::default(),
                 draws: &|| true,
             };
             run(program, &device)

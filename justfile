@@ -568,11 +568,11 @@ ios PROGRAM SDK="iphonesimulator":
     rm -rf "$app"
     mkdir -p "$app"
     xcrun --sdk $sdk clang -target arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET$suffix \
-        -fobjc-arc -O2 -Wall -Werror crates/adapters/ios/app/main.m \
+        -fobjc-arc -O2 -Wall -Werror crates/adapters/ios/app/{main,sound}.m \
         target/$target/release/libmicro_ios.a \
         "$vulkan/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a" \
         -lc++ -framework UIKit -framework QuartzCore -framework Metal -framework Foundation \
-        -framework CoreGraphics -framework CoreText -framework ImageIO -framework IOSurface \
+        -framework CoreGraphics -framework CoreText -framework AVFoundation -framework ImageIO -framework IOSurface \
         -Wl,-dead_strip -o "$app/AgenticaMicro"
     xcrun strip -x "$app/AgenticaMicro"
     cp crates/adapters/ios/app/Info.plist "$app/"
@@ -588,10 +588,11 @@ ios PROGRAM SDK="iphonesimulator":
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters`, `still`, `scene`, `pictures` and `link` of
 # fixtures/ios, or of PROGRAMS alone, and that they go on after the background and
-# a turn. And what `kept` finds when it starts again after it was killed, and what
-# `phone` asks of iOS. The pictures and the logs stay in target/ios/check. Needs a
-# Mac with Xcode; before Xcode 27 the terminal must be allowed to control the
-# Simulator (System Settings, Accessibility). CI runs it by hand and weekly.
+# a turn. And what `kept` finds when it starts again after it was killed, what
+# `phone` asks of iOS, the signal of `sound`, and the memory of `clips`. The
+# pictures and the logs stay in target/ios/check. Needs a Mac with Xcode; before
+# Xcode 27 the terminal must be allowed to control the Simulator (System Settings,
+# Accessibility). CI runs it by hand and weekly.
 ios-simulator-check *PROGRAMS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -789,6 +790,30 @@ ios-simulator-check *PROGRAMS:
         picture "$1" kept
         if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
     }
+    # with_sounds NAME: the app of the program, with the sounds of the page and those
+    # that `tones.py` makes.
+    with_sounds() {
+        local folder=target/ios/sounds
+        rm -rf $folder
+        mkdir -p $folder/assets/sounds
+        cp "fixtures/ios/$1.agcb" $folder/
+        cp fixtures/browser/assets/sounds/* fixtures/vorbis/two-tones.ogg $folder/assets/sounds/
+        python3 -I fixtures/browser/tones.py $folder/assets/sounds
+        just ios "$folder/$1.agcb"
+        xcrun simctl bootstatus "$device"
+        xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
+    }
+    # silent FILE: nothing comes to it any more.
+    silent() {
+        local before
+        for _ in $(seq 30); do
+            before=$(stat -f %z "$1")
+            sleep 4
+            test "$(stat -f %z "$1")" != "$before" || return 0
+        done
+        echo "$1 still grows" >&2
+        return 1
+    }
     # language TAG: of the phone, for the programs that start after it.
     language() {
         xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$1"
@@ -839,7 +864,7 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
     }
     programs={{quote(PROGRAMS)}}
-    for name in ${programs:-shapes letters still scene pictures kept link phone}; do
+    for name in ${programs:-shapes letters still scene pictures kept link phone sound clips}; do
         case $name in
             shapes)
                 check shapes
@@ -991,6 +1016,38 @@ ios-simulator-check *PROGRAMS:
                     goes_on_saying phone-pastes
                     asked 3
                 fi ;;
+            sound)
+                with_sounds sound
+                SIMCTL_CHILD_MICRO_SOUND_TAP=$out/sound.f32 start sound
+                says steps "$out/sound.stdout" 1
+                if grep '^ios: no sound for now' "$out/sound.stderr"; then
+                    echo "this machine has no output: sound goes on in silence"
+                    hide sound 1
+                    show sound 1
+                    says 'ios: the program ended with code 0' "$out/sound.stderr" 1
+                    continue
+                fi
+                xcrun simctl spawn "$device" notifyutil -p org.agentica.micro.interruption
+                says 'ios: the sound starts' "$out/sound.stderr" 2
+                hide sound 1
+                silent "$out/sound.f32"
+                show sound 1
+                says 'ios: the program ended with code 0' "$out/sound.stderr" 1
+                silent "$out/sound.f32"
+                python3 -I fixtures/ios/sound.py "$out/sound.f32" \
+                    "$(sed -n 's/^ios: the sound is in a file, \([0-9]*\) Hz$/\1/p' "$out/sound.stderr")"
+                if grep '^ios: a sound is lost' "$out/sound.stderr"; then exit 1; fi ;;
+            clips)
+                with_sounds clips
+                start clips
+                says loaded "$out/clips.stdout" 1
+                before=$(ps -o rss= -p "${app##* }")
+                says shown "$out/clips.stdout" 1
+                after=$(ps -o rss= -p "${app##* }")
+                grep -vxF shown "$out/clips.stdout" | diff - fixtures/ios/clips.stdout
+                # Each of the 200 has 2 MiB of samples.
+                echo "$before KiB with 20 clips made and dropped, $after KiB with 220"
+                test $((after - before)) -lt 100000 ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

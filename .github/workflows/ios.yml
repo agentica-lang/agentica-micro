@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [macos-26, xcode-27]
-        programs: [shapes letters pictures link, still scene kept phone]
+        programs: [shapes letters pictures link, still scene kept phone, sound clips]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
