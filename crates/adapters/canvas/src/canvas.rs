@@ -816,6 +816,14 @@ pub struct Calls<'a> {
 }
 
 impl Calls<'_> {
+    /// They all fail, for child VMs.
+    pub fn without_screen() -> Self {
+        Self {
+            functions: std::array::from_fn(|_| Box::new(|_: Vec<HostValue>| Err(NO_SCREEN)) as _),
+            cancel: Box::new(|_| {}),
+        }
+    }
+
     pub fn functions(&self) -> [HostFunction<'_>; 21] {
         table(self.functions.each_ref().map(|call| &**call))
     }
@@ -829,7 +837,7 @@ impl Calls<'_> {
 
 /// Runs `body` with a `Canvas` registry whose calls all fail, for child VMs.
 pub fn without_screen<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-    body(HostRegistry::new(&table([&|_| Err(NO_SCREEN); 21])))
+    body(HostRegistry::new(&Calls::without_screen().functions()))
 }
 
 impl<'a, S: Screen> Canvas<'a, S> {
