@@ -1079,7 +1079,9 @@ than from this page. The conventions a listing cannot show:
   `.pixels` of each picture (`-side` for a phone on its side), the files that
   `pictures` loads in `assets/`, `parked`, for the tests of the run, and what
   `kept` says in its first run and when it starts again (`-again.stdout`),
-  and `phone` in its first step.
+  and `phone` in its first step. What iOS shows over the app, a share sheet or a
+  question, has no fixed colors: its `.light` says which points are light or
+  dark, and `light.py` checks them.
 - `fixtures/profile/` is what the test of the profile runs; `counts.folded` is
   what the pinned C VM writes.
 - `fixtures/bench/` holds the benchmark programs: short, each with one kind of

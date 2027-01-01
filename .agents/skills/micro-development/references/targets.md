@@ -214,12 +214,12 @@ app opened it. The clipboard is used on the thread of the program, as
 another one copied: only the program waits for the answer, as in a picture that
 loads, and the question is still there when the app was hidden and comes back.
 Nothing tells a "no" from a failure, and a program may look in each frame. So a
-text that iOS did not give is asked for again only after the background, and the
-first read waits up to 5 seconds until the app is active. The simulator of Xcode
-27 gives no text: its log says `Prompting...` and no question shows. UIKit has
-one tap, of no length, in place of a vibration. The sensors give nothing.
-`language` has the script of Chinese and, unlike Android, no digits or calendar
-after the region.
+text that iOS did not give is asked for again only after the background. Each
+read before the app is first active waits for that, up to 5 seconds, and then
+gives `none`. The simulator of Xcode 27 gives no text: its log says
+`Prompting...` and no question shows. UIKit has one tap, of no length, in place
+of a vibration. The sensors give nothing. `language` has the script of Chinese
+and, unlike Android, no digits or calendar after the region.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
