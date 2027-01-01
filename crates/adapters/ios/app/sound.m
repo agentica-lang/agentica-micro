@@ -83,7 +83,10 @@ static AVAudioEngine *engine;
 static NSArray<Stream *> *streams;
 static AVAudioSourceNode *player;
 static dispatch_source_t feeder;
-static BOOL used, hidden;
+// `failed` is an engine that AVFAudio threw for, and the next sound tries again.
+static BOOL used, hidden, failed;
+// Whether the engine played a clip.
+static BOOL sounded;
 
 static void say(const char *what, NSString *why) {
     fprintf(stderr, "ios: %s: %s\n", what, why.UTF8String);
@@ -102,13 +105,32 @@ static dispatch_queue_t sounds(void) {
     return queue;
 }
 
-static void attempt(dispatch_block_t step) {
+static BOOL attempt(dispatch_block_t step) {
     @try {
         step();
+        return YES;
     } @catch (NSException *wrong) {
         say("a sound is lost", wrong.reason);
+        return NO;
     }
 }
+
+#if TARGET_OS_SIMULATOR
+// For the check: AVFAudio throws once in each call that MICRO_SOUND_FAULTS names.
+static void fault(NSString *call) {
+    static NSMutableArray<NSString *> *left;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *names = getenv("MICRO_SOUND_FAULTS");
+        left = [[@(names ?: "") componentsSeparatedByString:@","] mutableCopy];
+    });
+    if (![left containsObject:call]) return;
+    [left removeObject:call];
+    [NSException raise:NSGenericException format:@"%@, for the check", call];
+}
+#else
+#define fault(call)
+#endif
 
 static void ask(dispatch_block_t step) {
     dispatch_async(sounds(), ^{
@@ -138,9 +160,16 @@ static AVAudioPCMBuffer *buffer(AVAudioFormat *format, const float *samples, siz
 static void drop_music(void) {
     if (feeder) dispatch_source_cancel(feeder);
     feeder = nil;
-    if (player) [engine detachNode:player];
+    // It is silent also when its node stays.
+    if (music) atomic_store(&music->ring.paused, true);
+    AVAudioSourceNode *old = player;
     player = nil;
     music = nil;
+    if (!old) return;
+    attempt(^{
+        fault(@"detach");
+        [engine detachNode:old];
+    });
 }
 
 // Fills the room that the music has, and ends the music once all of it sounded.
@@ -169,7 +198,7 @@ static void feed(void) {
     if (filled < left) atomic_store(&ring->over, true);
 }
 
-// Gives the music to the engine, if there are both.
+// Gives the music to the engine, if there are both. There is none when that fails.
 static void seat(void) {
     if (!engine || !music) return;
     Ring *ring = &music->ring;
@@ -182,9 +211,12 @@ static void seat(void) {
            }];
     // The block has no count of it, and the node may outlive it here.
     objc_setAssociatedObject(player, &feeder, music, OBJC_ASSOCIATION_RETAIN);
-    [engine attachNode:player];
-    [engine connect:player to:engine.mainMixerNode fromBus:0 toBus:STREAMS format:music->format];
-    player.volume = music->volume;
+    BOOL seated = attempt(^{
+        [engine attachNode:player];
+        [engine connect:player to:engine.mainMixerNode fromBus:0 toBus:STREAMS format:music->format];
+        player.volume = music->volume;
+    });
+    if (!seated) drop_music();
 }
 
 static void start_music(Music *next) {
@@ -192,6 +224,7 @@ static void start_music(Music *next) {
     music = next;
     feed();
     seat();
+    if (!music) return;
     feeder = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, sounds());
     dispatch_source_set_timer(feeder, DISPATCH_TIME_NOW, NSEC_PER_SEC / 10, NSEC_PER_SEC / 20);
     dispatch_source_set_event_handler(feeder, ^{
@@ -257,15 +290,7 @@ static void tap(AVAudioEngine *made) {
 }
 #endif
 
-// A new engine, as the old one is of no use after an interruption, for another
-// output, or when the media services started again. The plays of clips are over,
-// and the music goes on from its place.
-static void build(void) {
-    [engine stop];
-    engine = nil;
-    streams = nil;
-    player = nil;
-    if (!used || hidden) return;
+static void make(void) {
     NSError *error = nil;
     AVAudioSession *session = AVAudioSession.sharedInstance;
     if (![session setCategory:AVAudioSessionCategoryAmbient error:&error] ||
@@ -273,6 +298,7 @@ static void build(void) {
         return say("no sound for now", error.localizedDescription);
     }
     AVAudioEngine *made = [AVAudioEngine new];
+    fault(@"build");
     // With no output it has 0 Hz, which AVFAudio takes for a fault of the app.
     bool none = [made.outputNode outputFormatForBus:0].sampleRate == 0;
 #if TARGET_OS_SIMULATOR
@@ -298,6 +324,7 @@ static void build(void) {
     if (![made startAndReturnError:&error]) return say("no sound for now", error.localizedDescription);
     engine = made;
     streams = all;
+    sounded = NO;
     seat();
     fprintf(stderr, "ios: the sound starts\n");
 #if TARGET_OS_SIMULATOR
@@ -306,17 +333,35 @@ static void build(void) {
 #endif
 }
 
+// A new engine, as the old one is of no use after an interruption, for another
+// output, or when the media services started again. The plays of clips are over,
+// and the music goes on from its place.
+static void build(void) {
+    AVAudioEngine *old = engine;
+    engine = nil;
+    streams = nil;
+    player = nil;
+    if (old) {
+        attempt(^{
+            fault(@"stop");
+            [old stop];
+        });
+    }
+    failed = used && !hidden && !attempt(^{
+        make();
+    });
+}
+
 static void hear(NSString *name, void (^change)(NSNotification *note)) {
     [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:change];
 }
 
 // A program without `Sound` has no session of audio.
 static void use(void) {
-    if (used) return;
+    if (used && !failed) return;
     used = YES;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        clips = [NSMutableDictionary dictionary];
         hear(AVAudioEngineConfigurationChangeNotification, ^(NSNotification *note) {
             ask(^{
                 if (note.object == engine && !engine.isRunning) build();
@@ -365,33 +410,39 @@ void micro_ios_sound_hide(bool hide) {
         hidden = hide;
         if (!used) return;
         if (hide) {
-            for (Stream *stream in streams) [stream->node pause];
+            attempt(^{
+                for (Stream *stream in streams) [stream->node pause];
+            });
             return [engine pause];
         }
         if (engine.isRunning) return;
-        if (!engine || ![engine startAndReturnError:nil]) return build();
+        __block BOOL runs = NO;
+        attempt(^{
+            runs = [engine startAndReturnError:nil];
+        });
+        if (!runs) return build();
         for (Stream *stream in streams) {
             if (stream->number) [stream->node play];
         }
     });
 }
 
-// 0 when it cannot play them. It does not wait for the engine, which takes up to
-// a second to start: a play right after the first clip sounds once it runs.
+// 0 when it cannot play them. It does not wait for the engine.
 int32_t micro_ios_clip(const float *samples, size_t frames, size_t channels, double rate) {
     static _Atomic int32_t last;
     @autoreleasepool {
-        AVAudioFormat *format = stereo(rate);
-        AVAudioPCMBuffer *clip = format ? buffer(format, samples, frames, channels) : nil;
+        __block AVAudioPCMBuffer *clip = nil;
+        attempt(^{
+            AVAudioFormat *format = stereo(rate);
+            if (format) clip = buffer(format, samples, frames, channels);
+        });
         if (!clip) return 0;
         int32_t number = ++last;
         ask(^{
-            @try {
-                use();
-                clips[@(number)] = clip;
-            } @finally {
-                micro_ios_clip_taken();
-            }
+            if (!clips) clips = [NSMutableDictionary dictionary];
+            clips[@(number)] = clip;
+            micro_ios_clip_taken();
+            use();
         });
         return number;
     }
@@ -400,37 +451,46 @@ int32_t micro_ios_clip(const float *samples, size_t frames, size_t channels, dou
 int32_t micro_ios_play(int32_t number, float volume, float rate) {
     static _Atomic int32_t last;
     int32_t mine = ++last;
+    dispatch_time_t due = dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4);
     ask(^{
+        use();
         AVAudioPCMBuffer *clip = clips[@(number)];
-        // Not now is never: a clip does not come late.
         if (!clip || !engine.isRunning) return;
+        // Late is never, but for the newest one while the engine started.
+        if (dispatch_time(DISPATCH_TIME_NOW, 0) > due && (sounded || mine != last)) return;
         Stream *stream = streams[0];
         for (Stream *one in streams) {
             if (one->number < stream->number) stream = one;
         }
+        stream->number = 0;
         [stream->node stop];
         if (![stream->format isEqual:clip.format]) {
-            stream->format = clip.format;
+            stream->format = nil;
             [engine connect:stream->node to:stream->speed format:clip.format];
             [engine connect:stream->speed
                          to:engine.mainMixerNode
                     fromBus:0
                       toBus:[streams indexOfObject:stream]
                      format:clip.format];
+            stream->format = clip.format;
         }
-        stream->number = mine;
         stream->speed.rate = rate;
         stream->node.volume = volume;
+        // The node has the block, and the stream the node.
+        __weak Stream *weak = stream;
         [stream->node scheduleBuffer:clip
                               atTime:nil
                              options:0
               completionCallbackType:AVAudioPlayerNodeCompletionDataPlayedBack
                    completionHandler:^(AVAudioPlayerNodeCompletionCallbackType type) {
                        ask(^{
-                           if (stream->number == mine) stream->number = 0;
+                           Stream *over = weak;
+                           if (over && over->number == mine) over->number = 0;
                        });
                    }];
         [stream->node play];
+        stream->number = mine;
+        sounded = YES;
     });
     return mine;
 }
@@ -454,10 +514,10 @@ void micro_ios_unload(int32_t number) {
 // It owns `track`.
 void micro_ios_music(void *track, float volume) {
     ask(^{
-        use();
         Music *next = [Music new];
         next->track = track;
         next->volume = volume;
+        use();
         double rate;
         if (!micro_ios_track_open(track, &rate, &next->channels)) return drop_music();
         next->format = stereo(rate);
@@ -502,36 +562,47 @@ void micro_ios_sound_over(void) {
     });
 }
 
-// What iOS decodes: a WAV or an MP3. Only one thread has each file.
+// What iOS decodes: a WAV or an MP3. Only one thread has each file. Rust calls
+// these, so nothing may be thrown out of them.
 void *micro_ios_file_open(const char *name, double *rate, size_t *channels) {
+    __block void *open = NULL;
     @autoreleasepool {
-        NSURL *place = [NSURL fileURLWithFileSystemRepresentation:name isDirectory:NO relativeToURL:nil];
-        AVAudioFile *file = [[AVAudioFile alloc] initForReading:place
-                                                   commonFormat:AVAudioPCMFormatFloat32
-                                                    interleaved:YES
-                                                          error:nil];
-        if (!file) return NULL;
-        *rate = file.processingFormat.sampleRate;
-        *channels = file.processingFormat.channelCount;
-        return (void *)CFBridgingRetain(file);
+        attempt(^{
+            NSURL *place = [NSURL fileURLWithFileSystemRepresentation:name isDirectory:NO relativeToURL:nil];
+            AVAudioFile *file = [[AVAudioFile alloc] initForReading:place
+                                                       commonFormat:AVAudioPCMFormatFloat32
+                                                        interleaved:YES
+                                                              error:nil];
+            if (!file) return;
+            *rate = file.processingFormat.sampleRate;
+            *channels = file.processingFormat.channelCount;
+            open = (void *)CFBridgingRetain(file);
+        });
     }
+    return open;
 }
 
 size_t micro_ios_file_read(void *open, float *samples, size_t frames) {
+    __block size_t count = 0;
     @autoreleasepool {
-        AVAudioFile *file = (__bridge AVAudioFile *)open;
-        AVAudioPCMBuffer *part = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat
-                                                               frameCapacity:(AVAudioFrameCount)frames];
-        // At the end it has none, and some versions call that an error.
-        if (!part || ![file readIntoBuffer:part error:nil]) return 0;
-        memcpy(samples, part.floatChannelData[0],
-               part.frameLength * file.processingFormat.channelCount * sizeof(float));
-        return part.frameLength;
+        attempt(^{
+            AVAudioFile *file = (__bridge AVAudioFile *)open;
+            AVAudioPCMBuffer *part = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat
+                                                                   frameCapacity:(AVAudioFrameCount)frames];
+            // At the end it has none, and some versions call that an error.
+            if (!part || ![file readIntoBuffer:part error:nil]) return;
+            memcpy(samples, part.floatChannelData[0],
+                   part.frameLength * file.processingFormat.channelCount * sizeof(float));
+            count = part.frameLength;
+        });
     }
+    return count;
 }
 
-void micro_ios_file_rewind(void *open) {
-    ((__bridge AVAudioFile *)open).framePosition = 0;
+bool micro_ios_file_rewind(void *open) {
+    return attempt(^{
+        ((__bridge AVAudioFile *)open).framePosition = 0;
+    });
 }
 
 void micro_ios_file_close(void *open) {

@@ -12,10 +12,16 @@ def main() -> Void
     says(name, Task.await(Task.spawn do music(name) end))
   end
   load(20)
-  puts("loaded")
-  load(200)
   Canvas.clear(0xFF203040)
+  # The test on the PC ends here.
   Canvas.present()
+  # Until nothing of them waits, and then until the check has the memory.
+  Task.sleep(5000)
+  puts("loaded")
+  Task.sleep(5000)
+  load(200)
+  puts("made")
+  Task.sleep(5000)
   puts("shown")
   while true
     Canvas.wait(500)

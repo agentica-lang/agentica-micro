@@ -227,13 +227,16 @@ gives `none`. The simulator of Xcode 27 gives no text: its log says
 of a vibration. The sensors give nothing. `language` has the script of Chinese
 and, unlike Android, no digits or calendar after the region.
 
-`Sound` is one `AVAudioEngine` (`app/sound.m`), on a queue of its own: neither
-the program nor the main thread waits for it. The first clip or track starts it,
-which takes up to a second or two, and a play that is asked for meanwhile sounds
-then: load clips before they are needed. 8 players have the clips. A clip is
-decoded on the thread of the program, which waits as on Android. It waits for
-the queue too when that is behind by 16 clips, for 3 seconds at most: a program
-that loads and drops clips in a loop would fill the memory.
+`Sound` is one `AVAudioEngine` (`app/sound.m`), on a queue of its own, with 8
+players for the clips. The first clip or track starts it, which takes one to two
+seconds the first time, and only the queue waits for that. The program waits for
+the decoding of a clip, as on Android, and while the queue did not take 16 clips
+yet, for 3 seconds at most: one that loads and drops clips in a loop would fill
+the memory. A play that waited in the queue for more than a quarter of a second
+is not heard, but for the newest one when the engine has played no clip yet: so
+a play right after the first load sounds, once the engine runs. When AVFAudio
+throws, the log has `a sound is lost`, and the next load, play or track makes
+the engine again if there is none.
 
 The music is an `AVAudioSourceNode`, which reads a ring of 1 to 2 seconds. A
 timer on the queue decodes into it ten times a second, and the block that reads

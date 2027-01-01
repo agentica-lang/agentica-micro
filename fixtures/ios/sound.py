@@ -17,7 +17,7 @@ with open(name, "rb") as file:
     signal.frombytes(file.read())
 # All tones have whole waves in a tenth of a second, so none is heard as another.
 part = rate // 10
-TONES = [150, 200, 300, 350, 400, 500, 550, 600, 650, 700, 750, 800, 850, 1000, 1400, 2000]
+TONES = [150, 210, 300, 350, 370, 400, 500, 550, 600, 610, 650, 700, 750, 800, 850, 1000, 1400, 2000]
 waves = {
     hertz: [
         (math.cos(turn), math.sin(turn))
@@ -62,14 +62,22 @@ def show(tones: dict[int, complex]) -> str:
 place = 0
 
 
-def find(what: str, wanted: dict[int, float], seconds: float, smooth: int = 0) -> None:
+def unbroken(hertz: int, levels: list[complex]) -> None:
+    """A wave that goes on too late or too soon is off by that part of a turn."""
+    off = max(abs(math.atan2((one / levels[0]).imag, (one / levels[0]).real)) for one in levels)
+    gap = 1000 * off / (2 * math.pi * hertz)
+    print(f"{hertz} Hz is off by {gap:.3f} ms at most")
+    if gap > 0.1:
+        raise SystemExit(f"{hertz} Hz is off by {gap} ms")
+
+
+def find(what: str, wanted: dict[int, float], seconds: float, music: bool = False) -> None:
     """The next part of the signal that has these tones and no other, for so long.
-    Between two steps half a second may have others. A wave that starts again too
-    late or too soon is off by that part of a turn: that is for the music, also where
+    Between two steps half a second may have others. Music loses nothing, also where
     the output was late."""
     global place
     start = place
-    unsure = set() if smooth else late
+    unsure = set() if music else late
     while start < len(heard) and not near(heard[start], wanted):
         start += 1
     end = start
@@ -80,13 +88,9 @@ def find(what: str, wanted: dict[int, float], seconds: float, smooth: int = 0) -
         raise SystemExit(f"{what}: not {wanted} for {seconds} s from {place / 10} s:\n{near_by}")
     print(f"{what}: {(end - start) / 10} s of {wanted}")
     place = end
-    if smooth:
-        turns = [level[smooth] for level in heard[start + 1 : end - 1]]
-        off = max(abs(math.atan2((one / turns[0]).imag, (one / turns[0]).real)) for one in turns)
-        gap = 1000 * off / (2 * math.pi * smooth)
-        print(f"{smooth} Hz over its end: a gap of {gap:.3f} ms at most")
-        if gap > 0.1:
-            raise SystemExit(f"{smooth} Hz has a gap of {gap} ms")
+    if music:
+        for hertz in wanted:
+            unbroken(hertz, [level[hertz] for level in heard[start + 1 : end - 1]])
 
 
 while place < len(heard) and not heard[place]:
@@ -100,22 +104,24 @@ find("and one more", nine, 0.6)
 del nine[2000]
 find("the last one stopped", nine, 0.6)
 find("the clip is dropped", {}, 0.6)
-find("OGG", {300: 0.25}, 4, smooth=300)
-find("MP3", {400: 0.24}, 4, smooth=400)
-find("louder", {400: 0.48}, 0.6)
-find("held", {}, 0.6)
-find("not held", {400: 0.48}, 0.6)
-find("a file that is no sound", {}, 0.6)
-find("once", {1400: 0.25}, 0.3)
-find("its end", {}, 0.6)
+find("OGG", {300: 0.25}, 4, music=True)
+find("MP3", {400: 0.24}, 4, music=True)
+find("louder", {400: 0.48}, 0.6, music=True)
+find("held", {}, 0.6, music=True)
+find("not held", {400: 0.48}, 0.6, music=True)
+find("a file that is no sound", {}, 0.6, music=True)
+find("once", {1400: 0.25}, 0.3, music=True)
+find("its end", {}, 0.6, music=True)
 
 if not all(1000 in tones for tones in heard[-37:-2]):
     raise SystemExit("the clip does not go on after the app was hidden")
 
 # From here on each tone lasts a second, and after it comes the next one: the
 # music goes on from its place, also after an interruption and after the app was
-# hidden.
-ORDER = [200, 350, 600]
+# hidden. The music has whole waves in its 3 seconds, so each tone is the same wave
+# from the first time to the last one. None has whole waves in less than a tenth
+# of a second, so that shows all that is lost or said twice but whole tenths.
+ORDER = [210, 370, 610]
 runs: list[list[int]] = []
 for tones in heard[place:]:
     loudest = max(tones, key=lambda hertz: abs(tones[hertz]), default=0)
@@ -133,3 +139,5 @@ for at, (hertz, count) in enumerate(runs):
         raise SystemExit(f"step {at}, {hertz} Hz, lasts {count / 10} s")
 if len(runs) < 7:
     raise SystemExit(f"{len(runs)} steps")
+for hertz in ORDER:
+    unbroken(hertz, [tones[hertz] for tones in heard[place:] if abs(tones.get(hertz, 0)) > 0.49])

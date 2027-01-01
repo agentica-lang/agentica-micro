@@ -16,6 +16,9 @@ end
 def clips() -> Void
   tones = timed("two-tones.ogg")
   start = Time.monotonic_ms()
+  # The engine starts: only the last one sounds.
+  Sound.play(tones, 0.5, 1.0)
+  Sound.play(tones, 0.5, 2.0)
   Sound.play(tones, 0.5, 0.5)
   puts("play two-tones.ogg: #{Time.monotonic_ms() - start} ms")
   puts("a frame while the engine starts: #{frames(4000)} ms")

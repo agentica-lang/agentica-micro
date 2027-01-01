@@ -568,7 +568,7 @@ ios PROGRAM SDK="iphonesimulator":
     rm -rf "$app"
     mkdir -p "$app"
     xcrun --sdk $sdk clang -target arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET$suffix \
-        -fobjc-arc -O2 -Wall -Werror crates/adapters/ios/app/{main,sound}.m \
+        -fobjc-arc -fobjc-arc-exceptions -O2 -Wall -Werror crates/adapters/ios/app/{main,sound}.m \
         target/$target/release/libmicro_ios.a \
         "$vulkan/MoltenVK/static/MoltenVK.xcframework/$slice/libMoltenVK.a" \
         -lc++ -framework UIKit -framework QuartzCore -framework Metal -framework Foundation \
@@ -809,6 +809,29 @@ ios-simulator-check *PROGRAMS:
             $0 ~ pattern { found++; if ($(NF - 1) > limit) { print "past " limit " ms: " $0; bad = 1 } }
             END { exit bad || found != count }' "$3"
     }
+    # sounds NAME FAULT...: what `sound` gives, with an interruption and the background
+    # in its last step. It loses nothing but for the faults.
+    sounds() {
+        local name=$1 log=$out/$1.stderr
+        shift
+        SIMCTL_CHILD_MICRO_SOUND_TAP=$out/$name.f32 start "$name"
+        says steps "$out/$name.stdout" 1
+        xcrun simctl spawn "$device" notifyutil -p org.agentica.micro.interruption
+        says 'ios: the sound starts' "$log" 2
+        hide "$name" 1
+        silent "$out/$name.f32"
+        show "$name" 1
+        says 'ios: the program ended with code 0' "$log" 1
+        silent "$out/$name.f32"
+        python3 -I fixtures/ios/sound.py "$out/$name.f32" "$log"
+        cat "$out/$name.stdout"
+        grep -E '^ios: (a sound is lost|the music came late|many clips)' "$log" > "$out/$name.lost" || true
+        for fault; do echo "ios: a sound is lost: $fault, for the check"; done | sort > "$out/$name.faults"
+        sort "$out/$name.lost" | diff - "$out/$name.faults"
+        # The engine takes longer than this to start, and nobody waits for it.
+        within 300 '^(load|play) ' "$out/$name.stdout" 3
+        within 500 '^a frame ' "$out/$name.stdout" 3
+    }
     # silent FILE: nothing comes to it any more.
     silent() {
         local before
@@ -1024,33 +1047,29 @@ ios-simulator-check *PROGRAMS:
                 fi ;;
             sound)
                 with_sounds sound
-                SIMCTL_CHILD_MICRO_SOUND_TAP=$out/sound.f32 start sound
-                says steps "$out/sound.stdout" 1
-                xcrun simctl spawn "$device" notifyutil -p org.agentica.micro.interruption
-                says 'ios: the sound starts' "$out/sound.stderr" 2
-                hide sound 1
-                silent "$out/sound.f32"
-                show sound 1
-                says 'ios: the program ended with code 0' "$out/sound.stderr" 1
-                silent "$out/sound.f32"
-                python3 -I fixtures/ios/sound.py "$out/sound.f32" "$out/sound.stderr"
-                if grep -E '^ios: (a sound is lost|the music came late)' "$out/sound.stderr"; then exit 1; fi
-                cat "$out/sound.stdout"
-                # The engine takes longer than this to start, and nobody waits for it.
-                within 300 '^(load|play) ' "$out/sound.stdout" 3
-                within 500 '^a frame ' "$out/sound.stdout" 3 ;;
+                sounds sound
+                # And as if AVFAudio threw when it makes the engine for the first clip,
+                # ends the one of the interruption, and takes the first music away.
+                SIMCTL_CHILD_MICRO_SOUND_FAULTS=build,stop,detach sounds sound-faults \
+                    build stop detach ;;
             clips)
                 with_sounds clips
                 start clips
                 says loaded "$out/clips.stdout" 1
                 before=$(ps -o rss= -p "${app##* }")
+                most=0
+                until [ "$(lines made "$out/clips.stdout")" = 1 ]; do
+                    now=$(ps -o rss= -p "${app##* }")
+                    most=$((now > most ? now : most))
+                done
                 says shown "$out/clips.stdout" 1
                 after=$(ps -o rss= -p "${app##* }")
                 grep -vxF shown "$out/clips.stdout" | diff - fixtures/ios/clips.stdout
-                # Each of the 200 has 2 MiB of samples, and 16 of them may still wait
-                # for the queue of the sounds.
-                echo "$before KiB with 20 clips made and dropped, $after KiB with 220"
-                test $((after - before)) -lt 40000
+                # Each of the 200 has 2 MiB of samples. 16 of them may wait for the queue
+                # of the sounds, and 8 sound.
+                echo "$before KiB with 20 clips made and dropped, then $most at most, and $after with 220"
+                test $((most - before)) -lt 64000
+                test $((after - before)) -lt 20000
                 # And as if the phone had no output.
                 SIMCTL_CHILD_MICRO_SOUND_NONE=1 start clips-silent
                 says shown "$out/clips-silent.stdout" 1

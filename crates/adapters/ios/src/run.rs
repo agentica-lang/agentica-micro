@@ -689,13 +689,11 @@ mod tests {
             draws: &|| window.peek().is_none(),
         };
         assert_eq!(run(program, &device), Err(NO_RENDERER.to_string()));
-        assert_eq!(
-            take(&said),
-            include_str!("../../../../fixtures/ios/clips.stdout")
-        );
+        let whole = include_str!("../../../../fixtures/ios/clips.stdout");
+        assert_eq!(take(&said) + "loaded\nmade\n", whole);
         let asked = speaker.0.into_inner();
         let count = |what: &str| asked.iter().filter(|one| one.starts_with(what)).count();
-        assert_eq!(["load", "play", "stop", "unload"].map(count), [220; 4]);
+        assert_eq!(["load", "play", "stop", "unload"].map(count), [20; 4]);
         assert_eq!(asked.last().unwrap(), "release");
     }
 

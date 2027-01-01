@@ -149,7 +149,7 @@ unsafe extern "C" {
         channels: *mut usize,
     ) -> *mut c_void;
     fn micro_ios_file_read(file: *mut c_void, samples: *mut f32, frames: usize) -> usize;
-    fn micro_ios_file_rewind(file: *mut c_void);
+    fn micro_ios_file_rewind(file: *mut c_void) -> bool;
     fn micro_ios_file_close(file: *mut c_void);
 }
 
@@ -183,7 +183,7 @@ impl Reader for Decoded {
         unsafe { micro_ios_file_read(self.file, out.as_mut_ptr(), out.len() / self.channels) }
     }
 
-    fn rewind(&mut self) {
+    fn rewind(&mut self) -> bool {
         // SAFETY: the file is open.
         unsafe { micro_ios_file_rewind(self.file) }
     }
@@ -321,7 +321,9 @@ impl sound::Ops for Speaker {
         };
         let Shape { rate, channels } = clip.shape;
         let frames = clip.samples.len() / channels;
-        UNTAKEN.add(BEHIND);
+        if !UNTAKEN.add(BEHIND) {
+            log("ios: many clips wait for the sounds, which are behind");
+        }
         // SAFETY: the samples are so many, and live longer than the call.
         match unsafe { micro_ios_clip(clip.samples.as_ptr(), frames, channels, rate) } {
             0 => {

@@ -1,8 +1,9 @@
-none.wav: task crashed: RUNTIME-HOST at clips.agc:26:7: there is no bundled asset under that name
-broken.wav: task crashed: RUNTIME-HOST at clips.agc:26:7: that asset is not a sound the phone can play
-empty.wav: task crashed: RUNTIME-HOST at clips.agc:26:7: that asset is not a sound the phone can play
-over.wav: task crashed: RUNTIME-HOST at clips.agc:26:7: a clip is at most 1 MiB
-long.wav: task crashed: RUNTIME-HOST at clips.agc:26:7: a clip is at most 10 seconds
-none.ogg: task crashed: RUNTIME-HOST at clips.agc:31:3: there is no bundled asset under that name
-over.ogg: task crashed: RUNTIME-HOST at clips.agc:31:3: a music track is at most 8 MiB
+none.wav: task crashed: RUNTIME-HOST at clips.agc:32:7: there is no bundled asset under that name
+broken.wav: task crashed: RUNTIME-HOST at clips.agc:32:7: that asset is not a sound the phone can play
+empty.wav: task crashed: RUNTIME-HOST at clips.agc:32:7: that asset is not a sound the phone can play
+over.wav: task crashed: RUNTIME-HOST at clips.agc:32:7: a clip is at most 1 MiB
+long.wav: task crashed: RUNTIME-HOST at clips.agc:32:7: a clip is at most 10 seconds
+none.ogg: task crashed: RUNTIME-HOST at clips.agc:37:3: there is no bundled asset under that name
+over.ogg: task crashed: RUNTIME-HOST at clips.agc:37:3: a music track is at most 8 MiB
 loaded
+made
