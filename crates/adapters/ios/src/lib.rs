@@ -1,5 +1,5 @@
 //! The iOS adapter: the VM as a library that an app links (`app/main.m`).
-//! `run` runs a program on its own thread, `window` is what that thread shares
+//! `run` runs each VM of a program on its own thread, `window` is what they share
 //! with the renderer (`micro-vulkan`) and the touches, `letters` has the numbers
 //! of the texts, `pictures` finds the PNGs of `Canvas.load`, `store` has the files
 //! of `Store`, `phone` the links that `Phone` opens, and `app` the calls between

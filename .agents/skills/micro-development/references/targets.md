@@ -136,8 +136,8 @@ network.
 
 `crates/adapters/ios/` is a static library that `app/main.m` links; `src/app.rs`
 has the calls between the two, and is the only file with `unsafe`. It has
-`Canvas`, `AndroidCanvas`, `Scene`, `Store` and `Phone`: a program that calls
-another host module, such as `Sound`, does not load. Vulkan is on from the
+`Canvas`, `AndroidCanvas`, `Scene`, `Store`, `Phone` and `Link`: a program that
+calls another host module, such as `Sound`, does not load. Vulkan is on from the
 start, and nothing else draws. So `AndroidCanvas.vulkan` answers what it is
 asked and changes nothing, `keyboard` does nothing, the calls of a tree fail,
 and a text or a polygon that it cannot draw is left out of the frame, as in the
@@ -227,6 +227,14 @@ gives `none`. The simulator of Xcode 27 gives no text: its log says
 of a vibration. The sensors give nothing. `language` has the script of Chinese
 and, unlike Android, no digits or calendar after the region.
 
+`Link` is that of Android, with the threads of `micro_hosted::threads`
+(`src/run.rs`). Only the first VM has the screen, `Store` and `Phone`. A child
+stands still while the app is hidden. Each VM writes whole lines to stdout, and
+the log has why a child failed and the tasks whose crash nobody observed. The
+app says that the program ended once all children are over. On Apple a `Mutex` or
+a `Condvar` of `std` takes its memory at its first use: one that the VMs share is
+used once before they run, or a VM with a full heap would abort there.
+
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
 program is on stdout and the log on stderr (`xcrun simctl launch --console`).
@@ -239,13 +247,14 @@ The Metal of the simulator stops an app that writes a texture in an argument
 buffer, so `main.m` turns them off there, and only there, before Vulkan starts.
 
 `just ios-simulator-check` runs `shapes`, `letters`, `still`, `scene`,
-`pictures`, `kept` and `phone` of `fixtures/ios/` in a simulator that it makes
-and deletes, and compares pixels of the pictures; `ios.yml` does it by hand and
-weekly. It hides all but `letters`, `kept` and `phone` twice behind another app.
-It kills `kept` while that writes, and starts it again. It starts `phone` for
-each of its steps, in two languages. It turns the phone too, with `devicectl`,
-or before Xcode 27 with the menu of the Simulator. A picture is taken again
-until it matches, for 60 seconds. That shows nothing where the picture must not
+`pictures`, `kept`, `link` and `phone` of `fixtures/ios/` in a simulator it
+makes and deletes, and compares pixels of the pictures; `ios.yml` does it by
+hand and weekly. It hides all but `letters`, `kept` and `phone` twice behind
+another app. It kills `kept` while that writes, and starts it again. It starts
+`phone` for each of its steps, in two languages. `link` ends with a turn of the
+phone, while its children run. It turns the phone too, with `devicectl`, or
+before Xcode 27 with the menu of the Simulator. A picture is taken again until
+it matches, for 60 seconds. That shows nothing where the picture must not
 change, so for `letters`, which stays upright, an app that may turn opens over
 it first and must get the size of a phone on its side. The simulator does not
 refuse the work of a hidden app but leaves its frames waiting, so to see it

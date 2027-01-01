@@ -15,11 +15,10 @@ use micro_hosted::phone::{Ops as PhoneOps, Phone, without_phone};
 use micro_hosted::sound::{self, Ops as SoundOps, Sound};
 use micro_hosted::store::{Ops as StoreOps, Store, without_store};
 use micro_hosted::threads::{News, Threads};
-use micro_hosted::{StdClock, heap};
+use micro_hosted::{StdClock, heap, with_merged};
 use micro_link::{Halt, Links};
 use micro_ports::{
-    Clock, CoarseClock, Console, HostCancel, HostRegistry, HostRelease, Memory, Net, StdinRead,
-    WriteError,
+    Clock, CoarseClock, Console, HostRegistry, HostRelease, Memory, Net, StdinRead, WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
 
@@ -171,37 +170,12 @@ pub fn run(
         Some(Arc::new(move || notify_surface.notify())),
         run_child,
         |program, message| (program.log)(message),
-        |links, program, _| run_first(links, program, net, store, sound, pictures, phone),
+        |links, program, news| {
+            // Nobody reads it: `notify` wakes the first VM.
+            drop(news);
+            run_first(links, program, net, store, sound, pictures, phone)
+        },
     )
-}
-
-/// One registry out of two, with both cancel hooks (the first hears its
-/// tickets as abandoned with no outcome, as in `with_combined_registry`).
-pub(crate) fn with_merged<R>(
-    first: HostRegistry<'_>,
-    second: HostRegistry<'_>,
-    body: impl FnOnce(HostRegistry<'_>) -> R,
-) -> R {
-    let functions: Vec<_> = first
-        .functions()
-        .iter()
-        .chain(second.functions())
-        .copied()
-        .collect();
-    let first_cancel = first.cancel_hook();
-    let second_cancel = second.cancel_hook();
-    let cancel = |cancel: HostCancel| {
-        if let Some(hook) = first_cancel {
-            hook(HostCancel {
-                ticket: cancel.ticket,
-                outcome: None,
-            });
-        }
-        if let Some(hook) = second_cancel {
-            hook(cancel);
-        }
-    };
-    body(first.with_functions(&functions).on_cancel(&cancel))
 }
 
 /// The registry of a VM with no screen.
@@ -220,28 +194,7 @@ fn with_combined_registry<R>(
     first_registry: HostRegistry<'_>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
-    links.with_registry(|link_registry| {
-        let functions: Vec<_> = first_registry
-            .functions()
-            .iter()
-            .chain(link_registry.functions())
-            .copied()
-            .collect();
-        let first_cancel = first_registry.cancel_hook();
-        let link_cancel = link_registry.cancel_hook();
-        let cancel = |cancel: HostCancel| {
-            if let Some(hook) = first_cancel {
-                hook(HostCancel {
-                    ticket: cancel.ticket,
-                    outcome: None,
-                });
-            }
-            if let Some(hook) = link_cancel {
-                hook(cancel);
-            }
-        };
-        body(link_registry.with_functions(&functions).on_cancel(&cancel))
-    })
+    links.with_registry(|link| with_merged(first_registry, link, body))
 }
 
 fn finish_run(
@@ -381,6 +334,7 @@ fn run_first(
                     registry,
                     |vm, host| {
                         surface.wait_visible();
+                        links.set_now(host.now_ns());
                         while let Some((ticket, outcome)) = heap::host_io(|| screen.over()) {
                             if let Err(d) = vm.complete_host(ticket, outcome) {
                                 return Status::Finished(Exit::Failed(d));
@@ -505,30 +459,19 @@ fn run_child(
                                                                 if links.machine().stopped() {
                                                                     return Status::Yielded;
                                                                 }
+                                                                links.set_now(host.now_ns());
                                                                 vm.run(host, TURN_STEPS)
                                                             },
                                                             |_| {},
                                                             |host, wait| {
                                                                 let now = host.now_ns();
-                                                                match wait.until_ns {
-                                                                    Some(due) if now >= due => {
-                                                                        return;
-                                                                    }
-                                                                    Some(due) => {
-                                                                        let limit =
-                                                                            Duration::from_nanos(
-                                                                                due.saturating_sub(
-                                                                                    now,
-                                                                                ),
-                                                                            );
-                                                                        let _ = news
-                                                                            .recv_timeout(limit);
-                                                                    }
-                                                                    None => {
-                                                                        let _ = news.recv();
-                                                                    }
-                                                                }
-                                                                links.machine().wake().received();
+                                                                let left =
+                                                                    wait.until_ns.map(|due| {
+                                                                        Duration::from_nanos(
+                                                                            due.saturating_sub(now),
+                                                                        )
+                                                                    });
+                                                                links.machine().wait(&news, left);
                                                             },
                                                         )
                                                     },
@@ -1571,6 +1514,21 @@ pub mod tests {
         // The turn in progress at the pause may present once more.
         assert!(hidden <= 1, "{hidden}");
         assert!(resumed.is_some());
+    }
+
+    #[test]
+    fn link_call_after_a_hide_has_all_its_time() {
+        let bytes = include_bytes!("../../../../fixtures/link/hidden.agcb");
+        let (result, _, log) = play_with(bytes, |surface, log| {
+            for _ in 0..2 {
+                assert_eq!(log.recv().as_deref(), Ok("ready"));
+            }
+            surface.pause(true);
+            std::thread::sleep(Duration::from_millis(1200));
+            surface.pause(false);
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(log, ["ready", "ready", "heard 1", "heard 1", "over"]);
     }
 
     #[test]

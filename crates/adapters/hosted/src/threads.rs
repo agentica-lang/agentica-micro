@@ -11,6 +11,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 pub use micro_link::Links;
@@ -196,6 +197,18 @@ impl<P: Send + Sync + 'static> Threads<P> {
         self.wake.is_stopped()
     }
 
+    /// The wait of a VM that hears of nothing but its pipes: until there is news,
+    /// it has to stop, or `limit` is up.
+    pub fn wait(&self, news: &Receiver<News>, limit: Option<Duration>) {
+        match limit {
+            Some(Duration::ZERO) => return,
+            // The first one of a thread takes memory, which is not the program's.
+            Some(limit) => drop(heap::host_io(|| news.recv_timeout(limit))),
+            None => drop(heap::host_io(|| news.recv())),
+        }
+        self.wake.received();
+    }
+
     pub fn join_children(&self) {
         let children = self.children.take();
         for child in &children {
@@ -239,6 +252,8 @@ impl<P: Send + Sync + 'static> Machine for Threads<P> {
                 pipe: Mutex::new(pipe),
                 _slot: slot,
             });
+            // On Apple the first lock of a mutex takes memory: here no VM pays it.
+            drop(shared.pipe.lock());
             let (wake, news) = Wake::channel_with_notify(None, self.program.notify.clone());
             let parent = ThreadLine {
                 shared: shared.clone(),

@@ -19,8 +19,8 @@ use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use micro_ports::{
-    Clock, CoarseClock, Console, HostCall, HostRegistry, HostValue, Memory, Net, StdinRead,
-    WriteError,
+    Clock, CoarseClock, Console, HostCall, HostCancel, HostRegistry, HostValue, Memory, Net,
+    StdinRead, WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
@@ -98,6 +98,15 @@ impl<R> HostedHost<R> {
             console: StdConsole::new(),
             reader,
         }
+    }
+
+    /// Its output goes out in whole lines, as other VMs write to the same place,
+    /// and what has no end of a line with `flush_stdout`. A line longer than 64 KiB
+    /// goes out in parts, so it may mix with that of another VM.
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
+    pub fn by_lines(mut self) -> Self {
+        self.console.lines();
+        self
     }
 }
 
@@ -184,6 +193,34 @@ pub fn run_with<R: StdinReader>(
                 },
             )
         })
+    })
+}
+
+/// One registry out of two. Both cancel hooks hear of each ticket, the first one
+/// with no outcome. Only one hook can say how large a message may be: that of the
+/// first, or else of the second.
+pub fn with_merged<R>(
+    first: HostRegistry<'_>,
+    second: HostRegistry<'_>,
+    body: impl FnOnce(HostRegistry<'_>) -> R,
+) -> R {
+    let functions = [first.functions(), second.functions()].concat();
+    let (first_cancel, second_cancel) = (first.cancel_hook(), second.cancel_hook());
+    let cancel = |cancel: HostCancel| {
+        if let Some(hook) = first_cancel {
+            hook(HostCancel {
+                ticket: cancel.ticket,
+                outcome: None,
+            });
+        }
+        if let Some(hook) = second_cancel {
+            hook(cancel);
+        }
+    };
+    let merged = HostRegistry::new(&functions).on_cancel(&cancel);
+    body(match first.message_hook().or(second.message_hook()) {
+        Some(hook) => merged.max_message(hook),
+        None => merged,
     })
 }
 

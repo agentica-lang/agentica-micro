@@ -1,5 +1,5 @@
-//! What the thread of the program shares with the renderer and the main thread:
-//! frames one way, touches the other.
+//! What the threads of the program share with the renderer and the main thread:
+//! frames one way, touches the other, and whether the app is hidden.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -8,6 +8,7 @@ use micro_canvas::canvas::{Screen, Wish};
 use micro_canvas::event::{Event, Events};
 use micro_canvas::fingers::{Fingers, Touch};
 use micro_canvas::scene::{Drawn, Frame};
+use micro_hosted::threads::Wake;
 use micro_vulkan::Frames;
 
 const REFUSED: &str = "ios: a frame is not shown, as Vulkan refused it";
@@ -43,14 +44,17 @@ impl State {
 impl Window {
     /// The sides are in points.
     pub fn new(size: (f32, f32), log: fn(&str)) -> Self {
-        Self {
+        let window = Self {
             log,
             state: Mutex::new(State {
                 size,
                 ..State::default()
             }),
             changed: Condvar::new(),
-        }
+        };
+        // On Apple the first use of the two takes memory: here no VM pays it.
+        window.notify();
+        window
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -95,11 +99,22 @@ impl Window {
         self.lock().hidden
     }
 
+    /// The `Wake` of a VM has changed, which a wait looks at with the lock held.
+    pub fn notify(&self) {
+        drop(self.lock());
+        self.changed.notify_all();
+    }
+
     /// Blocks while the app is hidden.
     pub fn wait_visible(&self) {
+        self.wait_visible_until(|| false);
+    }
+
+    /// Blocks while the app is hidden, or until `stopped`.
+    pub fn wait_visible_until(&self, stopped: impl Fn() -> bool) {
         drop(
             self.changed
-                .wait_while(self.lock(), |state| state.hidden)
+                .wait_while(self.lock(), |state| state.hidden && !stopped())
                 .unwrap_or_else(PoisonError::into_inner),
         );
     }
@@ -114,19 +129,21 @@ impl Window {
         self.lock().ended
     }
 
-    /// Blocks until `limit` is up or the wish comes true.
-    pub fn wait(&self, limit: Duration, wish: Option<Wish>) {
+    /// Blocks until `limit` is up, the wish comes true or `link` has news.
+    pub fn wait(&self, limit: Duration, wish: Option<Wish>, link: &Wake) {
         let waiting = |state: &mut State| {
-            !wish.is_some_and(|wish| {
+            let wished = wish.is_some_and(|wish| {
                 wish.frame && state.next.is_none()
                     || wish.event.is_some() && !state.events.is_empty()
-            })
+            });
+            !wished && !link.has_news()
         };
         drop(
             self.changed
                 .wait_timeout_while(self.lock(), limit, waiting)
                 .unwrap_or_else(PoisonError::into_inner),
         );
+        link.received();
     }
 }
 
