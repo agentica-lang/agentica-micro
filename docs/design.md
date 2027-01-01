@@ -752,9 +752,9 @@ memory needs headers that many web servers do not send. The page gives each
 Worker the compiled module and the bytes of the program. `child.js` runs it in
 slices, as the page does. Only the first VM starts others, 15 at a time, and a
 child uses its slot until its Worker and the peer are gone. When the first VM
-ends, the page asks the children to stop, each after one slice more, waits for
-their last output and then gives the exit code. It ends a Worker only after the
-Worker said that nothing more comes. An error of JavaScript or of the module
+ends, the page asks the children to stop, each after two slices at most, waits
+for their last output and then gives the exit code. It ends a Worker only after
+the Worker said that nothing more comes. An error of JavaScript or of the module
 ends the VM of its thread, and JavaScript tells `link.crashed` for it, after all
 that the VM told. A child that prints waits until the page has shown it.
 

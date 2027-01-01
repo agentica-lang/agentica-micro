@@ -90,8 +90,9 @@ onmessage = ({ data }) => {
     unshown -= 1;
     goOn();
   } else if (data.stop) {
-    // The program may have news of the end that it did not see yet.
-    micro.turn(slice);
+    // The program may have news of the end: a turn that waits takes it, and the
+    // next one uses it.
+    if (micro.turn(slice) === 0) micro.turn(slice);
     micro.stop();
     end();
   } else {

@@ -28,8 +28,11 @@ def main() -> Void
       show("child", Link.recv(parent, WAIT))
     none ->
       fails = Link.start(["fails"], 1000100).unwrap!
-      show("parent", Link.recv(fails, WAIT))
-      show("parent", Link.recv(fails, WAIT))
+      message = Link.recv(fails, WAIT)
+      # The page has the text of the error by now: it came before this end.
+      crash = Link.recv(fails, WAIT)
+      show("parent", message)
+      show("parent", crash)
       hears = Link.start(["hears"], 100).unwrap!
       Link.send(hears, "lost", WAIT).unwrap!
       puts("not here")
