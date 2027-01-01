@@ -741,12 +741,14 @@ diagnostic. A program has 256 slots for VMs on Linux and 16 on Android,
 including the first. A child uses its slot until its thread and both pipe ends
 are gone, so retaining an ended peer also retains its slot.
 
-Workers share no memory, as that needs headers that many web servers do not
-send. So in a page each VM has a `Twin`, its own copy of the pipe, and
-`postMessage` carries what it did there, in order: a message, a `Took`, a close
-or an end. A message keeps its room in the copy of the sender until the `Took`
-comes back, so what is on its way stays within the room.
+Two VMs with no memory in common each have a `Twin`, their own copy of the pipe.
+The target carries what a VM did to its copy to the other one, in order: a
+message, a `Took`, a close or an end. A message keeps its room in the copy of
+the sender until the `Took` comes back, so what is on its way stays within the
+room.
 
+In a page each VM has such a copy, and `postMessage` carries what it did: shared
+memory needs headers that many web servers do not send.
 The page gives each Worker the compiled module and the bytes of the program.
 `child.js` runs it in slices, as the page does. Only the first VM starts others,
 15 at a time, and a child uses its slot until its Worker and the peer are gone.

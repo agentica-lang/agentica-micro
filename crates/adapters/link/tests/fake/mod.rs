@@ -23,14 +23,16 @@ pub enum Tie {
 
 pub const TIES: [Tie; 2] = [Tie::Shared, Tie::Twins];
 
-type Letters = Rc<RefCell<VecDeque<(Told, Vec<u8>)>>>;
+type Letters = Rc<RefCell<VecDeque<(usize, Vec<u8>)>>>;
 
 /// Keeps what it is given until `Mail::deliver`.
 pub struct Outbox(Letters);
 
 impl Post for Outbox {
     fn tell(&self, told: Told, bytes: [&[u8]; 2]) {
-        self.0.borrow_mut().push_back((told, bytes.concat()));
+        self.0
+            .borrow_mut()
+            .push_back((told.number(), bytes.concat()));
     }
 }
 
@@ -51,7 +53,7 @@ impl Mail {
         let Some((told, bytes)) = letters.borrow_mut().pop_front() else {
             return false;
         };
-        if twin.hear(told, &bytes) {
+        if twin.hear(Told::ALL[told], &bytes) {
             self.news[side].set(true);
         }
         true
@@ -68,7 +70,11 @@ impl Mail {
 
     pub fn waiting(&self, side: usize) -> Vec<Told> {
         let (letters, _) = &self.ways[side];
-        letters.borrow().iter().map(|(told, _)| *told).collect()
+        letters
+            .borrow()
+            .iter()
+            .map(|(told, _)| Told::ALL[*told])
+            .collect()
     }
 }
 

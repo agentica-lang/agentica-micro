@@ -56,8 +56,9 @@ pub use twin::{Post, Told, Twin};
 /// - A panic with the lock held must not lock the other VM out. With a `std`
 ///   mutex take the pipe out of the poison (`PoisonError::into_inner`): a
 ///   message counts only once it is whole, so the pipe is sound.
-/// - The memory of the pipe belongs to neither heap: the last of the two ends
-///   to go frees it, on whichever thread or core that is.
+/// - The memory of a shared pipe belongs to neither heap: the last of the two
+///   ends to go frees it, on whichever thread or core that is. Each `Twin` is of
+///   its own VM, and `Post` says what to do when one is gone without `leave`.
 pub trait Line {
     /// Runs `change` on the pipe with the lock held and gives back its result.
     fn change<R>(&self, change: impl FnOnce(&mut Pipe, Side) -> (R, bool)) -> R;
