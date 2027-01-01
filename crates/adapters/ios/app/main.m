@@ -152,24 +152,16 @@ void micro_ios_open_url(const uint8_t *text, size_t length) {
     }
 }
 
-// Nothing when one is open already, or the app is hidden. UIKit may open it a
-// little later, and has no `presentedViewController` until then, but still has
-// one while it closes.
+// Nothing when one is open already: UIKit refuses a second one that comes before
+// the first is there, with a line in the log.
 void micro_ios_share_text(const uint8_t *text, size_t length) {
     @autoreleasepool {
         NSString *shared = words(text, length);
         dispatch_async(dispatch_get_main_queue(), ^{
-            static BOOL open;
             UIViewController *screen = only.rootViewController;
-            if (open || screen.presentedViewController ||
-                only.windowScene.activationState == UISceneActivationStateBackground) return;
-            open = YES;
+            if (screen.presentedViewController) return;
             UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ shared ]
                                                                                 applicationActivities:nil];
-            sheet.completionWithItemsHandler = ^(UIActivityType type, BOOL done, NSArray *items, NSError *error) {
-                open = NO;
-                fprintf(stderr, "ios: a share sheet closes\n");
-            };
             [screen presentViewController:sheet animated:YES completion:nil];
         });
     }

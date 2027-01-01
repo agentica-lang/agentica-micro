@@ -50,14 +50,9 @@ def calls() -> Void
   end
 end
 
-# Only the first one shows, until the user closes it.
 def share() -> Void
   Phone.share_text("shared ñ")
-  while true
-    Phone.share_text("shared again")
-    puts("shown")
-    Canvas.wait(500)
-  end
+  Phone.share_text("shared again")
 end
 
 # What another app copied, each time that it is another text.

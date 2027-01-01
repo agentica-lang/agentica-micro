@@ -751,9 +751,8 @@ ios-simulator-check *PROGRAMS:
     language() {
         xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$1"
     }
-    # press FROM [TO]: the mouse in the middle of the phone, at a part of the height
-    # of the window of the Simulator, which Xcode 27 has not. `click at` of System
-    # Events does not reach the phone.
+    # press AT: the mouse in the middle of the phone, at a part of the height of the
+    # window of the Simulator, which Xcode 27 has not.
     presses=$([ -d "$(xcode-select -p)/Applications/Simulator.app" ] && echo yes || true)
     press() {
         open -a Simulator --args -CurrentDeviceUDID "$device"
@@ -763,13 +762,9 @@ ios-simulator-check *PROGRAMS:
             -e 'const all = Application("System Events").processes["Simulator"].windows' \
             -e 'for (let i = 0; i < 60 && all.length === 0; i++) delay(1)' \
             -e 'const [x, y] = all[0].position(), [w, h] = all[0].size()' \
-            -e 'const mouse = (kind, part) => {' \
-            -e 'const at = $.CGPointMake(x + w / 2, y + h * part)' \
-            -e '$.CGEventPost(0, $.CGEventCreateMouseEvent($(), kind, at, 0)); delay(0.05) }' \
-            -e "const from = $1, to = ${2:-$1}" \
-            -e 'mouse(5, from); mouse(1, from)' \
-            -e 'for (let i = 1; i <= 10 && from !== to; i++) mouse(6, from + (to - from) * i / 10)' \
-            -e 'mouse(2, to)'
+            -e "const at = $.CGPointMake(x + w / 2, y + h * $1)" \
+            -e 'for (const kind of [5, 1, 2]) {' \
+            -e '$.CGEventPost(0, $.CGEventCreateMouseEvent($(), kind, at, 0)); delay(0.05) }'
         sleep 1
         screencapture -x "$out/window-$SECONDS.png"
     }
@@ -788,7 +783,7 @@ ios-simulator-check *PROGRAMS:
     # goes_on_saying NAME: the program is not stuck.
     goes_on_saying() {
         says shown "$out/$1.stdout" $(($(lines shown "$out/$1.stdout") + 4))
-        if grep -E '^ios: the |Attempt to present' "$out/$1.stderr"; then exit 1; fi
+        if grep -E '^ios: the ' "$out/$1.stderr"; then exit 1; fi
     }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
@@ -882,15 +877,6 @@ ios-simulator-check *PROGRAMS:
                 says 'step 2 in zh-Hans-CN' "$out/phone-shares.stdout" 1
                 picture phone-shares phone-sheet
                 goes_on_saying phone-shares
-                # Each time that the user closes the sheet the next one opens.
-                if [ "$presses" ]; then
-                    for time in 1 2; do
-                        press 0.657 0.96
-                        says 'ios: a share sheet closes' "$out/phone-shares.stderr" $time
-                        picture phone-shares-$time phone-sheet
-                    done
-                    goes_on_saying phone-shares
-                fi
                 start phone-leaves
                 says 'ios: a link opens' "$out/phone-leaves.stderr" 1
                 says 'ios: hidden' "$out/phone-leaves.stderr" 1
