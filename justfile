@@ -580,10 +580,10 @@ ios PROGRAM SDK="iphonesimulator":
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters`, `still`, `scene` and `pictures` of fixtures/ios,
 # or of PROGRAMS alone, and that they go on after the background and a turn. And
-# what `kept` finds when it starts again after it was killed. The pictures and
-# the logs stay in target/ios/check. Needs a Mac with Xcode; before Xcode 27 the
-# terminal must be allowed to control the Simulator (System Settings,
-# Accessibility). CI runs it by hand and weekly.
+# what `kept` finds when it starts again after it was killed, and what `phone`
+# asks of iOS. The pictures and the logs stay in target/ios/check. Needs a Mac
+# with Xcode; before Xcode 27 the terminal must be allowed to control the
+# Simulator (System Settings, Accessibility). CI runs it by hand and weekly.
 ios-simulator-check *PROGRAMS:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -650,14 +650,14 @@ ios-simulator-check *PROGRAMS:
         until matches "$1" "$2" 2> "$out/$1.wrong"; do
             if [ $((SECONDS - from)) -ge 60 ]; then
                 cat "$out/$1.wrong" >&2
-                echo "$1.png is not as $2.pixels in $try tries, $((SECONDS - from)) seconds" >&2
+                echo "$1.png is not as $2 in $try tries, $((SECONDS - from)) seconds" >&2
                 return 1
             fi
             try=$((try + 1))
             sleep 1
         done
         rm "$out/$1.wrong"
-        echo "$1.png is as $2.pixels, try $try"
+        echo "$1.png is as $2, try $try"
     }
     # No `set -e` in here, as `until` calls it.
     matches() {
@@ -665,6 +665,11 @@ ios-simulator-check *PROGRAMS:
         # Before Xcode 27 the picture of a phone on its side is on its side too.
         if [[ $2 = *-side ]] && sips -g pixelHeight "$out/$1.png" | grep -q ': 2622$'; then
             sips --rotate 270 "$out/$1.png" > /dev/null || return 1
+        fi
+        if [ -f "fixtures/ios/$2.light" ]; then
+            sips -s format bmp "$out/$1.png" --out "$out/$1.bmp" > /dev/null || return 1
+            python3 -I fixtures/ios/light.py "$out/$1.bmp" "fixtures/ios/$2.light"
+            return
         fi
         python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$2.pixels"
     }
@@ -674,7 +679,7 @@ ios-simulator-check *PROGRAMS:
     }
     # says TEXT FILE COUNT: waits until it has the line so many times.
     says() {
-        for _ in $(seq 90); do
+        for _ in $(seq 180); do
             ! test "$(lines "$1" "$2")" -ge "$3" || return 0
             sleep 1
         done
@@ -763,14 +768,56 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
         away $1 goes_on
     }
-    # again NAME: the program of the app that is there starts over.
-    again() {
+    # start NAME: the program of the app that is there starts over.
+    start() {
         app=$(xcrun simctl launch --terminate-running-process \
             --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id)
+    }
+    # again NAME: as `start`, and it says what its file has.
+    again() {
+        start "$1"
         says shown "$out/$1.stdout" 1
         diff "$out/$1.stdout" "fixtures/ios/$1.stdout"
         picture "$1" kept
         if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
+    }
+    # language TAG: of the phone, for the programs that start after it.
+    language() {
+        xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$1"
+    }
+    # press AT: the mouse in the middle of the phone, at a part of the height of the
+    # window of the Simulator, which Xcode 27 has not.
+    presses=$([ -d "$(xcode-select -p)/Applications/Simulator.app" ] && echo yes || true)
+    press() {
+        open -a Simulator --args -CurrentDeviceUDID "$device"
+        osascript -e 'tell application "Simulator" to activate' -e 'delay 1'
+        osascript -l JavaScript \
+            -e 'ObjC.import("CoreGraphics")' \
+            -e 'const all = Application("System Events").processes["Simulator"].windows' \
+            -e 'for (let i = 0; i < 60 && all.length === 0; i++) delay(1)' \
+            -e 'const [x, y] = all[0].position(), [w, h] = all[0].size()' \
+            -e "const at = $.CGPointMake(x + w / 2, y + h * $1)" \
+            -e 'for (const kind of [5, 1, 2]) {' \
+            -e '$.CGEventPost(0, $.CGEventCreateMouseEvent($(), kind, at, 0)); delay(0.05) }'
+        sleep 1
+        screencapture -x "$out/window-$SECONDS.png"
+    }
+    # asked COUNT: waits until iOS says that it asks for a paste so many times.
+    asked() {
+        local times=0
+        for _ in $(seq 30); do
+            times=$(xcrun simctl spawn "$device" log show --last 10m --style compact --predicate \
+                "process == 'pasted' AND eventMessage CONTAINS 'Prompting'" | grep -c 'Prompting\.' || true)
+            test "$times" -lt "$1" || break
+            sleep 1
+        done
+        echo "iOS asked $times times"
+        test "$times" = "$1"
+    }
+    # goes_on_saying NAME: the program is not stuck.
+    goes_on_saying() {
+        says shown "$out/$1.stdout" $(($(lines shown "$out/$1.stdout") + 4))
+        if grep -E '^ios: the ' "$out/$1.stderr"; then exit 1; fi
     }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
@@ -784,7 +831,7 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
     }
     programs={{quote(PROGRAMS)}}
-    for name in ${programs:-shapes letters still scene pictures kept}; do
+    for name in ${programs:-shapes letters still scene pictures kept phone}; do
         case $name in
             shapes)
                 check shapes
@@ -848,6 +895,79 @@ ios-simulator-check *PROGRAMS:
                 # With no word to the app, which is writing.
                 kill -9 "${app##* }"
                 again kept-again ;;
+            phone)
+                just ios fixtures/ios/phone.agcb
+                xcrun simctl bootstatus "$device"
+                xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
+                language tr-TR
+                start phone
+                says shown "$out/phone.stdout" 1
+                head -3 "$out/phone.stdout" | diff - fixtures/ios/phone.stdout
+                # No link opens, so it is not hidden meanwhile.
+                goes_on_saying phone
+                if grep '^ios: ' "$out/phone.stderr"; then exit 1; fi
+                language zh-Hans-CN
+                start phone-shares
+                says 'step 2 in zh-Hans-CN' "$out/phone-shares.stdout" 1
+                picture phone-shares phone-sheet
+                goes_on_saying phone-shares
+                start phone-leaves
+                says 'ios: a link opens' "$out/phone-leaves.stderr" 1
+                says 'ios: hidden' "$out/phone-leaves.stderr" 1
+                show phone-leaves 1
+                goes_on_saying phone-leaves
+                # No app is there for the first two.
+                for link in market-no mail-no none-a; do
+                    start phone-$link
+                    case $link in
+                        *-no) says 'ios: no app opens the link' "$out/phone-$link.stderr" 1
+                            goes_on_saying phone-$link ;;
+                        *-a) says 'ios: a link opens' "$out/phone-$link.stderr" 1
+                            says 'ios: hidden' "$out/phone-$link.stderr" 1 ;;
+                    esac
+                done
+                # What the browser asks of a server.
+                python3 -u -I -m http.server -b 127.0.0.1 -d fixtures/ios/assets 8276 > /dev/null 2> "$out/phone-page.server" &
+                server=$!
+                start phone-page
+                for _ in $(seq 180); do
+                    ! grep -qF '"GET /a%20b?a=1%20b&q=%C3%B1 HTTP' "$out/phone-page.server" || break
+                    sleep 1
+                done
+                kill $server
+                cat "$out/phone-page.server"
+                grep -qF '"GET /a%20b?a=1%20b&q=%C3%B1 HTTP' "$out/phone-page.server"
+                printf 'of another app' | xcrun simctl pbcopy "$device"
+                start phone-pastes
+                if [ "$presses" ]; then
+                    picture phone-pastes phone-question
+                    # Only the program waits for the answer: the app is hidden as ever,
+                    # and the question is still there after.
+                    hide phone-pastes 1
+                    test "$(launch "$device" $id)" = "$app"
+                    picture phone-pastes-back phone-question
+                    press 0.656
+                    says 'clipboard some("of another app")' "$out/phone-pastes.stdout" 1
+                    printf 'another one' | xcrun simctl pbcopy "$device"
+                    picture phone-pastes-more phone-question
+                    press 0.603
+                    says 'clipboard none' "$out/phone-pastes.stdout" 1
+                    # It asks for that text no more.
+                    goes_on_saying phone-pastes
+                    picture phone-pastes-no phone
+                else
+                    # Here iOS says that it asks, shows nothing and gives no text. It is
+                    # asked at the start, for another text, and after the background.
+                    says 'clipboard none' "$out/phone-pastes.stdout" 1
+                    asked 1
+                    printf 'another one' | xcrun simctl pbcopy "$device"
+                    asked 2
+                    hide phone-pastes 1
+                    show phone-pastes 1
+                    asked 3
+                    goes_on_saying phone-pastes
+                    asked 3
+                fi ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

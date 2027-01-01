@@ -5,6 +5,13 @@
 # this module is for programs that draw with Canvas. In a web page a part of it
 # works: site/content/browser.md says which.
 #
+# On iOS `vibrate` is one tap of no length, and `sensors` gives no readings. For
+# a text that another app copied, `clipboard_get` waits while iOS asks the user,
+# and gives `none` if the answer is no. That is the answer for this text until
+# the app was in the background. The simulator of Xcode 27 gives `none` with no
+# question. With a share sheet open, `share_text` does nothing. Before iOS 17 a
+# url does not open if its host has other letters than those of a url, as "ñ".
+#
 # A text is 1 to 65,536 bytes. Polling the clipboard gives `none` when the
 # phone gives no text — nothing there, a clip that is not text (only the
 # clip's own text is read; a uri is never loaded to coerce it), or an app

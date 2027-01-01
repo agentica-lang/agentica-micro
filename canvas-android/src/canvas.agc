@@ -4,7 +4,9 @@
 ## shown by `Canvas.present`, and the input comes from `Canvas.event`.
 ##
 ## In a web page `vulkan` only turns the meshes of `Scene` on and off,
-## `keyboard` does nothing and the calls of a tree fail with RUNTIME-HOST.
+## `keyboard` does nothing and the calls of a tree fail with RUNTIME-HOST. On iOS
+## the last two are the same, but there only Vulkan draws, so `vulkan` answers
+## what it is asked and changes nothing.
 
 ## The calls that only Android has.
 host module AndroidCanvas
