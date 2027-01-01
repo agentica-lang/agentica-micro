@@ -84,21 +84,28 @@ impl StdConsole {
         }
         if let Some(line) = &mut self.line {
             self.stdout_state.check()?;
-            if let Some(end) = bytes.iter().rposition(|&b| b == b'\n') {
+            let mut end = bytes
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |at| at + 1);
+            let held = if end == 0 { line.len() } else { 0 };
+            if held + bytes.len() - end > RING {
+                end = bytes.len();
+            }
+            if end > 0 {
                 heap::host_io(|| {
                     self.stdout_state.record(|| {
                         let mut out = io::stdout().lock();
                         out.write_all(line)?;
-                        out.write_all(&bytes[..=end])
+                        out.write_all(&bytes[..end])?;
+                        out.flush()
                     })
                 });
                 line.clear();
                 self.stdout_state.check()?;
-                bytes = &bytes[end + 1..];
+                bytes = &bytes[end..];
             }
-            line.try_reserve(bytes.len())
-                .map_err(|_| WriteError::Failed)?;
-            line.extend_from_slice(bytes);
+            heap::host_io(|| line.extend_from_slice(bytes));
             return Ok(());
         }
         self.stdout_state

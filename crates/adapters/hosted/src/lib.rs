@@ -101,7 +101,8 @@ impl<R> HostedHost<R> {
     }
 
     /// Its output goes out in whole lines, as other VMs write to the same place,
-    /// and what has no end of a line with `flush_stdout`.
+    /// and what has no end of a line with `flush_stdout`. A line longer than 64 KiB
+    /// goes out in parts, so it may mix with that of another VM.
     #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub fn by_lines(mut self) -> Self {
         self.console.lines();

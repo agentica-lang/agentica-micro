@@ -588,9 +588,9 @@ ios PROGRAM SDK="iphonesimulator":
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters`, `still`, `scene`, `pictures` and `link` of
 # fixtures/ios, or of PROGRAMS alone, and that they go on after the background and
-# a turn. And what `kept` finds when it starts again after it was killed, and what `phone`
-# asks of iOS. The pictures and the logs stay in target/ios/check. Needs a Mac
-# with Xcode; before Xcode 27 the terminal must be allowed to control the
+# a turn. And what `kept` finds when it starts again after it was killed, and what
+# `phone` asks of iOS. The pictures and the logs stay in target/ios/check. Needs a
+# Mac with Xcode; before Xcode 27 the terminal must be allowed to control the
 # Simulator (System Settings, Accessibility). CI runs it by hand and weekly.
 ios-simulator-check *PROGRAMS:
     #!/usr/bin/env bash

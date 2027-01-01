@@ -1822,6 +1822,21 @@ fn link_runs_and_joins_native_vms() {
     }
 }
 
+/// It is 300 KB, and the heap of the program has room for 64.
+#[test]
+fn a_line_with_no_end_comes_out_whole_beside_link() {
+    let fixture = "../../../fixtures/link/long-line.agcb";
+    let out = Command::new(env!("CARGO_BIN_EXE_agentica-micro"))
+        .args(["run", "--max-heap", "64K", "--"])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+    let line: String = (10000..60000).map(|i| format!("{i} ")).collect();
+    assert!(out.stdout == format!("true\n{line}").as_bytes());
+}
+
 #[test]
 fn http_wire_matches_official_vm() {
     let out = net_program(&[], "http_wire").output().unwrap();
