@@ -58,11 +58,12 @@ has programs for it. `just profile FILE folded` gives stacks for a flame graph.
 Agentica program in `scripts/android/`. It needs the pinned `agentica`, but no
 Android tools; CI runs it, and it is not part of `just verify`.
 
-`just ios-check` checks the types of `micro-ios` and `micro-vulkan` for iOS and
-its simulator. It needs no Apple SDK, as it links nothing; CI runs it, and it is
-not part of `just verify`. On a Mac, `just ios PROGRAM` builds the app and
-`just ios-simulator-check` compares what it shows in the simulator; the workflow
-`ios.yml` runs both by hand and weekly, not on PRs.
+`just ios-check` checks the types of `micro-ios`, `micro-vorbis` and
+`micro-vulkan` for iOS and its simulator. It needs no Apple SDK, as it links
+nothing; CI runs it, and it is not part of `just verify`. On a Mac,
+`just ios PROGRAM` builds the app and `just ios-simulator-check` compares what
+it shows in the simulator; the workflow `ios.yml` runs both by hand and weekly,
+not on PRs.
 
 `just` is needed for `just verify` and for the pre-commit hook, which runs it.
 Enable the hook once per clone: `git config core.hooksPath .githooks`.

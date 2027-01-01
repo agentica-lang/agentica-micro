@@ -8,7 +8,37 @@ extern crate alloc;
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use core::ffi::{c_char, c_int, c_uint};
+use core::hint::spin_loop;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
+
+/// The most parts of a page (`segments`) that may pass without a byte of it.
+const PARTS: u32 = 255;
+
+/// Whether a thread is in C code that uses its one global, the table of the
+/// sums: each open writes it, and the search for the last page reads it. There is
+/// no `Mutex` without `std`, and another open waits about a millisecond.
+static TABLE: AtomicBool = AtomicBool::new(false);
+
+struct Table;
+
+impl Table {
+    fn take() -> Self {
+        while TABLE
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for Table {
+    fn drop(&mut self) {
+        TABLE.store(false, Ordering::Release);
+    }
+}
 
 /// What `open` says of a file, as `STBVorbisError` has it.
 const OUT_OF_MEMORY: c_int = 3;
@@ -33,7 +63,8 @@ pub struct Decoder<'a> {
     memory_used: usize,
 }
 
-// SAFETY: the C code has no state outside of `stream`, and no thread of its own.
+// SAFETY: the C code has no thread of its own, and no state outside of `stream`
+// but the table that `Table` guards.
 unsafe impl Send for Decoder<'_> {}
 
 impl<'a> Decoder<'a> {
@@ -73,6 +104,7 @@ impl<'a> Decoder<'a> {
                 .map_err(|_| Refused::Memory)?,
         };
         let mut error = 0;
+        let _table = Table::take();
         // SAFETY: `data` has `length` bytes, and `memory` those of `place`, of
         // which the C code reads none before it writes it. It keeps pointers to
         // both: they stay where they are when `self` moves, and nobody else
@@ -88,7 +120,7 @@ impl<'a> Decoder<'a> {
         };
         // SAFETY: `stream` is open, and nothing else uses it.
         let frames = unsafe { stb_vorbis_stream_length_in_samples64(stream.as_ptr()) };
-        self.frames = frames.unsigned_abs();
+        self.frames = u64::try_from(frames).map_err(|_| Refused::NotVorbis)?;
         self.stream = Some(stream);
         Ok(stream)
     }
@@ -108,29 +140,53 @@ impl<'a> Decoder<'a> {
         self.frames
     }
 
-    /// As many bytes are enough for this file, apart from the file.
+    /// As many bytes are most likely enough for this file, apart from the file:
+    /// the C code does not count one small list that it needs for a moment.
     pub fn memory_used(&self) -> usize {
         self.memory_used
     }
 
     /// Writes the next samples, those of all channels together, and gives how
-    /// many of each channel: 0 is the end.
+    /// many of each channel. It fills `out` but for the end of the file, and
+    /// gives 0 there, or when `out` has no place for one sample of each channel.
     pub fn read(&mut self, out: &mut [f32]) -> usize {
         let Some(stream) = self.stream else {
             return 0;
         };
-        let room = c_int::try_from(out.len()).unwrap_or(c_int::MAX);
-        // SAFETY: `stream` is open, only `self` has it, and the C code writes at
-        // most `room` samples in `out`.
-        let read = unsafe {
-            stb_vorbis_get_samples_float_interleaved(
-                stream.as_ptr(),
-                self.channels as c_int,
-                out.as_mut_ptr(),
-                room,
-            )
-        };
-        read.unsigned_abs() as usize
+        // `frames` is 0 where each call of the C code looks for the last page.
+        let _table = (self.frames == 0).then(Table::take);
+        let wanted = out.len() / self.channels;
+        let mut read = 0;
+        let mut still = 0;
+        // The C code also gives no sample where a block is damaged or only for the
+        // start, and holds none then. Each call takes a byte of the file or a part
+        // of the page, so it is over when neither is left.
+        while read < wanted && still <= PARTS {
+            let free = &mut out[read * self.channels..];
+            let room = c_int::try_from(free.len()).unwrap_or(c_int::MAX);
+            // SAFETY: `stream` is open, only `self` has it, and the C code writes
+            // at most `room` samples in `free`.
+            let (before, got, after) = unsafe {
+                (
+                    stb_vorbis_get_file_offset(stream.as_ptr()),
+                    stb_vorbis_get_samples_float_interleaved(
+                        stream.as_ptr(),
+                        self.channels as c_int,
+                        free.as_mut_ptr(),
+                        room,
+                    ),
+                    stb_vorbis_get_file_offset(stream.as_ptr()),
+                )
+            };
+            let got = usize::try_from(got).unwrap_or(0).min(wanted - read);
+            read += got;
+            still = if got > 0 || after != before {
+                0
+            } else {
+                still + 1
+            };
+        }
+        read
     }
 
     /// The next `read` is that of the start of the file. It opens the file again:
@@ -184,6 +240,7 @@ unsafe extern "C" {
     ) -> *mut Stream;
     fn stb_vorbis_get_info(stream: *mut Stream) -> Info;
     fn stb_vorbis_stream_length_in_samples64(stream: *mut Stream) -> i64;
+    fn stb_vorbis_get_file_offset(stream: *mut Stream) -> c_uint;
     fn stb_vorbis_get_samples_float_interleaved(
         stream: *mut Stream,
         channels: c_int,

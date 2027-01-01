@@ -12,16 +12,13 @@ fn main() {
     println!("cargo::rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
     let host = var("HOST");
     let target = var("TARGET");
-    let mut compiler = if target == host {
-        Command::new("cc")
-    } else if target.contains("-apple-ios") {
-        if !host.contains("-apple-") {
-            // Without the SDK only the types are checked, and nothing links.
-            return;
-        }
-        xcode_clang(&target)
-    } else {
-        panic!("no C compiler is chosen for {target}");
+    let mut compiler = match target.as_str() {
+        here if here == host => Command::new("cc"),
+        // Without the SDK only the types are checked, and nothing links.
+        "aarch64-apple-ios" | "aarch64-apple-ios-sim" if !host.contains("-apple-") => return,
+        "aarch64-apple-ios" => xcode_clang("iphoneos", ""),
+        "aarch64-apple-ios-sim" => xcode_clang("iphonesimulator", "-simulator"),
+        _ => panic!("no C compiler is chosen for {target}"),
     };
     let out = PathBuf::from(var("OUT_DIR"));
     let (object, library) = (out.join("stb_vorbis.o"), out.join("libstb_vorbis.a"));
@@ -38,12 +35,7 @@ fn main() {
     println!("cargo::rustc-link-lib=static=stb_vorbis");
 }
 
-fn xcode_clang(target: &str) -> Command {
-    let (sdk, kind) = if target.ends_with("-sim") {
-        ("iphonesimulator", "-simulator")
-    } else {
-        ("iphoneos", "")
-    };
+fn xcode_clang(sdk: &str, kind: &str) -> Command {
     let oldest = env::var("IPHONEOS_DEPLOYMENT_TARGET").unwrap_or_default();
     let mut clang = Command::new("xcrun");
     clang

@@ -75,10 +75,65 @@ fn gives_the_sound_of_a_file_again_after_a_rewind() {
     }
 }
 
-/// Whatever comes, a file is refused or has an end.
+/// Its first samples, which the format takes away, are more than a short block.
+#[test]
+fn hears_a_file_that_starts_with_a_long_block_and_goes_on_with_short_ones() {
+    let data = fixture("vorbis/long-then-short.ogg");
+    let mut decoder = Decoder::open(&data, MEMORY).expect("a good file");
+    let all = rest(&mut decoder, 4096);
+    assert!(all.len() > 11_000, "only {} samples", all.len());
+    let level = loudness(&all, &decoder, 0, 300.0);
+    assert!((level - 0.5).abs() < 0.05, "300 Hz at {level}");
+}
+
+#[test]
+fn two_threads_open_files_at_a_time() {
+    let data = fixture("vorbis/two-tones.ogg");
+    let whole = ends(&data).expect("a good file");
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                for _ in 0..50 {
+                    assert_eq!(ends(&data), Ok(whole));
+                }
+            });
+        }
+    });
+}
+
+/// Whatever comes, a file is refused or has an end, which is the same for any
+/// size of the parts.
 fn ends(data: &[u8]) -> Result<usize, Refused> {
     let mut decoder = Decoder::open(data, MEMORY)?;
-    Ok(rest(&mut decoder, 4096).len() / decoder.channels())
+    let all = rest(&mut decoder, 4096);
+    decoder.rewind();
+    let again = rest(&mut decoder, 333);
+    // By their bits, as damage may give a NaN.
+    let same = all.iter().map(|sample| sample.to_bits());
+    assert!(
+        same.eq(again.iter().map(|sample| sample.to_bits())),
+        "{} and {} samples",
+        all.len(),
+        again.len()
+    );
+    Ok(all.len() / decoder.channels())
+}
+
+/// The last page of a file, with another place of its end and a right sum.
+fn with_end(mut data: Vec<u8>, end: u64) -> Vec<u8> {
+    let last = data.windows(4).rposition(|four| four == b"OggS");
+    let page = &mut data[last.expect("a page")..];
+    page[6..14].copy_from_slice(&end.to_le_bytes());
+    page[22..26].fill(0);
+    let mut sum = 0_u32;
+    for byte in page.iter() {
+        sum ^= u32::from(*byte) << 24;
+        for _ in 0..8 {
+            sum = (sum << 1) ^ if sum >> 31 == 1 { 0x04C1_1DB7 } else { 0 };
+        }
+    }
+    page[22..26].copy_from_slice(&sum.to_le_bytes());
+    data
 }
 
 #[test]
@@ -86,12 +141,15 @@ fn refuses_what_is_no_vorbis() {
     let whole = fixture("vorbis/two-tones.ogg");
     let mut opus = whole.clone();
     opus[28..36].copy_from_slice(b"OpusHead");
+    let before_the_start = with_end(whole.clone(), 0xFFFF_FFFF_8000_0001);
+    assert_eq!(ends(&with_end(whole.clone(), 22_050)), ends(&whole));
     let text = b"Nothing of a sound is in here, only words.";
     for (name, data) in [
         ("empty", &[][..]),
         ("text", text),
         ("zeros", &[0; 5000]),
         ("Opus", &opus),
+        ("its end is before its start", &before_the_start),
         ("cut in its name", &whole[..30]),
         ("cut in its first page", &whole[..57]),
         ("cut in its setup", &whole[..1500]),
@@ -103,12 +161,24 @@ fn refuses_what_is_no_vorbis() {
         Err(Refused::Memory),
         "no memory"
     );
+    let mut decoder = Decoder::open(&whole, MEMORY).expect("a good file");
+    assert_eq!(decoder.read(&mut [0.0]), 0, "no room for both channels");
+    assert_eq!(decoder.read(&mut [0.0; 5]), 2, "whole samples");
 }
 
 #[test]
 fn a_damaged_file_has_an_end() {
     let whole = fixture("vorbis/two-tones.ogg");
     let full = ends(&whole).expect("the whole file");
+    // The start of the page in the middle of the sound: what follows is heard.
+    let pages: Vec<usize> = (0..whole.len())
+        .filter(|at| whole[*at..].starts_with(b"OggS"))
+        .collect();
+    let mut data = whole.clone();
+    data[pages[3]] = b'x';
+    let left = ends(&data).expect("its start is good");
+    assert!(left > full / 2 && left < full, "{left} of {full}");
+
     let (mut refused, mut heard) = (0, 0);
     for length in (0..whole.len()).step_by(97) {
         match ends(&whole[..length]) {
