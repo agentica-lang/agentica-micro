@@ -138,7 +138,10 @@ static int32_t give(NSString *text, uint8_t *out, size_t length) {
 void micro_ios_open_url(const uint8_t *text, size_t length) {
     @autoreleasepool {
         NSURL *url = [NSURL URLWithString:words(text, length)];
-        if (!url) return;
+        if (!url) {
+            fprintf(stderr, "ios: a link is no URL\n");
+            return;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             [UIApplication.sharedApplication openURL:url
                                              options:@{}
@@ -149,48 +152,72 @@ void micro_ios_open_url(const uint8_t *text, size_t length) {
     }
 }
 
-// Nothing when one is open already.
+// Nothing when one is open already, or the app is hidden. UIKit may open it a
+// little later, and has no `presentedViewController` until then.
 void micro_ios_share_text(const uint8_t *text, size_t length) {
-    NSString *shared = words(text, length);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIViewController *screen = only.rootViewController;
-        if (screen.presentedViewController) return;
-        UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ shared ]
-                                                                            applicationActivities:nil];
-        [screen presentViewController:sheet animated:YES completion:nil];
-    });
+    @autoreleasepool {
+        NSString *shared = words(text, length);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            static BOOL open;
+            if (open || only.windowScene.activationState == UISceneActivationStateBackground) return;
+            open = YES;
+            UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ shared ]
+                                                                                applicationActivities:nil];
+            sheet.completionWithItemsHandler = ^(UIActivityType type, BOOL done, NSArray *items, NSError *error) {
+                open = NO;
+                fprintf(stderr, "ios: a share sheet closes\n");
+            };
+            [only.rootViewController presentViewController:sheet animated:YES completion:nil];
+        });
+    }
 }
 
-// It waits, so that the program reads what it put there. The main thread never
-// waits for the program.
+// Left when the app is active for the first time.
+static dispatch_group_t inactive;
+// How often the app came to the front.
+static _Atomic int returns;
+// The change of the clipboard that was read last, on the thread of the program.
+static NSInteger seen = -1;
+
+// The class of the clipboard is of no thread, unlike a view. What the program
+// reads next is this, also while the count of changes is late.
 void micro_ios_clipboard_set(const uint8_t *text, size_t length) {
-    NSString *copied = words(text, length);
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        UIPasteboard.generalPasteboard.string = copied;
-    });
+    @autoreleasepool {
+        UIPasteboard.generalPasteboard.string = words(text, length);
+        seen = -1;
+    }
 }
 
 // For a text of another app iOS asks the user, and this waits for the answer, so
-// it is not for the main thread. It asks once for each text, also when the user
-// says no: a program may ask for it in each frame.
+// it is not for the main thread. A program may ask in each frame, so a text that
+// iOS did not give is asked for again only once the app was hidden, as nothing
+// tells a "no" from a failure. iOS may not ask before the app is active.
 int32_t micro_ios_clipboard_get(uint8_t *out, size_t length) {
-    static NSInteger asked = -1;
     static NSString *text;
+    static int asked;
     @autoreleasepool {
+        if (dispatch_group_wait(inactive, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) return -1;
         UIPasteboard *clipboard = UIPasteboard.generalPasteboard;
-        NSInteger change = clipboard.changeCount;
-        if (change != asked && clipboard.hasStrings) {
-            text = clipboard.string;
-            asked = change;
+        if (!clipboard.hasStrings) {
+            text = nil;
+            seen = -1;
+            return -1;
         }
-        return change == asked && text ? give(text, out, length) : -1;
+        NSInteger change = clipboard.changeCount;
+        if (change != seen || (!text && asked != returns)) {
+            text = clipboard.string;
+            seen = change;
+            asked = returns;
+        }
+        return text ? give(text, out, length) : -1;
     }
 }
 
 int32_t micro_ios_language(uint8_t *out, size_t length) {
     @autoreleasepool {
         NSString *first = NSLocale.preferredLanguages.firstObject;
-        return first ? give(first, out, length) : -1;
+        bool fits = first && [first lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= length;
+        return fits ? give(first, out, length) : -1;
     }
 }
 
@@ -330,8 +357,16 @@ static NSString *kept(void) {
     micro_ios_hide(true);
 }
 
+- (void)sceneWillEnterForeground:(UIScene *)scene {
+    returns++;
+}
+
 // Apple asks to use the GPU again from here on, not before.
 - (void)sceneDidBecomeActive:(UIScene *)scene {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_group_leave(inactive);
+    });
     micro_ios_hide(false);
 }
 
@@ -348,6 +383,8 @@ int main(int argc, char **argv) {
     // The Metal of the simulator stops the app when MoltenVK uses one.
     setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 1);
 #endif
+    inactive = dispatch_group_create();
+    dispatch_group_enter(inactive);
     @autoreleasepool {
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(App.class));
     }

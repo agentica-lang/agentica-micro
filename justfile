@@ -746,25 +746,23 @@ ios-simulator-check *PROGRAMS:
     language() {
         xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$1"
     }
-    # covered NAME: waits until something stands still over the program, for 60
-    # seconds.
-    covered() {
-        says 'vulkan: presenting Canvas (FIFO)' "$out/$1.stderr" 1
-        touch "$out/$1.png"
-        for _ in $(seq 60); do
-            mv "$out/$1.png" "$out/$1-before.png"
-            if ! matches "$1" phone 2> /dev/null && cmp -s "$out/$1.png" "$out/$1-before.png"; then
-                return 0
-            fi
-            sleep 1
-        done
-        echo "nothing came over $1" >&2
-        return 1
+    # press NAME AT: a click in the middle of the phone, at a part of the height of
+    # the window of the Simulator, which Xcode 27 has not.
+    presses=$([ -d "$(xcode-select -p)/Applications/Simulator.app" ] && echo yes || true)
+    press() {
+        open -a Simulator --args -CurrentDeviceUDID "$device"
+        osascript -e 'tell application "Simulator" to activate' \
+            -e 'tell application "System Events" to tell process "Simulator"' \
+            -e 'repeat 60 times' -e 'if exists window 1 then exit repeat' -e 'delay 1' -e 'end repeat' \
+            -e 'delay 1' \
+            -e 'set {x, y} to position of window 1' -e 'set {w, h} to size of window 1' \
+            -e "click at {x + w div 2, y + (round (h * $2))}" -e 'return {x, y, w, h}' -e 'end tell'
+        screencapture -x "$out/$1-window.png"
     }
     # goes_on_saying NAME: the program is not stuck.
     goes_on_saying() {
         says shown "$out/$1.stdout" $(($(lines shown "$out/$1.stdout") + 4))
-        if grep -E '^ios: the ' "$out/$1.stderr"; then exit 1; fi
+        if grep -E '^ios: the |Attempt to present' "$out/$1.stderr"; then exit 1; fi
     }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
@@ -849,23 +847,30 @@ ios-simulator-check *PROGRAMS:
                 language tr-TR
                 start phone
                 says shown "$out/phone.stdout" 1
-                head -2 "$out/phone.stdout" | diff - fixtures/ios/phone.stdout
+                head -3 "$out/phone.stdout" | diff - fixtures/ios/phone.stdout
                 # No link opens, so it is not hidden meanwhile.
                 goes_on_saying phone
                 if grep '^ios: ' "$out/phone.stderr"; then exit 1; fi
                 language zh-Hans-CN
                 start phone-shares
                 says 'step 2 in zh-Hans-CN' "$out/phone-shares.stdout" 1
-                covered phone-shares
+                picture phone-shares phone-sheet
                 goes_on_saying phone-shares
+                if [ "$presses" ]; then
+                    for time in 1 2; do
+                        press phone-shares 0.25
+                        says 'ios: a share sheet closes' "$out/phone-shares.stderr" $time
+                        picture phone-shares-$time phone-sheet
+                    done
+                    goes_on_saying phone-shares
+                fi
                 start phone-leaves
                 says 'ios: a link opens' "$out/phone-leaves.stderr" 1
                 says 'ios: hidden' "$out/phone-leaves.stderr" 1
-                xcrun simctl io "$device" screenshot "$out/phone-page.png"
                 show phone-leaves 1
                 goes_on_saying phone-leaves
                 # No app is there for the first two.
-                for link in market-no mail-no none-a page-a; do
+                for link in market-no mail-no none-a; do
                     start phone-$link
                     case $link in
                         *-no) says 'ios: no app opens the link' "$out/phone-$link.stderr" 1
@@ -874,17 +879,51 @@ ios-simulator-check *PROGRAMS:
                             says 'ios: hidden' "$out/phone-$link.stderr" 1 ;;
                     esac
                 done
+                # What the browser asks of a server.
+                python3 -u -I -m http.server -b 127.0.0.1 -d fixtures/ios/assets 8276 > /dev/null 2> "$out/phone-page.server" &
+                server=$!
+                start phone-page
+                for _ in $(seq 60); do
+                    ! grep -qF '"GET /a%20b?a=1%20b&q=%C3%B1 HTTP' "$out/phone-page.server" || break
+                    sleep 1
+                done
+                kill $server
+                cat "$out/phone-page.server"
+                grep -qF '"GET /a%20b?a=1%20b&q=%C3%B1 HTTP' "$out/phone-page.server"
                 printf 'of another app' | xcrun simctl pbcopy "$device"
                 start phone-pastes
-                # The simulator of Xcode 27 shows no question and gives no text.
-                if [ -d "$(xcode-select -p)/Applications/Simulator.app" ]; then
-                    covered phone-pastes
+                if [ "$presses" ]; then
+                    picture phone-pastes phone-question
+                    # Only the program waits for the answer: the app is hidden as ever,
+                    # and the question is still there after.
+                    hide phone-pastes 1
+                    test "$(launch "$device" $id)" = "$app"
+                    picture phone-pastes-back phone-question
+                    press phone-pastes 0.659
+                    says 'clipboard some("of another app")' "$out/phone-pastes.stdout" 1
+                    printf 'another one' | xcrun simctl pbcopy "$device"
+                    picture phone-pastes-more phone-question
+                    press phone-pastes-more 0.606
+                    says 'clipboard none' "$out/phone-pastes.stdout" 1
+                    # It asks for that text no more.
+                    goes_on_saying phone-pastes
+                    picture phone-pastes-no phone
                 else
-                    says none "$out/phone-pastes.stdout" 4
-                fi
-                # Only the program waits for the answer: the app is hidden as ever.
-                hide phone-pastes 1
-                test "$(launch "$device" $id)" = "$app" ;;
+                    for text in first second; do
+                        sleep 5
+                        xcrun simctl io "$device" screenshot "$out/phone-pastes-$text.png"
+                        printf "$text" | xcrun simctl pbcopy "$device"
+                    done
+                    sleep 5
+                    hide phone-pastes 1
+                    show phone-pastes 1
+                    sleep 5
+                    xcrun simctl io "$device" screenshot "$out/phone-pastes-end.png"
+                    uniq -c "$out/phone-pastes.stdout"
+                    xcrun simctl spawn "$device" log show --last 2m --info --style compact --predicate \
+                        "process == 'pasted' AND NOT eventMessage CONTAINS 'silently'" > "$out/phone-pastes.log"
+                    grep -E 'Prompting|TCC value' "$out/phone-pastes.log"
+                fi ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

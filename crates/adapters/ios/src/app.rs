@@ -19,7 +19,7 @@ use micro_hosted::{HostedHost, StdinReader, phone};
 use micro_ports::StdinRead;
 
 use crate::letters::{Bounds, divide_by_alpha};
-use crate::phone::is_link;
+use crate::phone::link;
 use crate::pictures::{Assets, Png};
 use crate::run::{Device, NO_RENDERER, run};
 use crate::store::Kept;
@@ -133,7 +133,7 @@ struct UiKit;
 
 impl phone::Ops for UiKit {
     fn open_url(&self, url: &str) {
-        if is_link(url) {
+        if let Some(url) = link(url) {
             // SAFETY: the app copies the text before it returns.
             unsafe { micro_ios_open_url(url.as_ptr(), url.len()) }
         }
