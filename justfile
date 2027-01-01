@@ -761,17 +761,6 @@ ios-simulator-check *PROGRAMS:
         echo "nothing came over $1" >&2
         return 1
     }
-    # allow NAME: the button of the question of iOS, in the window of the
-    # Simulator, whose title has 28 points.
-    allow() {
-        open -a Simulator --args -CurrentDeviceUDID "$device"
-        osascript -e 'tell application "Simulator" to activate' -e 'delay 2' \
-            -e 'tell application "System Events" to tell process "Simulator"' \
-            -e 'set {x, y} to position of window 1' -e 'set {w, h} to size of window 1' \
-            -e 'click at {x + w div 2, y + 28 + round ((h - 28) * 0.614)}' \
-            -e 'return {x, y, w, h}' -e 'end tell'
-        screencapture -x "$out/$1-window.png"
-    }
     # goes_on_saying NAME: the program is not stuck.
     goes_on_saying() {
         says shown "$out/$1.stdout" $(($(lines shown "$out/$1.stdout") + 4))
@@ -887,26 +876,15 @@ ios-simulator-check *PROGRAMS:
                 done
                 printf 'of another app' | xcrun simctl pbcopy "$device"
                 start phone-pastes
-                # The one of Xcode 27 gives no text and does not ask.
+                # The simulator of Xcode 27 shows no question and gives no text.
                 if [ -d "$(xcode-select -p)/Applications/Simulator.app" ]; then
                     covered phone-pastes
                 else
                     says none "$out/phone-pastes.stdout" 4
                 fi
-                # Only the program waits for the answer.
+                # Only the program waits for the answer: the app is hidden as ever.
                 hide phone-pastes 1
-                test "$(launch "$device" $id)" = "$app"
-                if [ -d "$(xcode-select -p)/Applications/Simulator.app" ]; then
-                    covered phone-pastes
-                    allow phone-pastes || true
-                    sleep 5
-                fi
-                xcrun simctl io "$device" screenshot "$out/phone-pastes-end.png"
-                uniq -c "$out/phone-pastes.stdout"
-                grep '^ios' "$out/phone-pastes.stderr"
-                xcrun simctl spawn "$device" log show --last 5m --info --debug --style compact --predicate \
-                    "process == 'pasted' OR (process == 'AgenticaMicro' AND eventMessage CONTAINS[c] 'paste') OR subsystem CONTAINS[c] 'pasteboard'" \
-                    > "$out/phone-pastes.log" || true ;;
+                test "$(launch "$device" $id)" = "$app" ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

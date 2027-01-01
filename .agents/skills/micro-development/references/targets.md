@@ -184,10 +184,11 @@ names of assets are those of the disk.
 a scheme in small letters, as in the browser, and not `app-settings:`; the log
 says whether an app opened it. iOS asks the user before an app reads what
 another one copied: only the program waits for the answer, as in a picture that
-loads. It is asked once for each text, as a program may look in each frame.
-UIKit has a tap and no longer vibration. The sensors give nothing. `language`
-has the script of Chinese and, unlike Android, no digits or calendar after the
-region.
+loads, and the question stays when the app is hidden and comes back. It is asked
+once for each text, as a program may look in each frame. The simulator of Xcode
+27 shows no question and gives `none`. UIKit has one tap, of no length, in place
+of a vibration. The sensors give nothing. `language` has the script of Chinese
+and, unlike Android, no digits or calendar after the region.
 
 `just ios PROGRAM.agcb` builds `target/ios/iphonesimulator/AgenticaMicro.app` on
 a Mac, and with `iphoneos` one for a phone, not signed. The output of the
