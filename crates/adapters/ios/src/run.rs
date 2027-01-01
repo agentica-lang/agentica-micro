@@ -1,29 +1,47 @@
-//! The run of one program over a `Window`.
+//! The runs of the VMs of one program over a `Window`.
 
 use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use micro_canvas::android_canvas::{self, Handler};
-use micro_canvas::canvas::{Call, Canvas, Over, Pictures};
-use micro_canvas::scene::{MESH_RESOURCE, Scene};
+use micro_canvas::android_canvas::{self, Handler, NO_SCREEN};
+use micro_canvas::canvas::{self, Call, Canvas, Over, Pictures};
+use micro_canvas::scene::{self, MESH_RESOURCE, Scene};
 use micro_hosted::phone::{self, Phone};
 use micro_hosted::store::{self, Store};
-use micro_hosted::{StdClock, heap};
-use micro_ports::{Host, HostCall, HostRegistry, HostValue};
-use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to_end};
+use micro_hosted::threads::{Links, News, Threads};
+use micro_hosted::{StdClock, heap, with_merged};
+use micro_link::Halt;
+use micro_ports::{Host, HostCall, HostRegistry, HostRelease, HostValue};
+use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait};
 
 use crate::window::Window;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
+const VM_LIMIT: (usize, &str) = (
+    16,
+    "Link: the limit is 16 VMs including the first VM and retained peers",
+);
 
-/// How long a parked program waits before it looks whether the renderer is
-/// still there.
+/// How long a program that waits for the screen does so before it looks whether
+/// the renderer is still there.
 const LOOK: Duration = Duration::from_secs(1);
 
 pub const NO_RENDERER: &str = "Vulkan does not draw, and nothing else does here";
 const NO_WIDGETS: &str = "iOS has no widgets of Android: draw with `Canvas`";
 
-/// What the app does for its program.
+/// What all VMs of the program share.
+pub struct Program<H> {
+    pub bytes: Vec<u8>,
+    pub window: Arc<Window>,
+    /// The host of a VM, on its thread.
+    pub host: Box<dyn Fn() -> H + Send + Sync>,
+    /// Hears why a child failed.
+    pub log: Box<dyn Fn(&str) + Send + Sync>,
+}
+
+/// What the app does for the first VM.
 pub struct Device<'a> {
     pub pictures: &'a dyn Pictures,
     pub store: &'a dyn store::Ops,
@@ -32,91 +50,161 @@ pub struct Device<'a> {
     pub draws: &'a dyn Fn() -> bool,
 }
 
-struct Turns<'a, 'b> {
-    vm: Vm<'b>,
-    window: &'a Window,
-    canvas: &'a Canvas<'a, Window>,
-    scene: &'a Scene<'a, Window>,
-    draws: &'a dyn Fn() -> bool,
-    stopped: bool,
-}
-
-impl<H: Host> Run<H> for Turns<'_, '_> {
-    fn run(&mut self, host: &mut H, budget: u32) -> Status {
-        self.window.wait_visible();
-        if !(self.draws)() {
-            self.stopped = true;
-            return Status::Finished(Exit::Code(1));
-        }
-        while let Some(over) = heap::host_io(|| self.canvas.over()) {
-            let (ticket, outcome) = match over {
-                Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
-                Over::Loaded { ticket, outcome } => (ticket, outcome),
-            };
-            if let Err(diagnostic) = self.vm.complete_host(ticket, outcome) {
-                return Status::Finished(Exit::Failed(diagnostic));
-            }
-        }
-        let mut status = self.vm.run(host, budget);
-        for release in self.vm.take_releases() {
-            self.canvas.release(release.name, release.id);
-            if release.name == MESH_RESOURCE {
-                self.scene.release(release.id);
-            }
-        }
-        // The program hears of an output that fails when it writes again.
-        let _ = host.flush_stdout();
-        if let (Status::Waiting(wait), Some(wish)) = (&mut status, self.canvas.wish()) {
-            let left = wish.event.unwrap_or(LOOK).min(LOOK);
-            let due = host.now_ns().saturating_add(left.as_nanos() as u64);
-            wait.until_ns = Some(wait.until_ns.map_or(due, |until| until.min(due)));
-        }
-        status
-    }
-}
-
 /// Runs the program to its end and gives its exit code; `Err` has the text of
-/// its failure.
-pub fn run<H: Host>(
-    bytes: &[u8],
-    host: &mut H,
-    window: &Window,
+/// its failure. The VMs that it started are over then.
+pub fn run<H: Host + 'static>(program: Program<H>, device: &Device<'_>) -> Result<i32, String> {
+    let window = program.window.clone();
+    Threads::run(
+        program,
+        VM_LIMIT,
+        Some(Arc::new(move || window.notify())),
+        run_child,
+        |program, message| (program.log)(message),
+        |links, program, news| {
+            // Nobody reads it: `notify` wakes the first VM.
+            drop(news);
+            run_first(links, program, device)
+        },
+    )
+}
+
+fn run_first<H: Host + 'static>(
+    links: &Links<Threads<Program<H>>>,
+    program: &Program<H>,
     device: &Device<'_>,
 ) -> Result<i32, String> {
-    let draws = device.draws;
+    let (window, draws) = (&*program.window, device.draws);
     let clock = StdClock::new();
     let canvas = Canvas::new(window, &clock, Some(device.pictures));
     let scene = Scene::new(&canvas, draws, &|| true);
     let (store, phone) = (Store::new(device.store), Phone::new(device.phone));
-    with_functions(&canvas, &scene, &store, &phone, |registry| {
-        let vm = Vm::load_with_registry(bytes, registry)
-            .map_err(|error| format!("invalid bytecode: {error}"))?;
-        let mut turns = Turns {
-            vm,
-            window,
-            canvas: &canvas,
-            scene: &scene,
-            draws,
-            stopped: false,
-        };
-        let limit = heap::RunLimit::thread(MAX_HEAP);
-        let end = run_to_end(&mut turns, host, TURN_STEPS, |host, wait| {
-            let left = wait.until_ns.unwrap_or(0).saturating_sub(host.now_ns());
-            window.wait(Duration::from_nanos(left), canvas.wish());
-        });
-        drop(limit);
-        if turns.stopped {
-            return Err(NO_RENDERER.into());
+    let mut stopped = false;
+    let turn = |vm: &mut Vm<'_>, host: &mut H| {
+        window.wait_visible();
+        if !draws() {
+            stopped = true;
+            return Status::Finished(Exit::Code(1));
         }
-        match end {
-            Ok(Exit::Failed(diagnostic)) => Err(turns.vm.diagnostic_text(&diagnostic).into()),
-            Ok(exit) => Ok(exit.process_code()),
-            Err(_) => {
-                let stuck = Diagnostic::new(Code::RuntimeInternal).at(Span(0));
-                Err(turns.vm.diagnostic_text(&stuck).into())
+        while let Some(over) = heap::host_io(|| canvas.over()) {
+            let (ticket, outcome) = match over {
+                Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
+                Over::Loaded { ticket, outcome } => (ticket, outcome),
+            };
+            if let Err(diagnostic) = vm.complete_host(ticket, outcome) {
+                return Status::Finished(Exit::Failed(diagnostic));
             }
         }
-    })
+        vm.run(host, TURN_STEPS)
+    };
+    let release = |release: HostRelease| {
+        canvas.release(release.name, release.id);
+        if release.name == MESH_RESOURCE {
+            scene.release(release.id);
+        }
+    };
+    let wait = |left: Option<Duration>| {
+        let wish = canvas.wish();
+        let look = wish.map(|wish| wish.event.unwrap_or(LOOK).min(LOOK));
+        let limit = left.into_iter().chain(look).min().unwrap_or(LOOK);
+        window.wait(limit, wish, links.machine().wake());
+    };
+    let result = with_functions(&canvas, &scene, &store, &phone, |own| {
+        links.with_registry(|link| {
+            with_merged(own, link, |registry| {
+                run_vm(links, program, &[], registry, turn, release, wait)
+            })
+        })
+    });
+    if stopped {
+        return Err(NO_RENDERER.into());
+    }
+    result
+}
+
+/// It has no screen, `Store` nor `Phone`, and stands still while the app is
+/// hidden.
+fn run_child<H: Host + 'static>(
+    links: &Links<Threads<Program<H>>>,
+    program: &Program<H>,
+    args: Vec<String>,
+    news: Receiver<News>,
+) -> Result<(), String> {
+    let machine = links.machine();
+    let turn = |vm: &mut Vm<'_>, host: &mut H| {
+        program.window.wait_visible_until(|| machine.stopped());
+        if machine.stopped() {
+            return Status::Yielded;
+        }
+        vm.run(host, TURN_STEPS)
+    };
+    let canvas = canvas::Calls::without_screen();
+    let scene = scene::Calls::without_scene();
+    let (store, phone) = (store::Calls::without_store(), phone::Calls::without_phone());
+    let functions = [
+        &canvas.functions()[..],
+        &android_canvas::functions([&|_| Err(NO_SCREEN); 5]),
+        &scene.functions(),
+        &store.functions(),
+        &phone.functions(),
+    ]
+    .concat();
+    links.with_registry(|link| {
+        with_merged(HostRegistry::new(&functions), link, |registry| {
+            let wait = |left| machine.wait(&news, left);
+            run_vm(links, program, &args, registry, turn, |_| {}, wait)
+        })
+    })?;
+    Ok(())
+}
+
+fn run_vm<H: Host + 'static>(
+    links: &Links<Threads<Program<H>>>,
+    program: &Program<H>,
+    args: &[String],
+    registry: HostRegistry<'_>,
+    mut turn: impl FnMut(&mut Vm<'_>, &mut H) -> Status,
+    release: impl FnMut(HostRelease),
+    mut wait: impl FnMut(Option<Duration>),
+) -> Result<i32, String> {
+    let mut host = (program.host)();
+    let mut vm = Vm::load_with_registry(&program.bytes, registry)
+        .map_err(|error| format!("invalid bytecode: {error}"))?;
+    if let Err(diagnostic) = vm.set_args(args) {
+        return Err(vm.diagnostic_text(&diagnostic).into());
+    }
+    let limit = heap::RunLimit::thread(MAX_HEAP);
+    let result = micro_link::drive(
+        links,
+        &mut vm,
+        &mut host,
+        || links.machine().stopped(),
+        |vm, host| {
+            let status = turn(vm, host);
+            // The program hears of an output that fails when it writes again.
+            let _ = host.flush_stdout();
+            status
+        },
+        release,
+        |host, next: Wait| {
+            let now = host.now_ns();
+            wait(
+                next.until_ns
+                    .map(|due| Duration::from_nanos(due.saturating_sub(now))),
+            );
+        },
+    );
+    drop(limit);
+    links.finish(&vm, &result);
+    links.machine().join_children();
+    match result {
+        Ok(Exit::Failed(diagnostic)) => Err(vm.diagnostic_text(&diagnostic).into()),
+        Ok(exit) => Ok(exit.process_code()),
+        Err(Halt::Stopped) => Ok(0),
+        Err(Halt::Stuck) => {
+            let stuck = Diagnostic::new(Code::RuntimeInternal).at(Span(0));
+            Err(vm.diagnostic_text(&stuck).into())
+        }
+    }
 }
 
 fn with_functions<R>(
@@ -160,19 +248,79 @@ fn vulkan(args: Vec<HostValue>) -> Call {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
     use micro_canvas::canvas::Screen;
     use micro_canvas::fingers::Touch;
     use micro_canvas::frame::TEXT;
-    use micro_ports::Clock;
-    use micro_testkit::FakeHost;
+    use micro_ports::{Clock, Console, Memory, StdinRead, WriteError};
     use micro_vulkan::Frames;
 
     use super::*;
     use crate::pictures::{Assets, Png};
     use crate::store::Kept;
     use crate::store::tests::kept;
+
+    type Said = Arc<Mutex<String>>;
+
+    /// The output of all VMs goes to one text.
+    struct Host {
+        clock: StdClock,
+        said: Said,
+    }
+
+    impl Clock for Host {
+        fn now_ns(&self) -> u64 {
+            self.clock.now_ns()
+        }
+    }
+
+    impl Memory for Host {
+        fn available(&self) -> usize {
+            heap::available()
+        }
+    }
+
+    impl Console for Host {
+        fn write_stdout(&mut self, bytes: &[u8]) -> Result<(), WriteError> {
+            let text = str::from_utf8(bytes).unwrap();
+            heap::host_io(|| self.said.lock().unwrap().push_str(text));
+            Ok(())
+        }
+
+        fn write_stderr(&mut self, _: &[u8]) -> Result<(), WriteError> {
+            Ok(())
+        }
+
+        fn read_stdin(&mut self, _: &mut [u8]) -> StdinRead {
+            StdinRead::Eof
+        }
+    }
+
+    fn window() -> Arc<Window> {
+        Arc::new(Window::new((400.0, 800.0), |_| {}))
+    }
+
+    /// The program with what it says and what its children fail with.
+    fn program(bytes: &[u8], window: &Arc<Window>) -> (Program<Host>, Said, Said) {
+        let (said, failed) = (Said::default(), Said::default());
+        let (out, log) = (said.clone(), failed.clone());
+        let program = Program {
+            bytes: bytes.to_vec(),
+            window: window.clone(),
+            host: Box::new(move || Host {
+                clock: StdClock::new(),
+                said: out.clone(),
+            }),
+            log: Box::new(move |text| log.lock().unwrap().push_str(text)),
+        };
+        (program, said, failed)
+    }
+
+    fn take(said: &Said) -> String {
+        std::mem::take(&mut said.lock().unwrap())
+    }
 
     /// The window ends with the run, also when it panics.
     struct End<'a>(&'a Window);
@@ -280,8 +428,8 @@ mod tests {
         phone: &Phone,
         draws: &dyn Fn() -> bool,
     ) -> (Result<i32, String>, String) {
-        let window = Window::new((400.0, 800.0), |_| {});
-        let mut host = FakeHost::new();
+        let window = window();
+        let (program, said, _) = program(bytes, &window);
         let result = std::thread::scope(|scope| {
             scope.spawn(|| {
                 while !window.ended() {
@@ -303,9 +451,9 @@ mod tests {
                 phone,
                 draws,
             };
-            run(bytes, &mut host, &window, &device)
+            run(program, &device)
         });
-        (result, String::from_utf8(host.stdout().to_vec()).unwrap())
+        (result, take(&said))
     }
 
     const CANVAS: &[u8] = include_bytes!("../../../../fixtures/android/canvas.agcb");
@@ -333,7 +481,8 @@ mod tests {
     /// comes back once its frame is taken: no other turn starts before that.
     #[test]
     fn a_hidden_program_stands_still_and_its_touches_end() {
-        let window = Window::new((400.0, 800.0), |_| {});
+        let window = window();
+        let (program, said, _) = program(CANVAS, &window);
         let (first, ran_hidden) = (Cell::new(true), Cell::new(false));
         let draws = || {
             ran_hidden.set(ran_hidden.get() || window.hidden());
@@ -343,7 +492,6 @@ mod tests {
             }
             true
         };
-        let mut host = FakeHost::new();
         let result = std::thread::scope(|scope| {
             scope.spawn(|| {
                 let mut frames = 0;
@@ -365,11 +513,11 @@ mod tests {
                 phone: &phone("und"),
                 draws: &draws,
             };
-            run(CANVAS, &mut host, &window, &device)
+            run(program, &device)
         });
         assert!(!ran_hidden.into_inner());
         assert_eq!(result, Ok(0));
-        assert_eq!(host.stdout(), TOUCHES.as_bytes());
+        assert_eq!(take(&said), TOUCHES);
     }
 
     #[test]
@@ -443,9 +591,8 @@ mod tests {
 
     #[test]
     fn vulkan_is_there_and_widgets_are_not() {
-        let window = Window::new((400.0, 800.0), |_| {});
-        let clock = StdClock::new();
-        let canvas = Canvas::new(&window, &clock, None);
+        let (window, clock) = (window(), StdClock::new());
+        let canvas = Canvas::new(&*window, &clock, None);
         let scene = Scene::new(&canvas, &|| true, &|| true);
         let (store, phone) = (no_store(), phone("und"));
         let (store, phone) = (Store::new(&store), phone::Phone::new(&phone));
@@ -474,66 +621,45 @@ mod tests {
     /// The renderer goes away with a frame that it did not take.
     #[test]
     fn a_program_ends_without_its_renderer() {
-        let window = Window::new((400.0, 800.0), |_| {});
-        let (mut host, draws) = (FakeHost::new(), || window.frame_taken());
+        let window = window();
+        let draws = || window.frame_taken();
         let device = Device {
             pictures: &assets(),
             store: &no_store(),
             phone: &phone("und"),
             draws: &draws,
         };
-        let result = run(SCENE, &mut host, &window, &device);
+        let result = run(program(SCENE, &window).0, &device);
         assert_eq!(result, Err(NO_RENDERER.to_string()));
         let frame = window.peek().unwrap();
         assert!(frame.scene.is_some());
     }
 
-    /// A parked program looks for the renderer each second, however long its own
-    /// wait is, and with none at all.
+    /// A program that waits an hour for an event, or for the place of a frame
+    /// that nobody takes, looks for the renderer each second.
     #[test]
     fn a_parked_program_hears_that_its_renderer_is_gone() {
-        let parked = include_bytes!("../../../../fixtures/ios/parked.agcb");
-        let (window, clock) = (Window::new((400.0, 800.0), |_| {}), StdClock::new());
-        let canvas = Canvas::new(&window, &clock, None);
-        let draws = Cell::new(true);
-        let there = || draws.get();
-        let scene = Scene::new(&canvas, &there, &|| true);
-        let (store, phone) = (no_store(), phone("und"));
-        let (store, phone) = (Store::new(&store), phone::Phone::new(&phone));
-        with_functions(&canvas, &scene, &store, &phone, |registry| {
-            let mut turns = Turns {
-                vm: Vm::load_with_registry(parked, registry).unwrap(),
-                window: &window,
-                canvas: &canvas,
-                scene: &scene,
-                draws: &there,
-                stopped: false,
-            };
-            let mut host = FakeHost::new();
-            let mut parks = |event: bool| loop {
-                match turns.run(&mut host, TURN_STEPS) {
-                    Status::Yielded => {}
-                    Status::Waiting(wait) => {
-                        let wish = canvas.wish().unwrap();
-                        // Not the turn that each `present` ends.
-                        if wish.event != Some(Duration::ZERO) {
-                            assert_eq!(wish.event.is_some(), event);
-                            return wait.until_ns.map(|due| due - host.now_ns());
-                        }
+        let bytes = include_bytes!("../../../../fixtures/ios/parked.agcb");
+        std::thread::scope(|scope| {
+            for touched in [false, true] {
+                scope.spawn(move || {
+                    let window = window();
+                    if touched {
+                        window.touch(Touch::Down, 1, 0.0, 0.0);
                     }
-                    end => panic!("{end:?}"),
-                }
-            };
-            let look = Some(LOOK.as_nanos() as u64);
-            assert_eq!(parks(true), look);
-            window.touch(Touch::Down, 1, 0.0, 0.0);
-            assert_eq!(parks(false), look);
-            draws.set(false);
-            assert!(matches!(
-                turns.run(&mut host, TURN_STEPS),
-                Status::Finished(_)
-            ));
-            assert!(turns.stopped);
+                    // It is parked before the last of these turns.
+                    let turns = Cell::new(0);
+                    let draws = || turns.replace(turns.get() + 1) < 4;
+                    let device = Device {
+                        pictures: &assets(),
+                        store: &no_store(),
+                        phone: &phone("und"),
+                        draws: &draws,
+                    };
+                    let result = run(program(bytes, &window).0, &device);
+                    assert_eq!(result, Err(NO_RENDERER.to_string()));
+                });
+            }
         });
     }
 
@@ -544,5 +670,76 @@ mod tests {
         assert!(failure.contains("RUNTIME-DIVISION-BY-ZERO"), "{failure}");
         let failure = play(b"", |_, _| true).0.unwrap_err();
         assert!(failure.starts_with("invalid bytecode"), "{failure}");
+    }
+
+    const LINK: &[u8] = include_bytes!("../../../../fixtures/ios/link.agcb");
+
+    /// The app is hidden while the children run, and again as the first VM ends:
+    /// then they have to stop where they stand still.
+    #[test]
+    fn a_program_draws_while_its_children_run() {
+        const TICK: &str = "a child goes on\n";
+        let window = window();
+        let (program, said, failed) = program(LINK, &window);
+        let heard = |text: &str| said.lock().unwrap().matches(text).count();
+        let start = std::time::Instant::now();
+        let late = || start.elapsed() > Duration::from_secs(60);
+        let until = |mut comes: Box<dyn FnMut() -> bool + '_>| {
+            while !late() && !comes() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let draws = || {
+            if heard("over with") > 0 {
+                window.hide(true);
+                // The children come to their next turns, and the first VM has
+                // slept enough to end in this one.
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            !late()
+        };
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !window.ended() {
+                    match window.peek() {
+                        Some(frame) => drop(window.take_matching(&frame)),
+                        None => std::thread::yield_now(),
+                    }
+                }
+            });
+            scope.spawn(|| {
+                for _ in 0..2 {
+                    let (frames, ticks) = (heard("shown"), heard(TICK));
+                    until(Box::new(|| {
+                        heard("shown") > frames + 9 && heard(TICK) > ticks + 2
+                    }));
+                    window.hide(true);
+                    let mut before = usize::MAX;
+                    until(Box::new(|| {
+                        let now = said.lock().unwrap().len();
+                        std::thread::sleep(Duration::from_millis(200));
+                        std::mem::replace(&mut before, now) == now
+                    }));
+                    window.hide(false);
+                }
+                window.resize((800.0, 400.0));
+            });
+            let _end = End(&window);
+            let device = Device {
+                pictures: &assets(),
+                store: &no_store(),
+                phone: &phone("und"),
+                draws: &draws,
+            };
+            run(program, &device)
+        });
+        let said = take(&said);
+        assert_eq!(result, Ok(0), "{said}");
+        let expected = include_str!("../../../../fixtures/ios/link.stdout");
+        assert!(said.starts_with(expected), "{said}");
+        assert!(said.contains("over with 3 children\n"), "{said}");
+        let failed = take(&failed);
+        assert!(failed.contains("RUNTIME-INDEX-OUT-OF-RANGE"), "{failed}");
+        assert!(failed.contains(NO_SCREEN), "{failed}");
     }
 }

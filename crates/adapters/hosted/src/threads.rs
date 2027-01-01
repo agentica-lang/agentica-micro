@@ -11,6 +11,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 pub use micro_link::Links;
@@ -194,6 +195,17 @@ impl<P: Send + Sync + 'static> Threads<P> {
 
     pub fn stopped(&self) -> bool {
         self.wake.is_stopped()
+    }
+
+    /// The wait of a VM that hears of nothing but its pipes: until there is news,
+    /// it has to stop, or `limit` is up.
+    pub fn wait(&self, news: &Receiver<News>, limit: Option<Duration>) {
+        match limit {
+            Some(Duration::ZERO) => return,
+            Some(limit) => drop(news.recv_timeout(limit)),
+            None => drop(news.recv()),
+        }
+        self.wake.received();
     }
 
     pub fn join_children(&self) {

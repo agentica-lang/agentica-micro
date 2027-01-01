@@ -8,7 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::ptr;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use micro_canvas::canvas::Screen;
@@ -21,7 +21,7 @@ use micro_ports::StdinRead;
 use crate::letters::{Bounds, divide_by_alpha};
 use crate::phone::link;
 use crate::pictures::{Assets, Png};
-use crate::run::{Device, NO_RENDERER, run};
+use crate::run::{Device, NO_RENDERER, Program, run};
 use crate::store::Kept;
 use crate::window::Window;
 
@@ -29,7 +29,7 @@ static SHOWN: OnceLock<Shown> = OnceLock::new();
 
 /// What the app shows, from its start until iOS ends it.
 struct Shown {
-    window: Window,
+    window: Arc<Window>,
     layer: Layer,
     /// The pixels in a point.
     density: f32,
@@ -37,7 +37,7 @@ struct Shown {
 
 impl Shown {
     fn pixels(&self) -> (u32, u32) {
-        let (width, height) = Screen::size(&self.window);
+        let (width, height) = Screen::size(&*self.window);
         let pixels = |points: f32| (points * self.density).round() as u32;
         (pixels(width), pixels(height))
     }
@@ -51,7 +51,7 @@ impl Shown {
             refused: Refused::IsLeftOut,
         };
         let (width, height) = self.pixels();
-        micro_vulkan::gpu_window(Box::new(self.layer), width, height, &self.window, app);
+        micro_vulkan::gpu_window(Box::new(self.layer), width, height, &*self.window, app);
     }
 }
 
@@ -275,7 +275,7 @@ unsafe extern "C" fn micro_ios_start(
         return log("ios: the program is empty");
     }
     let shown = Shown {
-        window: Window::new((width, height), log),
+        window: Arc::new(Window::new((width, height), log)),
         layer: Layer(layer),
         density,
     };
@@ -308,14 +308,19 @@ unsafe extern "C" fn micro_ios_start(
             if !asks.any(|_| micro_vulkan::set_enabled(true)) {
                 return Err(NO_RENDERER.into());
             }
-            let mut host = HostedHost::new(NoStdin);
+            let program = Program {
+                bytes: program,
+                window: window.clone(),
+                host: Box::new(|| HostedHost::new(NoStdin)),
+                log: Box::new(log),
+            };
             let device = Device {
                 pictures: &assets,
                 store: &kept,
                 phone: &UiKit,
                 draws: &micro_vulkan::wanted,
             };
-            run(&program, &mut host, window, &device)
+            run(program, &device)
         };
         let end = catch_unwind(AssertUnwindSafe(running))
             .unwrap_or_else(|_| Err("the VM panicked: please report it".into()));

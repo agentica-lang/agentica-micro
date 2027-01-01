@@ -1,0 +1,8 @@
+both ways in order: true
+nothing comes: link.timeout
+it ends: link.ended
+nobody reads: link.timeout
+one that crashes: link.crashed
+one that draws: link.crashed
+one that starts: link.ended
+with 15 children: Link: the limit is 16 VMs including the first VM and retained peers

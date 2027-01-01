@@ -67,7 +67,7 @@ them.
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
 | `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, its `Twin` copies for VMs with no memory in common, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
 | `micro-android` (`adapters/android`) | The host module `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, which is the `Screen` of `Canvas`, and the run loop that completes the parked calls. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). It gives `micro-vulkan` the window, the frames, the log and the pen of the texts. Java keeps the bitmap of an image while a frame shows it. | canvas, hosted, link, vm, vulkan, ports |
-| `micro-ios` (`adapters/ios`) | The VM as a library that an app links (`app/main.m`, a view on a `CAMetalLayer`). `run.rs` runs the one program of the bundle on its own thread, with `Canvas`, `AndroidCanvas`, `Scene`, `Store` and `Phone`, and `window.rs` is what that thread shares with the renderer and the touches: the `Screen` of the one and the `Frames` of the other. There is no other painter, so a text or a polygon that Vulkan cannot draw is left out, a frame that it refuses for another reason is dropped, each with a line in the log, and a program ends when the renderer does. The app writes the texts with Core Text, and `letters.rs` turns its numbers and pixels into those of `Canvas`. `pictures.rs` reads the sides of a PNG for `Canvas.load`, and the app decodes it with Image I/O. `store.rs` has the files of `Store`, and the app does what `Phone` asks with UIKit. The app links MoltenVK, which makes Metal calls of those of Vulkan, and no other target has it. | canvas, hosted, vm, vulkan, ports |
+| `micro-ios` (`adapters/ios`) | The VM as a library that an app links (`app/main.m`, a view on a `CAMetalLayer`). `run.rs` runs the one program of the bundle, each VM on its own thread, with `Canvas`, `AndroidCanvas`, `Scene`, `Store`, `Phone` and `Link`, and `window.rs` is what those threads share with the renderer and the touches: the `Screen` of the one and the `Frames` of the other. There is no other painter, so a text or a polygon that Vulkan cannot draw is left out, a frame that it refuses for another reason is dropped, each with a line in the log, and a program ends when the renderer does. The app writes the texts with Core Text, and `letters.rs` turns its numbers and pixels into those of `Canvas`. `pictures.rs` reads the sides of a PNG for `Canvas.load`, and the app decodes it with Image I/O. `store.rs` has the files of `Store`, and the app does what `Phone` asks with UIKit. The app links MoltenVK, which makes Metal calls of those of Vulkan, and no other target has it. | canvas, hosted, link, vm, vulkan, ports |
 | `micro-vulkan` (`adapters/vulkan`) | The renderer that draws the frames of `Canvas` with Vulkan, on a thread of its own, with the meshes of `Scene` in the same frame, which `page/meshes.js` of the browser draws too. It knows no Java: a `Window`, the `Frames` and `App` come from the adapter. It builds for Android and iOS, and one file for each has its surface and its extensions; elsewhere it never turns on. | canvas |
 | `micro-canvas` (`adapters/canvas`) | The host module `Canvas` (`canvas.rs`) over a trait, `Screen`: its size, a place for one frame, and the events, with the numbers of the fingers (`fingers.rs`). The time comes from the `Clock` that an adapter gives. A parked `Canvas.present` is over when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event (`event.rs`). A frame is the words of its shapes (`frame.rs`), or what an adapter makes in place of them. An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. `gpu.rs` makes of a frame the quads that a GPU draws, with its texts in one image (`letters.rs`). The host module `Scene` (`boards/android/scene.agc`) is here too, for a renderer that draws it or for none: `scene.rs` puts its meshes (`mesh.rs`) in the frame, and `space.rs` has the matrices. `android_canvas.rs` has the table of `AndroidCanvas`. | hosted, ports |
 | `micro-browser` (`adapters/browser`) | The VM as a module that a page loads: `turns` runs a program for a slice of time and says when to go on, and `page/micro.js`, written by hand, makes the calls. `page/input.js` hears the touches and the keys. `window.rs` is the `Screen` of `Canvas`, `painter.rs` gives the page the quads, the images and the meshes of a frame, and `page/webgl.js` draws them with WebGL2, the meshes in `page/meshes.js`. The page writes the texts and gets the pictures of `Canvas.load`, whose call is parked meanwhile. `store.rs` parks the calls of `Store` until `page/store.js` has asked the IndexedDB of the browser. `sound.rs` parks the two calls of `Sound` that read a file, and `page/sound.js` plays the clips and the music with Web Audio. `page/phone.js` does what a page can of `Phone`. `AndroidCanvas` has no widgets, and its `vulkan` turns the meshes of `Scene` on and off. `workers.rs` and `page/workers.js` start the children of `Link`, and `page/child.js` is a child. No crate or tool ties Rust to JavaScript. | canvas, hosted, link, vm, ports |
@@ -712,7 +712,7 @@ instead of the VM thread.
 ### The pipe between two VMs
 
 `Link.start(args, room)` (`boards/link/link.agc`) runs the same program in
-another VM, with its own heap and tasks. Linux and Android run each VM on a
+another VM, with its own heap and tasks. Linux, Android and iOS run each VM on a
 thread, and a page runs each child in a Web Worker. WASI refuses bytecode that
 calls Link.
 Each pair shares a `Pipe` with a ring of bytes each way. The room is 1 byte
@@ -739,9 +739,11 @@ own heap, fails with a runtime error on `Canvas` and `Scene` and with
 exit. A child failure goes to the log and sends `link.crashed` without showing
 on the screen. When a VM ends it wakes, stops and joins its children, which do
 the same for theirs. Each flushes its output and prints its own crash
-diagnostic. A program has 256 slots for VMs on Linux and 16 on Android,
-including the first. A child uses its slot until its thread and both pipe ends
-are gone, so retaining an ended peer also retains its slot.
+diagnostic. iOS does as Android, with `Window` in place of `Surface`: its first
+VM has `Canvas`, `Scene`, `Store` and `Phone`, and when the renderer is gone it
+ends, and the children with it. A program has 256 slots for VMs on Linux and 16
+on Android and iOS, including the first. A child uses its slot until its thread
+and both pipe ends are gone, so retaining an ended peer also retains its slot.
 
 Two VMs with no memory in common each have a `Twin`, their own copy of the pipe.
 The target carries what a VM did to its copy to the other one, in order: a
@@ -1079,9 +1081,9 @@ than from this page. The conventions a listing cannot show:
   `.pixels` of each picture (`-side` for a phone on its side), the files that
   `pictures` loads in `assets/`, `parked`, for the tests of the run, and what
   `kept` says in its first run and when it starts again (`-again.stdout`),
-  and `phone` in its first step. What iOS shows over the app, a share sheet or a
-  question, has no fixed colors: its `.light` says which points are light or
-  dark, and `light.py` checks them.
+  `phone` in its first step, and the VMs of `link` before they draw. What iOS
+  shows over the app, a share sheet or a question, has no fixed colors: its
+  `.light` says which points are light or dark, and `light.py` checks them.
 - `fixtures/profile/` is what the test of the profile runs; `counts.folded` is
   what the pinned C VM writes.
 - `fixtures/bench/` holds the benchmark programs: short, each with one kind of

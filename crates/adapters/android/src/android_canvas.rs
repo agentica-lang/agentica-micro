@@ -7,10 +7,9 @@ use std::cell::{Cell, RefCell};
 use micro_canvas::android_canvas::{Handler, NO_SCREEN, functions};
 use micro_canvas::canvas::{self, Call, Canvas, Other, Over, Pictures};
 use micro_canvas::frame::{TREE, string};
-use micro_hosted::heap;
+use micro_hosted::{heap, with_merged};
 use micro_ports::{Clock, HostCall, HostNode, HostRegistry, HostValue};
 
-use crate::run::with_merged;
 use crate::surface::Surface;
 use crate::tree::Tree;
 

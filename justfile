@@ -578,9 +578,9 @@ ios PROGRAM SDK="iphonesimulator":
     echo "$app: $(stat -f %z "$app/AgenticaMicro") bytes of code"
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
-# pixels of `shapes`, `letters`, `still`, `scene` and `pictures` of fixtures/ios,
-# or of PROGRAMS alone, and that they go on after the background and a turn. And
-# what `kept` finds when it starts again after it was killed, and what `phone`
+# pixels of `shapes`, `letters`, `still`, `scene`, `pictures` and `link` of
+# fixtures/ios, or of PROGRAMS alone, and that they go on after the background and
+# a turn. And what `kept` finds when it starts again after it was killed, and what `phone`
 # asks of iOS. The pictures and the logs stay in target/ios/check. Needs a Mac
 # with Xcode; before Xcode 27 the terminal must be allowed to control the
 # Simulator (System Settings, Accessibility). CI runs it by hand and weekly.
@@ -831,7 +831,7 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
     }
     programs={{quote(PROGRAMS)}}
-    for name in ${programs:-shapes letters still scene pictures kept phone}; do
+    for name in ${programs:-shapes letters still scene pictures kept link phone}; do
         case $name in
             shapes)
                 check shapes
@@ -895,6 +895,17 @@ ios-simulator-check *PROGRAMS:
                 # With no word to the app, which is writing.
                 kill -9 "${app##* }"
                 again kept-again ;;
+            link)
+                check link
+                grep -vxE 'shown|a child goes on' "$out/link.stdout" | diff - fixtures/ios/link.stdout
+                grep -qF RUNTIME-INDEX-OUT-OF-RANGE "$out/link.stderr"
+                # The children say `shown` too: they stand still with the first VM.
+                away link goes_on
+                says 'a child goes on' "$out/link.stdout" $(($(lines 'a child goes on' "$out/link.stdout") + 2))
+                turn Left
+                # Its children are over then.
+                says 'ios: the program ended with code 0' "$out/link.stderr" 1
+                turn Right ;;
             phone)
                 just ios fixtures/ios/phone.agcb
                 xcrun simctl bootstatus "$device"

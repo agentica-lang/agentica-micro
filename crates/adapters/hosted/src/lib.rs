@@ -19,8 +19,8 @@ use std::io::{self, ErrorKind};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use micro_ports::{
-    Clock, CoarseClock, Console, HostCall, HostRegistry, HostValue, Memory, Net, StdinRead,
-    WriteError,
+    Clock, CoarseClock, Console, HostCall, HostCancel, HostRegistry, HostValue, Memory, Net,
+    StdinRead, WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, Wait, run_to_end};
 
@@ -184,6 +184,33 @@ pub fn run_with<R: StdinReader>(
                 },
             )
         })
+    })
+}
+
+/// One registry out of two, with the hooks of both. The first hears its tickets
+/// as abandoned with no outcome.
+pub fn with_merged<R>(
+    first: HostRegistry<'_>,
+    second: HostRegistry<'_>,
+    body: impl FnOnce(HostRegistry<'_>) -> R,
+) -> R {
+    let functions = [first.functions(), second.functions()].concat();
+    let (first_cancel, second_cancel) = (first.cancel_hook(), second.cancel_hook());
+    let cancel = |cancel: HostCancel| {
+        if let Some(hook) = first_cancel {
+            hook(HostCancel {
+                ticket: cancel.ticket,
+                outcome: None,
+            });
+        }
+        if let Some(hook) = second_cancel {
+            hook(cancel);
+        }
+    };
+    let merged = HostRegistry::new(&functions).on_cancel(&cancel);
+    body(match first.message_hook().or(second.message_hook()) {
+        Some(hook) => merged.max_message(hook),
+        None => merged,
     })
 }
 
