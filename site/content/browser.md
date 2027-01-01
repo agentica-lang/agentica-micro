@@ -31,8 +31,14 @@ any web server can serve them.
   [`canvas/src/canvas.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/canvas/src/canvas.agc),
   explained in [Android](android/index.md#canvas).
 - `Canvas.load` reads the pictures of the folder `assets` beside the program.
+- `Store` keeps values and files between runs, and reads the files of `assets`:
+  see [below](#store).
+- `Phone` does what the browser lets a page do: see [below](#phone).
 - Touches, a pen, the mouse and a keyboard give the events of `Canvas`. Escape
   is `Event.Back`.
+- [`Link`](getting-started.md#using-several-cores) runs other VMs at the same
+  time, each in a Web Worker with its own heap of 256 MiB. The web server needs
+  no special headers.
 - The last frame stays when the program ends or fails. The page keeps the last
   1 MiB of the output.
 
@@ -44,6 +50,66 @@ any web server can serve them.
   no event.
 - A program that draws stands still while its page is hidden, as an app on
   Android.
-- The page has only `Canvas`. A program that calls `AndroidCanvas`, the UI kit,
-  `Store`, `Sound`, `Scene`, `Gamepad` or `Link` does not start: the page shows
-  `invalid bytecode: unknown builtin` and the name of the call.
+- There is no Vulkan and no 3D yet. `AndroidCanvas.vulkan` answers `false`,
+  `Scene.available` is `false`, and the other calls of `Scene` do what they do on
+  a phone with no Vulkan: `draw` and `part` fail with `RUNTIME-HOST`.
+- `AndroidCanvas.keyboard` does nothing.
+- There are no widgets. A program of the UI kit starts, and its first tree fails
+  with `RUNTIME-HOST`.
+- A program that calls `Sound`, `Gamepad` or `NetRandom` does not start: the page
+  shows `invalid bytecode: unknown builtin` and the name of the call.
+
+## Store
+
+The calls, the limits and the errors are those of
+[Android](android/index.md#storage-and-sound). What is different:
+
+- The browser keeps the data, in an IndexedDB of its own for each folder of the
+  site. So two programs in `/one/` and `/two/` do not see the data of each
+  other, and one that moves to another folder, host or port starts with none.
+  This is no protection: any page of the same site can read it.
+- A write is in that storage when its call returns, whole. The task waits for
+  some milliseconds, and the other tasks go on. A write whose task is cancelled
+  meanwhile may still be done.
+- The browser works on 4 MiB of `Store` at a time. A call past that waits for its
+  turn, and what it writes is meanwhile in the heap of the program. A call that
+  finds no room there gives the error `no memory for what is kept`.
+- A file may have the name of a folder that is in the name of another one, which
+  Android refuses.
+- With the page open in two tabs, the last write to a key or a file stays.
+- The browser may drop the data when the disk is full or the site is not used
+  for long, and the user can clear it. A private window forgets it at its end.
+- When the browser keeps nothing, or has no more room, a write gives the error
+  `the store could not do that`, and so does a read of a file. `Store.get`, which
+  has no `Result`, fails with `RUNTIME-HOST`.
+
+## Phone
+
+The limits are those of
+[`phone.agc`](https://github.com/agentica-lang/agentica-micro/blob/main/boards/android/phone.agc).
+What the browser lacks or refuses does nothing, as on a phone.
+
+- `language` is the first language of the browser, written as on Android. Chinese
+  has its script: `zh-Hant-TW` for the `zh-TW` of a browser.
+- `open_url` opens another tab. Browsers block it, and `share_text`, without a
+  touch or a key just before. By the rules of browsers a touch counts once the
+  finger is lifted, so a call on `Event.Up` is safer than one on `Event.Down`.
+  Safari was not tried. A link starts with its scheme in small letters;
+  `javascript:`, `data:`, `blob:`, `file:` and `about:` never open.
+- `share_text` and `clipboard_set` need HTTPS or `localhost`, and not every
+  browser can share or vibrate.
+- `clipboard_get` is always `none`. A paste is an `Event.Text`.
+- `sensors` gives no readings.
+
+## Link
+
+The programs are those of [Android](android/index.md#link), with these
+differences:
+
+- Only the first VM starts others, up to 15 at a time. In a child, `Link.start`
+  gives an error.
+- A child prints in the page. It has `Link`, the clock and its heap, and a call
+  of `Canvas` there fails with `RUNTIME-HOST`.
+- The children go on while the page is hidden.
+- Both VMs keep a copy of what waits, so a room takes four times its size in
+  memory, outside of the heap of both.

@@ -41,6 +41,7 @@ version = "0.11.0"
 dependencies = [
  "micro-canvas",
  "micro-hosted",
+ "micro-link",
  "micro-ports",
  "micro-testkit",
  "micro-vm",
@@ -164,8 +165,6 @@ version = "0.11.0"
 dependencies = [
  "ash",
  "micro-canvas",
- "micro-hosted",
- "micro-ports",
 ]
 
 [[package]]

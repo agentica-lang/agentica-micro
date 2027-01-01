@@ -19,4 +19,4 @@ The VM has cooperative tasks, channels and timers. Values use reference counting
 ## What it is not
 
 - It is not a replacement for the C VM on servers: it has no files, processes, FFI, HTTP server or TLS server.
-- One VM runs one task at a time. [`Link`](getting-started.md#using-several-cores) runs several VMs, on Linux and Android.
+- One VM runs one task at a time. [`Link`](getting-started.md#using-several-cores) runs several VMs, on Linux, on Android and in the browser.

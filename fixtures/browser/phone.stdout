@@ -1,0 +1,97 @@
+open https://example.com/?q=%C3%B1 _blank noopener
+open mailto:a@example.com _blank noopener
+open market:x _blank noopener
+open http://page.html/ _blank noopener
+share shared 😀
+copy copied
+
+vibrate 250
+clipboard: true
+["pt-BR", "tr", "zh-Hant-TW", "zh-Hans-CN", "ar-EG-u-nu-latn", "und"]
+vulkan: false false
+phone.agc:42:12 error[RUNTIME-HOST]
+only the first VM has Phone
+
+42 |       puts(Phone.language())
+   |            ^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    child at phone.agc:42:12
+    main at phone.agc:102:16
+phone.agc:42:12 error[RUNTIME-HOST]
+phone.agc:44:12 error[RUNTIME-HOST]
+only the first VM has the screen
+
+44 |       puts(AndroidCanvas.vulkan(true))
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    child at phone.agc:44:12
+    main at phone.agc:102:16
+phone.agc:44:12 error[RUNTIME-HOST]
+phone.agc:46:12 error[RUNTIME-HOST]
+only the first VM has the screen
+
+46 |       puts(Scene.available())
+   |            ^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    child at phone.agc:46:12
+    main at phone.agc:102:16
+phone.agc:46:12 error[RUNTIME-HOST]
+a mesh, available: false
+phone.agc:75:12 error[RUNTIME-HOST] in a task
+3D needs Vulkan: draw only when `Scene.available()` is true
+
+75 |       puts(Scene.draw(mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE))
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:75:12
+    task spawned at phone.agc:74:5
+phone.agc:78:12 error[RUNTIME-HOST] in a task
+3D needs Vulkan: draw only when `Scene.available()` is true
+
+78 |       puts(Scene.part(1, mesh, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, WHITE))
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:78:12
+    task spawned at phone.agc:77:5
+phone.agc:81:11 error[RUNTIME-HOST] in a task
+the bytes of a mesh do not have the length that its counts give
+
+81 |       _ = Scene.mesh(Bytes.from_list([3, 0, 0, 0]).unwrap!)
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:81:11
+    task spawned at phone.agc:80:5
+phone.agc:84:12 error[RUNTIME-HOST] in a task
+a page has no widgets of Android: draw with `Canvas`
+
+84 |       puts(AndroidCanvas.tree(0))
+   |            ^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:84:12
+    task spawned at phone.agc:83:5
+phone.agc:87:12 error[RUNTIME-HOST] in a task
+a page has no widgets of Android: draw with `Canvas`
+
+87 |       puts(AndroidCanvas.same_tree(0))
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:87:12
+    task spawned at phone.agc:86:5
+phone.agc:90:7 error[RUNTIME-HOST] in a task
+a page has no widgets of Android: draw with `Canvas`
+
+90 |       AndroidCanvas.widget(0, 0, 0, 0, [])
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:90:7
+    task spawned at phone.agc:89:5
+phone.agc:93:7 error[RUNTIME-HOST] in a task
+a vibration is 0 to 10000 ms
+
+93 |       Phone.vibrate(10001)
+   |       ^^^^^^^^^^^^^^^^^^^^
+  = stack, innermost first:
+    block at phone.agc:93:7
+    task spawned at phone.agc:92:5
+7 tasks failed
+7 task crashes were not observed; first: task crashed: RUNTIME-HOST at phone.agc:75:12: 3D needs Vulkan: draw only when `Scene.available()` is true

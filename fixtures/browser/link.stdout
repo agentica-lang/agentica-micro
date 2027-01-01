@@ -1,0 +1,29 @@
+true
+["args", "two words", "ñ 🦤", ""]
+link.ended: link: the other VM ended
+link.agc:58:17 error[RUNTIME-INDEX-OUT-OF-RANGE]
+index 1 is outside a list of length 1
+
+58 |       puts(args[args.length])
+   |                 ^^^^^^^^^^^
+  = stack, innermost first:
+    other at link.agc:58:17
+    main at link.agc:108:21
+link.crashed: link.agc:58:17 error[RUNTIME-INDEX-OUT-OF-RANGE]
+link.agc:60:12 error[RUNTIME-HOST]
+only the first VM has the screen
+
+60 |       puts(Canvas.width())
+   |            ^^^^^^^^^^^^^^
+  = stack, innermost first:
+    other at link.agc:60:12
+    main at link.agc:108:21
+link.crashed: link.agc:60:12 error[RUNTIME-HOST]
+Link: in a page only the first VM starts others
+as large as the room: true
+heard all
+link.closed: link: closed
+last words
+link.ended: link: the other VM ended
+15 and Link: the limit is 16 VMs including the first VM and retained peers
+busy

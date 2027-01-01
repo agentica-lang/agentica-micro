@@ -5,15 +5,16 @@ use std::ffi::{c_char, c_void};
 use std::sync::OnceLock;
 use std::{panic, ptr, slice};
 
+use micro_hosted::phone::Ops as PhoneOps;
+use micro_hosted::store::{Op as StoreOp, Ops as StoreOps};
+
 use crate::canvas::Pictures;
-use crate::extras::Ops as PhoneOps;
 use crate::frame::MAX_WORDS;
 use crate::gamepad::{Has, Pads};
 use crate::letters::Measure;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
 use crate::sound::Ops as SoundOps;
-use crate::store::{Op as StoreOp, Ops as StoreOps};
 use crate::surface::{Event, Surface, Taken, Widget};
 
 static SURFACE: Surface = Surface::new();

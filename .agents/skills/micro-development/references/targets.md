@@ -44,9 +44,10 @@ that `micro-vm` does not use yet is added to this list with its first code.
 `crates/adapters/browser/` is a module that `page/micro.js` loads: plain
 JavaScript with no package, and no crate such as `wasm-bindgen`. The two sides
 call each other with numbers and places in the memory of the module, in
-`src/page.rs`, the only file with `unsafe`. A new call changes both files. The
-memory moves when it grows, so JavaScript makes its views again after each call.
-`Instant` and `SystemTime` panic on this target: the time comes from the page.
+`src/page.rs`, and for `Link` in `src/workers.rs`: no other file has `unsafe`. A
+new call changes both sides. The memory moves when it grows, so JavaScript makes
+its views again after each call. `Instant` and `SystemTime` panic on this
+target: the time comes from the page.
 
 `Canvas` draws with WebGL2 (`page/webgl.js`), with the quads that Vulkan has and
 its shaders written again: change both. At each refresh of the screen the page
@@ -73,15 +74,31 @@ in the console.
 `Canvas.load` cannot wait for the network, so its call is parked until
 `page/pictures.js` has the picture, from `assets/` beside the page.
 
+`Store` of `micro-hosted` has the limits and the answers for every target. Here
+its calls are parked too (`src/store.rs`), until the transaction of
+`page/store.js` is over: one in the IndexedDB of the folder of the page, opened
+for each call. IndexedDB also works on plain HTTP, and a name goes there as
+bytes.
+
+`Phone` is of `micro-hosted` too, and `page/phone.js` does what a page can. With
+no renderer for it, `Scene` of `micro-canvas` is never `available`.
+
+`page/workers.js` starts the children of `Link` and `page/child.js` is one: a
+Worker with the same module, where the calls of the screen throw. What they tell
+is in `Told` of `micro-link`, by its `Told::number`.
+
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
 and `just browser-check` compares what the page shows in a headless Chrome: the
-output, pixels of `fixtures/browser/scene.agc`, and what
-`fixtures/browser/input.agc` hears when `input.py` touches and types through the
-DevTools protocol. `fixtures/browser/bench.agcb`
-shows the frames a second of more and more shapes. The output is in the page,
-over the lower part of the picture if there is one, its last 1 MiB, and the exit
-code in `data-exit` of `#output`, or `failed` when the page or the module
-stopped. The program has 256 MiB, no stdin and no network.
+output, also of `fixtures/browser/link.agc` and its children, and of
+`fixtures/browser/store.agc` when it runs again, what `phone.agc` asks of the
+browser, pixels of
+`fixtures/browser/scene.agc`, and what `fixtures/browser/input.agc` hears when
+`input.py` touches and types through the DevTools protocol.
+`fixtures/browser/bench.agcb` shows the frames a second of more and more shapes.
+The output is in the page, over the lower part of the picture if there is one,
+its last 1 MiB, and the exit code in `data-exit` of `#output`, or `failed` when
+the page or the module stopped. The program has 256 MiB, no stdin and no
+network.
 
 ## iOS
 
@@ -418,9 +435,9 @@ that: it comes before the GPU ends, and so do the metrics before Android 12.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
 of a mesh and the axes) travel in the frame beside its words, so the Java
-painter never sees them. In `vulkan/src/`, `scene.rs` is the host module,
-`mesh.rs` checks the bytes, `space.rs` has the matrices, and `renderer/scene.rs`
-draws. The first frame with a mesh makes a second render pass, with a depth
+painter never sees them. In `canvas/src/`, `scene.rs` is the host module,
+`mesh.rs` checks the bytes, `space.rs` has the matrices, and
+`renderer/scene.rs` of `vulkan` draws. The first frame with a mesh makes a second render pass, with a depth
 buffer, for the images of the swapchain; it goes away with them, so it follows
 their size and turn. In that pass the meshes come first and the shapes of
 `Canvas` after them, with no depth test, by the same shaders. A frame with no

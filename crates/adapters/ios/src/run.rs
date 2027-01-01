@@ -4,10 +4,10 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use micro_canvas::canvas::{Canvas, Over, Pictures};
+use micro_canvas::scene::{MESH_RESOURCE, Scene};
 use micro_hosted::{StdClock, heap};
 use micro_ports::{Host, HostRegistry, HostValue};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to_end};
-use micro_vulkan::scene::{MESH_RESOURCE, Scene};
 
 use crate::window::Window;
 

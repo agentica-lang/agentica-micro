@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 micro-canvas.workspace = true
 micro-hosted.workspace = true
+micro-link.workspace = true
 micro-ports.workspace = true
 micro-vm.workspace = true
 

@@ -2,15 +2,15 @@
 // `src/page.rs` has the other side of these calls.
 import { listen } from "./input.js";
 import { measureText, textPixels } from "./texts.js";
+import { clipboardSet, language, openUrl, shareText, vibrate } from "./phone.js";
 import { pictures } from "./pictures.js";
+import { KEPT, slices } from "./slices.js";
+import { storage } from "./store.js";
+import { workers } from "./workers.js";
 import { webgl } from "./webgl.js";
 
 // `?slice=0` gives control back to the page after each turn.
 const SLICE_MS = Number(new URLSearchParams(location.search).get("slice") ?? 8);
-// A longer timer goes off at once.
-const LONGEST_MS = 2 ** 31 - 1;
-// The page keeps so many of the last characters, and less than twice as many.
-const KEPT = 2 ** 20;
 
 const view = document.getElementById("view");
 const output = document.getElementById("output");
@@ -21,6 +21,9 @@ let written = "";
 let kept = 0;
 let micro;
 let gpu;
+let others;
+let over = false;
+let failed = false;
 
 function cut() {
   written = written.slice(-KEPT);
@@ -42,7 +45,9 @@ function show() {
 }
 
 const bytes = (at, length) => new Uint8Array(micro.memory.buffer, at, length);
-const text = (at, length) => new TextDecoder().decode(bytes(at, length));
+// A mark at the start of a text is of the program.
+const text = (at, length) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes(at, length));
+const { goOn, run } = slices(step);
 const album = pictures(goOn);
 
 const page = {
@@ -74,6 +79,26 @@ const page = {
   picture_bounds: (at, length) => album.bounds(text(at, length)),
   picture_pixels: (at, length, out, count) =>
     album.pixels(text(at, length), bytes(out, 4 * count)),
+  store(number, op, name, nameLength, value, length, most) {
+    const told = storage(op, bytes(name, nameLength).slice(), bytes(value, length).slice(), most);
+    told.then((answer) => answered(number, answer)).catch(fail);
+  },
+  open_url: (at, length) => openUrl(text(at, length)),
+  share_text: (at, length) => shareText(text(at, length)),
+  clipboard_set: (at, length) => clipboardSet(text(at, length)),
+  language(out, length) {
+    const tag = new TextEncoder().encode(language());
+    if (tag.length > length) return -1;
+    bytes(out, tag.length).set(tag);
+    return tag.length;
+  },
+  vibrate,
+  cores: () => navigator.hardwareConcurrency,
+  argument: (at, length) => others.argument(bytes(at, length)),
+  spawn: (peer, room) => others.spawn(peer, room),
+  tell(peer, told, first, firstLength, rest, restLength) {
+    others.tell(peer, told, bytes(first, firstLength), bytes(rest, restLength));
+  },
 };
 
 // The canvas has the pixels that the screen has for it: `exact`, where the
@@ -126,49 +151,49 @@ function put(what) {
 }
 
 async function load() {
-  const module = await WebAssembly.instantiateStreaming(get("micro.wasm"), { page });
-  micro = module.instance.exports;
-  put(new Uint8Array(await (await get("program.agcb")).arrayBuffer()));
+  const { module, instance } = await WebAssembly.instantiateStreaming(get("micro.wasm"), { page });
+  micro = instance.exports;
+  const program = new Uint8Array(await (await get("program.agcb")).arrayBuffer());
+  others = workers({ module, program, slice: SLICE_MS }, {
+    hear(peer, told, bytes) {
+      if (over) return;
+      put(bytes);
+      if (micro.heard(peer, told)) goOn();
+    },
+    gone: (peer) => over || micro.gone(peer),
+    print(text, cut) {
+      written += text;
+      if (cut) notice.hidden = false;
+      show();
+    },
+  });
+  put(program);
   // The refresh that `watch` asks for takes the first step.
   micro.start(...(await watch()));
 }
 
-// Timers in a row wait 4 ms or more, and messages do not.
-const soon = new MessageChannel();
-soon.port1.onmessage = () => {
-  posted = false;
-  step();
-};
-let posted = false;
-
-function goOn() {
-  if (!posted) soon.port2.postMessage(null);
-  posted = true;
+function answered(number, { found, bytes }) {
+  if (over) return;
+  put(bytes);
+  micro.store_answered(number, found);
+  goOn();
 }
 
-let timer;
 let refreshing;
 
 function ask() {
   refreshing ??= requestAnimationFrame(refresh);
 }
 
-const over = () => "exit" in output.dataset;
-
 // A program that draws stands still while its page is not seen, as on Android.
 function step() {
-  if (over() || (gpu && document.hidden)) return;
-  clearTimeout(timer);
+  if (over || (gpu && document.hidden)) return;
   const wait = micro.turn(SLICE_MS);
   show();
   if (micro.frame_waits()) ask();
-  if (wait < 0) {
-    output.dataset.exit = micro.exit_code();
-  } else if (wait === 0) {
-    goOn();
-  } else {
-    timer = setTimeout(step, Math.min(Math.ceil(wait), LONGEST_MS));
-  }
+  if (wait >= 0) return wait;
+  over = true;
+  others.stop().then(() => (output.dataset.exit ??= micro.exit_code()));
 }
 
 // The frame that is painted lets the program go on. It is painted again when
@@ -178,10 +203,10 @@ function refresh() {
   if (!gpu && micro.frame_waits()) {
     gpu = webgl(view);
     document.body.classList.add("drawn");
-    listen(view, micro, put, goOn, over);
+    listen(view, micro, put, goOn, () => over);
   }
   micro.paint();
-  step();
+  run();
 }
 
 // A phone takes the GPU from a page that is not seen, and gives another one.
@@ -199,10 +224,13 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // What the module wrote last says why it stopped.
-function fail(error) {
-  if (output.dataset.exit === "failed") return;
+async function fail(error) {
+  if (failed) return;
+  failed = true;
+  over = true;
   written += `${error}\n`;
   show();
+  await others?.stop(error);
   output.dataset.exit = "failed";
 }
 

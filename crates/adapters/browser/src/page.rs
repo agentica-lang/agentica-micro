@@ -1,22 +1,31 @@
 //! The calls between the page and the module. The page asks for `room`, puts
 //! the program there, calls `start` and then `turn` until it is over. When
-//! `frame_waits`, it calls `paint` at the next refresh of the screen.
+//! `frame_waits`, it calls `paint` at the next refresh of the screen. A Worker
+//! calls `argument_came` and `start_child` in place of `start`.
 
 use std::cell::{Cell, RefCell};
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
-use micro_canvas::canvas::{Canvas, Pictures};
+use micro_canvas::android_canvas::{self, Handler, NO_SCREEN};
+use micro_canvas::canvas::{Calls, Canvas, Pictures};
 use micro_canvas::event::Event;
 use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Quad;
 use micro_canvas::letters::{Measure, Pen};
+use micro_canvas::scene::{self, Scene};
 use micro_hosted::heap::{self, RunLimit};
-use micro_ports::{Clock, Console, HostRegistry, Memory, StdinRead, WriteError};
+use micro_hosted::phone::{self, Phone};
+use micro_hosted::store::{self, Want};
+use micro_link::{End, Functions, Halt, Links, Twin};
+use micro_ports::{Clock, Console, HostCall, HostCancel, HostValue, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
 
 use crate::painter::{Gpu, Painter, Run};
+use crate::store::Store;
 use crate::turns::{self, Next};
 use crate::window::Window;
+use crate::workers::{self, Way, Workers};
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
 
@@ -54,11 +63,84 @@ unsafe extern "C" {
     fn picture_forget(name: *const u8, length: usize);
     fn picture_bounds(name: *const u8, length: usize) -> i32;
     fn picture_pixels(name: *const u8, length: usize, out: *mut u32, count: usize) -> i32;
+    /// A call of `Store`, which `store_answered` ends: its number, its `Op`, the
+    /// name, the bytes to write, and the most that it may find.
+    fn store(
+        number: u32,
+        op: i32,
+        name: *const u8,
+        name_length: usize,
+        value: *const u8,
+        length: usize,
+        most: usize,
+    );
+    /// The calls of `phone::Ops`.
+    fn open_url(url: *const u8, length: usize);
+    fn share_text(text: *const u8, length: usize);
+    fn clipboard_set(text: *const u8, length: usize);
+    fn language(out: *mut u8, length: usize) -> i32;
+    safe fn vibrate(ms: u32);
 }
+
+const NO_WIDGETS: &str = "a page has no widgets of Android: draw with `Canvas`";
 
 fn say(stream: u32, text: &[u8]) {
     // SAFETY: the page only reads these bytes, before it returns.
     unsafe { write(stream, text.as_ptr(), text.len()) }
+}
+
+fn ask_store(number: u32, want: Want, name: &str, value: &[u8]) {
+    let (at, length) = (name.as_ptr(), name.len());
+    let op = want.op as i32;
+    // SAFETY: the page only reads the name and the value, before it returns.
+    unsafe {
+        store(
+            number,
+            op,
+            at,
+            length,
+            value.as_ptr(),
+            value.len(),
+            want.most(),
+        );
+    }
+}
+
+struct Device;
+
+impl phone::Ops for Device {
+    fn open_url(&self, url: &str) {
+        // SAFETY: the page only reads the text, before it returns.
+        unsafe { open_url(url.as_ptr(), url.len()) }
+    }
+
+    fn share_text(&self, text: &str) {
+        // SAFETY: as in `open_url`.
+        unsafe { share_text(text.as_ptr(), text.len()) }
+    }
+
+    fn clipboard_set(&self, text: &str) {
+        // SAFETY: as in `open_url`.
+        unsafe { clipboard_set(text.as_ptr(), text.len()) }
+    }
+
+    /// A page may only ask for it, and the user answers later.
+    fn clipboard_get(&self, _: &mut [u8]) -> i32 {
+        -1
+    }
+
+    fn language(&self, out: &mut [u8]) -> i32 {
+        // SAFETY: the page writes so many bytes at most, before it returns.
+        unsafe { language(out.as_mut_ptr(), out.len()) }
+    }
+
+    fn vibrate(&self, ms: i64) {
+        vibrate(ms as u32);
+    }
+
+    fn sensors(&self, _: bool) {}
+
+    fn release(&self) {}
 }
 
 struct WebGl;
@@ -181,13 +263,17 @@ impl Console for Page {
 
 struct Program {
     vm: Vm<'static>,
+    links: &'static Links<Workers>,
     canvas: &'static Canvas<'static, Window>,
+    scene: &'static Scene<'static, Window>,
+    store: &'static Store<'static>,
     /// From the load on, so that the program has all of it.
     _limit: RunLimit,
 }
 
 thread_local! {
     static BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static ARGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static PROGRAM: RefCell<Option<Program>> = const { RefCell::new(None) };
     static WINDOW: Cell<Option<&'static Window>> = const { Cell::new(None) };
     static PAINTER: RefCell<Painter> = RefCell::default();
@@ -210,23 +296,139 @@ extern "C" fn room(length: usize) -> *mut u8 {
 /// what it calls stay for good.
 #[unsafe(no_mangle)]
 extern "C" fn start(width: f32, height: f32, density: f32) {
-    std::panic::set_hook(Box::new(|info| say(STDERR, format!("{info}\n").as_bytes())));
+    hear_panics();
     let window: &Window = Box::leak(Box::new(Window::new([width, height], density)));
     WINDOW.set(Some(window));
-    let canvas: &Canvas<'_, _> = Box::leak(Box::new(Canvas::new(window, &Page, Some(&Assets))));
-    let calls = Box::leak(Box::new(canvas.calls()));
-    let functions = Box::leak(Box::new(calls.functions()));
-    let registry = HostRegistry::new(functions).on_cancel(calls.cancel());
-    match Vm::load_with_registry(BYTES.take().leak(), registry) {
+    load(
+        Workers::First,
+        None,
+        Canvas::new(window, &Page, Some(&Assets)),
+    );
+}
+
+/// An argument for `start_child` is in `room`.
+#[unsafe(no_mangle)]
+extern "C" fn argument_came() {
+    let text = String::from_utf8_lossy(&BYTES.take()).into_owned();
+    ARGS.with_borrow_mut(|args| args.push(text));
+}
+
+/// Loads the program as a VM that another one started, with `bytes` of room
+/// each way. It has modules for the screen, the store and the phone that it
+/// cannot call.
+#[unsafe(no_mangle)]
+extern "C" fn start_child(bytes: usize) {
+    hear_panics();
+    match workers::parent(bytes) {
+        Ok(parent) => {
+            let window: &Window = Box::leak(Box::new(Window::new([0.0; 2], 1.0)));
+            let canvas = Canvas::new(window, &Page, None);
+            load(Workers::Child, Some(parent), canvas);
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn hear_panics() {
+    std::panic::set_hook(Box::new(|info| say(STDERR, format!("{info}\n").as_bytes())));
+}
+
+fn leak<T>(value: T) -> &'static T {
+    Box::leak(Box::new(value))
+}
+
+fn load(workers: Workers, parent: Option<Rc<Twin<Way>>>, canvas: Canvas<'static, Window>) {
+    let first = matches!(workers, Workers::First);
+    let links = leak(Links::new(workers, parent));
+    let link: &Functions<'_> = leak(links.functions());
+    let canvas = leak(canvas);
+    // As on a phone with no Vulkan.
+    let scene = leak(Scene::new(canvas, &|| false, &|| false));
+    let store = leak(Store::new(&ask_store));
+    let phone = leak(Phone::new(&Device));
+    let (calls, scenes, kept, phones) = if first {
+        (canvas.calls(), scene.calls(), store.calls(), phone.calls())
+    } else {
+        (
+            Calls::without_screen(),
+            scene::Calls::without_scene(),
+            store::Calls::without_store(),
+            phone::Calls::without_phone(),
+        )
+    };
+    let calls = leak(calls);
+    let widget: Handler<'_> = &|_| Err(NO_WIDGETS);
+    let keyboard: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Void));
+    let vulkan: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Bool(false)));
+    let of_android = android_canvas::functions(if first {
+        [widget, widget, widget, keyboard, vulkan]
+    } else {
+        [&|_| Err(NO_SCREEN); 5]
+    });
+    let table = [
+        &calls.functions()[..],
+        &of_android[..],
+        &leak(scenes).functions()[..],
+        &leak(kept).functions()[..],
+        &leak(phones).functions()[..],
+        &link.table()[..],
+    ]
+    .concat();
+    let registry = link.registry(table.leak());
+    let of_link = registry.cancel_hook();
+    let cancel = leak(move |cancel: HostCancel| {
+        let (ticket, outcome) = (cancel.ticket, None);
+        calls.cancel()(HostCancel { ticket, outcome });
+        store.cancel(ticket);
+        if let Some(hook) = of_link {
+            hook(cancel);
+        }
+    });
+    let loaded = Vm::load_with_registry(BYTES.take().leak(), registry.on_cancel(cancel));
+    let loaded = loaded.map_err(|error| format!("invalid bytecode: {error}"));
+    let ready = loaded.and_then(|mut vm| match vm.set_args(&ARGS.take()) {
+        Ok(()) => Ok(vm),
+        Err(diagnostic) => Err(vm.diagnostic_text(&diagnostic).into_owned()),
+    });
+    match ready {
         Ok(vm) => PROGRAM.set(Some(Program {
             vm,
+            links,
             canvas,
-            _limit: RunLimit::new(MAX_HEAP),
+            scene,
+            store,
+            _limit: RunLimit::thread(MAX_HEAP),
         })),
         Err(error) => {
-            say(STDERR, format!("invalid bytecode: {error}\n").as_bytes());
+            say(STDERR, format!("{error}\n").as_bytes());
+            links.leave(End::Crashed, &error);
             CODE.set(2);
         }
+    }
+}
+
+/// What the other VM `peer` told is in `room`. Whether the program hears of it.
+#[unsafe(no_mangle)]
+extern "C" fn heard(peer: usize, told: usize) -> bool {
+    heap::host_io(|| workers::hear(peer, told, &BYTES.take()))
+}
+
+/// The page is done with the call `number` of `Store`: what it found is in
+/// `room`, and `found` is as the answer of `Ops::call`.
+#[unsafe(no_mangle)]
+extern "C" fn store_answered(number: u32, found: i32) {
+    PROGRAM.with_borrow(|program| {
+        if let Some(Program { store, .. }) = program {
+            heap::host_io(|| store.answered(number, found, BYTES.take()));
+        }
+    });
+}
+
+/// The first VM is over, so this one is too.
+#[unsafe(no_mangle)]
+extern "C" fn stop() {
+    if let Some(Program { vm, links, .. }) = PROGRAM.take() {
+        heap::host_io(|| links.finish(&vm, &Err(Halt::Stopped)));
     }
 }
 
@@ -235,10 +437,26 @@ extern "C" fn start(width: f32, height: f32, density: f32) {
 #[unsafe(no_mangle)]
 extern "C" fn turn(slice: f64) -> f64 {
     PROGRAM.with_borrow_mut(|program| {
-        let Some(Program { vm, canvas, .. }) = program else {
+        let Some(Program {
+            vm,
+            links,
+            canvas,
+            scene,
+            store,
+            ..
+        }) = program
+        else {
             return -1.0;
         };
-        match turns::run(vm, &mut Page, canvas, (slice * 1e6) as u64) {
+        match turns::run(
+            links,
+            vm,
+            &mut Page,
+            canvas,
+            scene,
+            store,
+            (slice * 1e6) as u64,
+        ) {
             Next::After(left) => left as f64 / 1e6,
             Next::Over(code) => {
                 CODE.set(code);

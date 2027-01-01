@@ -6,8 +6,8 @@ use std::cell::RefCell;
 use micro_canvas::canvas::Screen;
 use micro_canvas::event::{Event, Events};
 use micro_canvas::fingers::{Fingers, Touch};
-use micro_canvas::frame::Frame;
 use micro_canvas::gpu::{Area, Turn};
+use micro_canvas::scene::{Drawn, Frame};
 
 pub struct Window(RefCell<State>);
 
@@ -87,7 +87,7 @@ impl Window {
 }
 
 impl Screen for Window {
-    type Scene = ();
+    type Scene = Drawn;
 
     fn size(&self) -> (f32, f32) {
         self.0.borrow().area.dp.into()

@@ -1,0 +1,9 @@
+the store could not do that
+the store could not do that
+the store could not do that
+true
+refused.agc:17:3 error[RUNTIME-HOST]
+the store could not do that
+
+17 |   Store.get("key")
+   |   ^^^^^^^^^^^^^^^^

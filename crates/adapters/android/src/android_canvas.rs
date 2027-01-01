@@ -4,12 +4,11 @@
 
 use std::cell::{Cell, RefCell};
 
+use micro_canvas::android_canvas::{Handler, NO_SCREEN, functions};
 use micro_canvas::canvas::{self, Call, Canvas, Other, Over, Pictures};
 use micro_canvas::frame::{TREE, string};
 use micro_hosted::heap;
-use micro_ports::{
-    Clock, HostCall, HostFunction, HostNode, HostRegistry, HostReturn, HostType, HostValue,
-};
+use micro_ports::{Clock, HostCall, HostNode, HostRegistry, HostValue};
 
 use crate::run::with_merged;
 use crate::surface::Surface;
@@ -20,7 +19,6 @@ const ONLY_WIDGETS: &str = "a tree takes widgets and no shapes";
 const NO_TREE: &str = "a widget needs a tree: call `tree` first";
 const NO_LAST: &str = "the last frame was no tree";
 const NOT_WHOLE: &str = "the tree lacks some of its widgets";
-const NO_SCREEN: &str = "only the first VM has the screen";
 
 pub struct AndroidCanvas<'a> {
     pub canvas: Canvas<'a, Surface>,
@@ -36,30 +34,6 @@ struct State {
     version: i32,
     /// The last value that the run answered.
     heard: i32,
-}
-
-type Handler<'a> = &'a dyn Fn(Vec<HostValue>) -> Call;
-
-fn functions<'a>(calls: [Handler<'a>; 5]) -> [HostFunction<'a>; 5] {
-    use HostType::{Bool, Int, String, Void};
-    let function = |key, params, returns, call| HostFunction {
-        key,
-        params,
-        returns: HostReturn::Value(returns),
-        call,
-    };
-    [
-        function("AndroidCanvas.tree", &[Int], Int, calls[0]),
-        function("AndroidCanvas.same_tree", &[Int], Int, calls[1]),
-        function(
-            "AndroidCanvas.widget",
-            &[Int, Int, Int, Int, HostType::List(&String)],
-            Void,
-            calls[2],
-        ),
-        function("AndroidCanvas.keyboard", &[Bool], Void, calls[3]),
-        function("AndroidCanvas.vulkan", &[Bool], Bool, calls[4]),
-    ]
 }
 
 /// Runs `body` with a registry of both modules whose calls all fail, for child

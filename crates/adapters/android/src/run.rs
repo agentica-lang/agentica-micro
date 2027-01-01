@@ -10,6 +10,9 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use micro_canvas::scene::{self, Scene};
+use micro_hosted::phone::{Ops as PhoneOps, Phone, without_phone};
+use micro_hosted::store::{Ops as StoreOps, Store, without_store};
 use micro_hosted::threads::{News, Threads};
 use micro_hosted::{StdClock, heap};
 use micro_link::{Halt, Links};
@@ -18,17 +21,14 @@ use micro_ports::{
     WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
-use micro_vulkan::scene::{self, Scene};
 
 use crate::android_canvas::{self, AndroidCanvas};
 use crate::canvas::{self, Pictures as PicturesOps};
-use crate::extras::{Ops as PhoneOps, Phone};
 use crate::frame;
 use crate::gamepad::with_gamepad;
 #[cfg(feature = "profile")]
 use crate::profile::{self, Profiler};
 use crate::sound::{Ops as SoundOps, Sound};
-use crate::store::{Ops as StoreOps, Store};
 use crate::surface::Surface;
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
@@ -420,9 +420,9 @@ fn run_first(
             &|merged: HostRegistry<'_>| match &phone {
                 Some(phone) => phone
                     .with_functions(|phone_registry| with_merged(merged, phone_registry, run_with)),
-                None => crate::extras::without_phone(|phone_registry| {
-                    with_merged(merged, phone_registry, run_with)
-                }),
+                None => {
+                    without_phone(|phone_registry| with_merged(merged, phone_registry, run_with))
+                }
             };
         let with_sound: &dyn Fn(HostRegistry<'_>) -> Result<(), String> =
             &|merged: HostRegistry<'_>| match &sound {
@@ -451,7 +451,7 @@ fn run_first(
                     with_merged(merged, HostRegistry::new(random), with_scene)
                 })
             }),
-            None => crate::store::without_store(|store_registry| {
+            None => without_store(|store_registry| {
                 with_merged(canvas_registry, store_registry, |merged| {
                     with_merged(merged, HostRegistry::new(random), with_scene)
                 })
@@ -473,7 +473,7 @@ fn run_child(
     let surface = &*program.surface;
     micro_hosted::random::with_functions(|random| {
         without_screen(|canvas_registry| {
-            crate::store::without_store(|store_registry| {
+            without_store(|store_registry| {
                 with_merged(canvas_registry, store_registry, |merged_registry| {
                     with_merged(
                         merged_registry,
@@ -481,7 +481,7 @@ fn run_child(
                         |merged_registry| {
                             crate::sound::without_sound(|sound_registry| {
                                 with_merged(merged_registry, sound_registry, |merged_registry| {
-                                    crate::extras::without_phone(|phone_registry| {
+                                    without_phone(|phone_registry| {
                                         with_merged(
                                             merged_registry,
                                             phone_registry,

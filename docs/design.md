@@ -63,14 +63,14 @@ them.
 | `micro-value` (`core/value`) | `Rc` values, persistent `List` and `Map`, iterative drop and walks, JSON values and their parser. | diag |
 | `micro-builtins` (`core/builtins`) | The `core` profile: the link table from an upstream key and arity to an entry, and the entries. The refusal of a pair outside it is made by `vm`. | value, diag, ports |
 | `micro-vm` (`core/vm`) | `Vm::load`, linking, interpreter, scheduler, timers, resource table, limits, `run_to_end`. | format, value, diag, ports, builtins |
-| `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi`, `android`, `ios` and `browser`). | vm, ports |
+| `adapters/*` | One host per target: entry point, wait, memory region (`hosted` shares `std` code for `native`, `wasi`, `android`, `ios` and `browser`, such as the limits and the answers of `Store` and `Phone`). | vm, ports |
 | `micro-board` (`adapters/board`) | The `Serial` and `Gpio` host modules of the boards over a `Wiring` trait, the `Screen` module's `Panel` trait and one shared function table, and `drive`, the run loop that completes their parked reads. `no_std`. | vm, ports |
 | `micro-link` (`adapters/link`) | The `Pipe` of messages between two VMs, its `Twin` copies for VMs with no memory in common, the `Calls` of one VM that wait on it, the `Link` host module, and the loop that serves it. `no_std`. | vm, ports |
 | `micro-android` (`adapters/android`) | The host module `AndroidCanvas` (`canvas-android/src/canvas.agc`), the surface that the VM thread and the UI thread share, which is the `Screen` of `Canvas`, and the run loop that completes the parked calls. A frame is shapes or a checked tree of Android's own widgets (`tree.rs`). It gives `micro-vulkan` the window, the frames, the log and the pen of the texts. Java keeps the bitmap of an image while a frame shows it. | canvas, hosted, link, vm, vulkan, ports |
 | `micro-ios` (`adapters/ios`) | The VM as a library that an app links (`app/main.m`, a view on a `CAMetalLayer`). `run.rs` runs the one program of the bundle on its own thread, with `Canvas` and `Scene`, and `window.rs` is what that thread shares with the renderer and the touches: the `Screen` of the one and the `Frames` of the other. There is no other painter, so a text or a polygon that Vulkan cannot draw is left out, a frame that it refuses for another reason is dropped, each with a line in the log, and a program ends when the renderer does. The app writes the texts with Core Text, and `letters.rs` turns its numbers and pixels into those of `Canvas`. `pictures.rs` reads the sides of a PNG for `Canvas.load`, and the app decodes it with Image I/O. The app links MoltenVK, which makes Metal calls of those of Vulkan, and no other target has it. | canvas, hosted, vm, vulkan, ports |
-| `micro-vulkan` (`adapters/vulkan`) | The renderer that draws the frames of `Canvas` with Vulkan, on a thread of its own, and the host module `Scene` (`boards/android/scene.agc`), whose meshes go in the same frame and which only this renderer draws. It knows no Java: a `Window`, the `Frames` and `App` come from the adapter. It builds for Android and iOS, and one file for each has its surface and its extensions; elsewhere it never turns on. | canvas, hosted, ports |
-| `micro-canvas` (`adapters/canvas`) | The host module `Canvas` (`canvas.rs`) over a trait, `Screen`: its size, a place for one frame, and the events, with the numbers of the fingers (`fingers.rs`). The time comes from the `Clock` that an adapter gives. A parked `Canvas.present` is over when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event (`event.rs`). A frame is the words of its shapes (`frame.rs`), or what an adapter makes in place of them. An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. `gpu.rs` makes of a frame the quads that a GPU draws, with its texts in one image (`letters.rs`). | hosted, ports |
-| `micro-browser` (`adapters/browser`) | The VM as a module that a page loads: `turns` runs a program for a slice of time and says when to go on, and `page/micro.js`, written by hand, makes the calls. `page/input.js` hears the touches and the keys. `window.rs` is the `Screen` of `Canvas`, `painter.rs` gives the page the quads and the images of a frame, and `page/webgl.js` draws them with WebGL2. The page writes the texts and gets the pictures of `Canvas.load`, whose call is parked meanwhile. No crate or tool ties Rust to JavaScript. | canvas, hosted, vm, ports |
+| `micro-vulkan` (`adapters/vulkan`) | The renderer that draws the frames of `Canvas` with Vulkan, on a thread of its own, with the meshes of `Scene` in the same frame, which only this renderer draws. It knows no Java: a `Window`, the `Frames` and `App` come from the adapter. It builds for Android and iOS, and one file for each has its surface and its extensions; elsewhere it never turns on. | canvas |
+| `micro-canvas` (`adapters/canvas`) | The host module `Canvas` (`canvas.rs`) over a trait, `Screen`: its size, a place for one frame, and the events, with the numbers of the fingers (`fingers.rs`). The time comes from the `Clock` that an adapter gives. A parked `Canvas.present` is over when the screen takes a frame (one waits at most; the contract is on `present` in `canvas/src/canvas.agc`), and `Canvas.wait` when there is an event (`event.rs`). A frame is the words of its shapes (`frame.rs`), or what an adapter makes in place of them. An image is a resource of the program (`image.rs`): the frames that show it hold it too, with a limit on the bytes of all of them. A sheet is a resource too, up to 1,024 at a time: the cells of an image that it holds, each one drawn with the words of a sprite. So is a layer (`layer.rs`): the words of recorded shapes, copied into the frame moved and scaled, up to 262,144 of them in all. `gpu.rs` makes of a frame the quads that a GPU draws, with its texts in one image (`letters.rs`). The host module `Scene` (`boards/android/scene.agc`) is here too, for a renderer that draws it or for none: `scene.rs` puts its meshes (`mesh.rs`) in the frame, and `space.rs` has the matrices. `android_canvas.rs` has the table of `AndroidCanvas`. | hosted, ports |
+| `micro-browser` (`adapters/browser`) | The VM as a module that a page loads: `turns` runs a program for a slice of time and says when to go on, and `page/micro.js`, written by hand, makes the calls. `page/input.js` hears the touches and the keys. `window.rs` is the `Screen` of `Canvas`, `painter.rs` gives the page the quads and the images of a frame, and `page/webgl.js` draws them with WebGL2. The page writes the texts and gets the pictures of `Canvas.load`, whose call is parked meanwhile. `store.rs` parks the calls of `Store` until `page/store.js` has asked the IndexedDB of the browser. `page/phone.js` does what a page can of `Phone`. `AndroidCanvas` and `Scene` answer as on a phone with no Vulkan, and have no widgets. `workers.rs` and `page/workers.js` start the children of `Link`, and `page/child.js` is a child. No crate or tool ties Rust to JavaScript. | canvas, hosted, link, vm, ports |
 | `micro-testkit` (`testkit`) | `FakeHost`, fixture tables. Std only. | ports |
 | `micro-tests` (`tests`) | The dependency rule, the conformance tier. | testkit, vm, format |
 
@@ -483,9 +483,9 @@ the one place that waits. It uses `poll_oneoff` on WASI (a call that waits for
 an event or a time), a light sleep on a board, and `thread::sleep` on a desktop.
 The browser cannot block. So its adapter runs turns for 8 ms at most and gives
 control back to the page, which goes on with a message to itself, with
-`setTimeout` when the program waits, after it painted a frame, or when a picture
-or an input came. A program that draws gets no turn while its page is hidden, and
-goes on when it is seen again. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
+`setTimeout` when the program waits, after it painted a frame, or when a picture,
+an answer for `Store` or an input came. A program that draws gets no turn while
+its page is hidden, and goes on when it is seen again. A test's `wait` is `FakeHost::wait_for(until_ns)`. It moves the clock, and
 it fails the test after too many waits. In a test, a program that sleeps for an
 hour runs in microseconds, because `wait_for` moves the clock. Waiting for
 nothing (no deadline and no input) gives `Err(Stuck)`. The VM rounds
@@ -711,7 +711,8 @@ instead of the VM thread.
 
 `Link.start(args, room)` (`boards/link/link.agc`) runs the same program in
 another VM, with its own heap and tasks. Linux and Android run each VM on a
-thread. WASI refuses bytecode that calls Link.
+thread, and a page runs each child in a Web Worker. WASI refuses bytecode that
+calls Link.
 Each pair shares a `Pipe` with a ring of bytes each way. The room is 1 byte
 to 16 MiB per ring. `Link` uses that room to cap the flat form of a message
 and returns `link.too_big` if it exceeds the cap.
@@ -745,6 +746,17 @@ The target carries what a VM did to its copy to the other one, in order: a
 message, a `Took`, a close or an end. A message keeps its room in the copy of
 the sender until the `Took` comes back, so what is on its way stays within the
 room.
+
+In a page each VM has such a copy, and `postMessage` carries what it did: shared
+memory needs headers that many web servers do not send. The page gives each
+Worker the compiled module and the bytes of the program. `child.js` runs it in
+slices, as the page does. Only the first VM starts others, 15 at a time, and a
+child uses its slot until its Worker and the peer are gone. When the first VM
+ends, the page asks the children to stop, each after two slices at most, waits
+for their last output and then gives the exit code. It ends a Worker only after
+the Worker said that nothing more comes. An error of JavaScript or of the module
+ends the VM of its thread, and JavaScript tells `link.crashed` for it, after all
+that the VM told. A child that prints waits until the page has shown it.
 
 The peer guard in `Links` leaves the pipe on every exit. Keep `Links`
 outside loading and running the VM so a load failure or panic tells the

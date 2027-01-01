@@ -23,8 +23,8 @@ use super::{
     vkDestroyImageView, vkDestroyRenderPass, vkFreeMemory, vkGetBufferMemoryRequirements,
     vkGetImageMemoryRequirements, vkGetPhysicalDeviceFormatProperties, vkMapMemory,
 };
-use crate::mesh::{self, Mesh};
 use crate::scene::{Drawn, Instance, MAX_PARTS};
+use micro_canvas::mesh::{self, Mesh};
 
 /// 32-bit floats, or 24 bits: every device draws to one of the two (the
 /// table of required formats of the specification).

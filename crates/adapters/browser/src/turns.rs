@@ -1,84 +1,107 @@
 //! Turns of the VM within a slice of time.
 
+use std::cell::{Cell, RefCell};
+use std::{iter, mem};
+
 use micro_canvas::canvas::{Canvas, Over, Screen};
+use micro_canvas::scene::{Drawn, MESH_RESOURCE, Scene};
 use micro_hosted::heap;
+use micro_link::{Halt, Links, Machine, drive};
 use micro_ports::{Host, HostValue};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
+
+use crate::store::Store;
 
 /// What the page does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
     /// Goes on after the other work of the page, in so many nanoseconds, or
-    /// when a frame was painted, a picture or an input came, or the page is
-    /// seen again.
+    /// when a frame was painted, a picture, an answer for `Store`, an input or
+    /// news of another VM came, or the page is seen again.
     After(u64),
     /// The program ended with this exit code.
     Over(i32),
 }
 
 /// Runs the program until it waits or ends, or for `slice_ns`; one turn at
-/// least.
-pub fn run<H: Host, S: Screen>(
+/// least. At its end, its peers hear of it.
+pub fn run<M: Machine, H: Host, S: Screen<Scene = Drawn>>(
+    links: &Links<M>,
     vm: &mut Vm<'_>,
     host: &mut H,
     canvas: &Canvas<'_, S>,
+    scene: &Scene<'_, S>,
+    store: &Store<'_>,
     slice_ns: u64,
 ) -> Next {
     let end = host.now_ns().saturating_add(slice_ns);
-    loop {
-        let status = vm.run(host, TURN_STEPS);
-        for release in vm.take_releases() {
-            canvas.release(release.name, release.id);
-        }
-        let mut done = false;
-        while let Some(ended) = heap::host_io(|| canvas.over()) {
-            done = true;
-            let (ticket, outcome) = match ended {
-                Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
-                Over::Loaded { ticket, outcome } => (ticket, outcome),
-            };
-            if let Err(diagnostic) = vm.complete_host(ticket, outcome) {
-                return over(vm, host, Exit::Failed(diagnostic));
-            }
-        }
-        let left = match status {
-            Status::Finished(exit) => return over(vm, host, exit),
-            Status::Yielded => 0,
-            Status::Waiting(_) if done => 0,
-            Status::Waiting(wait) => {
-                let wish = canvas.wish();
-                let due = wait.until_ns.map(|due| due.saturating_sub(host.now_ns()));
-                let event = wish.and_then(|wish| wish.event);
-                let event = event.map(|left| u64::try_from(left.as_nanos()).unwrap_or(u64::MAX));
-                match due.into_iter().chain(event).min() {
-                    Some(left) => left,
-                    None if wish.is_some() => u64::MAX,
-                    None => {
-                        let stuck = Diagnostic::new(Code::RuntimeInternal).at(Span(0));
-                        return over(vm, host, Exit::Failed(stuck));
-                    }
+    let after = Cell::new(None);
+    let over = RefCell::new(None);
+    let next_over = || {
+        let over = heap::host_io(|| canvas.over()).map(|over| match over {
+            Over::Done(ticket) | Over::Idle { ticket, .. } => (ticket, Ok(HostValue::Void)),
+            Over::Loaded { ticket, outcome } => (ticket, outcome),
+        });
+        over.or_else(|| store.over())
+    };
+    let mut ran = false;
+    let result = drive(
+        links,
+        vm,
+        host,
+        || after.get().is_some(),
+        |vm, host| {
+            let ended = over.take();
+            for (ticket, outcome) in ended.into_iter().chain(iter::from_fn(next_over)) {
+                if let Err(diagnostic) = vm.complete_host(ticket, outcome) {
+                    return Status::Finished(Exit::Failed(diagnostic));
                 }
             }
-        };
-        if left > 0 || host.now_ns() >= end {
-            return Next::After(left);
-        }
+            if mem::replace(&mut ran, true) && host.now_ns() >= end {
+                after.set(Some(0));
+                return Status::Yielded;
+            }
+            vm.run(host, TURN_STEPS)
+        },
+        |release| {
+            canvas.release(release.name, release.id);
+            if release.name == MESH_RESOURCE {
+                scene.release(release.id);
+            }
+        },
+        |host, wait| {
+            over.replace(next_over());
+            if over.borrow().is_some() {
+                return;
+            }
+            let due = wait.until_ns.map(|due| due.saturating_sub(host.now_ns()));
+            let event = canvas.wish().and_then(|wish| wish.event);
+            let event = event.map(|left| u64::try_from(left.as_nanos()).unwrap_or(u64::MAX));
+            let left = due.into_iter().chain(event).min().unwrap_or(u64::MAX);
+            if left > 0 {
+                after.set(Some(left));
+            }
+        },
+    );
+    if result == Err(Halt::Stopped) {
+        return Next::After(after.get().unwrap_or(0));
     }
-}
-
-fn over<H: Host>(vm: &Vm<'_>, host: &mut H, exit: Exit) -> Next {
+    let stuck = || Exit::Failed(Diagnostic::new(Code::RuntimeInternal).at(Span(0)));
+    let exit = result.unwrap_or_else(|_| stuck());
     if let Exit::Failed(diagnostic) = exit {
         // The page keeps what it is given: it has no reader that could be gone.
         let _ = host.write_stderr(vm.diagnostic_text(&diagnostic).as_bytes());
     }
+    heap::host_io(|| links.finish(vm, &result));
     Next::Over(exit.process_code())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::rc::Rc;
 
     use micro_canvas::canvas::Pictures;
+    use micro_link::{Post, Told, Twin};
     use micro_ports::Clock;
     use micro_testkit::FakeHost;
 
@@ -89,6 +112,26 @@ mod tests {
     const TICKS_OUT: &str = include_str!("../../../../fixtures/browser/ticks.stdout");
 
     const SCENE: &[u8] = include_bytes!("../../../../fixtures/browser/scene.agcb");
+
+    struct Alone;
+
+    impl Machine for Alone {
+        type Line = Rc<Twin<Lost>>;
+
+        fn cores(&self) -> usize {
+            1
+        }
+
+        fn start(&self, _: Vec<String>, _: usize) -> Result<Self::Line, &'static str> {
+            Err("no Worker")
+        }
+    }
+
+    struct Lost;
+
+    impl Post for Lost {
+        fn tell(&self, _: Told, _: [&[u8]; 2]) {}
+    }
 
     /// The clock of `Canvas`, which goes with that of the host.
     #[derive(Default)]
@@ -122,15 +165,21 @@ mod tests {
         }
     }
 
+    fn idle() -> Store<'static> {
+        Store::new(&|_, _, _, _| {})
+    }
+
     /// Plays the page: the exit code, and how often it went on at once and
     /// after a wait.
     fn play(bytes: &[u8], host: &mut FakeHost, slice_ns: u64) -> (i32, u32, u32) {
         let (window, time) = (Window::new([1.0, 1.0], 1.0), Time::default());
         let canvas = Canvas::new(&window, &time, None);
+        let scene = Scene::new(&canvas, &|| false, &|| false);
+        let links = Links::new(Alone, None);
         let mut vm = Vm::load(bytes).unwrap();
         let (mut at_once, mut waits) = (0, 0);
         loop {
-            match run(&mut vm, host, &canvas, slice_ns) {
+            match run(&links, &mut vm, host, &canvas, &scene, &idle(), slice_ns) {
                 Next::After(0) => at_once += 1,
                 Next::After(left) => {
                     waits += 1;
@@ -173,17 +222,19 @@ mod tests {
         let (window, time) = (Window::new([300.0, 200.0], 2.0), Time::default());
         let picture = Late::default();
         let canvas = Canvas::new(&window, &time, Some(&picture));
+        let scene = Scene::new(&canvas, &|| false, &|| false);
         let words = || {
             let mut words = Vec::new();
             window.show(|frame, area| words = [&[area.dp[0] as u32], &*frame.words].concat());
             words
         };
+        let links = Links::new(Alone, None);
         canvas.with_functions(|registry| {
             let mut vm = Vm::load_with_registry(SCENE, registry).unwrap();
             let mut host = FakeHost::new();
             let mut next = || {
                 loop {
-                    match run(&mut vm, &mut host, &canvas, 0) {
+                    match run(&links, &mut vm, &mut host, &canvas, &scene, &idle(), 0) {
                         Next::After(0) => {}
                         Next::After(left) if left < u64::MAX => {
                             time.0.set(time.0.get() + left);

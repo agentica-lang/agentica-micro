@@ -20,7 +20,7 @@ import java.util.Locale;
 
 /**
  * The Java side of the {@code Phone} host module ({@code boards/android/phone.agc},
- * {@code src/extras.rs}): opening a url, sharing text, the clipboard, the
+ * {@code phone.rs} of micro-hosted): opening a url, sharing text, the clipboard, the
  * language, a vibration and the motion sensors, all of which the phone does with no
  * permission to ask for. Made in {@code Native.start} with the application
  * context, like {@code Store}; the calls come from the VM thread, except
@@ -29,7 +29,7 @@ import java.util.Locale;
  * Nothing an intent, the clipboard or the vibrator refuses crosses JNI:
  * it is quietly not done. The exceptions are a clipboard with
  * nothing to give and a language that cannot be read, answered -1 as
- * {@code src/extras.rs} expects.
+ * {@code phone.rs} of micro-hosted expects.
  */
 final class Extras implements SensorEventListener {
     // A null context (as in TcpCheck, which never calls these) makes every

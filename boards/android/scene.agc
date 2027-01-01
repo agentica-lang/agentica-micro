@@ -1,7 +1,7 @@
 # Simple 3D for the Android app (micro's android adapter): solid meshes with a
 # color for each vertex, one sun and an ambient light. It draws with Vulkan
 # only, under what `Canvas` draws in the same frame, and `Canvas.present`
-# shows both.
+# shows both. A web page does not draw it yet: `available` is `false` there.
 #
 # A frame: `Canvas.clear(sky)`, which drops what the frame had, then the
 # meshes, then the shapes and texts of `Canvas`, then `Canvas.present()`. The

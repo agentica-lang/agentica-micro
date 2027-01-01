@@ -16,10 +16,19 @@ export function toWords(pixels, out) {
   }
 }
 
-async function get(name) {
+// The answer with a file of `assets`, or nothing when there is none.
+export async function asset(name) {
   const path = name.split("/").map(encodeURIComponent).join("/");
   const answer = await fetch(`assets/${path}`, { cache: "no-cache" });
-  if (!answer.ok) return { bounds: answer.status === 404 ? NO_ASSET : FAILED };
+  // A server may show what is in a folder.
+  if (answer.status === 404 || answer.url.endsWith("/")) return;
+  if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
+  return answer;
+}
+
+async function get(name) {
+  const answer = await asset(name);
+  if (!answer) return { bounds: NO_ASSET };
   const file = await answer.arrayBuffer();
   const head = new DataView(file);
   const png = file.byteLength > 24 && head.getBigUint64(0) === 0x89504e470d0a1a0an;

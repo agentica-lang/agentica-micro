@@ -77,7 +77,7 @@ CI runs the justfile recipes with `just` 1.21.0 on GitHub-hosted runners.
 - Dependencies point inward: adapters use `vm` and `ports` (`qemu` and `hosted`
   also `micro-board`, `android`, `ios` and `browser` also `micro-canvas`, which
   uses `hosted` and `ports`, and `android` and `ios` also `micro-vulkan`, which
-  uses those three and no `vm`); `vm` the other core crates; `diag` and `ports`
+  uses only `canvas`); `vm` the other core crates; `diag` and `ports`
   nothing; dev: `micro-testkit`, and `ash` in `vulkan` (`DEV_EXTERNAL`). The
   architecture test enforces it; a new crate or edge changes it and the design.
 - The loader trusts bytecode from the pinned compiler: a malformed or hostile
