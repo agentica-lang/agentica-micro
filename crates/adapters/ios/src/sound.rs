@@ -4,8 +4,10 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
-use micro_hosted::sound::{MAX_BYTES, MAX_MS, MAX_MUSIC};
+use micro_hosted::sound::{MAX_BYTES, MAX_CLIPS, MAX_MS, MAX_MUSIC};
 use micro_vorbis::{Decoder, Refused};
 
 use crate::store::refusal;
@@ -44,7 +46,8 @@ pub trait Reader: Send {
     fn shape(&self) -> Shape;
     /// The next frames, and how many: 0 is the end. `out` holds whole ones.
     fn read(&mut self, out: &mut [f32]) -> usize;
-    fn rewind(&mut self);
+    /// To its start, or the track is over.
+    fn rewind(&mut self) -> bool;
 }
 
 impl Reader for Decoder<'static> {
@@ -59,8 +62,9 @@ impl Reader for Decoder<'static> {
         Decoder::read(self, out)
     }
 
-    fn rewind(&mut self) {
+    fn rewind(&mut self) -> bool {
         Decoder::rewind(self);
+        true
     }
 }
 
@@ -143,7 +147,9 @@ impl Track {
                 break;
             }
             silent = true;
-            self.reader.rewind();
+            if !self.reader.rewind() {
+                break;
+            }
             self.place = 0;
         }
         filled
@@ -270,6 +276,35 @@ impl Sounds {
     }
 }
 
+/// The clips that the queue of the sounds did not take yet. A program that loads
+/// and drops them faster than it does waits for it, or they would fill the memory.
+#[derive(Default)]
+pub struct Untaken {
+    count: Mutex<usize>,
+    fewer: Condvar,
+}
+
+impl Untaken {
+    /// One more, which waits while there are as many as a program may have. After
+    /// `limit` it goes on all the same, and gives `false`.
+    pub fn add(&self, limit: Duration) -> bool {
+        let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut count, _) = self
+            .fewer
+            .wait_timeout_while(count, limit, |count| *count >= MAX_CLIPS)
+            .unwrap_or_else(PoisonError::into_inner);
+        let fits = *count < MAX_CLIPS;
+        *count += 1;
+        fits
+    }
+
+    pub fn take(&self) {
+        let mut count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
+        *count = count.saturating_sub(1);
+        self.fewer.notify_one();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,8 +338,10 @@ mod tests {
             count
         }
 
-        fn rewind(&mut self) {
+        /// iOS fails to, for two channels.
+        fn rewind(&mut self) -> bool {
             self.place = 0;
+            self.channels == 1
         }
     }
 
@@ -316,6 +353,7 @@ mod tests {
             "ten seconds" => (48_000.0, 2, 480_000),
             "longer" => (48_000.0, 1, 480_048),
             "empty" => (48_000.0, 2, 0),
+            "nothing" => (48_000.0, 1, 0),
             "surround" => (48_000.0, 6, 1000),
             "no channel" => (48_000.0, 0, 1000),
             "no rate" => (0.0, 1, 1000),
@@ -473,6 +511,29 @@ mod tests {
         assert_eq!((track.start, track.end), (576, 10_520));
     }
 
+    #[test]
+    fn a_load_waits_only_for_a_queue_that_is_behind() {
+        let long = Duration::from_secs(600);
+        let untaken = Untaken::default();
+        for _ in 0..MAX_CLIPS {
+            assert!(untaken.add(long));
+        }
+        // The queue never runs.
+        assert!(!untaken.add(Duration::ZERO));
+        // It has to take two before one more fits.
+        std::thread::scope(|scope| {
+            let load = scope.spawn(|| untaken.add(long));
+            untaken.take();
+            untaken.take();
+            assert!(load.join().unwrap());
+        });
+        assert!(!untaken.add(Duration::ZERO));
+        for _ in 0..2 * MAX_CLIPS {
+            untaken.take();
+        }
+        assert!(untaken.add(Duration::ZERO));
+    }
+
     /// The parts are not those of the file.
     #[test]
     fn a_track_repeats_with_nothing_between() {
@@ -506,9 +567,17 @@ mod tests {
                 assert_eq!((once[0], once[95_999]), (576.0, 96_575.0));
             }
         }
-        let mut nothing = Track {
-            reader: open(Path::new("empty")).unwrap(),
+        let mut broken = Track {
+            reader: open(Path::new("fastest")).unwrap(),
             channels: 2,
+            start: 0,
+            end: u64::MAX,
+            place: 0,
+        };
+        assert_eq!(broken.fill(&mut [0.0; 4000], true), 1000);
+        let mut nothing = Track {
+            reader: open(Path::new("nothing")).unwrap(),
+            channels: 1,
             start: 0,
             end: u64::MAX,
             place: 0,

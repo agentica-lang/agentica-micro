@@ -1,27 +1,29 @@
 //! The calls between the app (`app/main.m`) and this library: those from it are
 //! all on the main thread, those for the letters on that of the renderer, and
-//! those for the pictures and for `Phone` on that of the program.
+//! those for the pictures, `Phone` and `Sound` on that of the program. Those for a
+//! track of music come on the queue of the sounds (`app/sound.m`).
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, OsStr, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use micro_canvas::canvas::Screen;
 use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Refused;
 use micro_canvas::letters::{Measure, Pen};
-use micro_hosted::{HostedHost, StdinReader, phone};
+use micro_hosted::{HostedHost, StdinReader, phone, sound};
 use micro_ports::StdinRead;
 
 use crate::letters::{Bounds, divide_by_alpha};
 use crate::phone::link;
 use crate::pictures::{Assets, Png};
 use crate::run::{Device, NO_RENDERER, Program, run};
+use crate::sound::{NOT_SOUND, Reader, Shape, Sounds, Track, Untaken};
 use crate::store::Kept;
 use crate::window::Window;
 
@@ -127,6 +129,225 @@ unsafe extern "C" {
     fn micro_ios_clipboard_get(out: *mut u8, length: usize) -> i32;
     fn micro_ios_language(out: *mut u8, length: usize) -> i32;
     safe fn micro_ios_vibrate();
+
+    /// The calls of `sound::Ops`. A clip is copied before it returns, and 0 is
+    /// none: for another one `micro_ios_clip_taken` comes once. The app owns a track from then on.
+    fn micro_ios_clip(samples: *const f32, frames: usize, channels: usize, rate: f64) -> i32;
+    safe fn micro_ios_play(clip: i32, volume: f32, rate: f32) -> i32;
+    safe fn micro_ios_stop(stream: i32);
+    safe fn micro_ios_unload(clip: i32);
+    fn micro_ios_music(track: *mut c_void, volume: f32);
+    safe fn micro_ios_music_volume(volume: f32);
+    safe fn micro_ios_pause_music(paused: bool);
+    safe fn micro_ios_stop_music();
+    safe fn micro_ios_sound_over();
+
+    /// A file that iOS decodes, or null. Its samples have all channels together.
+    fn micro_ios_file_open(
+        name: *const c_char,
+        rate: *mut f64,
+        channels: *mut usize,
+    ) -> *mut c_void;
+    fn micro_ios_file_read(file: *mut c_void, samples: *mut f32, frames: usize) -> usize;
+    fn micro_ios_file_rewind(file: *mut c_void) -> bool;
+    fn micro_ios_file_close(file: *mut c_void);
+}
+
+/// An `AVAudioFile`.
+struct Decoded {
+    file: *mut c_void,
+    rate: f64,
+    channels: usize,
+}
+
+// SAFETY: the file is of no thread, and only this has it.
+unsafe impl Send for Decoded {}
+
+impl Drop for Decoded {
+    fn drop(&mut self) {
+        // SAFETY: it is open, and nobody uses it after.
+        unsafe { micro_ios_file_close(self.file) }
+    }
+}
+
+impl Reader for Decoded {
+    fn shape(&self) -> Shape {
+        Shape {
+            rate: self.rate,
+            channels: self.channels,
+        }
+    }
+
+    fn read(&mut self, out: &mut [f32]) -> usize {
+        // SAFETY: the file is open, and `out` has so many frames.
+        unsafe { micro_ios_file_read(self.file, out.as_mut_ptr(), out.len() / self.channels) }
+    }
+
+    fn rewind(&mut self) -> bool {
+        // SAFETY: the file is open.
+        unsafe { micro_ios_file_rewind(self.file) }
+    }
+}
+
+fn open_sound(file: &Path) -> Option<Box<dyn Reader>> {
+    let name = CString::new(file.as_os_str().as_bytes()).ok()?;
+    let (mut rate, mut channels) = (0.0, 0);
+    // SAFETY: the name and the two numbers live longer than the call.
+    let file = unsafe { micro_ios_file_open(name.as_ptr(), &raw mut rate, &raw mut channels) };
+    if file.is_null() {
+        return None;
+    }
+    Some(Box::new(Decoded {
+        file,
+        rate,
+        channels,
+    }))
+}
+
+/// A track that the program asked for, which is open once it starts.
+struct Asked {
+    file: PathBuf,
+    repeat: bool,
+    track: Option<Track>,
+}
+
+/// Opens the track, or says why not.
+///
+/// # Safety
+/// `asked` is a track that `micro_ios_music` was given and is not closed, which
+/// nobody else uses meanwhile, and the numbers can be written.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn micro_ios_track_open(
+    asked: *mut Asked,
+    rate: *mut f64,
+    channels: *mut usize,
+) -> bool {
+    // SAFETY: as the contract says.
+    let asked = unsafe { &mut *asked };
+    match Track::open(&asked.file, open_sound) {
+        Ok((track, shape)) => {
+            asked.track = Some(track);
+            // SAFETY: as the contract says.
+            unsafe {
+                rate.write(shape.rate);
+                channels.write(shape.channels);
+            }
+            true
+        }
+        Err(_) => {
+            let file = asked.file.display();
+            log(&format!("ios: no music, as this does not play: {file}"));
+            false
+        }
+    }
+}
+
+/// # Safety
+/// As for `micro_ios_track_open`, and `samples` has `frames` of each channel.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn micro_ios_track_fill(
+    asked: *mut Asked,
+    samples: *mut f32,
+    frames: usize,
+) -> usize {
+    // SAFETY: as the contract says.
+    let asked = unsafe { &mut *asked };
+    let Some(track) = &mut asked.track else {
+        return 0;
+    };
+    // SAFETY: as the contract says, and the app has set each sample once.
+    let out = unsafe { std::slice::from_raw_parts_mut(samples, frames * track.channels()) };
+    track.fill(out, asked.repeat)
+}
+
+/// # Safety
+/// As for `micro_ios_track_open`, and nobody uses it after.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn micro_ios_track_close(asked: *mut Asked) {
+    // SAFETY: it comes from the `Box` of `play_music`.
+    drop(unsafe { Box::from_raw(asked) });
+}
+
+static UNTAKEN: LazyLock<Untaken> = LazyLock::new(Untaken::default);
+
+/// Longer than an engine takes to start.
+const BEHIND: Duration = Duration::from_secs(3);
+
+/// The queue of the sounds has a clip of `micro_ios_clip`.
+#[unsafe(no_mangle)]
+extern "C" fn micro_ios_clip_taken() {
+    UNTAKEN.take();
+}
+
+struct Speaker {
+    sounds: Sounds,
+}
+
+impl sound::Player for Speaker {
+    fn play(&self, clip: i32, volume: f32, rate: f32) -> i32 {
+        micro_ios_play(clip, volume, rate)
+    }
+
+    fn stop(&self, stream: i32) {
+        micro_ios_stop(stream);
+    }
+
+    fn unload(&self, clip: i32) {
+        micro_ios_unload(clip);
+    }
+
+    fn music_volume(&self, volume: f32) {
+        micro_ios_music_volume(volume);
+    }
+
+    fn pause_music(&self, paused: bool) {
+        micro_ios_pause_music(paused);
+    }
+
+    fn stop_music(&self) {
+        micro_ios_stop_music();
+    }
+
+    fn release(&self) {
+        micro_ios_sound_over();
+    }
+}
+
+impl sound::Ops for Speaker {
+    fn load(&self, name: &str) -> i32 {
+        let clip = match self.sounds.clip(name) {
+            Ok(clip) => clip,
+            Err(refused) => return refused,
+        };
+        let Shape { rate, channels } = clip.shape;
+        let frames = clip.samples.len() / channels;
+        if !UNTAKEN.add(BEHIND) {
+            log("ios: many clips wait for the sounds, which are behind");
+        }
+        // SAFETY: the samples are so many, and live longer than the call.
+        match unsafe { micro_ios_clip(clip.samples.as_ptr(), frames, channels, rate) } {
+            0 => {
+                UNTAKEN.take();
+                NOT_SOUND
+            }
+            number => number,
+        }
+    }
+
+    fn play_music(&self, name: &str, volume: f32, repeat: bool) -> i32 {
+        let file = match self.sounds.music(name) {
+            Ok(file) => file,
+            Err(refused) => return refused,
+        };
+        let asked = Box::new(Asked {
+            file,
+            repeat,
+            track: None,
+        });
+        // SAFETY: the app owns it until `micro_ios_track_close`.
+        unsafe { micro_ios_music(Box::into_raw(asked).cast(), volume) }
+        0
+    }
 }
 
 struct UiKit;
@@ -296,6 +517,12 @@ unsafe extern "C" fn micro_ios_start(
         folder,
         assets: assets.clone(),
     };
+    let speaker = Speaker {
+        sounds: Sounds {
+            folder: assets.clone(),
+            open: open_sound,
+        },
+    };
     let assets = Assets {
         folder: assets,
         decode,
@@ -318,6 +545,7 @@ unsafe extern "C" fn micro_ios_start(
                 pictures: &assets,
                 store: &kept,
                 phone: &UiKit,
+                sound: &speaker,
                 draws: &micro_vulkan::wanted,
             };
             run(program, &device)

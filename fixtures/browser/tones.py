@@ -1,4 +1,4 @@
-"""tones.py FOLDER: writes the sounds of the check that need not be in the
+"""tones.py FOLDER: writes the sounds of the checks that need not be in the
 repository: tones of one volume, and files that are no sound or too long."""
 
 import math
@@ -29,6 +29,7 @@ tone("limit.wav", 27000, (1000, (CLIP - 44) / 4 / 27000), channels=2)
 assert (folder / "limit.wav").stat().st_size == CLIP
 tone("long.wav", 8000, (1000, 10.001))
 tone("theme.wav", 48000, (1400, 0.5))
+tone("steps.wav", 48000, (210, 1), (370, 1), (610, 1))
 tone("two.wav", 8000, (200, 6), (700, 5))
 (folder / "over.wav").write_bytes(bytes(CLIP + 1))
 (folder / "over.ogg").write_bytes(bytes(MUSIC + 1))
