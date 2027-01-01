@@ -15,7 +15,7 @@ use micro_vm::{Code, Exit, Run, TURN_STEPS, Vm};
 
 mod fake;
 
-use fake::{FakeLine, News};
+use fake::{FakeLine, TIES, Tie};
 
 /// Keeps the line for the first `start`.
 #[derive(Default)]
@@ -71,19 +71,21 @@ impl Running<'_, '_> {
 }
 
 /// Runs a program and the VM that it starts on this thread. A VM goes on only
-/// for news or for its time, so news that is lost stops the test.
-fn play(bytes: &[u8], room: usize) -> [(Exit, String); 2] {
-    play_with_args(bytes, room, &[], false, &Cell::new(false))
+/// for news or for its time, so news that is lost stops the test. What two
+/// copies tell each other comes as late as it can: when nothing else can run.
+fn play(tie: Tie, bytes: &[u8], room: usize) -> [(Exit, String); 2] {
+    play_with_args(tie, bytes, room, &[], false, &Cell::new(false))
 }
 
 fn play_with_args(
+    tie: Tie,
     bytes: &[u8],
     room: usize,
     args: &[String],
     defer: bool,
     unread_cancel: &Cell<bool>,
 ) -> [(Exit, String); 2] {
-    let ([line, other], news): (_, News) = FakeLine::pair(room);
+    let ([line, other], mail) = FakeLine::tied(tie, room);
     let machine = FakeMachine {
         line: RefCell::new(Some(line)),
         ..FakeMachine::default()
@@ -123,14 +125,14 @@ fn play_with_args(
             vms[1].step();
             while vms.iter().any(|vm| vm.exit.is_none()) {
                 let mut ran = false;
-                for (vm, news) in vms.iter_mut().zip(news.iter()) {
+                for (vm, news) in vms.iter_mut().zip(mail.news.iter()) {
                     let due = vm.until.is_some_and(|until| until <= vm.host.now_ns());
                     if vm.exit.is_none() && (news.take() || due) {
                         vm.step();
                         ran = true;
                     }
                 }
-                if !ran {
+                if !ran && !mail.deliver_all() {
                     let running = vms.iter().filter(|vm| vm.exit.is_none());
                     let due = running.filter_map(|vm| vm.until).min();
                     assert!(due.is_some(), "both wait for ever");
@@ -147,38 +149,43 @@ fn play_with_args(
 
 #[test]
 fn two_vms_talk_through_a_bounded_pipe() {
-    let bytes = include_bytes!("../../../../fixtures/link/pair.agcb");
-    let unread_cancel = Cell::new(false);
-    let [(first, one), (second, two)] = play_with_args(bytes, 2000, &[], false, &unread_cancel);
-    assert!(
-        unread_cancel.get(),
-        "the cancelled receive had no unread message"
-    );
-    let text = format!("{one}---\n{two}");
-    assert_eq!(text, include_str!("../../../../fixtures/link/pair.stdout"));
-    assert_eq!(first, Exit::Code(0));
-    let Exit::Failed(diagnostic) = second else {
-        panic!("{second:?}");
-    };
-    assert_eq!(diagnostic.code, Code::RuntimeIndexOutOfRange);
+    for tie in TIES {
+        let bytes = include_bytes!("../../../../fixtures/link/pair.agcb");
+        let unread_cancel = Cell::new(false);
+        let [(first, one), (second, two)] =
+            play_with_args(tie, bytes, 2000, &[], false, &unread_cancel);
+        assert!(
+            unread_cancel.get(),
+            "the cancelled receive had no unread message"
+        );
+        let text = format!("{one}---\n{two}");
+        assert_eq!(text, include_str!("../../../../fixtures/link/pair.stdout"));
+        assert_eq!(first, Exit::Code(0));
+        let Exit::Failed(diagnostic) = second else {
+            panic!("{second:?}");
+        };
+        assert_eq!(diagnostic.code, Code::RuntimeIndexOutOfRange);
+    }
 }
 
 #[test]
 fn what_is_over_a_limit_is_refused_and_a_dropped_peer_closes() {
-    let bytes = include_bytes!("../../../../fixtures/link/limits.agcb");
-    let [(first, one), (second, two)] = play(bytes, 1000);
-    let text = format!("{one}---\n{two}");
-    assert_eq!(
-        text,
-        include_str!("../../../../fixtures/link/limits.stdout")
-    );
-    assert_eq!([first, second], [Exit::Code(0); 2]);
+    for tie in TIES {
+        let bytes = include_bytes!("../../../../fixtures/link/limits.agcb");
+        let [(first, one), (second, two)] = play(tie, bytes, 1000);
+        let text = format!("{one}---\n{two}");
+        assert_eq!(
+            text,
+            include_str!("../../../../fixtures/link/limits.stdout")
+        );
+        assert_eq!([first, second], [Exit::Code(0); 2]);
+    }
 }
 
 #[test]
 fn a_resource_stays_in_its_vm() {
     let bytes = include_bytes!("../../../../fixtures/link/held.agcb");
-    let [(first, _), _] = play(bytes, 100);
+    let [(first, _), _] = play(Tie::Shared, bytes, 100);
     let Exit::Failed(diagnostic) = first else {
         panic!("{first:?}");
     };
@@ -198,15 +205,17 @@ fn every_way_out_tells_the_other_vm() {
             End::Ended,
         ),
     ];
-    for (name, body, end) in rows {
-        let ([parent, child], news) = FakeLine::pair(1);
+    let ties = TIES.into_iter().flat_map(|tie| rows.map(|row| (tie, row)));
+    for (tie, (name, body, end)) in ties {
+        let ([parent, child], mail) = FakeLine::tied(tie, 1);
         let next = || parent.change(|pipe, side| (pipe.next(side), false));
         assert_eq!(next(), Next::Empty);
         let _ = catch_unwind(AssertUnwindSafe(move || {
             let links = Links::new(FakeMachine::default(), Some(child));
             body(&links);
         }));
-        assert!(news[0].get(), "{name}");
+        mail.deliver_all();
+        assert!(mail.news[0].get(), "{name}");
         assert_eq!(next(), Next::Over(end), "{name}");
         let mut reason = String::with_capacity(MAX_REASON);
         parent.change(|pipe, _| (pipe.copy_reason(&mut reason), false));
@@ -216,43 +225,48 @@ fn every_way_out_tells_the_other_vm() {
 
 #[test]
 fn the_child_hears_how_its_parent_finished() {
-    let bytes = include_bytes!("../../../../fixtures/link/exit.agcb");
-    let rows = [("normal", "link.ended"), ("crash", "link.crashed")];
-    let actual = rows.map(|(mode, _)| {
-        let [_, (exit, text)] = play_with_args(bytes, 4, &[mode.into()], false, &Cell::new(false));
-        assert_eq!(exit, Exit::Code(0));
-        text
-    });
-    assert!(
-        rows.iter()
-            .zip(&actual)
-            .all(|((_, kind), text)| text.starts_with(kind)),
-        "{actual:?}"
-    );
-    for ((mode, kind), text) in rows.into_iter().zip(actual) {
-        assert_eq!(text.lines().nth(1), Some(kind), "{mode}: {text}");
-        if mode == "crash" {
-            assert!(text.contains("RUNTIME-INDEX-OUT-OF-RANGE"), "{text}");
+    for tie in TIES {
+        let bytes = include_bytes!("../../../../fixtures/link/exit.agcb");
+        let rows = [("normal", "link.ended"), ("crash", "link.crashed")];
+        let actual = rows.map(|(mode, _)| {
+            let [_, (exit, text)] =
+                play_with_args(tie, bytes, 4, &[mode.into()], false, &Cell::new(false));
+            assert_eq!(exit, Exit::Code(0));
+            text
+        });
+        assert!(
+            rows.iter()
+                .zip(&actual)
+                .all(|((_, kind), text)| text.starts_with(kind)),
+            "{actual:?}"
+        );
+        for ((mode, kind), text) in rows.into_iter().zip(actual) {
+            assert_eq!(text.lines().nth(1), Some(kind), "{mode}: {text}");
+            if mode == "crash" {
+                assert!(text.contains("RUNTIME-INDEX-OUT-OF-RANGE"), "{text}");
+            }
         }
     }
 }
 
 #[test]
 fn an_unobserved_crash_is_distinct_from_an_explicit_exit_one() {
-    let bytes = include_bytes!("../../../../fixtures/link/exit.agcb");
-    let rows = [("worker", false), ("exit", false), ("worker", true)];
-    let actual = rows.map(|(mode, defer)| {
-        let [(_, text), (exit, _)] =
-            play_with_args(bytes, 4, &[mode.into()], defer, &Cell::new(false));
-        assert_eq!(exit, Exit::Code(1));
-        text
-    });
-    for ((mode, defer), text) in rows.into_iter().zip(actual) {
-        if mode == "worker" {
-            assert!(text.starts_with("link.crashed:"), "{defer}: {text}");
-            assert!(text.contains("RUNTIME-INDEX-OUT-OF-RANGE"), "{text}");
-        } else {
-            assert!(text.starts_with("link.ended:"), "{text}");
+    for tie in TIES {
+        let bytes = include_bytes!("../../../../fixtures/link/exit.agcb");
+        let rows = [("worker", false), ("exit", false), ("worker", true)];
+        let actual = rows.map(|(mode, defer)| {
+            let [(_, text), (exit, _)] =
+                play_with_args(tie, bytes, 4, &[mode.into()], defer, &Cell::new(false));
+            assert_eq!(exit, Exit::Code(1));
+            text
+        });
+        for ((mode, defer), text) in rows.into_iter().zip(actual) {
+            if mode == "worker" {
+                assert!(text.starts_with("link.crashed:"), "{defer}: {text}");
+                assert!(text.contains("RUNTIME-INDEX-OUT-OF-RANGE"), "{text}");
+            } else {
+                assert!(text.starts_with("link.ended:"), "{text}");
+            }
         }
     }
 }

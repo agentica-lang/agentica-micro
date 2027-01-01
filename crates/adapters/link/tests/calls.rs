@@ -7,25 +7,26 @@
     clippy::cast_possible_truncation
 )]
 
-use std::cell::Cell;
-use std::rc::Rc;
-
-use micro_link::{Answer, Calls, End, Received, Sent};
+use micro_link::{Answer, Calls, End, Received, Sent, Told};
 use micro_testkit::Counting;
 
 mod fake;
 
-use fake::FakeLine;
+use fake::{FakeLine, Mail, TIES, Tie};
 
 struct Pair {
     ends: [Calls<FakeLine>; 2],
-    news: Rc<[Cell<bool>; 2]>,
+    mail: Mail,
 }
 
 fn pair(room: usize) -> Pair {
-    let ([one, two], news) = FakeLine::pair(room);
+    tied(Tie::Shared, room)
+}
+
+fn tied(tie: Tie, room: usize) -> Pair {
+    let ([one, two], mail) = FakeLine::tied(tie, room);
     let ends = [Calls::new(one), Calls::new(two)];
-    Pair { ends, news }
+    Pair { ends, mail }
 }
 
 fn message(bytes: &[u8]) -> Received {
@@ -49,9 +50,9 @@ fn waiting_senders_go_in_turn_and_a_big_message_does_not_wait() {
     assert_eq!(one.next_deadline(), Some(9));
     assert_eq!(one.next_done(0), None);
     for (taken, ticket) in [(vec![0; 5], 1), (vec![1; 10], 2)] {
-        pair.news[0].set(false);
+        pair.mail.news[0].set(false);
         assert_eq!(two.receive(0, 0, 0), Ok(Some(message(&taken))));
-        assert!(pair.news[0].get());
+        assert!(pair.mail.news[0].get());
         assert_eq!(all_done(one, 0), [(ticket, Answer::Sent(Sent::Done))]);
     }
     assert_eq!(two.receive(0, 0, 0), Ok(Some(message(&[2]))));
@@ -166,7 +167,7 @@ fn each_end_wakes_every_call_that_waits() {
             End::Closed => two.close(),
             _ => two.leave(end, "why"),
         }
-        assert!(pair.news[0].get());
+        assert!(pair.mail.news[0].get());
         let over = |ticket| (ticket, Answer::Received(Received::Over(end)));
         let mut done = vec![over(1), over(2)];
         if end != End::Closed {
@@ -253,9 +254,15 @@ impl Run {
     fn settle(&mut self) {
         let due = |run: &Self, side: usize| {
             let deadline = run.pair.ends[side].next_deadline();
-            run.pair.news[side].take() || deadline.is_some_and(|due| due <= run.now)
+            run.pair.mail.news[side].take() || deadline.is_some_and(|due| due <= run.now)
         };
-        while let Some(side) = (0..2).find(|side| due(self, *side)) {
+        loop {
+            if self.ended {
+                self.pair.mail.deliver_all();
+            }
+            let Some(side) = (0..2).find(|side| due(self, *side)) else {
+                break;
+            };
             for (ticket, answer) in all_done(&mut self.pair.ends[side], self.now) {
                 self.answer(side, ticket, answer);
             }
@@ -275,9 +282,9 @@ fn no_wake_is_lost_and_what_is_sent_comes_once_in_order() {
         (seed >> 33) % below
     };
     let (mut waited, mut sent, mut cut) = (0, 0, 0);
-    for round in 0..200 {
+    for round in 0..400 {
         let mut run = Run {
-            pair: pair(40),
+            pair: tied(TIES[round / 2 % 2], 40),
             now: 0,
             waiting: Default::default(),
             sent: Default::default(),
@@ -296,9 +303,13 @@ fn no_wake_is_lost_and_what_is_sent_comes_once_in_order() {
                     let index = random(run.waiting[side].len() as u64) as usize;
                     let ticket = run.waiting[side].swap_remove(index);
                     run.pair.ends[side].cancel(ticket, None);
-                    run.pair.news[side].set(true);
+                    run.pair.mail.news[side].set(true);
                 }
                 _ => run.now += random(8),
+            }
+            // Of two copies, each one hears of the other later.
+            for _ in 0..random(3) {
+                run.pair.mail.deliver(random(2) as usize);
             }
             run.settle();
             if random(4) == 0 {
@@ -307,6 +318,8 @@ fn no_wake_is_lost_and_what_is_sent_comes_once_in_order() {
                 }
             }
         }
+        run.pair.mail.deliver_all();
+        run.settle();
         // No call ends by its time now: only the end can wake them.
         let side = random(2) as usize;
         run.call(1 - side, 1000, None, 1 << 40);
@@ -344,7 +357,59 @@ fn no_wake_is_lost_and_what_is_sent_comes_once_in_order() {
         sent += run.sent[side].len();
     }
     assert!(
-        waited > 5_000 && sent > 2_000 && cut > 200,
+        waited > 10_000 && sent > 4_000 && cut > 400,
         "{waited} {sent} {cut}"
     );
+}
+
+#[test]
+fn a_copy_keeps_its_room_until_the_other_side_took_the_message() {
+    let mut pair = tied(Tie::Twins, 4);
+    let [one, two] = &mut pair.ends;
+    let mail = &pair.mail;
+    // As large as the room, both ways: both sides are full.
+    for calls in [&mut *one, &mut *two] {
+        let sent = calls.send(0, vec![7; 4], 0, 0);
+        assert_eq!(sent, Ok(Some(Sent::Done)));
+        assert_eq!(calls.send(1, vec![8], 0, 9), Ok(None));
+    }
+    assert_eq!(mail.waiting(1), [Told::Put]);
+    mail.deliver_all();
+    assert_eq!(two.receive(0, 0, 0), Ok(Some(message(&[7; 4]))));
+    // The room is not back yet, and a cancelled send leaves nothing behind.
+    assert_eq!(all_done(one, 0), []);
+    one.cancel(1, None);
+    assert_eq!(one.send(2, vec![9], 0, 9), Ok(None));
+    // This close and the `Took` cross.
+    two.close();
+    one.close();
+    assert_eq!(mail.waiting(0), [Told::Took, Told::Close]);
+    let closed = || Answer::Sent(Sent::Over(End::Closed));
+    assert_eq!(all_done(one, 0), [(2, closed())]);
+    mail.deliver_all();
+    assert_eq!(all_done(two, 0), [(1, closed())]);
+    assert_eq!(two.receive(0, 0, 0), Ok(Some(Received::Over(End::Closed))));
+    // Closed before it was taken, it comes all the same.
+    assert_eq!(one.receive(3, 0, 0), Ok(Some(message(&[7; 4]))));
+    assert_eq!(one.receive(3, 0, 0), Ok(Some(Received::Over(End::Closed))));
+}
+
+#[test]
+fn a_receive_cancelled_with_its_message_on_the_way_leaves_it_for_the_next() {
+    let mut pair = tied(Tie::Twins, 4);
+    let [one, two] = &mut pair.ends;
+    assert_eq!(two.receive(1, 0, 9), Ok(None));
+    assert_eq!(one.send(0, vec![1], 0, 0), Ok(Some(Sent::Done)));
+    two.cancel(1, None);
+    pair.mail.deliver_all();
+    assert!(pair.mail.news[1].get());
+    assert_eq!(all_done(two, 0), []);
+    assert_eq!(two.receive(2, 0, 9), Ok(Some(message(&[1]))));
+    assert_eq!(two.receive(3, 0, 9), Ok(None));
+    // A VM that ended hears nothing more, and the other one is not held up.
+    two.leave(End::Ended, "");
+    assert_eq!(one.send(4, vec![4; 4], 0, 9), Ok(None));
+    pair.mail.deliver_all();
+    let ended = Answer::Sent(Sent::Over(End::Ended));
+    assert_eq!(all_done(one, 0), [(4, ended)]);
 }

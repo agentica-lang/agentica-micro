@@ -1,6 +1,7 @@
 //! The `Link` host module of one VM (`boards/link/link.agc`): its peers, and
 //! the answers of their calls as the program sees them.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -68,6 +69,47 @@ impl<L: Line> Drop for Peer<L> {
     fn drop(&mut self) {
         let reason = "the other VM failed inside";
         self.calls.leave(End::Crashed, reason);
+    }
+}
+
+type Handler<'a> = dyn Fn(Vec<HostValue>) -> Call + 'a;
+type Room<'a> = dyn Fn(&[HostValue]) -> usize + 'a;
+
+/// What the functions of the module do, and its hooks.
+pub struct Functions<'a> {
+    calls: [Box<Handler<'a>>; 6],
+    cancel: Box<dyn Fn(HostCancel) + 'a>,
+    room: Box<Room<'a>>,
+}
+
+impl Functions<'_> {
+    pub fn table(&self) -> [HostFunction<'_>; 6] {
+        static START: [HostType; 2] = [HostType::List(&HostType::String), HostType::Int];
+        static SEND: [HostType; 3] = [HostType::Resource(PEER), HostType::Message, HostType::Int];
+        static RECV: [HostType; 2] = [HostType::Resource(PEER), HostType::Int];
+        static ONE: [HostType; 1] = [HostType::Resource(PEER)];
+        static SOME_PEER: HostType = HostType::Resource(PEER);
+        let [cores, start, parent, send, recv, close] = self.calls.each_ref().map(|call| &**call);
+        let value = HostReturn::Value;
+        let some_peer = HostReturn::Result(SOME_PEER);
+        let parent_type = value(HostType::Optional(&SOME_PEER));
+        let sent = value(HostType::Result(&HostType::Void));
+        let received = value(HostType::Result(&HostType::Message));
+        [
+            function("Link.cores", &[], value(HostType::Int), cores),
+            function("Link.start", &START, some_peer, start),
+            function("Link.parent", &[], parent_type, parent),
+            function("Link.send", &SEND, sent, send),
+            function("Link.recv", &RECV, received, recv),
+            function("Link.close", &ONE, value(HostType::Void), close),
+        ]
+    }
+
+    /// `table`, or one with more modules in it, with the hooks.
+    pub fn registry<'a>(&'a self, table: &'a [HostFunction<'a>]) -> HostRegistry<'a> {
+        HostRegistry::new(table)
+            .on_cancel(&*self.cancel)
+            .max_message(&*self.room)
     }
 }
 
@@ -171,40 +213,27 @@ impl<M: Machine> Links<M> {
     /// Gives `body` the functions of the module and a registry that has its
     /// hooks. A target with more modules makes one registry of all.
     pub fn with_registry<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-        static START: [HostType; 2] = [HostType::List(&HostType::String), HostType::Int];
-        static SEND: [HostType; 3] = [HostType::Resource(PEER), HostType::Message, HostType::Int];
-        static RECV: [HostType; 2] = [HostType::Resource(PEER), HostType::Int];
-        static ONE: [HostType; 1] = [HostType::Resource(PEER)];
-        static SOME_PEER: HostType = HostType::Resource(PEER);
-        let cores = |_: Vec<HostValue>| {
-            let cores = i64::try_from(self.machine.cores()).unwrap_or(i64::MAX);
-            Ok(HostCall::Done(HostValue::Int(cores)))
-        };
-        let start = |args: Vec<HostValue>| self.start(args);
-        let parent = |_: Vec<HostValue>| self.parent();
-        let send = |args: Vec<HostValue>| self.send(args);
-        let recv = |args: Vec<HostValue>| self.recv(&args);
-        let close = |args: Vec<HostValue>| self.close(&args);
-        let value = HostReturn::Value;
-        let some_peer = HostReturn::Result(SOME_PEER);
-        let parent_type = value(HostType::Optional(&SOME_PEER));
-        let sent = value(HostType::Result(&HostType::Void));
-        let received = value(HostType::Result(&HostType::Message));
-        let functions = [
-            function("Link.cores", &[], value(HostType::Int), &cores),
-            function("Link.start", &START, some_peer, &start),
-            function("Link.parent", &[], parent_type, &parent),
-            function("Link.send", &SEND, sent, &send),
-            function("Link.recv", &RECV, received, &recv),
-            function("Link.close", &ONE, value(HostType::Void), &close),
-        ];
-        let cancel = |cancel| self.state.borrow_mut().cancel(cancel);
-        let room = |args: &[HostValue]| self.room(args);
-        body(
-            HostRegistry::new(&functions)
-                .on_cancel(&cancel)
-                .max_message(&room),
-        )
+        let functions = self.functions();
+        body(functions.registry(&functions.table()))
+    }
+
+    /// The same for a target that cannot keep its VM inside a call.
+    pub fn functions(&self) -> Functions<'_> {
+        Functions {
+            calls: [
+                Box::new(|_| {
+                    let cores = i64::try_from(self.machine.cores()).unwrap_or(i64::MAX);
+                    Ok(HostCall::Done(HostValue::Int(cores)))
+                }),
+                Box::new(|args| self.start(args)),
+                Box::new(|_| self.parent()),
+                Box::new(|args| self.send(args)),
+                Box::new(|args| self.recv(&args)),
+                Box::new(|args| self.close(&args)),
+            ],
+            cancel: Box::new(|cancel| self.state.borrow_mut().cancel(cancel)),
+            room: Box::new(|args| self.room(args)),
+        }
     }
 
     fn start(&self, args: Vec<HostValue>) -> Call {
