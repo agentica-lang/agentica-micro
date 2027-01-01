@@ -616,14 +616,14 @@ ios-simulator-check *PROGRAMS:
         until matches "$1" "$2" 2> "$out/$1.wrong"; do
             if [ $((SECONDS - from)) -ge 60 ]; then
                 cat "$out/$1.wrong" >&2
-                echo "$1.png is not as $2.pixels in $try tries, $((SECONDS - from)) seconds" >&2
+                echo "$1.png is not as $2 in $try tries, $((SECONDS - from)) seconds" >&2
                 return 1
             fi
             try=$((try + 1))
             sleep 1
         done
         rm "$out/$1.wrong"
-        echo "$1.png is as $2.pixels, try $try"
+        echo "$1.png is as $2, try $try"
     }
     # No `set -e` in here, as `until` calls it.
     matches() {
@@ -631,6 +631,11 @@ ios-simulator-check *PROGRAMS:
         # Before Xcode 27 the picture of a phone on its side is on its side too.
         if [[ $2 = *-side ]] && sips -g pixelHeight "$out/$1.png" | grep -q ': 2622$'; then
             sips --rotate 270 "$out/$1.png" > /dev/null || return 1
+        fi
+        if [ -f "fixtures/ios/$2.light" ]; then
+            sips -s format bmp "$out/$1.png" --out "$out/$1.bmp" > /dev/null || return 1
+            python3 -I fixtures/ios/light.py "$out/$1.bmp" "fixtures/ios/$2.light"
+            return
         fi
         python3 -I fixtures/browser/pixels.py "$out/$1.png" "fixtures/ios/$2.pixels"
     }
