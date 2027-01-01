@@ -9,7 +9,8 @@ use micro_ports::{
     HostCall, HostFunction, HostNode, HostRegistry, HostReturn, HostTree, HostType, HostValue,
 };
 
-use crate::heap;
+pub use crate::asset::BAD_PATH;
+use crate::{asset, heap};
 
 /// The longest key or name, in UTF-8 bytes.
 pub const MAX_NAME: usize = 256;
@@ -40,8 +41,6 @@ pub trait Ops {
 const ARGUMENTS: &str = "unexpected arguments";
 pub const BAD_KEY: &str = "a key or name is 1 to 256 bytes";
 pub const NUL_VALUE: &str = "a value cannot contain NUL";
-pub const BAD_PATH: &str =
-    "a name is a relative path: no empty, \".\" or \"..\" part and no backslash";
 pub const TOO_BIG: &str = "past the store limit";
 pub const NOT_THERE: &str = "there is nothing under that name";
 const FAILED: &str = "the store could not do that";
@@ -59,19 +58,10 @@ fn key(name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// A private file or asset path: relative, and inside its space. A
-/// part is at most 255 bytes, the most a filesystem name can hold.
+/// A private file or asset path: relative, and inside its space.
 fn path(name: &str) -> Result<(), &'static str> {
     key(name)?;
-    if name.starts_with('/')
-        || name.contains('\\')
-        || name
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == ".." || part.len() > 255)
-    {
-        return Err(BAD_PATH);
-    }
-    Ok(())
+    asset::path(name)
 }
 
 /// What a call wants of the storage.

@@ -8,9 +8,9 @@
 # to the end of its clip needs no stop. When the app goes to the
 # background every stream pauses, and they resume when it comes back.
 #
-# Limits of clips (the same numbers in src/sound.rs and Sound.java): at most
-# 16 clips loaded at a time, a bundled asset of at most 1 MiB and
-# 10 seconds, and 8 streams sounding at once. At most the newest
+# Limits of clips (the same numbers in sound.rs of micro-hosted and
+# Sound.java): at most 16 clips loaded at a time, a bundled asset of at
+# most 1 MiB and 10 seconds, and 8 streams sounding at once. At most the newest
 # 8 plays are kept track of: a play past those stops the oldest
 # play still tracked, even if it is a long sound whose shorter
 # company has already ended on its own. A name is a relative

@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use std::{panic, ptr, slice};
 
 use micro_hosted::phone::Ops as PhoneOps;
+use micro_hosted::sound::Ops as SoundOps;
 use micro_hosted::store::{Op as StoreOp, Ops as StoreOps};
 
 use crate::canvas::Pictures;
@@ -14,7 +15,6 @@ use crate::gamepad::{Has, Pads};
 use crate::letters::Measure;
 use crate::net::{Bridge, Op, Sockets};
 use crate::run::{failure_frame, run};
-use crate::sound::Ops as SoundOps;
 use crate::surface::{Event, Surface, Taken, Widget};
 
 static SURFACE: Surface = Surface::new();

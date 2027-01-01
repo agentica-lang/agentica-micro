@@ -9,7 +9,6 @@
 #![forbid(unsafe_code)]
 
 pub mod android_canvas;
-pub mod asset;
 pub mod canvas;
 pub mod event;
 pub mod fingers;

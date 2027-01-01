@@ -1,9 +1,8 @@
 //! The Android app: the VM as a library the activity loads. `run` drives a
 //! program on its own thread, `surface` is what it shares with the UI
 //! thread and the screen of `Canvas` (`micro-canvas`), `android_canvas` the
-//! `AndroidCanvas` host module, `sound` the `Sound` one, `gamepad` the `Gamepad`
-//! one, and `jni` the calls from Java. `Store` and `Phone` are of `micro-hosted`,
-//! `Scene` of `micro-canvas` and the renderer of `micro-vulkan`.
+//! `AndroidCanvas` host module, `gamepad` the `Gamepad` one, and `jni` the calls
+//! from Java. `Store`, `Phone` and `Sound` are of `micro-hosted`, `Scene` of `micro-canvas` and the renderer of `micro-vulkan`.
 
 #![deny(unsafe_code)]
 
@@ -17,6 +16,7 @@ mod net;
 #[cfg(feature = "profile")]
 mod profile;
 mod run;
+#[cfg(test)]
 mod sound;
 #[cfg(test)]
 mod store;
