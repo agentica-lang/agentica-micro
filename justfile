@@ -128,14 +128,14 @@ _browser-page PROGRAM:
 # What the page shows in Chrome or Chromium (CHROME names another one): a page
 # with no program, a program to its end with its exit code, one that starts others
 # in Workers, one where a VM is lost, one that keeps data, again and in another
-# folder, one that may not, and one that draws and fails. A slice of 0 goes back
-# to the page after each turn.
+# folder, one that may not, two with the calls of a phone, and one that draws and
+# fails. A slice of 0 goes back to the page after each turn.
 browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.agcb")
     #!/usr/bin/env bash
     set -euo pipefail
     chrome=${CHROME:-$(command -v google-chrome chromium | head -n 1 || true)}
     [ -n "$chrome" ] || { echo "browser-check needs Chrome or Chromium: set CHROME to its path" >&2; exit 1; }
-    for page in none ticks link broken mute alone store store-other refused scene input; do
+    for page in none ticks link broken mute alone store store-other refused phone calls scene input; do
         mkdir target/browser/$page
         cp target/browser/{index.html,*.js,micro.wasm} target/browser/$page/
     done
@@ -156,6 +156,9 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     done
     cp fixtures/browser/refused.agcb target/browser/refused/program.agcb
     cat fixtures/browser/refused-store.js >> target/browser/refused/store.js
+    cp fixtures/browser/phone.agcb target/browser/phone/program.agcb
+    cat fixtures/browser/phone-page.js >> target/browser/phone/phone.js
+    cp fixtures/android/scene-calls.agcb target/browser/calls/program.agcb
     cp fixtures/browser/scene.agcb target/browser/scene/program.agcb
     cp fixtures/browser/input.agcb target/browser/input/program.agcb
     cp -R target/browser/assets target/browser/scene/
@@ -190,6 +193,8 @@ browser-check: (_browser-page justfile_directory() + "/fixtures/browser/scene.ag
     shows store 0 fixtures/browser/store-again.stdout
     shows store-other 0 fixtures/browser/store.stdout
     shows refused 1 fixtures/browser/refused.stdout
+    shows phone 1 fixtures/browser/phone.stdout
+    shows calls 1 fixtures/browser/scene-calls.stdout
     shows scene 1 fixtures/browser/scene.stderr
     # The last frame stays once the program has failed and the window is larger,
     # and also when the page gets another GPU.

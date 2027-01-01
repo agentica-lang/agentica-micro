@@ -2,6 +2,7 @@
 // `src/page.rs` has the other side of these calls.
 import { listen } from "./input.js";
 import { measureText, textPixels } from "./texts.js";
+import { clipboardSet, language, openUrl, shareText, vibrate } from "./phone.js";
 import { pictures } from "./pictures.js";
 import { KEPT, slices } from "./slices.js";
 import { storage } from "./store.js";
@@ -44,7 +45,8 @@ function show() {
 }
 
 const bytes = (at, length) => new Uint8Array(micro.memory.buffer, at, length);
-const text = (at, length) => new TextDecoder().decode(bytes(at, length));
+// A mark at the start of a text is of the program.
+const text = (at, length) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes(at, length));
 const { goOn, run } = slices(step);
 const album = pictures(goOn);
 
@@ -81,6 +83,16 @@ const page = {
     const told = storage(op, bytes(name, nameLength).slice(), bytes(value, length).slice(), most);
     told.then((answer) => answered(number, answer)).catch(fail);
   },
+  open_url: (at, length) => openUrl(text(at, length)),
+  share_text: (at, length) => shareText(text(at, length)),
+  clipboard_set: (at, length) => clipboardSet(text(at, length)),
+  language(out, length) {
+    const tag = new TextEncoder().encode(language());
+    if (tag.length > length) return -1;
+    bytes(out, tag.length).set(tag);
+    return tag.length;
+  },
+  vibrate,
   cores: () => navigator.hardwareConcurrency,
   argument: (at, length) => others.argument(bytes(at, length)),
   spawn: (peer, room) => others.spawn(peer, room),

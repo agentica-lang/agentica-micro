@@ -19,7 +19,7 @@ pub type Frame = crate::frame::Frame<Drawn>;
 pub const MESH_RESOURCE: &str = "Mesh";
 
 /// The most parts of a frame: the renderer has room for so many.
-pub(crate) const MAX_PARTS: usize = 1 << PART_BITS;
+pub const MAX_PARTS: usize = 1 << PART_BITS;
 /// The bits of the number of a part that count it in its frame; the ones
 /// above are the number of the frame.
 const PART_BITS: u32 = 12;
@@ -35,14 +35,15 @@ const LIGHT: &str = "a light needs a direction with a length";
 const ALPHA: &str = "the alpha of a color of `Scene` is 0xFF";
 
 type Call = Result<HostCall, &'static str>;
+type Handler<'a> = dyn Fn(Vec<HostValue>) -> Call + 'a;
 
 /// The camera and the light, which stay from one frame to the next.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct View {
-    pub(crate) camera: Camera,
-    pub(crate) to_sun: Vector,
-    pub(crate) sun: u32,
-    pub(crate) ambient: u32,
+pub struct View {
+    pub camera: Camera,
+    pub to_sun: Vector,
+    pub sun: u32,
+    pub ambient: u32,
 }
 
 impl Default for View {
@@ -72,31 +73,31 @@ struct Part {
 pub struct Drawn {
     /// Another one for each frame, so that a number of an old frame is known.
     serial: i64,
-    pub(crate) view: View,
+    pub view: View,
     parts: Vec<Part>,
-    pub(crate) meshes: BTreeMap<u32, Arc<Mesh>>,
+    pub meshes: BTreeMap<u32, Arc<Mesh>>,
 }
 
 /// What the vertex shader reads of one part: the rows of its place, and its
 /// tint as red, green, blue and alpha.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Instance {
-    pub(crate) rows: [[f32; 4]; 3],
-    pub(crate) tint: [u8; 4],
+pub struct Instance {
+    pub rows: [[f32; 4]; 3],
+    pub tint: [u8; 4],
 }
 
 /// The instances of one mesh, drawn by one call.
 #[derive(Debug, PartialEq)]
-pub(crate) struct Run {
-    pub(crate) mesh: u32,
-    pub(crate) first: u32,
-    pub(crate) count: u32,
+pub struct Run {
+    pub mesh: u32,
+    pub first: u32,
+    pub count: u32,
 }
 
 impl Drawn {
     /// The parts by their mesh. The depth buffer makes the order free.
-    pub(crate) fn runs(&self) -> (Vec<Instance>, Vec<Run>) {
+    pub fn runs(&self) -> (Vec<Instance>, Vec<Run>) {
         let visible = |part: &&Part| part.place.is_finite();
         let mut parts: Vec<_> = self.parts.iter().filter(visible).collect();
         parts.sort_by_key(|part| part.mesh);
@@ -294,32 +295,46 @@ impl<'a, S: Screen<Scene = Drawn>> Scene<'a, S> {
         })
     }
 
+    pub fn calls(&self) -> Calls<'_> {
+        Calls([
+            Box::new(|_| done(HostValue::Bool((self.was_ready)() && (self.ready)()))),
+            Box::new(|args| heap::host_io(|| self.mesh(&args))),
+            Box::new(|args| self.camera(&args)),
+            Box::new(|args| self.light(&args)),
+            Box::new(|args| heap::host_io(|| self.add(None, &args))),
+            Box::new(|args| heap::host_io(|| self.part(&args))),
+        ])
+    }
+
     /// Runs `body` with the registry of the module; the VM that uses it
     /// lives inside `body`.
     pub fn with_functions<R>(&self, body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-        with_registry(
-            [
-                &|_| done(HostValue::Bool((self.was_ready)() && (self.ready)())),
-                &|args| heap::host_io(|| self.mesh(&args)),
-                &|args| self.camera(&args),
-                &|args| self.light(&args),
-                &|args| heap::host_io(|| self.add(None, &args)),
-                &|args| heap::host_io(|| self.part(&args)),
-            ],
-            body,
-        )
+        body(HostRegistry::new(&self.calls().functions()))
     }
 }
 
 /// Runs `body` with a `Scene` registry whose calls all fail, for child VMs.
 pub fn without_scene<R>(body: impl FnOnce(HostRegistry<'_>) -> R) -> R {
-    with_registry([&|_| Err(NO_SCENE); 6], body)
+    body(HostRegistry::new(&Calls::without_scene().functions()))
 }
 
-fn with_registry<R>(
-    calls: [&dyn Fn(Vec<HostValue>) -> Call; 6],
-    body: impl FnOnce(HostRegistry<'_>) -> R,
-) -> R {
+/// What the functions of a `Scene` do, as `canvas::Calls`.
+pub struct Calls<'a>([Box<Handler<'a>>; 6]);
+
+impl Calls<'_> {
+    /// They all fail, for child VMs.
+    pub fn without_scene() -> Self {
+        Self(std::array::from_fn(|_| {
+            Box::new(|_: Vec<HostValue>| Err(NO_SCENE)) as _
+        }))
+    }
+
+    pub fn functions(&self) -> [HostFunction<'_>; 6] {
+        table(self.0.each_ref().map(|call| &**call))
+    }
+}
+
+fn table<'a>(calls: [&'a Handler<'a>; 6]) -> [HostFunction<'a>; 6] {
     use HostType::{Bool, Bytes, Float, Int, Void};
     const MESH: HostType = HostType::Resource(MESH_RESOURCE);
     let [available, mesh, camera, light, draw, part] = calls;
@@ -329,7 +344,7 @@ fn with_registry<R>(
         returns: HostReturn::Value(returns),
         call,
     };
-    body(HostRegistry::new(&[
+    [
         function("Scene.available", &[], Bool, available),
         function("Scene.mesh", &[Bytes], MESH, mesh),
         function("Scene.camera", &[Float; 7], Void, camera),
@@ -348,7 +363,7 @@ fn with_registry<R>(
             Int,
             part,
         ),
-    ]))
+    ]
 }
 
 #[cfg(test)]
@@ -400,7 +415,7 @@ mod tests {
             false
         }
 
-        fn pop(&self) -> Option<micro_canvas::event::Event> {
+        fn pop(&self) -> Option<crate::event::Event> {
             None
         }
     }

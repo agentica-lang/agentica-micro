@@ -80,6 +80,9 @@ its calls are parked too (`src/store.rs`), until the transaction of
 for each call. IndexedDB also works on plain HTTP, and a name goes there as
 bytes.
 
+`Phone` is of `micro-hosted` too, and `page/phone.js` does what a page can. With
+no renderer for it, `Scene` of `micro-canvas` is never `available`.
+
 `page/workers.js` starts the children of `Link` and `page/child.js` is one: a
 Worker with the same module, where the calls of the screen throw. What they tell
 is in `Told` of `micro-link`, by its `Told::number`.
@@ -87,7 +90,8 @@ is in `Told` of `micro-link`, by its `Told::number`.
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
 and `just browser-check` compares what the page shows in a headless Chrome: the
 output, also of `fixtures/browser/link.agc` and its children, and of
-`fixtures/browser/store.agc` when it runs again, pixels of
+`fixtures/browser/store.agc` when it runs again, what `phone.agc` asks of the
+browser, pixels of
 `fixtures/browser/scene.agc`, and what `fixtures/browser/input.agc` hears when
 `input.py` touches and types through the DevTools protocol.
 `fixtures/browser/bench.agcb` shows the frames a second of more and more shapes.
@@ -418,9 +422,9 @@ that: it comes before the GPU ends, and so do the metrics before Android 12.
 
 The meshes of `Scene` (`boards/android/scene.agc` has the contract, the format
 of a mesh and the axes) travel in the frame beside its words, so the Java
-painter never sees them. In `vulkan/src/`, `scene.rs` is the host module,
-`mesh.rs` checks the bytes, `space.rs` has the matrices, and `renderer/scene.rs`
-draws. The first frame with a mesh makes a second render pass, with a depth
+painter never sees them. In `canvas/src/`, `scene.rs` is the host module,
+`mesh.rs` checks the bytes, `space.rs` has the matrices, and
+`renderer/scene.rs` of `vulkan` draws. The first frame with a mesh makes a second render pass, with a depth
 buffer, for the images of the swapchain; it goes away with them, so it follows
 their size and turn. In that pass the meshes come first and the shapes of
 `Canvas` after them, with no depth test, by the same shaders. A frame with no

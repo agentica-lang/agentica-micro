@@ -5,6 +5,7 @@ pub mod heap;
 #[cfg(target_os = "linux")]
 mod linux_clock;
 mod output;
+pub mod phone;
 #[cfg(feature = "profile")]
 mod profile;
 pub mod random;

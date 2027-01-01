@@ -2,7 +2,8 @@
 # a page or another app, share text, the clipboard, the language, a short
 # vibration and the motion sensors. First VM only, like Canvas. The UI kit
 # (`boards/android/ui.agc`) wraps these as commands and a subscription;
-# this module is for programs that draw with Canvas.
+# this module is for programs that draw with Canvas. In a web page a part of it
+# works: site/content/browser.md says which.
 #
 # A text is 1 to 65,536 bytes. Polling the clipboard gives `none` when the
 # phone gives no text — nothing there, a clip that is not text (only the

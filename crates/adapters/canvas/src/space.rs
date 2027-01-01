@@ -2,13 +2,9 @@
 //! world is on the screen. The axes and the order of the turns are in
 //! `boards/android/scene.agc`.
 
-#[cfg_attr(
-    not(any(target_os = "android", target_os = "ios")),
-    allow(unused_imports)
-)]
 use crate::gpu::Turn;
 
-pub(crate) type Vector = [f32; 3];
+pub type Vector = [f32; 3];
 
 /// What a camera sees; `scene.agc` has the same numbers.
 const NEAR: f32 = 0.1;
@@ -83,17 +79,17 @@ impl Place {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Camera {
-    pub(crate) eye: Vector,
+pub struct Camera {
+    pub eye: Vector,
     /// The way it looks, of length 1.
-    pub(crate) ahead: Vector,
-    pub(crate) degrees: f32,
+    pub ahead: Vector,
+    pub degrees: f32,
 }
 
 impl Camera {
     /// The matrix, by columns, from the world to the clip space of Vulkan (y
     /// goes down, z from 0 to 1) in an image of `sides` that is drawn turned.
-    pub(crate) fn matrix(&self, turn: Turn, sides: [u32; 2]) -> [[f32; 4]; 4] {
+    pub fn matrix(&self, turn: Turn, sides: [u32; 2]) -> [[f32; 4]; 4] {
         let ahead = self.ahead;
         let top = if ahead[1].abs() < 0.9999 {
             [0.0, 1.0, 0.0]

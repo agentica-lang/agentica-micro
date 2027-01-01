@@ -10,6 +10,8 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use micro_canvas::scene::{self, Scene};
+use micro_hosted::phone::{Ops as PhoneOps, Phone, without_phone};
 use micro_hosted::store::{Ops as StoreOps, Store, without_store};
 use micro_hosted::threads::{News, Threads};
 use micro_hosted::{StdClock, heap};
@@ -19,11 +21,9 @@ use micro_ports::{
     WriteError,
 };
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm};
-use micro_vulkan::scene::{self, Scene};
 
 use crate::android_canvas::{self, AndroidCanvas};
 use crate::canvas::{self, Pictures as PicturesOps};
-use crate::extras::{Ops as PhoneOps, Phone};
 use crate::frame;
 use crate::gamepad::with_gamepad;
 #[cfg(feature = "profile")]
@@ -420,9 +420,9 @@ fn run_first(
             &|merged: HostRegistry<'_>| match &phone {
                 Some(phone) => phone
                     .with_functions(|phone_registry| with_merged(merged, phone_registry, run_with)),
-                None => crate::extras::without_phone(|phone_registry| {
-                    with_merged(merged, phone_registry, run_with)
-                }),
+                None => {
+                    without_phone(|phone_registry| with_merged(merged, phone_registry, run_with))
+                }
             };
         let with_sound: &dyn Fn(HostRegistry<'_>) -> Result<(), String> =
             &|merged: HostRegistry<'_>| match &sound {
@@ -481,7 +481,7 @@ fn run_child(
                         |merged_registry| {
                             crate::sound::without_sound(|sound_registry| {
                                 with_merged(merged_registry, sound_registry, |merged_registry| {
-                                    crate::extras::without_phone(|phone_registry| {
+                                    without_phone(|phone_registry| {
                                         with_merged(
                                             merged_registry,
                                             phone_registry,
