@@ -761,22 +761,16 @@ ios-simulator-check *PROGRAMS:
         echo "nothing came over $1" >&2
         return 1
     }
-    answer() {
-        open -a Simulator --args -CurrentDeviceUDID "$device" || return 1
-        osascript -e 'tell application "Simulator" to activate' \
+    # allow NAME: the button of the question of iOS, in the window of the
+    # Simulator, whose title has 28 points.
+    allow() {
+        open -a Simulator --args -CurrentDeviceUDID "$device"
+        osascript -e 'tell application "Simulator" to activate' -e 'delay 2' \
             -e 'tell application "System Events" to tell process "Simulator"' \
-            -e 'set found to ""' \
-            -e 'repeat with one in (entire contents of window 1)' \
-            -e 'try' \
-            -e 'set found to found & (role of one) & "|" & (description of one) & "|" & (name of one as text) & linefeed' \
-            -e 'if (description of one) is "Allow Paste" or (name of one as text) is "Allow Paste" then' \
-            -e 'perform action "AXPress" of one' \
-            -e 'return "pressed"' \
-            -e 'end if' \
-            -e 'end try' \
-            -e 'end repeat' \
-            -e 'return found' \
-            -e 'end tell'
+            -e 'set {x, y} to position of window 1' -e 'set {w, h} to size of window 1' \
+            -e 'click at {x + w div 2, y + 28 + round ((h - 28) * 0.614)}' \
+            -e 'return {x, y, w, h}' -e 'end tell'
+        screencapture -x "$out/$1-window.png"
     }
     # goes_on_saying NAME: the program is not stuck.
     goes_on_saying() {
@@ -892,26 +886,27 @@ ios-simulator-check *PROGRAMS:
                     esac
                 done
                 printf 'of another app' | xcrun simctl pbcopy "$device"
-                xcrun simctl pbpaste "$device" || true
-                start phone-asks
-                covered phone-asks || true
-                answer || true
-                sleep 5
-                cat "$out/phone-asks.stdout"
-                xcrun simctl io "$device" screenshot "$out/phone-asks-answered.png"
-                printf 'another one' | xcrun simctl pbcopy "$device"
-                start phone-asks2
-                covered phone-asks2 || true
-                hide phone-asks2 1 || true
-                launch "$device" $id
-                sleep 10
-                xcrun simctl io "$device" screenshot "$out/phone-asks2-back.png"
-                cat "$out/phone-asks2.stdout"
-                answer || true
-                sleep 10
-                xcrun simctl io "$device" screenshot "$out/phone-asks2-answered.png"
-                cat "$out/phone-asks2.stdout"
-                grep '^ios' "$out/phone-asks2.stderr" ;;
+                start phone-pastes
+                # The one of Xcode 27 gives no text and does not ask.
+                if [ -d "$(xcode-select -p)/Applications/Simulator.app" ]; then
+                    covered phone-pastes
+                else
+                    says none "$out/phone-pastes.stdout" 4
+                fi
+                # Only the program waits for the answer.
+                hide phone-pastes 1
+                test "$(launch "$device" $id)" = "$app"
+                if [ -d "$(xcode-select -p)/Applications/Simulator.app" ]; then
+                    covered phone-pastes
+                    allow phone-pastes || true
+                    sleep 5
+                fi
+                xcrun simctl io "$device" screenshot "$out/phone-pastes-end.png"
+                uniq -c "$out/phone-pastes.stdout"
+                grep '^ios' "$out/phone-pastes.stderr"
+                xcrun simctl spawn "$device" log show --last 5m --info --debug --style compact --predicate \
+                    "process == 'pasted' OR (process == 'AgenticaMicro' AND eventMessage CONTAINS[c] 'paste') OR subsystem CONTAINS[c] 'pasteboard'" \
+                    > "$out/phone-pastes.log" || true ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done
