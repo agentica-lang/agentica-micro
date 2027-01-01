@@ -3,10 +3,13 @@
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
-use micro_canvas::canvas::{Canvas, Over, Pictures};
+use micro_canvas::android_canvas::{self, Handler};
+use micro_canvas::canvas::{Call, Canvas, Over, Pictures};
 use micro_canvas::scene::{MESH_RESOURCE, Scene};
+use micro_hosted::phone::{self, Phone};
+use micro_hosted::store::{self, Store};
 use micro_hosted::{StdClock, heap};
-use micro_ports::{Host, HostRegistry, HostValue};
+use micro_ports::{Host, HostCall, HostRegistry, HostValue};
 use micro_vm::{Code, Diagnostic, Exit, Run, Span, Status, TURN_STEPS, Vm, run_to_end};
 
 use crate::window::Window;
@@ -18,6 +21,7 @@ const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
 const LOOK: Duration = Duration::from_secs(1);
 
 pub const NO_RENDERER: &str = "Vulkan does not draw, and nothing else does here";
+const NO_WIDGETS: &str = "iOS has no widgets of Android: draw with `Canvas`";
 
 struct Turns<'a, 'b> {
     vm: Vm<'b>,
@@ -70,12 +74,15 @@ pub fn run<H: Host>(
     host: &mut H,
     window: &Window,
     pictures: &dyn Pictures,
+    store: &dyn store::Ops,
+    phone: &dyn phone::Ops,
     draws: &dyn Fn() -> bool,
 ) -> Result<i32, String> {
     let clock = StdClock::new();
     let canvas = Canvas::new(window, &clock, Some(pictures));
     let scene = Scene::new(&canvas, draws, &|| true);
-    with_functions(&canvas, &scene, |registry| {
+    let (store, phone) = (Store::new(store), Phone::new(phone));
+    with_functions(&canvas, &scene, &store, &phone, |registry| {
         let vm = Vm::load_with_registry(bytes, registry)
             .map_err(|error| format!("invalid bytecode: {error}"))?;
         let mut turns = Turns {
@@ -109,19 +116,44 @@ pub fn run<H: Host>(
 fn with_functions<R>(
     canvas: &Canvas<'_, Window>,
     scene: &Scene<'_, Window>,
+    store: &Store<'_>,
+    phone: &Phone<'_>,
     body: impl FnOnce(HostRegistry<'_>) -> R,
 ) -> R {
+    let widget: Handler<'_> = &|_| Err(NO_WIDGETS);
+    let keyboard: Handler<'_> = &|_| Ok(HostCall::Done(HostValue::Void));
+    let calls = [widget, widget, widget, keyboard, &vulkan];
     canvas.with_functions(|canvas| {
         scene.with_functions(|scene| {
-            let functions = [canvas.functions(), scene.functions()].concat();
-            body(canvas.with_functions(&functions))
+            store.with_functions(|store| {
+                phone.with_functions(|phone| {
+                    let functions = [
+                        canvas.functions(),
+                        &android_canvas::functions(calls),
+                        scene.functions(),
+                        store.functions(),
+                        phone.functions(),
+                    ]
+                    .concat();
+                    body(canvas.with_functions(&functions))
+                })
+            })
         })
     })
 }
 
+/// It always draws, as nothing else does: `false` only says that the program did
+/// not ask for it.
+fn vulkan(args: Vec<HostValue>) -> Call {
+    match args[..] {
+        [HostValue::Bool(on)] => Ok(HostCall::Done(HostValue::Bool(on))),
+        _ => Err("unexpected arguments"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
     use micro_canvas::canvas::Screen;
@@ -133,6 +165,8 @@ mod tests {
 
     use super::*;
     use crate::pictures::{Assets, Png};
+    use crate::store::Kept;
+    use crate::store::tests::kept;
 
     /// The window ends with the run, also when it panics.
     struct End<'a>(&'a Window);
@@ -156,6 +190,61 @@ mod tests {
         }
     }
 
+    /// Hears what it is asked.
+    struct Phone {
+        language: &'static str,
+        clipboard: RefCell<String>,
+        asked: RefCell<Vec<String>>,
+    }
+
+    fn phone(language: &'static str) -> Phone {
+        Phone {
+            language,
+            clipboard: RefCell::default(),
+            asked: RefCell::default(),
+        }
+    }
+
+    fn give(text: &str, out: &mut [u8]) -> i32 {
+        out[..text.len()].copy_from_slice(text.as_bytes());
+        text.len() as i32
+    }
+
+    impl phone::Ops for Phone {
+        fn open_url(&self, url: &str) {
+            self.asked.borrow_mut().push(format!("open {url}"));
+        }
+
+        fn share_text(&self, text: &str) {
+            self.asked.borrow_mut().push(format!("share {text}"));
+        }
+
+        fn clipboard_set(&self, text: &str) {
+            self.clipboard.replace(text.into());
+        }
+
+        fn clipboard_get(&self, out: &mut [u8]) -> i32 {
+            give(&self.clipboard.borrow(), out)
+        }
+
+        fn language(&self, out: &mut [u8]) -> i32 {
+            give(self.language, out)
+        }
+
+        fn vibrate(&self, _: i64) {}
+
+        fn sensors(&self, _: bool) {}
+
+        fn release(&self) {}
+    }
+
+    /// For a program that asks nothing of them.
+    fn nothing() -> (Kept, Phone) {
+        let folder = "no folder".into();
+        let assets = "no assets".into();
+        (Kept { folder, assets }, phone("und"))
+    }
+
     /// Runs `bytes` with a renderer on another thread that takes each frame, or
     /// refuses it when `takes` says so, until the program ends.
     fn play(
@@ -168,6 +257,17 @@ mod tests {
     fn play_while(
         bytes: &[u8],
         takes: impl Fn(&Window, &[u32]) -> bool + Sync,
+        draws: &dyn Fn() -> bool,
+    ) -> (Result<i32, String>, String) {
+        let (store, phone) = nothing();
+        play_with(bytes, takes, &store, &phone, draws)
+    }
+
+    fn play_with(
+        bytes: &[u8],
+        takes: impl Fn(&Window, &[u32]) -> bool + Sync,
+        store: &Kept,
+        phone: &Phone,
         draws: &dyn Fn() -> bool,
     ) -> (Result<i32, String>, String) {
         let window = Window::new((400.0, 800.0), |_| {});
@@ -187,7 +287,7 @@ mod tests {
                 }
             });
             let _end = End(&window);
-            run(bytes, &mut host, &window, &assets(), draws)
+            run(bytes, &mut host, &window, &assets(), store, phone, draws)
         });
         (result, String::from_utf8(host.stdout().to_vec()).unwrap())
     }
@@ -243,7 +343,16 @@ mod tests {
                 }
             });
             let _end = End(&window);
-            run(CANVAS, &mut host, &window, &assets(), &draws)
+            let (store, phone) = nothing();
+            run(
+                CANVAS,
+                &mut host,
+                &window,
+                &assets(),
+                &store,
+                &phone,
+                &draws,
+            )
         });
         assert!(!ran_hidden.into_inner());
         assert_eq!(result, Ok(0));
@@ -272,13 +381,69 @@ mod tests {
         assert_eq!(said, expected.lines().collect::<Vec<_>>());
     }
 
+    /// Each run starts again over the same folder, as in the check of the
+    /// simulator. The first one is in the middle of its writes at its end.
+    #[test]
+    fn a_program_finds_what_it_kept_and_asks_the_phone() {
+        let bytes = include_bytes!("../../../../fixtures/ios/kept.agcb");
+        let store = kept("program");
+        for (language, output, asked) in [
+            (
+                "tr-TR",
+                include_str!("../../../../fixtures/ios/kept.stdout"),
+                &[][..],
+            ),
+            (
+                "zh-Hans-CN",
+                include_str!("../../../../fixtures/ios/kept-again.stdout"),
+                &["share shared ñ"],
+            ),
+        ] {
+            let (phone, turns) = (phone(language), Cell::new(0));
+            let draws = || turns.replace(turns.get() + 1) < 6 && phone.asked.borrow().is_empty();
+            let (result, said) = play_with(bytes, |_, _| true, &store, &phone, &draws);
+            assert_eq!((result, &*said), (Err(NO_RENDERER.into()), output));
+            assert_eq!(phone.asked.into_inner(), asked);
+        }
+    }
+
+    #[test]
+    fn vulkan_is_there_and_widgets_are_not() {
+        let window = Window::new((400.0, 800.0), |_| {});
+        let clock = StdClock::new();
+        let canvas = Canvas::new(&window, &clock, None);
+        let scene = Scene::new(&canvas, &|| true, &|| true);
+        let (store, phone) = nothing();
+        let (store, phone) = (Store::new(&store), phone::Phone::new(&phone));
+        with_functions(&canvas, &scene, &store, &phone, |registry| {
+            let call = |key, args| {
+                let mut all = registry.functions().iter();
+                (all.find(|function| function.key == key).unwrap().call)(args)
+            };
+            for on in [true, false] {
+                let asked = |key| call(key, vec![HostValue::Bool(on)]);
+                let answer = HostCall::Done(HostValue::Bool(on));
+                assert_eq!(asked("AndroidCanvas.vulkan"), Ok(answer));
+                let done = HostCall::Done(HostValue::Void);
+                assert_eq!(asked("AndroidCanvas.keyboard"), Ok(done));
+            }
+            for key in [
+                "AndroidCanvas.tree",
+                "AndroidCanvas.same_tree",
+                "AndroidCanvas.widget",
+            ] {
+                assert_eq!(call(key, vec![]), Err(NO_WIDGETS));
+            }
+        });
+    }
+
     /// The renderer goes away with a frame that it did not take.
     #[test]
     fn a_program_ends_without_its_renderer() {
         let window = Window::new((400.0, 800.0), |_| {});
-        let result = run(SCENE, &mut FakeHost::new(), &window, &assets(), &|| {
-            window.frame_taken()
-        });
+        let (mut host, (store, phone)) = (FakeHost::new(), nothing());
+        let draws = || window.frame_taken();
+        let result = run(SCENE, &mut host, &window, &assets(), &store, &phone, &draws);
         assert_eq!(result, Err(NO_RENDERER.to_string()));
         let frame = window.peek().unwrap();
         assert!(frame.scene.is_some());
@@ -294,7 +459,9 @@ mod tests {
         let draws = Cell::new(true);
         let there = || draws.get();
         let scene = Scene::new(&canvas, &there, &|| true);
-        with_functions(&canvas, &scene, |registry| {
+        let (store, phone) = nothing();
+        let (store, phone) = (Store::new(&store), phone::Phone::new(&phone));
+        with_functions(&canvas, &scene, &store, &phone, |registry| {
             let mut turns = Turns {
                 vm: Vm::load_with_registry(parked, registry).unwrap(),
                 window: &window,

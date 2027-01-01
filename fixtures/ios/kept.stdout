@@ -1,0 +1,4 @@
+run 1 in tr-TR
+text none, there is nothing under that name
+clipboard some("copied ñ")
+shown

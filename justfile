@@ -545,7 +545,8 @@ ios PROGRAM SDK="iphonesimulator":
 
 # What the iOS app shows in a simulator of its own, which goes at the end: the
 # pixels of `shapes`, `letters`, `still`, `scene` and `pictures` of fixtures/ios,
-# or of PROGRAMS alone, and that they go on after the background and a turn. The
+# or of PROGRAMS alone, and that they go on after the background and a turn. And
+# what `kept` finds when it starts again, in another language of the phone. The
 # pictures and the logs stay in target/ios/check. Needs a Mac with Xcode; before
 # Xcode 27 the terminal must be allowed to control the Simulator (System
 # Settings, Accessibility). CI runs it by hand and weekly.
@@ -728,6 +729,31 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: ' "$out/$1.stderr"; then exit 1; fi
         away $1 goes_on
     }
+    # again NAME LANGUAGE: the program of the app that is there starts over, with
+    # the phone in that language.
+    again() {
+        xcrun simctl spawn "$device" defaults write -g AppleLanguages -array "$2"
+        app=$(xcrun simctl launch --terminate-running-process \
+            --stdout="$out/$1.stdout" --stderr="$out/$1.stderr" "$device" $id)
+        says shown "$out/$1.stdout" 1
+        cat "$out/$1.stdout"
+        if grep '^ios: the ' "$out/$1.stderr"; then exit 1; fi
+    }
+    # covered NAME: waits until something stands still over the program `kept`,
+    # for 60 seconds.
+    covered() {
+        says 'vulkan: presenting Canvas (FIFO)' "$out/$1.stderr" 1
+        touch "$out/$1.png"
+        for _ in $(seq 60); do
+            mv "$out/$1.png" "$out/$1-before.png"
+            if ! matches "$1" kept 2> /dev/null && cmp -s "$out/$1.png" "$out/$1-before.png"; then
+                return 0
+            fi
+            sleep 1
+        done
+        echo "nothing came over $1" >&2
+        return 1
+    }
     # left_out NAME WHY...: the log has one line for each, and no frame is lost.
     left_out() {
         local log=$out/$1.stderr
@@ -740,7 +766,7 @@ ios-simulator-check *PROGRAMS:
         if grep '^ios: a frame is not shown' "$log"; then exit 1; fi
     }
     programs={{quote(PROGRAMS)}}
-    for name in ${programs:-shapes letters still scene pictures}; do
+    for name in ${programs:-shapes letters still scene pictures kept}; do
         case $name in
             shapes)
                 check shapes
@@ -796,6 +822,22 @@ ios-simulator-check *PROGRAMS:
                 # Memory that nobody wrote is then not clear by luck.
                 SIMCTL_CHILD_MallocPreScribble=1 goes_on pictures
                 grep -vxF shown "$out/pictures.stdout" | diff - fixtures/ios/pictures.stdout ;;
+            kept)
+                just ios fixtures/ios/kept.agcb
+                xcrun simctl bootstatus "$device"
+                xcrun simctl install "$device" target/ios/iphonesimulator/AgenticaMicro.app
+                again kept tr-TR
+                diff "$out/kept.stdout" fixtures/ios/kept.stdout
+                picture kept kept
+                # With no word to the app, which is writing.
+                kill -9 "${app##* }"
+                again kept-again zh-Hans-CN
+                diff "$out/kept-again.stdout" fixtures/ios/kept-again.stdout
+                # That it is the sheet is for the eye.
+                covered kept-again
+                again kept-opens tr-TR
+                # The browser came to the front.
+                says 'ios: hidden' "$out/kept-opens.stderr" 1 ;;
             *) echo "no check for $name" >&2; exit 2 ;;
         esac
     done

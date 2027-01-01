@@ -1,8 +1,9 @@
 //! The iOS adapter: the VM as a library that an app links (`app/main.m`).
 //! `run` runs a program on its own thread, `window` is what that thread shares
 //! with the renderer (`micro-vulkan`) and the touches, `letters` has the numbers
-//! of the texts, `pictures` finds the PNGs of `Canvas.load`, and `app` has the
-//! calls between the app and this. Only Vulkan draws here: what it cannot draw
+//! of the texts, `pictures` finds the PNGs of `Canvas.load`, `store` has the files
+//! of `Store`, `phone` the links that `Phone` opens, and `app` the calls between
+//! the app and this. Only Vulkan draws here: what it cannot draw
 //! is left out, and a frame that it refuses is not shown.
 
 #![deny(unsafe_code)]
@@ -11,8 +12,10 @@
 #[allow(unsafe_code)]
 mod app;
 pub mod letters;
+pub mod phone;
 pub mod pictures;
 pub mod run;
+pub mod store;
 pub mod window;
 
 #[global_allocator]

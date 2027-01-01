@@ -5,8 +5,8 @@
 #import <UIKit/UIKit.h>
 
 // `src/app.rs` has the other side.
-void micro_ios_start(const uint8_t *program, size_t length, const char *assets, void *layer, float width, float height,
-                     float density);
+void micro_ios_start(const uint8_t *program, size_t length, const char *assets, const char *kept, void *layer,
+                     float width, float height, float density);
 void micro_ios_touch(size_t kind, int64_t pointer, float x, float y);
 void micro_ios_resize(float width, float height);
 void micro_ios_hide(bool hidden);
@@ -19,11 +19,15 @@ struct Bounds {
 // The pixels in a point, set once before the program starts.
 static CGFloat density;
 
+static NSString *words(const uint8_t *text, size_t length) {
+    return [[NSString alloc] initWithBytes:text length:length encoding:NSUTF8StringEncoding];
+}
+
 // The letters of the system, in points and in the color of the context, for a
 // size in pixels: small letters have wider shapes than large ones. The caller
 // releases it. No other thread has it, as Core Text asks.
 static CTLineRef CF_RETURNS_RETAINED line(const uint8_t *text, size_t length, float size) {
-    NSString *letters = [[NSString alloc] initWithBytes:text length:length encoding:NSUTF8StringEncoding];
+    NSString *letters = words(text, length);
     CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size / density, NULL);
     if (!letters || !font) {
         if (font) CFRelease(font);
@@ -115,6 +119,100 @@ bool micro_ios_picture(const char *file, const uint8_t *png, size_t length, size
     }
 }
 
+// The window of the program, which iOS may show in one scene after another.
+static UIWindow *only;
+
+// So many whole characters as fit, and how many bytes they take.
+static int32_t give(NSString *text, uint8_t *out, size_t length) {
+    NSUInteger used = 0;
+    [text getBytes:out
+             maxLength:length
+            usedLength:&used
+              encoding:NSUTF8StringEncoding
+               options:NSStringEncodingConversionAllowLossy
+                 range:NSMakeRange(0, text.length)
+        remainingRange:NULL];
+    return (int32_t)used;
+}
+
+void micro_ios_open_url(const uint8_t *text, size_t length) {
+    @autoreleasepool {
+        NSURL *url = [NSURL URLWithString:words(text, length)];
+        if (!url) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        });
+    }
+}
+
+// Nothing when one is open already.
+void micro_ios_share_text(const uint8_t *text, size_t length) {
+    NSString *shared = words(text, length);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *screen = only.rootViewController;
+        if (screen.presentedViewController) return;
+        UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[ shared ]
+                                                                            applicationActivities:nil];
+        [screen presentViewController:sheet animated:YES completion:nil];
+    });
+}
+
+// It waits, so that the program reads what it put there. The main thread never
+// waits for the program.
+void micro_ios_clipboard_set(const uint8_t *text, size_t length) {
+    NSString *copied = words(text, length);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        UIPasteboard.generalPasteboard.string = copied;
+    });
+}
+
+// For a text of another app iOS asks the user, and this waits for the answer, so
+// it is not for the main thread. It asks once for each text, also when the user
+// says no: a program may ask for it in each frame.
+int32_t micro_ios_clipboard_get(uint8_t *out, size_t length) {
+    static NSInteger asked = -1;
+    static NSString *text;
+    @autoreleasepool {
+        UIPasteboard *clipboard = UIPasteboard.generalPasteboard;
+        NSInteger change = clipboard.changeCount;
+        if (change != asked) {
+            text = clipboard.hasStrings ? clipboard.string : nil;
+            asked = change;
+        }
+        return text ? give(text, out, length) : -1;
+    }
+}
+
+int32_t micro_ios_language(uint8_t *out, size_t length) {
+    @autoreleasepool {
+        NSString *first = NSLocale.preferredLanguages.firstObject;
+        return first ? give(first, out, length) : -1;
+    }
+}
+
+// UIKit has only a tap, of no length.
+void micro_ios_vibrate(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy] impactOccurred];
+    });
+}
+
+// Where `Store` keeps its files: iOS does not delete them by itself. Each takes
+// the protection of its folder, which opens with the first unlock after a start
+// of the phone. As on Android the backup leaves them out.
+static NSString *kept(void) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *support = [files URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *folder = [support URLByAppendingPathComponent:@"store" isDirectory:YES];
+    NSDictionary *protection = @{NSFileProtectionKey : NSFileProtectionCompleteUntilFirstUserAuthentication};
+    NSError *error;
+    if (![files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:protection error:&error] ||
+        ![folder setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error]) {
+        fprintf(stderr, "ios: the folder of Store: %s\n", error.localizedDescription.UTF8String);
+    }
+    return folder.path;
+}
+
 @interface Screen : UIView
 @end
 
@@ -151,8 +249,8 @@ bool micro_ios_picture(const char *file, const uint8_t *png, size_t length, size
     layer.contentsScale = density;
     NSString *assets = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"assets"];
     // Retained and never let go, as the renderer may use it until the end.
-    micro_ios_start(program.bytes, program.length, assets.fileSystemRepresentation, (void *)CFBridgingRetain(layer),
-                    size.width, size.height, density);
+    micro_ios_start(program.bytes, program.length, assets.fileSystemRepresentation, kept().fileSystemRepresentation,
+                    (void *)CFBridgingRetain(layer), size.width, size.height, density);
     // Its scene said so before there was a program.
     if (self.window.windowScene.activationState == UISceneActivationStateBackground) micro_ios_hide(true);
 }
@@ -214,7 +312,6 @@ bool micro_ios_picture(const char *file, const uint8_t *png, size_t length, size
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     // iOS may drop a hidden scene and connect another one later: the window
     // goes there, with the program that runs in it.
-    static UIWindow *only;
     if (!only) {
         only = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
         only.rootViewController = [ScreenController new];

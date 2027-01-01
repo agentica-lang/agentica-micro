@@ -4,7 +4,8 @@
 ## shown by `Canvas.present`, and the input comes from `Canvas.event`.
 ##
 ## In a web page `vulkan` answers `false`, `keyboard` does nothing and the calls
-## of a tree fail with RUNTIME-HOST.
+## of a tree fail with RUNTIME-HOST. On iOS too, but there only Vulkan draws, so
+## `vulkan` answers what it is asked and changes nothing.
 
 ## The calls that only Android has.
 host module AndroidCanvas

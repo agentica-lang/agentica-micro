@@ -1,0 +1,4 @@
+run 2 in zh-Hans-CN
+text some("漢字 😀\n"), a whole file
+clipboard some("copied ñ")
+shown
