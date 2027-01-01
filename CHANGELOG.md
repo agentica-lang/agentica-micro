@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Link` in the browser: a program starts other VMs, each in a Web Worker, with
+  the calls that Linux and Android have.
+
 ## [0.11.0] - 2026-12-31
 
 ### Added

@@ -1,22 +1,25 @@
 //! The calls between the page and the module. The page asks for `room`, puts
 //! the program there, calls `start` and then `turn` until it is over. When
-//! `frame_waits`, it calls `paint` at the next refresh of the screen.
+//! `frame_waits`, it calls `paint` at the next refresh of the screen. A Worker
+//! calls `argument_came` and `start_child` in place of `start`.
 
 use std::cell::{Cell, RefCell};
 use std::num::NonZeroUsize;
 
-use micro_canvas::canvas::{Canvas, Pictures};
+use micro_canvas::canvas::{Calls, Canvas, Pictures};
 use micro_canvas::event::Event;
 use micro_canvas::fingers::Touch;
 use micro_canvas::gpu::Quad;
 use micro_canvas::letters::{Measure, Pen};
 use micro_hosted::heap::{self, RunLimit};
-use micro_ports::{Clock, Console, HostRegistry, Memory, StdinRead, WriteError};
+use micro_link::{End, Functions, Halt, Links};
+use micro_ports::{Clock, Console, HostCancel, Memory, StdinRead, WriteError};
 use micro_vm::Vm;
 
 use crate::painter::{Gpu, Painter, Run};
 use crate::turns::{self, Next};
 use crate::window::Window;
+use crate::workers::{self, Workers};
 
 const MAX_HEAP: Option<NonZeroUsize> = NonZeroUsize::new(256 * 1024 * 1024);
 
@@ -181,6 +184,7 @@ impl Console for Page {
 
 struct Program {
     vm: Vm<'static>,
+    links: &'static Links<Workers>,
     canvas: &'static Canvas<'static, Window>,
     /// From the load on, so that the program has all of it.
     _limit: RunLimit,
@@ -188,6 +192,7 @@ struct Program {
 
 thread_local! {
     static BYTES: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static ARGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static PROGRAM: RefCell<Option<Program>> = const { RefCell::new(None) };
     static WINDOW: Cell<Option<&'static Window>> = const { Cell::new(None) };
     static PAINTER: RefCell<Painter> = RefCell::default();
@@ -210,23 +215,86 @@ extern "C" fn room(length: usize) -> *mut u8 {
 /// what it calls stay for good.
 #[unsafe(no_mangle)]
 extern "C" fn start(width: f32, height: f32, density: f32) {
-    std::panic::set_hook(Box::new(|info| say(STDERR, format!("{info}\n").as_bytes())));
+    hear_panics();
     let window: &Window = Box::leak(Box::new(Window::new([width, height], density)));
     WINDOW.set(Some(window));
     let canvas: &Canvas<'_, _> = Box::leak(Box::new(Canvas::new(window, &Page, Some(&Assets))));
-    let calls = Box::leak(Box::new(canvas.calls()));
-    let functions = Box::leak(Box::new(calls.functions()));
-    let registry = HostRegistry::new(functions).on_cancel(calls.cancel());
-    match Vm::load_with_registry(BYTES.take().leak(), registry) {
+    load(Links::new(Workers::First, None), canvas, canvas.calls());
+}
+
+/// An argument for `start_child` is in `room`.
+#[unsafe(no_mangle)]
+extern "C" fn argument_came() {
+    let text = String::from_utf8_lossy(&BYTES.take()).into_owned();
+    ARGS.with_borrow_mut(|args| args.push(text));
+}
+
+/// Loads the program as a VM that another one started, with `bytes` of room
+/// each way. It has a canvas that it cannot call.
+#[unsafe(no_mangle)]
+extern "C" fn start_child(bytes: usize) {
+    hear_panics();
+    match workers::parent(bytes) {
+        Ok(parent) => {
+            let window: &Window = Box::leak(Box::new(Window::new([0.0; 2], 1.0)));
+            let canvas = Box::leak(Box::new(Canvas::new(window, &Page, None)));
+            let links = Links::new(Workers::Child, Some(parent));
+            load(links, canvas, Calls::without_screen());
+        }
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn hear_panics() {
+    std::panic::set_hook(Box::new(|info| say(STDERR, format!("{info}\n").as_bytes())));
+}
+
+fn load(links: Links<Workers>, canvas: &'static Canvas<'static, Window>, calls: Calls<'static>) {
+    let links: &Links<_> = Box::leak(Box::new(links));
+    let link: &Functions<'_> = Box::leak(Box::new(links.functions()));
+    let calls: &Calls<'_> = Box::leak(Box::new(calls));
+    let table = [&calls.functions()[..], &link.table()[..]].concat();
+    let registry = link.registry(table.leak());
+    let of_link = registry.cancel_hook();
+    let cancel = Box::leak(Box::new(move |cancel: HostCancel| {
+        let (ticket, outcome) = (cancel.ticket, None);
+        calls.cancel()(HostCancel { ticket, outcome });
+        if let Some(hook) = of_link {
+            hook(cancel);
+        }
+    }));
+    let loaded = Vm::load_with_registry(BYTES.take().leak(), registry.on_cancel(cancel));
+    let loaded = loaded.map_err(|error| format!("invalid bytecode: {error}"));
+    let ready = loaded.and_then(|mut vm| match vm.set_args(&ARGS.take()) {
+        Ok(()) => Ok(vm),
+        Err(diagnostic) => Err(vm.diagnostic_text(&diagnostic).into_owned()),
+    });
+    match ready {
         Ok(vm) => PROGRAM.set(Some(Program {
             vm,
+            links,
             canvas,
             _limit: RunLimit::new(MAX_HEAP),
         })),
         Err(error) => {
-            say(STDERR, format!("invalid bytecode: {error}\n").as_bytes());
+            say(STDERR, format!("{error}\n").as_bytes());
+            links.leave(End::Crashed, &error);
             CODE.set(2);
         }
+    }
+}
+
+/// What the other VM `peer` told is in `room`. Whether the program hears of it.
+#[unsafe(no_mangle)]
+extern "C" fn heard(peer: usize, told: usize) -> bool {
+    heap::host_io(|| workers::hear(peer, told, &BYTES.take()))
+}
+
+/// The first VM is over, so this one is too.
+#[unsafe(no_mangle)]
+extern "C" fn stop() {
+    if let Some(Program { vm, links, .. }) = PROGRAM.take() {
+        heap::host_io(|| links.finish(&vm, &Err(Halt::Stopped)));
     }
 }
 
@@ -235,10 +303,13 @@ extern "C" fn start(width: f32, height: f32, density: f32) {
 #[unsafe(no_mangle)]
 extern "C" fn turn(slice: f64) -> f64 {
     PROGRAM.with_borrow_mut(|program| {
-        let Some(Program { vm, canvas, .. }) = program else {
+        let Some(Program {
+            vm, links, canvas, ..
+        }) = program
+        else {
             return -1.0;
         };
-        match turns::run(vm, &mut Page, canvas, (slice * 1e6) as u64) {
+        match turns::run(links, vm, &mut Page, canvas, (slice * 1e6) as u64) {
             Next::After(left) => left as f64 / 1e6,
             Next::Over(code) => {
                 CODE.set(code);

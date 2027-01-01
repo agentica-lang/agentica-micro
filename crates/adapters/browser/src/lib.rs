@@ -2,7 +2,7 @@
 //! `turns` runs a program for a slice of time and says when to go on, as a
 //! page cannot block; `window` is the screen of `Canvas` and `painter` what the
 //! page draws of a frame; `page` is what the page and the module call of each other
-//! (`page/micro.js` has the other side).
+//! (`page/micro.js` has the other side), and `workers` the same for `Link`.
 
 #![deny(unsafe_code)]
 
@@ -12,6 +12,9 @@ mod page;
 pub mod painter;
 pub mod turns;
 pub mod window;
+#[cfg(target_family = "wasm")]
+#[allow(unsafe_code)]
+mod workers;
 
 #[cfg(target_family = "wasm")]
 #[global_allocator]

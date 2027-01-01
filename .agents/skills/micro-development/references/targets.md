@@ -44,7 +44,8 @@ that `micro-vm` does not use yet is added to this list with its first code.
 `crates/adapters/browser/` is a module that `page/micro.js` loads: plain
 JavaScript with no package, and no crate such as `wasm-bindgen`. The two sides
 call each other with numbers and places in the memory of the module, in
-`src/page.rs`, the only file with `unsafe`. A new call changes both files. The
+`src/page.rs`, and for `Link` in `src/workers.rs`: no other file has `unsafe`. A
+new call changes both sides. The
 memory moves when it grows, so JavaScript makes its views again after each call.
 `Instant` and `SystemTime` panic on this target: the time comes from the page.
 
@@ -73,9 +74,14 @@ in the console.
 `Canvas.load` cannot wait for the network, so its call is parked until
 `page/pictures.js` has the picture, from `assets/` beside the page.
 
+`page/workers.js` starts the children of `Link` and `page/child.js` is one: a
+Worker with the same module, where the calls of the screen throw. What they tell
+is in `Told` of `micro-link`, by its number in `Told::ALL`.
+
 `just browser PROGRAM.agcb` serves a page with the program to the local network,
 and `just browser-check` compares what the page shows in a headless Chrome: the
-output, pixels of `fixtures/browser/scene.agc`, and what
+output, also of `fixtures/browser/link.agc` and its children, pixels of
+`fixtures/browser/scene.agc`, and what
 `fixtures/browser/input.agc` hears when `input.py` touches and types through the
 DevTools protocol. `fixtures/browser/bench.agcb`
 shows the frames a second of more and more shapes. The output is in the page,

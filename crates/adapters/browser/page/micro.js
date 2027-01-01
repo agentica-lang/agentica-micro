@@ -3,14 +3,12 @@
 import { listen } from "./input.js";
 import { measureText, textPixels } from "./texts.js";
 import { pictures } from "./pictures.js";
+import { KEPT, slices } from "./slices.js";
+import { workers } from "./workers.js";
 import { webgl } from "./webgl.js";
 
 // `?slice=0` gives control back to the page after each turn.
 const SLICE_MS = Number(new URLSearchParams(location.search).get("slice") ?? 8);
-// A longer timer goes off at once.
-const LONGEST_MS = 2 ** 31 - 1;
-// The page keeps so many of the last characters, and less than twice as many.
-const KEPT = 2 ** 20;
 
 const view = document.getElementById("view");
 const output = document.getElementById("output");
@@ -21,6 +19,8 @@ let written = "";
 let kept = 0;
 let micro;
 let gpu;
+let others;
+let over = false;
 
 function cut() {
   written = written.slice(-KEPT);
@@ -43,6 +43,7 @@ function show() {
 
 const bytes = (at, length) => new Uint8Array(micro.memory.buffer, at, length);
 const text = (at, length) => new TextDecoder().decode(bytes(at, length));
+const { goOn, run } = slices(step);
 const album = pictures(goOn);
 
 const page = {
@@ -74,6 +75,12 @@ const page = {
   picture_bounds: (at, length) => album.bounds(text(at, length)),
   picture_pixels: (at, length, out, count) =>
     album.pixels(text(at, length), bytes(out, 4 * count)),
+  cores: () => navigator.hardwareConcurrency,
+  argument: (at, length) => others.argument(bytes(at, length)),
+  spawn: (peer, room) => others.spawn(peer, room),
+  tell(peer, told, first, firstLength, rest, restLength) {
+    others.tell(peer, told, bytes(first, firstLength), bytes(rest, restLength));
+  },
 };
 
 // The canvas has the pixels that the screen has for it: `exact`, where the
@@ -126,49 +133,41 @@ function put(what) {
 }
 
 async function load() {
-  const module = await WebAssembly.instantiateStreaming(get("micro.wasm"), { page });
-  micro = module.instance.exports;
-  put(new Uint8Array(await (await get("program.agcb")).arrayBuffer()));
+  const { module, instance } = await WebAssembly.instantiateStreaming(get("micro.wasm"), { page });
+  micro = instance.exports;
+  const program = new Uint8Array(await (await get("program.agcb")).arrayBuffer());
+  others = workers({ module, program, slice: SLICE_MS }, {
+    hear(peer, told, bytes) {
+      put(bytes);
+      if (micro.heard(peer, told)) goOn();
+    },
+    gone: (peer) => micro.gone(peer),
+    print(text, cut) {
+      written += text;
+      if (cut) notice.hidden = false;
+      show();
+    },
+  });
+  put(program);
   // The refresh that `watch` asks for takes the first step.
   micro.start(...(await watch()));
 }
 
-// Timers in a row wait 4 ms or more, and messages do not.
-const soon = new MessageChannel();
-soon.port1.onmessage = () => {
-  posted = false;
-  step();
-};
-let posted = false;
-
-function goOn() {
-  if (!posted) soon.port2.postMessage(null);
-  posted = true;
-}
-
-let timer;
 let refreshing;
 
 function ask() {
   refreshing ??= requestAnimationFrame(refresh);
 }
 
-const over = () => "exit" in output.dataset;
-
 // A program that draws stands still while its page is not seen, as on Android.
 function step() {
-  if (over() || (gpu && document.hidden)) return;
-  clearTimeout(timer);
+  if (over || (gpu && document.hidden)) return;
   const wait = micro.turn(SLICE_MS);
   show();
   if (micro.frame_waits()) ask();
-  if (wait < 0) {
-    output.dataset.exit = micro.exit_code();
-  } else if (wait === 0) {
-    goOn();
-  } else {
-    timer = setTimeout(step, Math.min(Math.ceil(wait), LONGEST_MS));
-  }
+  if (wait >= 0) return wait;
+  over = true;
+  others.stop().then(() => (output.dataset.exit ??= micro.exit_code()));
 }
 
 // The frame that is painted lets the program go on. It is painted again when
@@ -178,10 +177,10 @@ function refresh() {
   if (!gpu && micro.frame_waits()) {
     gpu = webgl(view);
     document.body.classList.add("drawn");
-    listen(view, micro, put, goOn, over);
+    listen(view, micro, put, goOn, () => over);
   }
   micro.paint();
-  step();
+  run();
 }
 
 // A phone takes the GPU from a page that is not seen, and gives another one.
@@ -203,6 +202,8 @@ function fail(error) {
   if (output.dataset.exit === "failed") return;
   written += `${error}\n`;
   show();
+  over = true;
+  others?.stop();
   output.dataset.exit = "failed";
 }
 
