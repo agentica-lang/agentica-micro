@@ -900,7 +900,8 @@ ios-simulator-check *PROGRAMS:
                 for why in 'error[RUNTIME-INDEX-OUT-OF-RANGE]' '1 task crash was not observed' RUNTIME-HEAP-LIMIT; do
                     grep -qF "$why" "$out/link.stderr"
                 done
-                # The children say `shown` too: they stand still with the first VM.
+                # The children say `shown` too. iOS soon stops the whole app, also one
+                # whose children do not stand still: only the tests on the PC see those.
                 away link goes_on
                 # Each VM writes whole lines.
                 grep -vxE 'shown|a child goes on' "$out/link.stdout" | diff - fixtures/ios/link.stdout
